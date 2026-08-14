@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Enclavis Connect",
+  "version": "0.1.0-c0.0",
+  "identifier": "com.enclavis.connect",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:1420"
+  },
+  "app": {
+    "windows": [{ "title": "Enclavis Connect", "width": 980, "height": 760, "resizable": true }],
+    "security": { "csp": "default-src 'self'; style-src 'self'; script-src 'self'" }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "app",
+    "createUpdaterArtifacts": false,
+    "macOS": { "minimumSystemVersion": "14.0" }
+  }
+}

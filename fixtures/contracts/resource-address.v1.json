@@ -1,0 +1,8 @@
+{
+  "schema": "ResourceAddressV1",
+  "authorityId": "local",
+  "connectionId": "connection-example",
+  "connectionGeneration": 7,
+  "resourceKind": "tool",
+  "operationKey": "search"
+}

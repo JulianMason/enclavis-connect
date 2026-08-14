@@ -1,0 +1,9 @@
+Enclavis Connect source and original implementation: MIT (Julian Mason, 2026).
+
+Reference and conformance sources reviewed; no source code is copied or bundled in C0:
+- Vercel Connect: Apache-2.0; https://github.com/vercel-labs/connect; commit 17d9ebaf8e9b335d550dea1a243743a74edc772e.
+- Executor: MIT; https://github.com/UsefulSoftwareCo/executor; commit d572658d74097917412256f10a3ea2e3974f44dd.
+- CLIProxyAPI: MIT; https://github.com/router-for-me/CLIProxyAPI; commit d757063c967426eaf78a71b1980ebdef5c2299eb.
+- add-mcp: Apache-2.0; https://github.com/neon-solutions/add-mcp; commit c8170811732fdf183ebc4f451a8b8ecbd97b6478.
+
+Apache-2.0 sources remain metadata/conformance references in C0 and are not included as dependencies.

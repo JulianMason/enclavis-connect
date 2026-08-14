@@ -1,0 +1,78 @@
+{
+  "schema": "SourceProvenanceV1",
+  "generated_at": "2026-08-14",
+  "sources": [
+    {
+      "name": "Vercel Connect",
+      "repository": "https://github.com/vercel-labs/connect",
+      "commit": "17d9ebaf8e9b335d550dea1a243743a74edc772e",
+      "license": "Apache-2.0",
+      "used_for": [
+        "subject/installation/audience/resource/scope-bound grants",
+        "browser/device authorization conformance"
+      ],
+      "rejected": [
+        "Vercel-hosted custody/API",
+        "in-process cache as durable truth"
+      ],
+      "license_digest": "976f3e3ae25c25b1f34968ed06d902d43d10ee32beae55fbb1e968593f04078a"
+    },
+    {
+      "name": "Executor",
+      "repository": "https://github.com/UsefulSoftwareCo/executor",
+      "commit": "d572658d74097917412256f10a3ea2e3974f44dd",
+      "license": "MIT",
+      "used_for": [
+        "integration-once UX",
+        "protocol/preset corpus",
+        "qualified catalogue addresses",
+        "large-catalogue and real-agent conformance fixtures"
+      ],
+      "rejected": [
+        "database",
+        "credential providers/vault",
+        "OAuth owner",
+        "policy engine",
+        "catalogue",
+        "daemon lifecycle",
+        "workflow/run state",
+        "direct network authority"
+      ],
+      "license_digest": "83af118b1158aea4bf8915d687bafa2d66ac005b17c2e296b9e1c7218e65a223"
+    },
+    {
+      "name": "CLIProxyAPI",
+      "repository": "https://github.com/router-for-me/CLIProxyAPI",
+      "commit": "d757063c967426eaf78a71b1980ebdef5c2299eb",
+      "license": "MIT",
+      "used_for": [
+        "OpenAI/Anthropic/Codex request-response compatibility fixtures",
+        "alias-collision and material-config-change canaries"
+      ],
+      "rejected": [
+        "provider proxy",
+        "OAuth file store",
+        "account selector",
+        "cooldown/retry scheduler",
+        "model catalogue",
+        "hot-reload authority"
+      ],
+      "license_digest": "c9da962d690687fe10bc4324fc0f39f45f20b60b685d21d1c6875ef1af365914"
+    },
+    {
+      "name": "add-mcp",
+      "repository": "https://github.com/neon-solutions/add-mcp",
+      "commit": "c8170811732fdf183ebc4f451a8b8ecbd97b6478",
+      "license": "Apache-2.0",
+      "used_for": [
+        "agent config-location/transformation conformance corpus"
+      ],
+      "rejected": [
+        "runtime/writer authority",
+        "unattended fallback",
+        "raw writes"
+      ],
+      "license_digest": "f976a041d37e850af747dc129ab925e64a3cc4b861fb45ebc39943860346ac21"
+    }
+  ]
+}

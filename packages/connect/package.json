@@ -1,0 +1,21 @@
+{
+  "name": "@enclavis/connect",
+  "version": "0.1.0-c0.0",
+  "description": "Enclavis Connect public contracts, client and CLI",
+  "license": "MIT",
+  "type": "module",
+  "engines": { "node": ">=26.0.0" },
+  "bin": { "connect": "./dist/cli.js" },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
+    "./client": { "types": "./dist/client.d.ts", "import": "./dist/client.js" },
+    "./daemon": { "types": "./dist/daemon.d.ts", "import": "./dist/daemon.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "README.md"],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  }
+}
