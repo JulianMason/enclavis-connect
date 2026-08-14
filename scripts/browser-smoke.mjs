@@ -14,7 +14,7 @@ const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_
 const daemon = spawn(sidecar, [], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 
 const unix = (path, method, body = "") => new Promise((resolve, reject) => {
-  const request = execFileSync(process.execPath, ["--input-type=module", "-e", `import { request } from 'node:http'; const r=request({socketPath:${JSON.stringify(socket)},path:${JSON.stringify(path)},method:${JSON.stringify(method)}},s=>{let b='';s.setEncoding('utf8');s.on('data',c=>b+=c);s.on('end',()=>process.stdout.write(JSON.stringify({status:s.statusCode,body:b})));});r.on('error',e=>{console.error(e);process.exit(1)});r.end(${JSON.stringify(body)});`], { env, encoding: "utf8" });
+  const request = execFileSync(process.execPath, ["--input-type=module", "-e", `import { request } from 'node:http'; const r=request({socketPath:${JSON.stringify(socket)},path:${JSON.stringify(path)},method:${JSON.stringify(method)}},s=>{let b='';s.setEncoding('utf8');s.on('data',c=>b+=c);s.on('end',()=>process.stdout.write(JSON.stringify({status:s.statusCode,body:b})));});r.on('error',()=>process.exit(1));r.end(${JSON.stringify(body)});`], { env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   try { resolve(JSON.parse(request)); } catch (error) { reject(error); }
 });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -58,6 +58,6 @@ try {
   console.log(JSON.stringify(report));
 } finally {
   daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await new Promise((resolve) => daemon.once("exit", resolve));
+  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(500)]);
   rmSync(staging, { recursive: true, force: true });
 }
