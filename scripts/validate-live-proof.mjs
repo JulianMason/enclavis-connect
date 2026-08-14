@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 const root = new URL("..", import.meta.url).pathname;
 const proofRoot = resolve(process.argv[2] ?? join(root, "docs/live-proof"));
 const failures = [];
+let bundleCount = 0;
 const secretPattern = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=])/i;
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const checkManifest = (manifestPath, artifactDir) => {
@@ -27,6 +28,7 @@ if (!existsSync(proofRoot)) failures.push(`${proofRoot}: evidence directory does
 else for (const milestone of readdirSync(proofRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
   for (const artifact of readdirSync(join(proofRoot, milestone.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
     const dir = join(proofRoot, milestone.name, artifact.name);
+    bundleCount += 1;
     const manifest = join(dir, "manifest.json");
     if (!existsSync(manifest)) failures.push(`${dir}: missing manifest.json`);
     else checkManifest(manifest, dir);
@@ -35,4 +37,4 @@ else for (const milestone of readdirSync(proofRoot, { withFileTypes: true }).fil
   }
 }
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
-console.log("LiveProofV1 validation: no evidence bundles present; schema/validator clean");
+console.log(`LiveProofV1 validation: ${bundleCount} bundle(s) validated; schema/validator clean`);
