@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 const root = new URL("..", import.meta.url).pathname;
 const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
 const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--manifest-path", manifestPath, "--locked", "--format-version", "1"], { cwd: root, encoding: "utf8", maxBuffer: 128 * 1024 * 1024 }));
+const orderedPackages = [...metadata.packages].sort((a, b) => `${a.name}@${a.version}`.localeCompare(`${b.name}@${b.version}`));
 const ids = ["LLVM-exception", "LGPL-2.1-or-later", "Apache-2.0", "BSD-3-Clause", "Unicode-3.0", "CC0-1.0", "MIT-0", "0BSD", "MPL-2.0", "Unlicense", "ISC", "Zlib", "MIT"];
 const expressionIds = (expression) => {
   if (typeof expression !== "string") throw new Error("Cargo package has no SPDX expression");
@@ -44,13 +45,13 @@ const localText = (pkg, id) => {
   if (matching.length > 1) { const path = matching.sort()[0]; return { path: `${pkg.name}@${pkg.version}/${path.slice(directory.length + 1)}`, bytes: readFileSync(path) }; }
   const fallback = join(root, "docs/source/spdx", `${id}.txt`);
   if (existsSync(fallback)) return { path: `docs/source/spdx/${id}.txt`, bytes: readFileSync(fallback) };
-  const canonical = metadata.packages.flatMap((candidate) => filesFor(dirname(candidate.manifest_path)).map((path) => ({ candidate, path }))).filter(({ path }) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", ""))).sort((a, b) => `${a.candidate.name}/${a.path}`.localeCompare(`${b.candidate.name}/${b.path}`))[0];
+  const canonical = orderedPackages.flatMap((candidate) => filesFor(dirname(candidate.manifest_path)).map((path) => ({ candidate, path }))).filter(({ path }) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", ""))).sort((a, b) => `${a.candidate.name}/${a.path}`.localeCompare(`${b.candidate.name}/${b.path}`))[0];
   if (canonical) return { path: `spdx/${id}.txt`, bytes: readFileSync(canonical.path) };
   throw new Error(`${pkg.name}@${pkg.version}: no package-local licence text for ${id}`);
 };
 const outputDir = join(root, "apps/desktop/src-tauri/resources/licenses");
 rmSync(outputDir, { recursive: true, force: true }); mkdirSync(outputDir, { recursive: true });
-const packages = metadata.packages.map((pkg) => {
+const packages = orderedPackages.map((pkg) => {
   const expression = pkg.license; const packageIds = expressionIds(expression); const covers = packageIds.map((id) => ({ id, source: localText(pkg, id) }));
   const outputName = `${pkg.name.replaceAll(/[^A-Za-z0-9._-]/g, "_")}-${pkg.version}.LICENSE.txt`;
   const body = Buffer.from([`Package: ${pkg.name}@${pkg.version}`, `Declared SPDX expression: ${expression}`, ...covers.flatMap(({ id, source }) => [``, `===== ${id} =====`, `Source: ${source.path}`, source.bytes.toString("utf8").trimEnd()]), ""].join("\n"));
