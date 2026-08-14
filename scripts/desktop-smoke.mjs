@@ -56,6 +56,8 @@ try {
 } finally {
   try { execFileSync(sidecar, ["lifecycle", "uninstall", "--remove"], { env, stdio: "ignore" }); } catch {}
   appProcess.kill("SIGTERM");
-  if (appProcess.exitCode === null) await new Promise((resolve) => appProcess.once("exit", resolve));
+  const exitDeadline = Date.now() + 2_000;
+  while (appProcess.exitCode === null && Date.now() < exitDeadline) await new Promise((resolve) => setTimeout(resolve, 25));
+  if (appProcess.exitCode === null) appProcess.kill("SIGKILL");
   rmSync(staging, { recursive: true, force: true });
 }

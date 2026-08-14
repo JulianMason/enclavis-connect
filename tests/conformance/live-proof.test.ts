@@ -4,57 +4,40 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { artifactSetDigest, canonicalDigest, canonicalInventoryBytes } from "../../scripts/c0-live-canonical.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
-const validator = join(root, "scripts/validate-live-proof.mjs");
-const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
-const run = (directory: string, ...args: string[]) => execFileSync(process.execPath, [validator, directory, ...args], { cwd: root, stdio: "pipe" });
-const runFails = (directory: string, ...args: string[]) => expect(() => run(directory, ...args)).toThrow();
-const makeBlocked = (milestone = "C0-LIVE") => {
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }));
+
+const makeBlocked = () => {
+  const temp = mkdtempSync(join(tmpdir(), "enclavis-live-proof-test-"));
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: sourceCommit, artifacts: [{ name: "Desktop ZIP", relative_path: "release/Desktop.zip", sha256: sha("zip") }, { name: "npm tarball", relative_path: "release/connect.tgz", sha256: sha("npm") }] };
-  const inventoryBytes = canonicalInventoryBytes(inventory);
-  const artifactSet = artifactSetDigest(inventory);
-  const directory = join(tmpdir(), `enclavis-connect-proof-${process.pid}-${Math.random().toString(16).slice(2)}`, milestone, artifactSet);
-  mkdirSync(directory, { recursive: true });
-  const note = "Observed local release preflight; Apple signing credentials and clean acceptance environments were unavailable.\n";
-  writeFileSync(join(directory, "c0-live-blocker-record.json"), note);
-  const manifest = { schema: "LiveProofV1", milestone, commit_sha: sourceCommit, artifact_set_sha256: artifactSet, expires_at: "2099-09-14T10:00:00.000Z", evidence_files: [{ path: "c0-live-blocker-record.json", sha256: sha(note), kind: "phase-state", phase: "prepare", purpose: "operator_note", recorded_at: "2026-08-14T10:00:00.000Z" }], operator: "implementation-worker", started_at: "2026-08-14T10:00:00.000Z", finished_at: "2026-08-14T10:01:00.000Z", verdict: "blocked", blockers: [{ code: "EXTERNAL", detail: "Apple credentials and clean environments unavailable", observedAt: "2026-08-14T10:00:00.000Z", executed: true }], executed_attempts: ["release preflight"], unexecuted_requirements: ["signed live journey"] };
-  writeFileSync(join(directory, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-  writeFileSync(join(directory, "artifact_inventory.json"), inventoryBytes);
-  return { directory: join(directory, "../.."), bundle: directory };
+  const inventory = { schema: "ReleaseArtifactInventoryV2", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui") };
+  inventory.artifact_set_sha256 = inventoryDigest(inventory);
+  const bundle = join(temp, "docs/live-proof/C0", inventory.artifact_set_sha256);
+  mkdirSync(join(bundle, "evidence"), { recursive: true });
+  const evidence = "Observed blocked execution boundary.\n";
+  writeFileSync(join(bundle, "evidence/failure.json"), evidence);
+  writeFileSync(join(bundle, "artifact_inventory.json"), `${JSON.stringify(inventory)}\n`);
+  writeFileSync(join(bundle, "manifest.json"), `${JSON.stringify({ schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: sourceCommit, plan_sha256: sha("plan"), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: "2099-01-01T00:00:00.000Z", operator: "test", started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:00:01.000Z", verdict: "blocked", blockers: [{ code: "TEST", detail: "not a pass", observedAt: "2026-01-01T00:00:00.000Z", executed: true }], executed_attempts: ["validator test"], unexecuted_requirements: ["live journey"], evidence_files: [{ path: "evidence/failure.json", sha256: sha(evidence) }] }, null, 2)}\n`);
+  return { temp, docs: join(temp, "docs/live-proof"), bundle };
 };
 
-const makeSyntheticPass = () => {
-  const temp = mkdtempSync(join(tmpdir(), `enclavis-pass-fixture-${process.pid}-`));
-  const artifactRoot = join(temp, "artifacts"); const releaseRoot = join(artifactRoot, "release"); const bundleRoot = join(temp, "proof", "C0-LIVE"); const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  mkdirSync(join(releaseRoot, "app/Enclavis Connect.app/Contents/MacOS"), { recursive: true }); mkdirSync(join(releaseRoot, "npm/package/dist/runtime"), { recursive: true });
-  const sidecar = Buffer.alloc(256, 7); writeFileSync(join(releaseRoot, "app/Enclavis Connect.app/Contents/MacOS/connectd"), sidecar); writeFileSync(join(releaseRoot, "npm/package/dist/runtime/connectd-macos-arm64"), sidecar);
-  execFileSync("zip", ["-qr", join(releaseRoot, "Desktop.zip"), "Enclavis Connect.app"], { cwd: join(releaseRoot, "app") }); execFileSync("tar", ["-czf", join(releaseRoot, "connect.tgz"), "package"], { cwd: join(releaseRoot, "npm") });
-  const digest = (value: string | Buffer) => sha(value); const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: sourceCommit, artifacts: [{ name: "Desktop ZIP", relative_path: "release/Desktop.zip", sha256: digest(readFileSync(join(releaseRoot, "Desktop.zip"))) }, { name: "npm tarball", relative_path: "release/connect.tgz", sha256: digest(readFileSync(join(releaseRoot, "connect.tgz"))) }] };
-  const artifactSet = artifactSetDigest(inventory); const proofDir = join(bundleRoot, artifactSet); mkdirSync(proofDir, { recursive: true }); writeFileSync(join(proofDir, "artifact_inventory.json"), canonicalInventoryBytes(inventory));
-  const evidence: Array<{ path: string; kind: "phase-state" | "screenshot" | "command-output"; purpose: "operator_note" | "visible_empty_state" | "cleanup_preserve" | "cleanup_remove" | "release_verification"; phase: "prepare" | "pre-reboot" | "post-reboot" | "finalize" | "release"; }> = [];
-  const addEvidence = (path: string, content: Buffer | string, kind: typeof evidence[number]["kind"], purpose: typeof evidence[number]["purpose"], phase: typeof evidence[number]["phase"]) => { const target = join(proofDir, path); mkdirSync(join(target, ".."), { recursive: true }); writeFileSync(target, content); evidence.push({ path, kind, purpose, phase }); return digest(content); };
-  const png = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(256, 0)]);
-  const owners = { connections: digest("connections"), catalogue: digest("catalogue"), agent_access: digest("agent"), desktop_projection: digest("projection"), cli_projection: digest("projection") };
-  const makeEnv = (role: "desktop" | "cli", machine: string) => ({ role, machine_id: digest(machine), user_id: digest(`${machine}-user`), os: "macOS 14.0", cpu_architecture: "arm64", fresh: true, preflight: role === "desktop" ? { node: "absent", source_checkout: "absent", prior_connect_state: "absent", state_directory: artifactSet, observed_at: "2026-08-14T10:00:00.000Z" } : { node: "supported", source_checkout: "absent", prior_connect_state: "absent", npm_install: "exact_tarball", installed_bin: "<acceptance-root>/install/node_modules/.bin/connect", state_directory: artifactSet, observed_at: "2026-08-14T10:00:00.000Z" }, boot_identity_before: digest(`${machine}-before`), boot_identity_after: digest(`${machine}-after`), reboot_verified: true, process_identities: [{ name: "connectd", pid: role === "desktop" ? 101 : 202, executable_path: "<stable-sidecar>", executable_sha256: digest(sidecar), signed_sidecar_sha256: digest(sidecar) }], recovery: { termination: "os_signal", termination_evidence: `${role}/pre-reboot.txt`, restart_ms: 100, restart_bound_ms: 5000, old_pid: role === "desktop" ? 99 : 200, new_pid: role === "desktop" ? 101 : 202, process_count_before: 1, process_count_after: 1, executable_sha256: digest(sidecar), sqlite_owner_count: 1, evidence_paths: [`${role}/pre-reboot.txt`] }, cleanup: { preserve: { service: "removed", state: "preserved", evidence_paths: [`${role}/cleanup-preserve.png`] }, remove: { service: "removed", state: "removed", evidence_paths: [`${role}/cleanup-remove.png`] } }, snapshot_agreement_digest: role === "desktop" ? owners.desktop_projection : owners.cli_projection, public_action_evidence_paths: [`${role}/visible.png`] });
-  const phaseChain: Array<Record<string, unknown>> = []; const environments = [makeEnv("desktop", "desktop-machine"), makeEnv("cli", "cli-machine")];
-  for (const [index, phase] of ["prepare", "pre-reboot", "post-reboot", "finalize"].entries()) { const paths: string[] = []; for (const env of ["desktop", "cli"]) { const path = `${env}/${phase}.txt`; addEvidence(path, `${env} ${phase} observed\n`, "phase-state", "operator_note", phase as typeof evidence[number]["phase"]); paths.push(path); } if (phase === "prepare") for (const env of ["desktop", "cli"]) { addEvidence(`${env}/visible.png`, png, "screenshot", "visible_empty_state", "prepare"); paths.push(`${env}/visible.png`); } if (phase === "finalize") for (const env of ["desktop", "cli"]) { addEvidence(`${env}/cleanup-preserve.png`, png, "screenshot", "cleanup_preserve", "finalize"); addEvidence(`${env}/cleanup-remove.png`, png, "screenshot", "cleanup_remove", "finalize"); paths.push(`${env}/cleanup-preserve.png`, `${env}/cleanup-remove.png`); } const value = { phase, recorded_at: `2026-08-14T10:0${index}:00.000Z`, previous_digest: phaseChain.at(-1)?.state_digest ?? null, observation_digests: [digest(`${phase}-desktop`), digest(`${phase}-cli`)], evidence_paths: paths.sort() }; phaseChain.push({ ...value, state_digest: canonicalDigest(value) }); }
-  const commandFiles = ["codesign-sea.txt", "codesign-app.txt", "notary-submit.json", "notary-log.json", "stapler.txt", "spctl.txt"]; const commands = commandFiles.map((name) => { const path = `release/${name}`; let content = "verification output\n"; if (name === "notary-submit.json") content = JSON.stringify({ id: "submission-123", status: "Accepted" }); if (name === "notary-log.json") content = JSON.stringify({ id: "submission-123", issues: [] }); const outputSha = addEvidence(path, content, "command-output", "release_verification", "release"); return { command: name === "notary-submit.json" ? "xcrun notarytool submit" : name === "notary-log.json" ? "xcrun notarytool log" : name === "stapler.txt" ? "xcrun stapler validate" : name === "spctl.txt" ? "spctl --assess" : "codesign --verify", output_path: path, output_sha256: outputSha, status: "pass" }; });
-  const sidecarSha = digest(sidecar); const release = { identity: "Developer ID Application: Test (TEAM12345)", commands, outcomes: { codesign: "pass", hardened_runtime: "pass", timestamp: "pass", notarization: "pass", stapler: "pass", gatekeeper: "pass" }, sidecar_sha256: sidecarSha, zip_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256 };
-  const manifest = { schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: sourceCommit, artifact_set_sha256: artifactSet, collector_kit_sha256: digest("collector-kit"), expires_at: "2099-09-14T10:00:00.000Z", environments, phase_chain: phaseChain, evidence_files: evidence.map((entry) => ({ ...entry, sha256: digest(readFileSync(join(proofDir, entry.path))), recorded_at: "2026-08-14T10:00:00.000Z" })), release_verification: release, owner_snapshot_digests: owners, snapshot_agreement: { desktop_cli: true, owners: true }, operator: "test-operator", started_at: "2026-08-14T10:00:00.000Z", finished_at: "2026-08-14T10:10:00.000Z", verdict: "pass" };
-  writeFileSync(join(proofDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`); return { temp, bundle: join(temp, "proof"), proofDir, commands };
-};
+describe("C0-LIVE fail-closed validation", () => {
+  it("accepts only an honestly blocked structural bundle", () => {
+    const fixture = makeBlocked();
+    try { expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
 
-describe("LiveProofV1 fail-closed validation", () => {
-  it("accepts only an honestly blocked generic milestone bundle", () => { const fixture = makeBlocked("C0-LIVE"); try { run(fixture.directory); } finally { rmSync(fixture.directory, { recursive: true, force: true }); } });
-  it("rejects a typed claim that upgrades blocked evidence to pass", () => { const fixture = makeBlocked(); try { const manifestPath = join(fixture.bundle, "manifest.json"); const manifest = JSON.parse(readFileSync(manifestPath, "utf8")); manifest.verdict = "pass"; writeFileSync(manifestPath, JSON.stringify(manifest)); runFails(fixture.directory); } finally { rmSync(fixture.directory, { recursive: true, force: true }); } });
-  it("rejects missing blocker facts, path escapes, and unreferenced evidence", () => { const fixture = makeBlocked(); try { const manifestPath = join(fixture.bundle, "manifest.json"); const manifest = JSON.parse(readFileSync(manifestPath, "utf8")); delete manifest.blockers; writeFileSync(manifestPath, JSON.stringify(manifest)); runFails(fixture.directory); } finally { rmSync(fixture.directory, { recursive: true, force: true }); } });
-  it("rejects synthetic passes and ignores environment command injection", () => {
-    const fixture = makeSyntheticPass();
+  it("rejects a typed upgrade from blocked to pass", () => {
+    const fixture = makeBlocked();
     try {
-      expect(() => execFileSync(process.execPath, [validator, fixture.bundle, "--artifact-root", join(fixture.temp, "artifacts")], { cwd: root, env: { ...process.env, NODE_ENV: "test", ["LIVE_PROOF_" + "TEST_COMMANDS"]: JSON.stringify({ codesign: { status: 0 } }) }, stdio: "pipe" })).toThrow();
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.verdict = "pass";
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });

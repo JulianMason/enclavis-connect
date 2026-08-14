@@ -33,8 +33,6 @@ export type {
   LiveProofBlockedV1,
   LiveProofObservedV1,
   LiveProofVerdictV1,
-  LiveEnvironmentV1,
-  LivePhaseV1,
   OwnerConfirmationV1,
   ProductProjectionV1,
   ResourceAddressV1,

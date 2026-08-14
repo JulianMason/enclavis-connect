@@ -14,11 +14,11 @@
   },
   "bundle": {
     "active": true,
-    "targets": "app",
+    "targets": ["app", "dmg"],
     "createUpdaterArtifacts": false,
     "icon": [],
     "externalBin": ["binaries/connectd"],
     "resources": ["THIRD_PARTY_NOTICES", "LICENSE", "NODE_RUNTIME_LICENSE", "resources/licenses"],
-    "macOS": { "minimumSystemVersion": "14.0", "entitlements": "entitlements.plist" }
+    "macOS": { "minimumSystemVersion": "14.0", "entitlements": "entitlements.plist", "signingIdentity": "-" }
   }
 }

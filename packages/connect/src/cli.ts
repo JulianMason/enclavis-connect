@@ -2,10 +2,18 @@
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 
-const command = process.argv[2] ?? "status";
-if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
-  console.error("Usage: connect status | install | start | stop | uninstall [--preserve|--remove]");
+const command = process.argv[2] ?? "open";
+if (!["open", "status", "install", "start", "stop", "uninstall"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
+} else if (command === "open") {
+  try {
+    const url = invokePackagedLifecycle(["open"]).trim();
+    process.stdout.write(`Enclavis Connect opened ${url}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "Connect browser open failed");
+    process.exitCode = 1;
+  }
 } else if (command === "install" || command === "start") {
   try {
     invokePackagedLifecycle([command]);
@@ -26,7 +34,7 @@ if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
   const removeState = process.argv.slice(3).includes("--remove");
   const preserveState = process.argv.slice(3).includes("--preserve");
   if (!removeState && !preserveState) {
-    console.error("Usage: connect uninstall --preserve | connect uninstall --remove");
+    console.error("Usage: enclavis-connect uninstall --preserve | --remove");
     process.exitCode = 2;
   } else {
     try {

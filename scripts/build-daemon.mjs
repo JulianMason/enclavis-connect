@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
 
@@ -14,4 +14,14 @@ await build({
   format: "esm",
   target: "node24",
   sourcemap: true,
+  plugins: [{
+    name: "embed-shared-ui",
+    setup(build) {
+      build.onLoad({ filter: /ui-assets\.generated\.ts$/ }, () => {
+        const source = join(root, "apps/desktop/src");
+        const quote = (name) => JSON.stringify(readFileSync(join(source, name), "utf8"));
+        return { contents: `export const uiAssets = { index: ${quote("index.html")}, app: ${quote("app.js")}, styles: ${quote("styles.css")} };`, loader: "js" };
+      });
+    },
+  }],
 });

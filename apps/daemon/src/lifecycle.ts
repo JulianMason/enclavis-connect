@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { requestBrowserTicket, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 
 const launchAgentLabel = "com.enclavis.connect.connectd";
 const ownershipMarkerName = ".connect-owner";
@@ -23,7 +24,10 @@ const sidecarPath = (): string => {
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const lockPath = () => ownerLockPath(dataDirectory());
 const markerPath = () => join(dataDirectory(), ownershipMarkerName);
-const installedSidecarPath = () => join(dataDirectory(), "connectd-macos-arm64");
+const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c0.0";
+const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
+const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
+const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
 // Short-lived installer serialization only; daemon ownership remains the
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
 const lifecycleLockPath = () => join(dataDirectory(), "connectd-lifecycle.sqlite");
@@ -40,6 +44,7 @@ const ownedStatePaths = (): readonly string[] => [
   join(dataDirectory(), "connectd-owner.sqlite-shm"),
   join(dataDirectory(), "connectd-owner.sqlite-journal"),
   installedSidecarPath(),
+  runtimeManifestPath(),
   join(dataDirectory(), "connectd.log"),
   join(dataDirectory(), "connectd.error.log"),
 ];
@@ -82,7 +87,7 @@ const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
@@ -96,12 +101,17 @@ const launchAgentPlist = (): string => {
 const fileSha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 const installStableSidecar = (source: string): boolean => {
   const destination = installedSidecarPath();
-  if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) return false;
+  mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
+  if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) {
+    if (!existsSync(runtimeManifestPath())) writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
+    return false;
+  }
   const temporary = `${destination}.tmp-${process.pid}`;
   // Preserve the signed source mode byte-for-byte; never chmod a signed
   // resource during lifecycle installation.
   execFileSync("cp", ["-p", source, temporary]);
   renameSync(temporary, destination);
+  writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
   return true;
 };
 
@@ -210,6 +220,14 @@ const start = async (): Promise<void> => {
   await waitForSocket();
 };
 
+const openBrowser = async (): Promise<void> => {
+  await install();
+  const { origin, ticket } = await requestBrowserTicket(controlSocketPath());
+  const url = `${origin}/#ticket=${ticket}`;
+  if (process.env.ENCLAVIS_CONNECT_NO_BROWSER !== "1") execFileSync("open", [url], { stdio: "ignore" });
+  process.stdout.write(`${url}\n`);
+};
+
 const stop = async (): Promise<void> => {
   if (loaded()) {
     launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
@@ -244,6 +262,8 @@ const uninstall = async (removeState: boolean): Promise<void> => {
       try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
     try { unlinkSync(markerPath()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    try { rmdirSync(runtimeDirectory()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
+    try { rmdirSync(join(data, "runtime")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
     if (existsSync(data) && readdirSync(data).length === 0) rmdirSync(data);
   }
 };
@@ -254,6 +274,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   const command = args[1] ?? "status";
   if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
+  else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") { if (existsSync(dataDirectory())) await withLifecycleLock(stop); else await stop(); }
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
@@ -266,6 +287,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     if (remove && existsSync(dataDirectory()) && readdirSync(dataDirectory()).length === 0) rmdirSync(dataDirectory());
   } else if (command === "status") {
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
-  } else throw new Error("usage: connectd lifecycle install | start | stop | uninstall --preserve|--remove | status");
+  } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
   return true;
 };

@@ -1,6 +1,6 @@
 # Enclavis Connect
 
-Enclavis Connect is a local connection point for AI agents. C0 establishes the standalone contract, one daemon composition path, and honest empty status surfaces.
+Enclavis Connect is a local connection point for AI agents. C0 establishes one daemon composition path, one shared browser/Tauri UI, and honest empty status surfaces.
 
 ## Development
 
@@ -11,10 +11,12 @@ pnpm test
 pnpm run guard
 ```
 
-The daemon is started with `node apps/daemon/dist/main.js`. The bundled CLI is available as `node packages/connect/dist/public/cli.js status` after a package build. Both use the same Unix-domain control socket and the same daemon-owned snapshots.
+The public developer-preview command is `enclavis-connect` (or `npx enclavis-connect` after publication). With no subcommand it ensures the one local `connectd` owner and opens the real Connect UI in the default browser. `status`, `install`, `start`, `stop`, and explicit `uninstall --preserve|--remove` are the supported lifecycle/status commands. The exact packed tarball can be tested without a registry with `npm install ./artifacts/enclavis-connect-0.1.0-c0.0.tgz`.
 
-The supported build/runtime baseline is official Node 24.19.0 LTS. The packaged CLI contains the same self-contained SEA sidecar bytes as Desktop; `connect install`, `connect start`, `connect stop`, and `connect uninstall --preserve|--remove` manage one per-user LaunchAgent without a postinstall action.
+The browser host is served by the same packaged `connectd` on `127.0.0.1`; it is capability-gated and does not expose an unauthenticated localhost admin API. Tauri and browser use the exact same UI source/build and observe the same daemon-owned SQLite projection.
+
+The supported build/runtime baseline is official Node 24.19.0 LTS. The npm lifecycle copies the immutable sidecar into a versioned Connect-owned application-data runtime directory before registering one per-user LaunchAgent; it never points into an npm cache and uses no postinstall action.
 
 The C0 developer preview supports Apple Silicon (`arm64`) on macOS 14+. Intel, Windows and Linux artifacts are deliberately not implied or shipped.
 
-The C0 production-live journey is not accepted by this checkout: signing identity, a clean disposable macOS environment, and reboot/uninstall evidence must be provisioned externally. See `docs/live-proof/README.md`.
+The C0 preview release is an ad-hoc, locally installable DMG labelled `Developer Preview — not notarized`. It is suitable for personal use and portfolio demos; it does not claim warning-free public Gatekeeper distribution. Developer ID signing/notarization is a later C5 upgrade of this same release path. Run `pnpm run release:preview` to create the exact DMG/npm inventory, `pnpm run smoke:browser` for browser security negatives, and `pnpm run live:c0` for the artifact-bound journey. See `docs/live-proof/README.md`.

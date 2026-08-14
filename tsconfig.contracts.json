@@ -8,7 +8,7 @@
     "skipLibCheck": true,
     "types": ["node"],
     "baseUrl": ".",
-    "paths": { "@enclavis/connect": ["packages/connect/src/index.ts"] }
+    "paths": { "enclavis-connect": ["packages/connect/src/index.ts"] }
   },
   "files": ["tests/contracts-typecheck.ts"]
 }

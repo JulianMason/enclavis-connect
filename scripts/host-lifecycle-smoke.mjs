@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -54,13 +54,12 @@ try {
   packageRoot = join(staging, "package");
   cli = join(packageRoot, "dist/public/cli.js");
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
-  chmodSync(sidecar, 0o755);
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
   await Promise.all([runAsync(["install"]), runAsync(["install"])]);
   const launchAgent = join(home, "Library/LaunchAgents/com.enclavis.connect.connectd.plist");
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
-  const stableSidecar = join(data, "connectd-macos-arm64");
+  const stableSidecar = join(data, "runtime/0.1.0-c0.0/connectd-macos-arm64");
   if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, and conditional crash-only KeepAlive");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;

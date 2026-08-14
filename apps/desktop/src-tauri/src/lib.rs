@@ -39,17 +39,14 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn connect_install(app: AppHandle) -> Result<(), String> { invoke_sidecar(&app, &["install"]) }
-
-#[tauri::command]
-fn connect_start(app: AppHandle) -> Result<(), String> { invoke_sidecar(&app, &["start"]) }
-
-#[tauri::command]
-fn connect_stop(app: AppHandle) -> Result<(), String> { invoke_sidecar(&app, &["stop"]) }
-
-#[tauri::command]
-fn connect_uninstall(app: AppHandle, remove_state: bool) -> Result<(), String> {
-    invoke_sidecar(&app, &["uninstall", if remove_state { "--remove" } else { "--preserve" }])
+fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
+    let args = match action.as_str() {
+        "install" | "start" | "stop" => vec![action.as_str()],
+        "uninstall-preserve" => vec!["uninstall", "--preserve"],
+        "uninstall-remove" => vec!["uninstall", "--remove"],
+        _ => return Err("unsupported Connect lifecycle action".to_string()),
+    };
+    invoke_sidecar(&app, &args)
 }
 
 #[tauri::command]
@@ -77,7 +74,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_install, connect_start, connect_stop, connect_uninstall, connect_status])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status])
         .run(tauri::generate_context!())
         .expect("error while running Enclavis Connect Desktop");
 }

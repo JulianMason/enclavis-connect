@@ -1,6 +1,6 @@
 # Enclavis Connect — standalone open-source product plan
 
-Status: dual-reviewed architecture and production-live milestone acceptance; `DESIGN_READY` for repository bootstrap and the first local vertical slice
+Status: integrated C0 rebaseline; `DESIGN_READY` for the shared browser/npm/Tauri developer-preview path and the first local vertical slice
 
 Claim status: `BLOCKED_UNTIL_LIVE_PROOF` for “thousands of tools”, “Executor parity”, six-agent support and Enclavis-hosted integration
 
@@ -48,8 +48,8 @@ This is the smallest architecture that satisfies the product promise. Removing t
 ### 3.1 Public product scope
 
 - macOS Desktop application;
-- `@enclavis/connect` npm CLI and client;
-- one signed, per-user local daemon;
+- `enclavis-connect` npm CLI and client;
+- one per-user local `connectd` daemon;
 - model connections: API-key providers, OpenAI-compatible endpoints and local model servers;
 - tool connections: MCP, OpenAPI 3.0/3.1, GraphQL, Google Discovery, governed websites and portable custom tool manifests;
 - an attributed, generated integration directory covering the pinned Executor baseline;
@@ -108,7 +108,8 @@ Local and hosted resources can coexist. “No parallel systems” means one owne
 ```mermaid
 flowchart LR
     UI["Connect Desktop"] --> D["connectd"]
-    CLI["@enclavis/connect CLI"] --> D
+    CLI["enclavis-connect CLI"] --> D
+    B["Default browser"] -->|"127.0.0.1 authenticated UI"| D
     A["Codex / Claude / Pi / OpenCode / Hermes / OpenClaw"] -->|"localhost model + MCP"| D
 
     D --> L["Local authority\nSQLite + OS credential store"]
@@ -221,7 +222,9 @@ The UI renders this projection and sends typed commands to the owning public mod
 
 ### 6.7 Internal host composition
 
-One internal host-composition module constructs, validates, starts and stops the three public modules, product projection, storage and adapters. Desktop and CLI never construct these implementations. The daemon executable is a thin entrypoint over this composition.
+One internal host-composition module constructs, validates, starts and stops the three public modules, product projection, storage and adapters. Desktop, browser UI and CLI never construct these implementations. The daemon executable is a thin entrypoint over this composition.
+
+The UI has one deliberately small internal host seam: `status` and the C0 lifecycle action set. The Tauri adapter reaches it through Tauri IPC; the browser adapter reaches it through the daemon's authenticated same-origin loopback HTTP transport. `connectd` issues a short-lived one-use ticket over the authenticated Unix control socket, the CLI places it only in the URL fragment, and the shared UI immediately removes that fragment before exchanging it for a short-lived in-memory session. The browser listener binds only to `127.0.0.1`, validates the exact Host and Origin, applies bounded request limits and CSP, and never exposes an unauthenticated admin operation. A missing, wrong, expired or replayed ticket/session is rejected.
 
 The local and Enclavis authority adapters are the two real variants at the authority seam. Tests may use in-memory storage and credential adapters, but production has only one composition path. A packaging experiment that loses C0 is deleted; it does not survive as a second daemon assembly.
 
@@ -229,12 +232,12 @@ The local and Enclavis authority adapters are the two real variants at the autho
 
 ### 7.1 One daemon
 
-`connectd` is a signed per-user daemon. It:
+`connectd` is the single per-user daemon; C0 packages it as an ad-hoc preview sidecar and C5 later upgrades the same release path to Developer ID signing. It:
 
 - takes an exclusive process/database lock;
 - owns the SQLite connection and migrations;
 - owns OS credential-store access;
-- exposes a control interface to Desktop and CLI over an OS-local authenticated channel;
+- exposes a control interface to Tauri and CLI over an OS-local authenticated channel and a capability-gated browser projection on loopback;
 - exposes model and MCP endpoints only on loopback;
 - owns connection health and catalogue refresh;
 - brokers upstream calls; and
@@ -573,13 +576,13 @@ enclavis-connect/
 
 `packages/connect` is the only published JavaScript package. Its export map exposes the client/CLI and the three product contracts; it does not expose `internal/*`. Protocol and agent adapters remain internal until a real third-party extension requirement exists. This prevents a premature plugin platform.
 
-The implementation language is TypeScript. The Desktop shell is Tauri. The daemon is packaged as a signed self-contained sidecar so Desktop users do not install Node.js. The npm CLI uses a supported Node LTS and can install/locate the same signed daemon; it contains no connection, credential, catalogue or agent lifecycle implementation.
+The implementation language is TypeScript. The Desktop shell is Tauri and the browser host is served by the same `connectd` process. Both hosts consume the exact same built UI source and the same daemon-owned SQLite state; neither host constructs a product graph or becomes a second daemon.
 
-The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. It bundles SQLite and the credential adapter, requires no system runtime, and is staged once in Tauri's external-binary slot. Tauri's one configured nested-code signing traversal produces the canonical signed sidecar; those exact bytes are then copied byte-for-byte into the npm tarball and canonical release asset. The production release command emits a Finder-installable ZIP, signs nested code explicitly with Developer ID hardened runtime/timestamp, rejects `get-task-allow`, and fails closed without notarization credentials. No second daemon packaging path survives.
+The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. It bundles SQLite and the credential adapter, requires no system runtime, and is staged once in Tauri's external-binary slot and once in a versioned Connect-owned application-data runtime location for npm lifecycle installation. The preview release command builds one daemon payload, builds the shared UI once, creates an ad-hoc signed `.app` and `.dmg`, then copies the exact final sidecar bytes into the npm tarball. No second daemon packaging path survives.
 
-The release state machine builds the SEA once, invokes Tauri once as the sole nested-code signing owner, verifies the signed sidecar and outer app, copies the exact signed sidecar bytes into npm, submits a temporary ZIP with `notarytool --wait`, staples before Gatekeeper assessment, then rebuilds and verifies the final Finder-installable ZIP. Its inventory contains only immutable public ZIP/npm files. The selected support window is Apple Silicon arm64 on macOS 14+; Intel and other operating systems are explicit post-beta gaps.
+C0 ships `enclavis-connect-<version>.tgz` and `Enclavis-Connect-<version>-macos-arm64.dmg` as local developer-preview artifacts. The release inventory records `Developer Preview — not notarized`, `ad-hoc`, `not_run` notarization, exact artifact hashes, the daemon sidecar digest and shared UI digest. Developer ID signing, notarization, stapling and warning-free public Gatekeeper distribution are deferred to the repeatable C5 release gate. Intel and other operating systems remain explicit post-beta gaps.
 
-Every distribution carries the Enclavis MIT license, the verified Node runtime LICENSE and generated Tauri/Rust license texts from the locked Cargo metadata. The npm package uses a real local `npm install <tarball>` acceptance probe and the installed `.bin/connect`; the Desktop leg remains Node-free.
+Every distribution carries the Enclavis MIT license, the verified Node runtime LICENSE and generated Tauri/Rust license texts from the locked Cargo metadata. The npm package uses a real local `npm install <exact-tarball>` probe and the installed `node_modules/.bin/enclavis-connect`; the Tauri leg remains Node-free.
 
 ## 14. Delivery plan
 
@@ -594,7 +597,7 @@ A green automated suite is never product acceptance. Test doubles, in-memory ada
 
 Every production-live journey must:
 
-- install production-packaged release-candidate artifacts in a fresh disposable macOS user or VM with no source checkout, private registry or pre-existing Connect state; C0–C4 use the production signing/entitlement path available at that milestone and record its status, while C5 requires the exact publication certificate and notarization path;
+- install exact production-shaped release-candidate artifacts in a fresh disposable local macOS state with no source checkout, private registry or pre-existing Connect state; C0–C4 record their actual ad-hoc/signed/notarized status, while C5 requires the exact publication certificate and notarization path;
 - use the public Desktop UI and, where the journey names it, the packaged npm CLI; browser automation or Computer Use may operate those surfaces, but may not call internal modules or private test routes;
 - use the released `connectd` sidecar and real SQLite/OS credential-store implementations;
 - use real supported agent binaries, real model endpoints/accounts and real tool sources required by that milestone; locally hosted software counts only when it is the actual supported product, not a stub transport;
@@ -603,13 +606,13 @@ Every production-live journey must:
 - reconcile the visible result with the owning module snapshots and durable state without exposing credentials; and
 - produce an immutable `LiveProofV1` bundle whose `commit_sha` names the exact release/source commit (which must exist and be an ancestor of the later evidence commit), and whose artifact inventory can be rehashed from a supplied immutable release-artifact root.
 
-`LiveProofV1` contains one canonical `artifact_set_sha256` (the SHA-256 of the canonical release inventory), two role-qualified `environments[]` entries (`desktop` and `cli`), an append-only `phase_chain[]` for prepare/pre-reboot/post-reboot/finalize, real hashed evidence files, release-verification command outputs, public actions/outcomes, owner snapshot digests and a `pass | fail | blocked` verdict. The Desktop-only leg uses Finder/LaunchServices on a clean Apple-Silicon macOS 14+ environment with no Node or source checkout and proves visible Desktop behavior. The separate CLI leg has supported Node, installs both exact artifacts with `npm install <exact-tarball>`, launches the packaged Desktop and invokes the installed `.bin/connect`; Desktop+CLI concurrency, recovery and shared daemon ownership are proven there. Process identities hash executable bytes, never path strings. A pass requires both legs, changed reboot identity, concurrency/recovery, one SQLite owner, snapshot agreement and both cleanup outcomes.
+`LiveProofV1` contains one canonical `artifact_set_sha256` (the SHA-256 of the canonical release inventory), one integrated real-Mac environment, exact `.dmg` and `.tgz` artifact hashes, the `browser` and `tauri` host observations, real hashed evidence files, public actions/outcomes, owner snapshot digests, security-negative results and a `pass | fail | blocked` verdict. The journey installs the exact npm tarball, runs the installed `enclavis-connect` command to open the real browser UI, mounts the exact DMG and launches the installed Tauri app through public macOS actions. It proves both hosts observe one `connectd`/SQLite owner, process kill/recovery, reload/state preservation and explicit removal. Process identities hash executable bytes, never path strings. A VM may provide optional clean-host evidence, but is never a product dependency or a C0 requirement.
 
-The C0 collector is executable in both environments: `scripts/live-proof-c0-desktop.zsh` is the Node-free native macOS Desktop adapter and the bundled `live-proof-c0.bundle.mjs` is the installed-Node CLI adapter/aggregator. Both are exported in one immutable `artifacts/collector-kit.tar.gz`; its manifest covers every bundled byte, source commit and artifact-set digest, and the clean-host self-verification runs without repository dependencies. The Desktop adapter extracts the exact ZIP, uses Finder automation to install the app into `/Applications`, opens it through LaunchServices and emits the shared `C0LegObservationV1` phases. Inventory and phase digests use one byte-level macOS `plutil` canonical representation; neither adapter accepts a typed outcome, freshness, process, cleanup or snapshot claim. A 30-day proof TTL is recorded as `expires_at`; pass validation requires a non-expired proof, exactly two distinct machines, role-specific preflight observations, signed-sidecar byte identity from the ZIP and npm tarball, structured recovery/cleanup records and equality of Connections, Catalogue, AgentAccess, Desktop projection and CLI projection digests. Human input is limited to an operator identity and real screenshot/recording paths, which are hashed immediately. No `manifest-input.json` is an input to aggregation.
+The C0 runner is `scripts/c0-live.mjs`; it is bound to the exact inventory and performs the public npm install, browser open, DMG mount/install, Tauri launch, owner/recovery, security-negative and cleanup checks. It emits an append-only artifact-bound proof bundle under `docs/live-proof/C0/<artifact_set_sha256>/`. It does not accept typed pass fields, fixture catalogues, source-tree UI or direct internal-module calls as evidence. A 30-day proof TTL is recorded as `expires_at`; pass validation requires the exact artifact root, non-expired evidence, one integrated machine, both host observations, the browser capability negatives, recovery and both cleanup outcomes.
 
-The release command exports one immutable, artifact-bound collector kit archive after the exact ZIP/npm inventory is known. Both role adapters verify the kit's source commit, artifact-set digest and every file hash before observation; the Node aggregator independently schema-validates both `C0LegObservationV1` records, recomputes their phase/evidence digests and invokes the exact `--require-pass C0-LIVE --artifact-set ... --artifact-root ...` validator with the supplied artifact root. The native Desktop adapter uses only macOS system tools and cannot manufacture a pass; the CLI adapter performs the real npm install and packaged Desktop/CLI concurrency journey. Raw status JSON is kept separate from redacted command transcripts, and paths are sanitized to stable placeholders before evidence persistence.
+The preview release command writes one immutable, artifact-bound inventory after the exact DMG/npm pair is known. The C0 runner independently schema-validates the observations, recomputes evidence digests and invokes the exact `--require-pass C0-LIVE --artifact-set ... --artifact-root ...` validator with the supplied artifact root. Raw status JSON is kept separate from redacted command transcripts, and paths are sanitized to stable placeholders before evidence persistence.
 
-The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact_set_sha256>/`. `commit_sha` names the exact release/source commit and may be an ancestor of the later evidence commit. The artifact inventory names immutable release assets and is rehashed from a supplied/downloaded artifact root during live acceptance; a pass is never satisfied by a manually typed digest or by the evidence note itself. The validator accepts a blocked structural bundle without binaries; a pass additionally requires the artifact root, real hashed evidence files, signed verification command outputs, and the phased C0 runner's prepare/pre-reboot/post-reboot/finalize state. Future release publication should use GitHub Actions build attestation and immutable `JulianMason/enclavis-connect` release assets; ordinary CI has no release permissions. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
+The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact_set_sha256>/`. `commit_sha` names the exact release/source commit and may be an ancestor of the later evidence commit. The artifact inventory names immutable DMG/npm release assets and is rehashed from a supplied artifact root during live acceptance; a pass is never satisfied by a manually typed digest or by the evidence note itself. The validator accepts a blocked structural bundle without binaries; a pass additionally requires the artifact root, real hashed evidence files, ad-hoc release verification, browser security negatives and the integrated C0 runner's recovery/cleanup records. Future signed/notarized publication should use GitHub Actions build attestation and immutable release assets; ordinary CI has no release permissions. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
 
 Parallel lanes may merge after their own merge-safety gates, but they do not independently complete a milestone. Milestone acceptance runs once against the integrated release-candidate commit. A failed live journey reopens the owning lane and the entire journey reruns from a fresh environment after repair; a partial rerun cannot turn the milestone green.
 
@@ -627,17 +630,18 @@ Artifacts:
 - source-generated `ExecutorCapabilityManifestV1` with every shipped capability classified;
 - package/import direction guard;
 - source provenance and `THIRD_PARTY_NOTICES` pipeline;
-- signed-sidecar packaging ADR; and
+- shared UI/host-adapter contract, browser capability rules and ad-hoc DMG/npm packaging ADR; and
 - clean-machine CI with no Clavis/private-registry access.
 
 Production-live acceptance (`C0-LIVE`):
 
-- On a clean Mac with no source checkout or Node.js, install the signed Desktop release candidate and open it from Finder. It starts exactly one packaged `connectd`, displays empty Connections, Catalogue and Agents states, and shows a useful healthy/offline status rather than fixture content.
-- In a separate clean environment with a supported Node LTS, install the packed npm release candidate from its public-package artifact. `connect status` reaches the same daemon control contract and reports the same empty owner snapshots; it does not start or implement a second product graph.
-- Launch Desktop and CLI concurrently, terminate `connectd` at the OS process level, and prove one bounded restart, one SQLite owner and agreement between Desktop and CLI after recovery.
-- Quit/reopen Desktop and reboot the clean user session. The daemon and empty state recover without a source tree, development server or private dependency.
-- Uninstall once while preserving state and once with explicit state removal. The daemon, launch registration and Connect-owned files follow the selected outcome.
-- Record the signed artifacts, process identities, public actions, screenshots, CLI transcript, restart/reboot outcome and filesystem cleanup in `C0-LIVE` evidence.
+- Install the exact `enclavis-connect-<version>.tgz` with `npm install <exact-tarball>` and run the installed `enclavis-connect` command. It ensures one packaged `connectd`, opens the real browser UI, and shows empty Connections, Catalogue and Agents states without fixture content.
+- Mount the exact `Enclavis-Connect-<version>-macos-arm64.dmg`, copy the app through public macOS actions, and launch the installed app. It renders the exact shared UI build and observes the same product projection as the browser/npm surface.
+- Exercise browser and Tauri concurrently, terminate `connectd` at the OS process level, and prove one bounded restart, one loopback browser listener, one SQLite owner and agreement between both host observations.
+- Reload the browser and relaunch the Tauri app. The daemon and empty state recover without a source tree, development server or private dependency.
+- Exercise missing, wrong, expired and replayed browser capabilities plus hostile Host/Origin attempts; all fail closed.
+- Uninstall once while preserving state and once with explicit state removal. The daemon, versioned runtime registration and Connect-owned files follow the selected outcome.
+- Record the exact DMG/npm artifacts, payload/UI digests, ad-hoc/not-notarized status, process identities, public actions, UI/CLI transcript, recovery outcome and filesystem cleanup in `C0-LIVE` evidence. This proof cannot satisfy the later C5 signed/notarized-release claim.
 
 Merge-safety checks additionally enforce the import/export direction, the sole composition path, no private imports, the file-size limit and the deletion test. They can fail C0 but cannot pass `C0-LIVE`.
 
@@ -748,7 +752,7 @@ C5 is not a feature phase after C4. It can harden and sign C1 immediately and re
 
 Artifacts:
 
-- signed/notarized installer and updater;
+- signed/notarized installer and updater as a later upgrade of the same DMG/npm release path;
 - rollback and uninstall;
 - SBOM, licence and provenance publication;
 - SECURITY.md and vulnerability-reporting process;
@@ -757,11 +761,11 @@ Artifacts:
 
 Production-live acceptance (`C5-LIVE`):
 
-Run C5 against the exact signed/notarized artifacts and release/update channel intended for publication, on both the oldest supported macOS/CPU combination and the current supported macOS version. Neither machine may contain a source checkout, development runtime dependency or pre-seeded Connect state.
+Run C5 against the exact signed/notarized artifacts and release/update channel intended for publication, on the oldest supported macOS/CPU combination and the current supported macOS version. The release path must be the C0–C4 path upgraded with the publication certificate; C0's ad-hoc DMG is not a C5 substitute. Neither acceptance state may contain a source checkout, development runtime dependency or pre-seeded Connect state.
 
 Through public UI/CLI, exercise fresh install, first launch, normal update, deliberately invalid or interrupted update with rollback, daemon crash/restart, actual OS credential-store denial, detected database corruption, offline startup, sign-out, uninstall preserving state, uninstall removing state and reinstall. Then rerun every inherited production-live journey for the capabilities included in that release; a C3-capable release must rerun C0-LIVE through C3-LIVE, not only packaging checks. During an inherited rerun, “release candidate” means the final C5 target artifact; a prior accepted artifact is used only where the journey explicitly tests upgrade compatibility.
 
-The release is blocked unless signatures/notarization, SBOM/licence/provenance, updater rollback, visible failure messages, cleanup and inherited product behavior all match the exact published artifact hashes. `C5-LIVE` includes newly rerun inherited-journey bundles by hash, and every included bundle must name the same final C5 target artifacts; any predecessor used for an upgrade leg is separately hashed. An older C0–C4 bundle from another target artifact cannot substitute.
+The release is blocked unless Developer ID signatures/notarization, SBOM/licence/provenance, updater rollback, visible failure messages, cleanup and inherited product behavior all match the exact published artifact hashes. `C5-LIVE` includes newly rerun inherited-journey bundles by hash, and every included bundle must name the same final C5 target artifacts; any predecessor used for an upgrade leg is separately hashed. An older C0–C4 bundle from another target artifact cannot substitute. C0–C4 local functionality never waits for this paid release credential.
 
 ## 15. Dependency graph
 
@@ -791,7 +795,7 @@ The arrows describe acceptance dependencies, not a ban on safe parallel work. A 
 | Gate | Required proof | Failure |
 |---|---|---|
 | Milestone completion | valid `LiveProofV1` from the exact integrated release-candidate artifacts and the milestone's full fresh-environment journey | green tests, partial rerun, stale bundle, artifact mismatch or missing public-surface evidence |
-| Production-shaped entrypoint | signed packaged Desktop/daemon and packaged CLI operated through public UI/commands on a clean machine | source checkout, dev server, internal call, test route, seeded DB or prepared agent config |
+| Production-shaped entrypoint | exact ad-hoc C0 DMG/npm artifacts, or the later signed/notarized upgrade, operated through public UI/commands on a clean state | source checkout, dev server, internal call, test route, seeded DB or prepared agent config |
 | Real dependencies | real supported agents, model endpoints/accounts and tool sources named by the milestone | stub transport, mocked HTTP, in-memory adapter or fixture catalogue used as product proof |
 | Standalone | clean-machine C0/C1/C2/C3 journeys with network access only to configured upstreams | any private checkout, private package, Enclavis account or service required for the local journey |
 | One local writer | daemon singleton plus SQLite lock/recovery test | Desktop/CLI/agent writes domain state |
@@ -808,7 +812,7 @@ The arrows describe acceptance dependencies, not a ban on safe parallel work. A 
 | Executor manifest | every source capability is classified and every claimed dimension has zero gap | preset-count proxy, unclassified source behavior or fixture-only parity |
 | UI honesty | one product projection survives UI/daemon reload and matches the three owner snapshots | browser joins raw owner rows, keeps copied optimistic truth or reports `connected` after partial verification |
 | Host composition | the daemon and dedicated composition tests construct the product graph through one composition path; Desktop and CLI reach it only through the local control interface | a host constructs its own lifecycle implementation or a second daemon assembly survives |
-| Live-proof integrity | manifest validator content-matches commit, artifact hashes, environment, public actions, redacted evidence, recovery and cleanup | edited/stale evidence, missing hash, secret leakage or a bundle produced against another build |
+| Live-proof integrity | manifest validator content-matches commit, plan hash, DMG/npm hashes, one integrated environment, public actions, redacted evidence, security negatives, recovery and cleanup | edited/stale evidence, missing hash, secret leakage, two-machine substitution or a bundle produced against another build |
 
 Types, lint, unit, fixture, conformance, migration, security, database and scanner checks remain mandatory where applicable and may block unsafe code. They cannot complete a product milestone, unlock a dependency or support a release claim. Only the exact integrated `C*-LIVE` journey can do that.
 
@@ -884,7 +888,7 @@ Locked:
 Values selected during the named task, without changing architecture:
 
 - exact supported macOS versions and CPU architectures — C0;
-- exact sidecar bundler and signing pipeline — C0;
+- exact Node SEA payload, shared UI build, Tauri ad-hoc DMG and npm packaging pipeline — C0; Developer ID signing/notarization is C5;
 - source/operation/result/CPU/memory quotas — C2/C3;
 - exact supported versions of each agent — its adapter task;
 - exact website read-only origin policy — C2; and

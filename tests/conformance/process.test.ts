@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createConnectClient } from "@enclavis/connect/client";
+import { createConnectClient } from "enclavis-connect/client";
 
 const root = new URL("../..", import.meta.url).pathname;
 const wait = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));

@@ -20,11 +20,11 @@ try {
   const runtimePin = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
   const runtimeLicense = execFileSync("tar", ["-xOf", npm, "package/NODE_RUNTIME_LICENSE"]);
   if (createHash("sha256").update(runtimeLicense).digest("hex") !== runtimePin.license_sha256) throw new Error("npm Node runtime LICENSE does not match the verified pin");
-  const packageRoot = join(staging, "node_modules/@enclavis/connect");
-  const probe = `for (const spec of ['@enclavis/connect','@enclavis/connect/client','@enclavis/connect/connections','@enclavis/connect/catalogue','@enclavis/connect/agent-access']) await import(spec); for (const spec of ['@enclavis/connect/daemon','@enclavis/connect/internal/composition/compose']) { let rejected=false; try { await import(spec); } catch { rejected=true; } if (!rejected) throw new Error(spec+' unexpectedly resolved'); }`;
+  const packageRoot = join(staging, "node_modules/enclavis-connect");
+  const probe = `for (const spec of ['enclavis-connect','enclavis-connect/client','enclavis-connect/connections','enclavis-connect/catalogue','enclavis-connect/agent-access']) await import(spec); for (const spec of ['enclavis-connect/daemon','enclavis-connect/internal/composition/compose']) { let rejected=false; try { await import(spec); } catch { rejected=true; } if (!rejected) throw new Error(spec+' unexpectedly resolved'); }`;
   execFileSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: staging, env, stdio: "pipe" });
-  let output = ""; const cli = join(staging, "node_modules/.bin/connect");
+  let output = ""; const cli = join(staging, "node_modules/.bin/enclavis-connect");
   for (let attempt = 0; attempt < 30; attempt++) { try { output = execFileSync(cli, ["status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
-  if (!output.includes('"schema": "ControlStatusV1"')) throw new Error("installed .bin/connect did not reach the packaged daemon");
+  if (!output.includes('"schema": "ControlStatusV1"')) throw new Error("installed .bin/enclavis-connect did not reach the packaged daemon");
   console.log(JSON.stringify({ status: "installed-package-export-and-cli-pass", package: packageRoot, cli: output.trim() }));
 } finally { daemon.kill("SIGTERM"); rmSync(staging, { recursive: true, force: true }); }

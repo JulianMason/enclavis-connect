@@ -6,7 +6,11 @@ import { join } from "node:path";
 const root = new URL("..", import.meta.url).pathname;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const daemon = join(root, "artifacts/connectd-macos-arm64");
-if (!existsSync(app) || !existsSync(daemon)) throw new Error("Desktop artifact inspection requires the packaged app and daemon");
+const inventoryPath = join(root, "artifacts/release-inventory.json");
+if (!existsSync(app) || !existsSync(daemon) || !existsSync(inventoryPath)) throw new Error("Desktop artifact inspection requires the packaged app, daemon and preview inventory");
+const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
+const dmg = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"))?.relative_path ?? "");
+if (!existsSync(dmg)) throw new Error("preview inventory DMG is missing");
 const hashPath = (path) => {
   const stat = lstatSync(path);
   if (stat.isFile()) return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -33,7 +37,10 @@ if (readdirSync(join(app, "Contents/Resources/resources/licenses")).length !== r
 const daemonHash = hashPath(daemon);
 const sidecarHash = hashPath(sidecar);
 if (daemonHash !== sidecarHash) throw new Error(`Desktop sidecar hash ${sidecarHash} differs from daemon ${daemonHash}`);
+if (createHash("sha256").update(readFileSync(dmg)).digest("hex") !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256) throw new Error("DMG digest differs from preview inventory");
+const uiDigest = createHash("sha256").update(["index.html", "app.js", "styles.css"].map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")).digest("hex");
+if (inventory.ui_build_sha256 !== uiDigest) throw new Error("preview inventory UI digest differs from the shared UI source");
 const signatureProbe = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
 const appSignature = `${signatureProbe.stdout ?? ""}${signatureProbe.stderr ?? ""}`;
 const signature = signatureProbe.status !== 0 ? "invalid" : /Authority=Developer ID Application:/.test(appSignature) ? "Developer ID" : /adhoc/i.test(appSignature) ? "ad-hoc" : "unsigned";
-console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, app_sha256: hashPath(app), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, signature }));
+console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, dmg, release_status: inventory.release_status, app_sha256: hashPath(app), dmg_sha256: createHash("sha256").update(readFileSync(dmg)).digest("hex"), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, ui_build_sha256: uiDigest, signature }));

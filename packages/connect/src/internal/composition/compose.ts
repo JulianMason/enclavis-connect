@@ -9,6 +9,7 @@ import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
+import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -17,6 +18,7 @@ export interface ProductionHost {
   readonly projection: ProductProjection;
   readonly database: OwnerDatabase;
   readonly control: ControlServer;
+  readonly browser: BrowserServer;
   readonly lock: OwnerLock;
   close(): Promise<void>;
 }
@@ -35,10 +37,13 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   const catalogue: Catalogue = createEmptyCatalogue();
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
+  let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    control = await startControlServer(projection, database);
+    browser = await startBrowserServer(projection, database);
+    control = await startControlServer(projection, database, browser);
   } catch (error) {
+    if (browser) await browser.close().catch(() => undefined);
     database.close();
     lock.release();
     throw error;
@@ -51,12 +56,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     projection,
     database,
     control,
+    browser,
     lock,
     close: async () => {
       if (closed) return;
       closed = true;
       try {
         await control.close();
+        await browser.close();
       } finally {
         database.close();
         lock.release();

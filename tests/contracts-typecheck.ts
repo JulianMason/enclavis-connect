@@ -5,7 +5,7 @@ import type {
   InvocationRequestV1,
   ProductProjectionV1,
   ResourceDescriptionV1,
-} from "@enclavis/connect";
+} from "enclavis-connect";
 
 const model: ConnectionModelSummaryV1 = {
   connectionId: "model-1",

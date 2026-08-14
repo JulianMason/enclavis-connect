@@ -32,7 +32,7 @@ importers:
 
   apps/daemon:
     dependencies:
-      '@enclavis/connect':
+      enclavis-connect:
         specifier: workspace:*
         version: link:../../packages/connect
 

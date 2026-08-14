@@ -1,6 +1,33 @@
+const invoke = window.__TAURI__?.core?.invoke;
+
+const json = async (response) => {
+  if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
+  return response.json();
+};
+
+const browserHost = async () => {
+  let session = sessionStorage.getItem("enclavis-connect-session");
+  const ticket = new URLSearchParams(window.location.hash.slice(1)).get("ticket");
+  if (ticket) {
+    // The one-use ticket is never retained in history or storage.
+    history.replaceState(null, document.title, window.location.pathname);
+    session = (await json(await fetch("/v1/ui/session", { method: "POST", headers: { Authorization: `Bearer ${ticket}` } }))).token;
+    sessionStorage.setItem("enclavis-connect-session", session);
+  }
+  if (!session) throw new Error("This Connect browser session has expired. Run enclavis-connect again.");
+  const call = async (path, options = {}) => {
+    const response = await fetch(path, { ...options, headers: { ...(options.headers ?? {}), Authorization: `Bearer ${session}` } });
+    if (response.status === 401) sessionStorage.removeItem("enclavis-connect-session");
+    return json(response);
+  };
+  return { status: () => call("/v1/ui/status"), lifecycle: (action) => call("/v1/ui/lifecycle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }) };
+};
+
+const host = invoke
+  ? { status: () => invoke("connect_status"), lifecycle: (action) => invoke("connect_lifecycle", { action }) }
+  : await browserHost();
 const status = document.querySelector("#daemon-status");
 const transport = document.querySelector("#transport");
-
 const render = (value) => {
   status.textContent = value.product.daemon.status === "healthy" ? "connectd is healthy" : "connectd is unavailable";
   transport.textContent = `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`;
@@ -8,41 +35,21 @@ const render = (value) => {
   document.querySelector("#catalogue").textContent = `${value.product.catalogue.models.length} models · ${value.product.catalogue.tools.length} tools`;
   document.querySelector("#agents").textContent = `${value.product.agentAccess.agents.length} attached agents`;
 };
-
-const invoke = window.__TAURI__?.core?.invoke;
 let refreshing = false;
-let refreshTimer;
 const refresh = async () => {
-  if (!invoke) return;
   if (refreshing) return;
   refreshing = true;
-  const pending = invoke("connect_status");
-  try { render(await Promise.race([pending, new Promise((_, reject) => setTimeout(() => reject(new Error("status timeout")), 2_500))])); }
-  catch { status.textContent = "connectd is unavailable"; transport.textContent = "Waiting for the packaged daemon (retrying)"; }
-  // Do not clear the single-flight guard until the original bridge call settles;
-  // the Rust side has its own bounded socket timeout, so this cannot strand the UI.
-  void pending.catch(() => undefined).finally(() => { refreshing = false; refreshTimer = setTimeout(() => void refresh(), 1_000); });
+  try { render(await host.status()); }
+  catch (error) { status.textContent = error instanceof Error ? error.message : "connectd is unavailable"; transport.textContent = "Waiting for the one local owner"; }
+  finally { refreshing = false; setTimeout(() => void refresh(), 1_000); }
 };
-const runUninstall = async (removeState) => {
-  if (removeState && !window.confirm("Remove Connect and its local state? This cannot be undone.")) return;
-  const button = document.querySelector(removeState ? "#uninstall-remove" : "#uninstall-preserve");
-  button.disabled = true;
-  status.textContent = removeState ? "Removing Connect state…" : "Stopping Connect…";
-  try {
-    await invoke("connect_uninstall", { removeState });
-    status.textContent = removeState ? "Connect removed; local state deleted" : "Connect stopped; local state preserved";
-    transport.textContent = "The packaged daemon is no longer running";
-  } catch (error) { status.textContent = `Connect action failed: ${error}`; }
-  finally { button.disabled = false; }
+const action = async (name, message, confirmation) => {
+  if (confirmation && !window.confirm(confirmation)) return;
+  status.textContent = message;
+  try { await host.lifecycle(name); transport.textContent = "Lifecycle action accepted"; }
+  catch (error) { status.textContent = `Connect action failed: ${error instanceof Error ? error.message : error}`; }
 };
-if (invoke) {
-  void refresh();
-  document.querySelector("#uninstall-preserve").addEventListener("click", () => void runUninstall(false));
-  document.querySelector("#uninstall-remove").addEventListener("click", () => void runUninstall(true));
-} else {
-  status.textContent = "Desktop shell ready";
-  transport.textContent = "Open the packaged shell to read connectd status";
-  document.querySelector("#connections").textContent = "Awaiting packaged daemon";
-  document.querySelector("#catalogue").textContent = "Awaiting packaged daemon";
-  document.querySelector("#agents").textContent = "Awaiting packaged daemon";
-}
+document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));
+document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing the app; preserving local state…"));
+document.querySelector("#uninstall-remove").addEventListener("click", () => void action("uninstall-remove", "Removing Connect and local state…", "Remove Connect and its local state? This cannot be undone."));
+void refresh();
