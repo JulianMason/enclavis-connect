@@ -54,9 +54,11 @@ try {
   const session = json(sessionResponse).token;
   const replay = await http(`${origin}/v1/ui/session`, { method: "POST", headers: ticketHeader });
   if (replay.status !== 401) throw new Error(`replayed ticket was accepted: ${replay.status}`);
-  const authorized = await http(`${origin}/v1/ui/status`, { headers: { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host } });
+  const getRejected = await http(`${origin}/v1/ui/status`, { headers: { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host } });
+  if (getRejected.status !== 405) throw new Error(`browser status GET was not rejected: ${getRejected.status}`);
+  const authorized = await http(`${origin}/v1/ui/status`, { method: "POST", headers: { Authorization: `Bearer ${session}`, Origin: origin, Host: parsed.host } });
   if (authorized.status !== 200 || json(authorized).database.owner !== "connectd") throw new Error("authorized browser status did not reach connectd");
-  const hostileSession = await http(`${origin}/v1/ui/status`, { headers: { Authorization: `Bearer ${session}`, Origin: "http://localhost", Host: parsed.host } });
+  const hostileSession = await http(`${origin}/v1/ui/status`, { method: "POST", headers: { Authorization: `Bearer ${session}`, Origin: "http://localhost", Host: parsed.host } });
   if (hostileSession.status !== 403) throw new Error(`session accepted hostile Origin: ${hostileSession.status}`);
   const report = { schema: "BrowserHostSmokeV1", status: "pass", origin, loopback_only: true, shared_index_sha256: createHash("sha256").update(staticPage.body).digest("hex"), checks: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_or_replayed_ticket: "rejected", authorized_status: "connectd" } };
   console.log(JSON.stringify(report));

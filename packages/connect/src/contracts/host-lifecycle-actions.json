@@ -1,0 +1,8 @@
+{
+  "schema": "HostLifecycleActionsV1",
+  "actions": {
+    "stop": { "daemon": ["stop"], "terminal": "stopped" },
+    "uninstall-preserve": { "daemon": ["uninstall", "--preserve"], "terminal": "preserved" },
+    "uninstall-remove": { "daemon": ["uninstall", "--remove"], "terminal": "removed" }
+  }
+}

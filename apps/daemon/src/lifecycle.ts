@@ -9,7 +9,13 @@ import { isConnectDatabase } from "../../../packages/connect/src/internal/persis
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { requestBrowserTicket, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 
-const launchAgentLabel = "com.enclavis.connect.connectd";
+const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
+const launchAgentLabel = (() => {
+  const candidate = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
+  if (!candidate) return productionLaunchAgentLabel;
+  if (!/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate)) throw new Error("test launch label must be com.enclavis.connect.test.<suffix>");
+  return candidate;
+})();
 const ownershipMarkerName = ".connect-owner";
 const ownershipMarker = "Enclavis Connect owned data directory v1\n";
 const dataDirectory = (): string => process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect");

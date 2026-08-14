@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::process::Command;
 use tauri::AppHandle;
 
+include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
+
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "HOME is required".to_string())
 }
@@ -40,13 +42,9 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
 
 #[tauri::command]
 fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
-    let args = match action.as_str() {
-        "install" | "start" | "stop" => vec![action.as_str()],
-        "uninstall-preserve" => vec!["uninstall", "--preserve"],
-        "uninstall-remove" => vec!["uninstall", "--remove"],
-        _ => return Err("unsupported Connect lifecycle action".to_string()),
-    };
-    invoke_sidecar(&app, &args)
+    if action == "install" || action == "start" { return invoke_sidecar(&app, &[action.as_str()]); }
+    let args = lifecycle_args(&action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
+    invoke_sidecar(&app, args)
 }
 
 #[tauri::command]

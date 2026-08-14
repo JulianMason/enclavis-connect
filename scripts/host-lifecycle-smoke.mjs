@@ -8,9 +8,10 @@ const root = new URL("..", import.meta.url).pathname;
 const tarball = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
 if (!tarball) throw new Error("host lifecycle smoke requires npm pack output");
 const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-host-") );
+const launchLabel = `com.enclavis.connect.test.${process.pid}`;
 const home = join(staging, "home");
 const data = join(staging, "data");
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock"), ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
 let packageRoot;
 let cli;
 let sidecar;
@@ -19,13 +20,13 @@ const runAsync = (args, commandEnv = env) => new Promise((resolve, reject) => { 
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const launchdPid = () => {
   try {
-    const output = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { encoding: "utf8" });
+    const output = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${launchLabel}`], { encoding: "utf8" });
     const pid = output.match(/\bpid = (\d+)\b/)?.[1];
     return pid ? Number(pid) : undefined;
   } catch { return undefined; }
 };
 const launchdLoaded = () => {
-  try { execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { stdio: "ignore" }); return true; } catch { return false; }
+  try { execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${launchLabel}`], { stdio: "ignore" }); return true; } catch { return false; }
 };
 const ownerLeaseHeld = () => {
   const lock = join(data, "connectd-owner.sqlite");
@@ -56,7 +57,7 @@ try {
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
   await Promise.all([runAsync(["install"]), runAsync(["install"])]);
-  const launchAgent = join(home, "Library/LaunchAgents/com.enclavis.connect.connectd.plist");
+  const launchAgent = join(home, `Library/LaunchAgents/${launchLabel}.plist`);
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
   const stableSidecar = join(data, "runtime/0.1.0-c0.0/connectd-macos-arm64");
@@ -110,7 +111,7 @@ try {
   }
   if (!status || status.database.owner !== "connectd") {
     let launchState = "";
-    try { launchState = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { encoding: "utf8" }); } catch (error) { launchState = error instanceof Error ? error.message : "launchctl print failed"; }
+    try { launchState = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${launchLabel}`], { encoding: "utf8" }); } catch (error) { launchState = error instanceof Error ? error.message : "launchctl print failed"; }
     const logPath = join(data, "connectd.error.log");
     const output = existsSync(logPath) ? readFileSync(logPath, "utf8") : "missing stderr log";
     throw new Error(`packaged CLI did not reach the LaunchAgent daemon\n${launchState}\n${output}`);

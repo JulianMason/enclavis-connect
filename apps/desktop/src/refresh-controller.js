@@ -3,12 +3,14 @@ const DEFAULT_MAX_BACKOFF_MS = 60_000;
 
 export const createVisibleRefreshController = ({
   refresh,
+  isActive,
   isVisible,
   setTimeoutFn = globalThis.setTimeout,
   clearTimeoutFn = globalThis.clearTimeout,
   visibleIntervalMs = DEFAULT_VISIBLE_INTERVAL_MS,
   maxBackoffMs = DEFAULT_MAX_BACKOFF_MS,
 }) => {
+  const active = isActive ?? isVisible;
   let timer;
   let inFlight = false;
   let failures = 0;
@@ -22,7 +24,7 @@ export const createVisibleRefreshController = ({
 
   const schedule = () => {
     clear();
-    if (!isVisible()) return;
+    if (!active()) return;
     const delay = Math.min(visibleIntervalMs * (2 ** failures), maxBackoffMs);
     timer = setTimeoutFn(() => {
       timer = undefined;
@@ -31,7 +33,7 @@ export const createVisibleRefreshController = ({
   };
 
   const run = async () => {
-    if (!isVisible() || inFlight) return false;
+    if (!active() || inFlight) return false;
     inFlight = true;
     try {
       const ok = await refresh();
@@ -46,12 +48,13 @@ export const createVisibleRefreshController = ({
   return {
     start: () => void run(),
     handleVisibilityChange: () => {
-      if (isVisible()) void run();
+      if (active()) void run();
       else clear();
     },
     handleFocus: () => {
-      if (isVisible()) void run();
+      if (active()) void run();
     },
+    handleBlur: clear,
     dispose: clear,
     isRefreshing: () => inFlight,
   };

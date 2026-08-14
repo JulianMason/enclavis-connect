@@ -7,6 +7,7 @@ import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
+import { lifecycleCommand } from "../host/lifecycle-actions.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -79,16 +80,23 @@ export const startBrowserServer = async (projection: ProductProjection, database
         send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs })); return;
       }
       if (!valid(sessions, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
-      if (path === "/v1/ui/status" && request.method === "GET") { send(response, 200, JSON.stringify(await status())); return; }
+      if (path === "/v1/ui/status") {
+        if (request.method !== "POST") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
+        send(response, 200, JSON.stringify(await status())); return;
+      }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;
         try { action = JSON.parse(await body(request)).action; } catch { send(response, 400, JSON.stringify({ error: "invalid_json" })); return; }
         if (!["stop", "uninstall-preserve", "uninstall-remove"].includes(String(action))) { send(response, 400, JSON.stringify({ error: "invalid_lifecycle_action" })); return; }
         const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
-        const args = String(action).startsWith("uninstall-") ? ["lifecycle", "uninstall", String(action).slice("uninstall-".length)] : ["lifecycle", String(action)];
-        const child = spawn(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar } });
-        child.unref();
-        send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action })); return;
+        const args = lifecycleCommand(String(action));
+        const child = spawn(sidecar, args, { stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar } });
+        const exitCode = await new Promise<number>((resolve, reject) => {
+          child.once("error", reject);
+          child.once("exit", (code, signal) => resolve(typeof code === "number" ? code : signal ? 128 : 1));
+        });
+        if (exitCode !== 0) { send(response, 502, JSON.stringify({ error: "lifecycle_failed", action, exitCode })); return; }
+        send(response, 200, JSON.stringify({ schema: "LifecycleCompletedV1", action, terminal: "completed" })); return;
       }
       send(response, 404, JSON.stringify({ error: "not_found" }));
     })().catch(() => send(response, 500, JSON.stringify({ error: "internal_error" })));

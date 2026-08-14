@@ -7,12 +7,12 @@ import { describe, expect, it } from "vitest";
 
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
-const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 
 const makeBlocked = () => {
   const temp = mkdtempSync(join(tmpdir(), "enclavis-live-proof-test-"));
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
+  const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", resource_profile_sha256: sha(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"))), artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
   inventory.artifact_set_sha256 = inventoryDigest(inventory);
   const bundle = join(temp, "docs/live-proof/C0", inventory.artifact_set_sha256);
   mkdirSync(join(bundle, "evidence"), { recursive: true });

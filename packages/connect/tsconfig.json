@@ -10,8 +10,9 @@
     "outDir": "dist",
     "rootDir": "src",
     "composite": true,
+    "resolveJsonModule": true,
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["src/**/*.ts"]
+  "include": ["src/**/*.ts", "src/**/*.json"]
 }

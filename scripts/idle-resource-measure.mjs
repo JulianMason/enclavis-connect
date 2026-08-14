@@ -23,7 +23,8 @@ const psSnapshot = (pids) => {
     return match ? { pid: Number(match[1]), ppid: Number(match[2]), rss_bytes: Number(match[3]) * 1024, cpu_percent: Number(match[4]), command: match[5].trim() } : undefined;
   }).filter(Boolean);
 };
-const daemonPidFromLaunchd = () => Number(command("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`]).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
+const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
+const daemonPidFromLaunchd = () => Number(command("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${launchLabel()}`]).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
 const networkConnections = (pids) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
   const output = command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);

@@ -22,10 +22,11 @@ const hash = (path) => {
   throw new Error(`expected file or directory at ${path}`);
 };
 const staging = mkdtempSync(join(tmpdir(), "ec-desktop-"));
+const launchLabel = `com.enclavis.connect.test.${process.pid}`;
 const home = join(staging, "home");
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
 const status = () => new Promise((resolve, reject) => {
   const req = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (res) => {
     let body = "";

@@ -1,3 +1,25 @@
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
 fn main() {
+    let contract = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../packages/connect/src/contracts/host-lifecycle-actions.json");
+    println!("cargo:rerun-if-changed={}", contract.display());
+    let value: serde_json::Value = serde_json::from_str(&fs::read_to_string(&contract).expect("lifecycle action contract"))
+        .expect("valid lifecycle action contract");
+    let actions = value.get("actions").and_then(serde_json::Value::as_object).expect("lifecycle actions");
+    let mut generated = String::from("pub fn lifecycle_args(action: &str) -> Option<&'static [&'static str]> { match action {\n");
+    for (action, entry) in actions {
+        let daemon = entry.get("daemon").and_then(serde_json::Value::as_array).expect("daemon args");
+        generated.push_str(&format!("\"{}\" => Some(&[", action));
+        for argument in daemon {
+            generated.push_str(&format!("\"{}\",", argument.as_str().expect("string argument")));
+        }
+        generated.push_str("]),\n");
+    }
+    generated.push_str("_ => None, } }\n");
+    fs::write(PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("lifecycle_actions.rs"), generated)
+        .expect("write lifecycle action contract");
     tauri_build::build()
 }

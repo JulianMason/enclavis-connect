@@ -22,7 +22,7 @@ const browserHost = async () => {
     if (response.status === 401) sessionStorage.removeItem("enclavis-connect-session");
     return json(response);
   };
-  return { status: () => call("/v1/ui/status"), lifecycle: (action) => call("/v1/ui/lifecycle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }) };
+  return { status: () => call("/v1/ui/status", { method: "POST" }), lifecycle: (action) => call("/v1/ui/lifecycle", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action }) }) };
 };
 
 const host = invoke
@@ -30,6 +30,7 @@ const host = invoke
   : await browserHost();
 const status = document.querySelector("#daemon-status");
 const transport = document.querySelector("#transport");
+let refreshCount = 0;
 const render = (value) => {
   status.textContent = value.product.daemon.status === "healthy" ? "connectd is healthy" : "connectd is unavailable";
   transport.textContent = `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`;
@@ -40,6 +41,8 @@ const render = (value) => {
 const refresh = async () => {
   try {
     render(await host.status());
+    refreshCount += 1;
+    transport.textContent += ` · refresh ${refreshCount}`;
     return true;
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "connectd is unavailable";
@@ -50,7 +53,7 @@ const refresh = async () => {
 const action = async (name, message, confirmation) => {
   if (confirmation && !window.confirm(confirmation)) return;
   status.textContent = message;
-  try { await host.lifecycle(name); transport.textContent = "Lifecycle action accepted"; }
+  try { await host.lifecycle(name); transport.textContent = "Lifecycle action completed"; }
   catch (error) { status.textContent = `Connect action failed: ${error instanceof Error ? error.message : error}`; }
 };
 document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));
@@ -58,8 +61,9 @@ document.querySelector("#uninstall-preserve").addEventListener("click", () => vo
 document.querySelector("#uninstall-remove").addEventListener("click", () => void action("uninstall-remove", "Removing Connect and local state…", "Remove Connect and its local state? This cannot be undone."));
 const refreshController = createVisibleRefreshController({
   refresh,
-  isVisible: () => document.visibilityState === "visible",
+  isActive: () => document.visibilityState === "visible" && document.hasFocus(),
 });
 document.addEventListener("visibilitychange", () => refreshController.handleVisibilityChange());
 window.addEventListener("focus", () => refreshController.handleFocus());
+window.addEventListener("blur", () => refreshController.handleBlur());
 refreshController.start();
