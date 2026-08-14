@@ -2,8 +2,9 @@
   "sources": [
     {
       "name": "Vercel Connect",
-      "repository": "https://github.com/vercel/vercel-plugin",
-      "commit": "11c32588786a9d49791372657433b88d49561874",
+      "repository": "https://github.com/vercel/vercel",
+      "commit": "17d9ebaf8e9b335d550dea1a243743a74edc772e",
+      "source_subdirectory": "packages/connect",
       "license": "Apache-2.0",
       "used_for": ["subject/installation/audience/resource/scope-bound grants", "browser/device authorization conformance"],
       "rejected": ["Vercel-hosted custody/API", "in-process cache as durable truth"]

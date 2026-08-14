@@ -11,6 +11,11 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          # LiveProof intentionally proves that its implementation commit is
+          # present in repository history, not merely that the checkout has
+          # the current tree. Keep immutable history available to that check.
+          fetch-depth: 0
       - uses: pnpm/action-setup@v4
         with:
           version: 10.33.0

@@ -1,7 +1,7 @@
 Enclavis Connect source and original implementation: MIT (Julian Mason, 2026).
 
 Reference and conformance sources reviewed; no source code is copied or bundled in C0:
-- Vercel Connect: Apache-2.0; https://github.com/vercel/vercel-plugin; commit 11c32588786a9d49791372657433b88d49561874; LICENSE sha256=5c67ad692a469fa14d325db4c1e392f9343a77b9ac82ae87f70cfb47b2387c22.
+- Vercel Connect: Apache-2.0; https://github.com/vercel/vercel; commit 17d9ebaf8e9b335d550dea1a243743a74edc772e; source packages/connect; LICENSE sha256=b070d77bfb2c52a1dd6996de0ce5f64c49a0ca55c889b163a963ddf5cb001ee2.
 - Executor: MIT; https://github.com/UsefulSoftwareCo/executor; commit d572658d74097917412256f10a3ea2e3974f44dd; LICENSE sha256=216e92ed2c5b69ae52480c2a1638bce00b098f6dc85c787ce03cd5a7e95b8f4b.
 - CLIProxyAPI: MIT; https://github.com/router-for-me/CLIProxyAPI; commit d757063c967426eaf78a71b1980ebdef5c2299eb; LICENSE sha256=879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6.
 - add-mcp: Apache-2.0; https://github.com/neon-solutions/add-mcp; commit c8170811732fdf183ebc4f451a8b8ecbd97b6478; LICENSE sha256=83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5.

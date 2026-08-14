@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 
@@ -28,6 +28,12 @@ const ensureCheckout = (source) => {
   }
   const verified = runGit(["rev-parse", "HEAD"], checkout);
   if (verified !== source.commit) throw new Error(`${source.name}: expected commit ${source.commit}, got ${verified}`);
+  if (source.source_subdirectory) {
+    const subdirectory = join(checkout, source.source_subdirectory);
+    if (!existsSync(subdirectory) || !statSync(subdirectory).isDirectory()) {
+      throw new Error(`${source.name}: source_subdirectory does not exist at ${source.commit}: ${source.source_subdirectory}`);
+    }
+  }
   const licenseRelative = licenseCandidates.find((candidate) => existsSync(join(checkout, candidate)));
   if (!licenseRelative) throw new Error(`${source.name}: no public LICENSE/LICENCE/COPYING file at ${source.commit}`);
   const licensePath = join(checkout, licenseRelative);
