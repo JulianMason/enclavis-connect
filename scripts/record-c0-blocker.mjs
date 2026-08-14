@@ -29,7 +29,7 @@ const projection = { schema: "ProductProjectionV1", daemon: { status: "healthy",
 const now = new Date().toISOString();
 const evidence = [
   ["transcript.txt", "installed-artifact-smoke-pass; process singleton and bounded recovery pass; C0-LIVE blocked\n", "transcript"],
-  ["daemon.log", "connectd ready transport=unix-domain status=healthy mode=offline-empty\n", "logs"],
+  ["daemon-log.txt", "connectd ready transport=unix-domain status=healthy mode=offline-empty\n", "logs"],
   ["command-output.txt", "sources:verify; package:daemon; package:cli; smoke:installed; smoke:desktop; release:macos refused missing production identity\n", "command-output"],
   ["environment.json", JSON.stringify({ machine: "worker-host", fresh: false, reboot_verified: false }, null, 2) + "\n", "environment"],
 ];
