@@ -100,8 +100,9 @@ const install = async (): Promise<void> => {
   const changed = current !== desired;
   if (!changed && loaded()) return;
   if (changed && loaded()) {
+    launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
     launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
-    await waitForSettlement();
+    await waitForSettlement(15_000);
   }
   writeValidatedPlist(launchAgentPath(), desired);
   if (!loaded()) launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
