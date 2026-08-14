@@ -12,6 +12,7 @@ const common = (executorSource, entry) => {
   const owner = (() => {
     if (!entry.category.startsWith("behavior.")) return "Connections";
     if (entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging") return "HostComposition";
+    if (/executor\.e2e\..*(?:opencode|connect-handoff|mcp-client|real-agent|agent-session)/i.test(entry.capability_id)) return "AgentAccess";
     if (entry.category === "behavior.large_catalogue_real_agent" && /\.cli\.command\.(server|serverAdd|serverList|serverUse|serverRemove|serverRotateToken|login|logout|whoami)/.test(entry.capability_id)) return "Connections";
     if (entry.category === "behavior.policy_approval_auth_continuation" && /\.cli\.command\.(login|logout|whoami|serverRotateToken)/.test(entry.capability_id)) return "Connections";
     if (entry.category === "behavior.discovery") return "Connections";

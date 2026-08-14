@@ -33,6 +33,8 @@ describe("source-generated Executor manifest", () => {
     expect(manifest.entries.every((entry: { connect_owner: string }) => owners.has(entry.connect_owner))).toBe(true);
     expect(manifest.entries.filter((entry: { category: string }) => entry.category === "openapi" || entry.category === "graphql" || entry.category === "mcp" || entry.category === "google_discovery" || entry.category === "microsoft_graph").every((entry: { connect_owner: string }) => entry.connect_owner === "Connections")).toBe(true);
     expect(manifest.entries.filter((entry: { category: string }) => entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging").every((entry: { connect_owner: string }) => entry.connect_owner === "HostComposition")).toBe(true);
+    expect(manifest.entries.some((entry: { connect_owner: string }) => entry.connect_owner === "AgentAccess")).toBe(true);
+    expect(manifest.entries.filter((entry: { connect_owner: string }) => entry.connect_owner === "AgentAccess").every((entry: { capability_id: string }) => /opencode|connect-handoff|mcp-client|real-agent|agent-session/i.test(entry.capability_id))).toBe(true);
     expect(manifest.entries.every((entry: { shipped_reachable: boolean; disposition: string }) => !entry.shipped_reachable && entry.disposition === "blocking_gap")).toBe(true);
     expect(new Set(manifest.entries.map((entry: { capability_id: string }) => entry.capability_id)).size).toBe(manifest.entries.length);
     const allLocators = manifest.entries.flatMap((entry: { source_locators: string[] }) => entry.source_locators);
