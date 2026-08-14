@@ -33,14 +33,10 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm run sources:fetch
       - run: pnpm run ci
-      - run: pnpm run package:daemon
-      - run: pnpm run package:cli
+      - run: pnpm run release:preview
       - run: pnpm run test:installed-package
       - run: pnpm run smoke:installed
       - run: pnpm run smoke:host-lifecycle
-      - run: pnpm --filter @enclavis/desktop build
-      - run: test -d "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app"
+      - run: pnpm run smoke:browser
       - run: pnpm run smoke:desktop
-      - run: pnpm run package:spike
-      - run: find apps/desktop/src-tauri/target/release/bundle/macos -maxdepth 1 -name '*.app' -print
       - run: pnpm run inspect:desktop
