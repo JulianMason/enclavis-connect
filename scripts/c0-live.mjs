@@ -84,6 +84,7 @@ try {
   let tauriStatus;
   for (let attempt = 0; attempt < 100 && !tauriStatus; attempt++) { try { tauriStatus = status(); } catch {} await wait(50); }
   if (!tauriStatus || tauriStatus.database.owner !== "connectd" || tauriStatus.product.daemon.mode !== "empty") throw new Error("installed DMG Tauri app did not observe the one daemon projection");
+  await wait(1_500);
   const resourceMeasurement = await measureIdleResources({ appPid: appProcess.pid, webkitBaselinePids });
   const afterLaunchPid = getPid();
   if (afterLaunchPid !== beforePid) throw new Error("Tauri launch created a second connectd owner");
