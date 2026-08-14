@@ -59,9 +59,9 @@ const openObservedBrowser = async () => {
 };
 const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (pid) { process.kill(pid, "SIGTERM"); await waitFor(() => !getTauriPid(binary), 5_000); } };
 const hideTauri = (visible) => execFileSync("osascript", ["-e", `tell application "System Events" to tell process "Enclavis Connect" to set visible to ${visible ? "true" : "false"}`], { stdio: "ignore" });
-const observeInstalledTauri = async (name) => {
+const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const temporaryScreenshot = join(acceptance, name);
-  const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance });
+  const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle });
   const evidencePath = recordFile(name, temporaryScreenshot);
   return { ...observed, evidence_path: evidencePath, sha256: fileSha(temporaryScreenshot) };
 };
@@ -128,22 +128,22 @@ try {
   if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed DMG sidecar digest differs from inventory");
   execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" });
   tauriPid = await waitFor(() => getTauriPid(tauriBinary));
-  const tauriRendered = await observeInstalledTauri("tauri-initial.png");
+  const tauriRendered = await observeInstalledTauri("tauri-initial.png", "refresh 1");
   evidence.push(tauriRendered.evidence_path);
   const tauriStatus = statusFromCli();
   if (tauriStatus.database.owner !== "connectd") throw new Error("installed Launch Services Tauri app did not observe the one connectd owner");
   const webkitBaselinePids = listWebkitPids();
   const integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid, webkitBaselinePids });
   const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
-  evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
-  const tauriBeforeHidden = tauriRendered.sha256;
+  evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", rendered_window_title: tauriRendered.window_title, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
+  const tauriBeforeHidden = tauriRendered.window_title;
   hideTauri(false); await wait(16_000); hideTauri(true); await wait(1_000);
-  const tauriForeground = await observeInstalledTauri("tauri-foreground.png");
+  const tauriForeground = await observeInstalledTauri("tauri-foreground.png", "refresh 1");
   evidence.push(tauriForeground.evidence_path);
-  const tauriAfterHidden = tauriForeground.sha256;
+  const tauriAfterHidden = tauriForeground.window_title;
   if (!tauriBeforeHidden || !tauriAfterHidden || tauriBeforeHidden !== tauriAfterHidden) throw new Error("Tauri backgrounded UI performed periodic refresh work");
   event("tauri", "Launch Services launch and rendered projection", "pass");
-  event("tauri", "backgrounded for one bounded cadence then foregrounded", { screenshot_before_sha256: tauriBeforeHidden, screenshot_after_sha256: tauriAfterHidden, no_periodic_request_observable: true });
+  event("tauri", "backgrounded for one bounded cadence then foregrounded", { window_title_before: tauriBeforeHidden, window_title_after: tauriAfterHidden, no_periodic_refresh_observable: true });
 
   process.kill(beforePid, "SIGKILL");
   const recoveredPid = await waitFor(() => { const candidate = getPid(); return candidate && candidate !== beforePid ? candidate : undefined; }, 15_000);

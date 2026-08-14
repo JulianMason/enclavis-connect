@@ -43,6 +43,7 @@ const refresh = async () => {
     render(await host.status());
     refreshCount += 1;
     transport.textContent += ` · refresh ${refreshCount}`;
+    document.title = `Enclavis Connect · refresh ${refreshCount}`;
     return true;
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "connectd is unavailable";

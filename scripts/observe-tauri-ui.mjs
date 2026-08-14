@@ -5,6 +5,9 @@ const runAppleScript = (script, timeout = 3_000) => execFileSync("osascript", ["
 const frontmostProcess = () => {
   try { return runAppleScript('tell application "System Events" to get name of first process whose frontmost is true'); } catch { return ""; }
 };
+const windowTitle = (processName) => {
+  try { return runAppleScript(`tell application "System Events" to tell process ${JSON.stringify(processName)} to get name of window 1`, 3_000); } catch { return ""; }
+};
 const validateScreenshotPath = (path, allowedRoot) => {
   const validated = typeof allowedRoot === "string" && allowedRoot.length > 0 && !allowedRoot.includes("..") && path.startsWith(`${allowedRoot}/`);
   const standalone = typeof path === "string" && path.startsWith("/tmp/enclavis-connect-c0-live-");
@@ -19,7 +22,7 @@ const validateScreenshotPath = (path, allowedRoot) => {
  * Launch Services window and a lossless screenshot of its rendered surface.
  * It never OCRs or manufactures DOM text.
  */
-export const observeTauriUi = async ({ screenshotPath, allowedRoot, timeoutMs = 5_000 } = {}) => {
+export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWindowTitle, timeoutMs = 5_000 } = {}) => {
   const path = validateScreenshotPath(screenshotPath, allowedRoot);
   try { runAppleScript('tell application id "com.enclavis.connect" to activate', 3_000); } catch {}
   const deadline = Date.now() + timeoutMs;
@@ -30,10 +33,12 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, timeoutMs = 
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!["Enclavis Connect", "enclavis-connect-desktop"].includes(frontmost)) throw new Error(`installed Tauri app is not the frontmost Launch Services process: ${frontmost || "unknown"}`);
+  const title = windowTitle(frontmost);
+  if (expectedWindowTitle && !title.includes(expectedWindowTitle)) throw new Error(`installed Tauri window title did not expose expected rendered refresh state: ${title || "unknown"}`);
   execFileSync("screencapture", ["-x", "-t", "png", path], { timeout: 5_000, stdio: "ignore" });
   const size = statSync(path).size;
   if (!existsSync(path) || size < 256) throw new Error("installed Tauri screenshot was not captured");
-  return { application: "Enclavis Connect", frontmost, screenshot_path: path, screenshot_bytes: size, rendered: true, observer: "Launch Services + screencapture", inspectability: "not enabled" };
+  return { application: "Enclavis Connect", frontmost, window_title: title, screenshot_path: path, screenshot_bytes: size, rendered: true, observer: "Launch Services + shallow System Events title + screencapture", inspectability: "not enabled" };
 };
 
 const activateAndKey = (keyCode, count = 1) => {
