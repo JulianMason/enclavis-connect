@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,6 +15,7 @@ try {
   const packageRoot = join(staging, "node_modules/enclavis-connect");
   const packagedSidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   if (!existsSync(packagedSidecar)) throw new Error("npm tarball does not contain the packaged sidecar");
+  chmodSync(packagedSidecar, 0o755);
   const hash = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
   if (hash(packagedSidecar) !== hash(sea)) throw new Error("npm and daemon release candidates contain different sidecar bytes");
   const data = join(staging, "data");
