@@ -62,7 +62,7 @@ try {
   const wrongHost = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: "localhost", Origin: origin } });
   const wrongOrigin = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(origin).host, Origin: "http://localhost", Authorization: `Bearer ${ticket}` } });
   const sessionResponse = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${ticket}` } });
-  if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || sessionResponse.status !== 200) throw new Error("browser capability negative or exchange did not fail closed");
+  if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || sessionResponse.status !== 200) throw new Error(`browser capability negative or exchange did not fail closed: missing=${missing.status} wrongHost=${wrongHost.status} wrongOrigin=${wrongOrigin.status} session=${sessionResponse.status}`);
   const session = JSON.parse(sessionResponse.body).token;
   const replay = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${ticket}` } });
   const browserStatus = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${session}` } });
@@ -119,5 +119,6 @@ try {
 } finally {
   if (appProcess && appProcess.exitCode === null) appProcess.kill("SIGTERM");
   if (mount) { try { execFileSync("hdiutil", ["detach", mount], { stdio: "ignore" }); } catch {} }
+  if (existsSync(cliPath)) { try { run(cliPath, ["uninstall", "--remove"]); } catch {} }
   rmSync(acceptance, { recursive: true, force: true });
 }
