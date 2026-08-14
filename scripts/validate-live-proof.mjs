@@ -28,6 +28,10 @@ const schemaPath = existsSync(join(moduleDirectory, "live-proof-v1.schema.json")
 const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
 const ajv = new Ajv2020({ allErrors: true, strict: true }); addFormats(ajv);
 const validateSchema = ajv.compile(schema);
+const observationSchemaPath = existsSync(join(moduleDirectory, "c0-leg-observation-v1.schema.json"))
+  ? join(moduleDirectory, "c0-leg-observation-v1.schema.json")
+  : join(root, "docs/live-proof/schema/c0-leg-observation-v1.schema.json");
+const validateObservationSchema = ajv.compile(JSON.parse(readFileSync(observationSchemaPath, "utf8")));
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
 const safePath = (value) => typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !value.split("/").includes("");
@@ -36,13 +40,10 @@ const secretOrPii = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|acc
 const textKinds = new Set(["transcript", "logs", "command-output", "environment", "phase-state"]);
 const counts = { pass: 0, blocked: 0, fail: 0 };
 const failures = [];
-const injectedTools = process.env.NODE_ENV === "test" && process.env.LIVE_PROOF_TEST_COMMANDS ? JSON.parse(process.env.LIVE_PROOF_TEST_COMMANDS) : null;
 const executeTool = (command, args, options = {}) => {
-  if (injectedTools) {
-    const key = [command, ...args].join(" "); const prefix = Object.keys(injectedTools).find((candidate) => key.startsWith(candidate));
-    if (prefix) return { status: injectedTools[prefix].status ?? 0, stdout: injectedTools[prefix].stdout ?? "", stderr: injectedTools[prefix].stderr ?? "" };
-  }
-  return spawnSync(command, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...options });
+  const systemTools = { codesign: "/usr/bin/codesign", sips: "/usr/bin/sips", xcrun: "/usr/bin/xcrun", spctl: "/usr/sbin/spctl" };
+  const executable = systemTools[command]; if (!executable) throw new Error(`validator refuses non-system verification tool: ${command}`);
+  return spawnSync(executable, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...options });
 };
 const canonicalInventory = (inventory) => canonicalInventoryBytes(inventory);
 const filesUnder = (directory, prefix = "") => {
@@ -103,12 +104,46 @@ const checkEvidence = (manifest, dir, pass) => {
     for (const path of [environment.recovery?.termination_evidence, ...(environment.cleanup?.preserve?.evidence_paths ?? []), ...(environment.cleanup?.remove?.evidence_paths ?? [])]) if (path) refs.add(path);
   }
   for (const command of manifest.release_verification?.commands ?? []) refs.add(command.output_path);
+  if (manifest.collector_kit_sha256) refs.add("collector-kit.json");
   if (manifest.verdict === "blocked") refs.add("c0-live-blocker-record.json");
   for (const entry of manifest.evidence_files ?? []) if (!refs.has(entry.path)) throw new Error(`unreferenced evidence ${entry.path}`);
   for (const phase of manifest.phase_chain ?? []) for (const path of phase.evidence_paths ?? []) if (!listed.has(path)) throw new Error(`phase references unlisted evidence ${path}`);
   if (pass) {
     for (const purpose of ["visible_empty_state", "cleanup_preserve", "cleanup_remove"]) if (!(manifest.evidence_files ?? []).some((e) => e.purpose === purpose && ["screenshot", "recording"].includes(e.kind))) throw new Error(`missing required visual evidence ${purpose}`);
   }
+};
+const checkReplay = (manifest, dir, pass) => {
+  if (!pass) return;
+  const entries = new Map((manifest.evidence_files ?? []).map((entry) => [entry.path, entry]));
+  const expectedPhases = ["prepare", "pre-reboot", "post-reboot", "finalize"];
+  const observations = new Map();
+  for (const role of ["desktop", "cli"]) {
+    let previous = null;
+    for (const phaseName of expectedPhases) {
+      const phase = manifest.phase_chain.find((entry) => entry.phase === phaseName);
+      const path = `observations/${role}/phase-${phaseName}.json`;
+      if (!phase || !phase.observation_paths.includes(path) || !entries.has(path)) throw new Error(`replay observation path missing: ${path}`);
+      const observationPath = join(dir, path); const observation = JSON.parse(readFileSync(observationPath, "utf8"));
+      if (!validateObservationSchema(observation)) throw new Error(`replay observation schema invalid: ${path}`);
+      if (fileSha(observationPath) !== entries.get(path).sha256 || observation.source_commit !== manifest.commit_sha || observation.artifact_set_sha256 !== manifest.artifact_set_sha256 || observation.phase !== phaseName || observation.previous_digest !== previous) throw new Error(`replay observation binding invalid: ${path}`);
+      const { state_digest: observedDigest, ...body } = observation; if (canonicalDigest(body) !== observedDigest) throw new Error(`replay observation digest invalid: ${path}`);
+      const evidence = new Set(observation.evidence_files.map((entry) => entry.path));
+      if (evidence.size !== observation.evidence_files.length || observation.evidence_paths.length !== evidence.size || observation.evidence_paths.some((entry) => !evidence.has(entry))) throw new Error(`replay evidence declaration invalid: ${path}`);
+      for (const entry of observation.evidence_files) { const listed = entries.get(entry.path); if (!listed || listed.sha256 !== entry.sha256 || listed.phase !== phaseName) throw new Error(`replay evidence binding invalid: ${entry.path}`); }
+      if (observation.environment.role !== role || observation.environment.preflight.state_directory !== manifest.artifact_set_sha256) throw new Error(`replay role/preflight mismatch: ${path}`);
+      if (role === "desktop" && observation.environment.preflight.node !== "absent") throw new Error("Desktop replay preflight has Node");
+      if (role === "cli" && (observation.environment.preflight.node !== "supported" || observation.environment.preflight.npm_install !== "exact_tarball")) throw new Error("CLI replay preflight is not a real npm install");
+      if (phaseName === "prepare" && observation.environment.recovery.termination !== "not_executed") throw new Error("prepare replay contains recovery claims");
+      if (phaseName === "pre-reboot" && (observation.environment.recovery.termination !== "os_signal" || observation.environment.recovery.restart_ms === null || observation.environment.recovery.old_pid === observation.environment.recovery.new_pid || observation.environment.recovery.sqlite_owner_count !== 1)) throw new Error("recovery replay is not measured");
+      if (phaseName === "post-reboot" && (!observation.environment.reboot_verified || observation.environment.boot_identity_before === observation.environment.boot_identity_after || observation.environment.recovery.sqlite_owner_count !== 1)) throw new Error("post-reboot replay is not measured");
+      if (phaseName === "finalize" && (observation.environment.cleanup.preserve.state !== "preserved" || observation.environment.cleanup.remove.state !== "removed")) throw new Error("cleanup replay is incomplete");
+      if (observation.owner_snapshot_digests[role === "desktop" ? "desktop_projection" : "cli_projection"] !== observation.snapshot_agreement_digest) throw new Error(`projection replay mismatch: ${path}`);
+      if (phase.observation_digests[role === "desktop" ? 0 : 1] !== observedDigest) throw new Error(`phase chain observation digest mismatch: ${path}`);
+      observations.set(`${role}/${phaseName}`, observation); previous = observedDigest;
+    }
+  }
+  const kitEntry = entries.get("collector-kit.json"); if (!kitEntry) throw new Error("collector kit is not retained as evidence"); const kit = JSON.parse(readFileSync(join(dir, "collector-kit.json"), "utf8")); const { kit_sha256: _kitDigest, ...kitBase } = kit; if (canonicalDigest(kitBase) !== manifest.collector_kit_sha256 || fileSha(join(dir, "collector-kit.json")) !== kitEntry.sha256 || kit.source_commit !== manifest.commit_sha || kit.artifact_set_sha256 !== manifest.artifact_set_sha256) throw new Error("collector kit replay binding is invalid");
+  for (const phase of manifest.phase_chain) { const paths = [`observations/desktop/phase-${phase.phase}.json`, `observations/cli/phase-${phase.phase}.json`]; if (phase.observation_paths.join("\n") !== paths.join("\n")) throw new Error(`phase observation order is not deterministic: ${phase.phase}`); }
 };
 const checkPhaseChain = (manifest, pass) => {
   const phases = manifest.phase_chain ?? []; let prior = null; let time = -Infinity;
@@ -142,12 +177,11 @@ const checkC0Pass = (manifest, inventory, artifactRootPath, dir) => {
     if (!existsSync(app) || !existsSync(nested) || fileSha(nested) !== sidecars.sidecar) throw new Error("extracted distributed app sidecar is not bound to the release bytes");
     const verify = (command, args) => { const result = executeTool(command, args); const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`; if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed: ${text}`); return text; };
     verify("codesign", ["--verify", "--strict", nested]); verify("codesign", ["--verify", "--deep", "--strict", app]);
-    const details = verify("codesign", ["-d", "--verbose=4", "--entitlements", "-", app]); const sidecarDetails = verify("codesign", ["-d", "--verbose=4", "--entitlements", "-", nested]);
-    const combined = `${details}\n${sidecarDetails}`;
-    if (!combined.includes(`Authority=${manifest.release_verification.identity}`) || !/^Authority=Developer ID Application: .+\([A-Z0-9]+\)$/m.test(combined) || /Timestamp=none/m.test(combined) || !/flags=.*runtime/m.test(combined) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(combined) || /<key>com\.apple\.security\.get-task-allow<\/key>\s*<true\s*\/>/i.test(combined)) throw new Error("distributed app/nested sidecar is not securely Developer ID signed");
+    const inspectSignature = (label, target) => { const details = verify("codesign", ["-d", "--verbose=4", "--entitlements", "-", target]); const team = manifest.release_verification.identity.match(/\(([A-Z0-9]+)\)$/)?.[1]; if (!details.includes(`Authority=${manifest.release_verification.identity}`) || !details.includes(`TeamIdentifier=${team}`) || !/^Authority=Developer ID Application: .+\([A-Z0-9]+\)$/m.test(details) || /Timestamp=none/m.test(details) || !/flags=.*runtime/m.test(details) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(details) || /<key>com\.apple\.security\.get-task-allow<\/key>\s*<true\s*\/>/i.test(details)) throw new Error(`${label} is not securely Developer ID signed with the declared identity`); return details; };
+    inspectSignature("distributed app", app); inspectSignature("nested sidecar", nested);
     const notarySubmit = manifest.release_verification.commands.find((command) => /notarytool submit/.test(command.command)); const notaryLog = manifest.release_verification.commands.find((command) => /notarytool log/.test(command.command));
     if (!notarySubmit || !notaryLog) throw new Error("release evidence lacks structured notarization submit/log outputs");
-    const parseJsonEvidence = (command) => { const text = readFileSync(join(dir, command.output_path), "utf8").trim(); try { return JSON.parse(text); } catch { const start = text.indexOf("{"); const end = text.lastIndexOf("}"); if (start < 0 || end <= start) throw new Error(`notarization evidence is not JSON: ${command.output_path}`); return JSON.parse(text.slice(start, end + 1)); } };
+    const parseJsonEvidence = (command) => { const text = readFileSync(join(dir, command.output_path), "utf8").trim(); try { return JSON.parse(text); } catch { throw new Error(`notarization evidence is not a raw JSON document: ${command.output_path}`); } };
     const submission = parseJsonEvidence(notarySubmit); const log = parseJsonEvidence(notaryLog); const submissionId = submission.id ?? submission.submissionId; if (submission.status !== "Accepted" || typeof submissionId !== "string") throw new Error("notarization was not explicitly Accepted"); if (log.id && log.id !== submissionId) throw new Error("notary log submission id mismatch"); if ((log.issues ?? []).some((issue) => String(issue.severity).toLowerCase() === "error")) throw new Error("notary log contains error issues");
     verify("xcrun", ["stapler", "validate", app]); verify("spctl", ["--assess", "--type", "execute", "--verbose=4", app]);
   } catch (error) { throw new Error(`independent distributed release verification failed: ${error instanceof Error ? error.message : String(error)}`); }
@@ -179,7 +213,7 @@ const checkBundle = (manifestPath, dir) => {
   const started = Date.parse(manifest.started_at); const finished = Date.parse(manifest.finished_at); if (!Number.isFinite(started) || !Number.isFinite(finished) || started > finished) throw new Error("manifest timestamps are not chronological");
   if (manifest.verdict === "pass" && Date.parse(manifest.expires_at) <= Date.now()) throw new Error("pass proof is expired");
   checkEvidence(manifest, dir, manifest.verdict === "pass");
-  if (manifest.verdict !== "blocked") { checkPhaseChain(manifest, manifest.verdict === "pass"); if (manifest.verdict === "pass") checkC0Pass(manifest, inventory, artifactRoot, dir); }
+  if (manifest.verdict !== "blocked") { checkPhaseChain(manifest, manifest.verdict === "pass"); if (manifest.verdict === "pass") { checkReplay(manifest, dir, true); checkC0Pass(manifest, inventory, artifactRoot, dir); } }
   return manifest.verdict;
 };
 const bundles = [];

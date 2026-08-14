@@ -261,7 +261,7 @@ The local security boundary is one signed-in OS user. Connect protects upstream 
 
 ## 8. Local persistence
 
-Local beta uses one SQLite database in WAL mode with foreign keys and defensive settings enabled. There is one migration chain.
+Local beta uses one SQLite database in WAL mode with foreign keys and defensive settings enabled. There is one migration chain. Before opening SQLite, `connectd` verifies that the data directory is on a local filesystem and refuses NFS, SMB, AFP, WebDAV and unsafe FUSE mounts. It never opens WAL on a remote mount or silently creates a second per-host database.
 
 | Table | Sole purpose | Forbidden content |
 |---|---|---|
@@ -495,6 +495,37 @@ It contains no hosted provider profile, connector implementation, credential sto
 
 Clavis exposes one versioned contract matching the three public module interfaces. A compatibility matrix binds public release, remote contract version and minimum Clavis release.
 
+### 12.1 One internal production RemoteChannel
+
+`EnclavisAuthorityAdapter` owns exactly one internal `RemoteChannel`. It is a secure multiplexed transport to hosted Enclavis, not another public module, daemon, authority, invocation owner or event ledger. Every local-only Connect journey remains fully usable when the channel is absent.
+
+The pool key is `(normalized_deployment, authority, stable_account_principal, account_session_generation, protocol_role)`. A rotating bearer token is never part of identity. The existing account credential owner supplies a fresh short-lived credential for every connection and reconnection. Pool construction is single-flight, and every connection actor is generation-fenced so stale cleanup cannot remove its replacement.
+
+The state machine is `idle -> connecting -> handshaking -> replaying -> ready`, with `handshaking -> refreshing_auth -> reauth_required`, `ready -> reconnecting -> connecting`, and `any -> draining -> closed`. `ready` means authentication, protocol negotiation and replay of every current registration have completed; an open socket is not readiness.
+
+Handshake negotiates protocol version, capabilities, frame limits, heartbeat interval and in-flight limits. The server derives the Account principal from the bearer credential; the client never asserts identity. Non-localhost transport requires `wss://`. Unsupported versions, missing required capabilities, malformed frames and identity mismatch fail closed.
+
+The pool holds explicit consumer leases, registrations, invocation streams and artifact streams. It evicts a channel only after all four counts reach zero and the idle timeout expires. Registrations are reference-counted declarations:
+
+- `0 -> 1`: declare the exact binding once;
+- `n -> n+1` and `n -> n-1`: no wire operation;
+- `1 -> 0`: best-effort undeclare; and
+- reconnect: replay only the complete current registration set, never arbitrary historical outbound frames.
+
+### 12.2 Remote effects, streams and recovery
+
+Every hosted effect uses the existing stable invocation identity derived from attachment, client request, authority-qualified resource, catalogue revision and input digest. Remote Enclavis atomically creates it, returns the existing invocation for an identical identity or rejects identity reuse with different content. If a connection disappears after a write may have arrived, Connect marks the outcome ambiguous and reconciles by the original identity or remote status lookup; it never emits a blind replacement effect. Remote Enclavis remains canonical owner of attempts, event sequence, immutable terminal result, evidence and Audit.
+
+A remote stream carries monotonic sequence numbers, zero or more progress events and exactly one immutable terminal result. An identical duplicate `(sequence, digest)` is harmless; a duplicate sequence with a different digest is a protocol violation. A gap stops delivery and requests replay from the last contiguous position. Active cursors and request correlations are bounded in memory and discarded on restart; Connect creates no local remote-attempt, event or evidence mirror.
+
+A response waiter is registered before its frame becomes visible to the writer and is drained on cancellation, timeout, disconnect or shutdown. No waiter survives a socket generation. Ordinary, control and per-stream queues are bounded; heartbeat and cancellation use an independent priority lane, so one slow stream cannot block liveness or another stream. Overload is rejected explicitly. Effects, approval continuations, terminal results and canonical events are never silently dropped.
+
+Liveness requires round-trip ping/pong proof; inbound traffic alone is insufficient. On failure, the channel stops normal writes, closes within a bounded deadline, marks uncertain effects ambiguous, drains waiters, reconnects with capped exponential full-jitter backoff, obtains fresh authentication, negotiates again, replays current registrations, resumes streams and only then returns to `ready`. The attempt counter resets only after a stability window. One `401` may trigger one single-flight credential refresh; revoked grants, sign-out and `invalid_grant` move directly to `reauth_required` without a reconnect storm.
+
+Transport telemetry is limited to state changes, queue depths, reconnect counts, round-trip time, binding counts and sequence diagnostics. It never contains credentials, prompts, model outputs, tool arguments/results, artifact bytes or protected remote event payloads, and it is not Audit. Durable credentials remain in the OS credential store and short-lived access tokens remain memory-only. Sign-out increments or revokes the account-session generation, closes its pooled channel and immediately removes hosted eligibility while local models and tools continue.
+
+The pinned xAI Grok Build Computer Hub connection is the behavioral reference for pool construction, declaration replay, liveness, bounded queues and full-jitter recovery. Connect explicitly rejects the weaker RelaySync behavior in which a cursor may advance when an event merely enters an in-process channel rather than reaching the peer.
+
 Cutover is complete only when:
 
 1. the public release is signed and content-pinned;
@@ -690,6 +721,7 @@ Dependency: a C2 release that has passed `C5-LIVE(C2)`. C4 needs the signed prot
 Artifacts:
 
 - public Enclavis adapter;
+- one internal, generation-fenced multiplexed `RemoteChannel` beneath `EnclavisAuthorityAdapter`;
 - released remote contracts;
 - account session in OS credential store;
 - federated catalogue cursor/revision behavior;
@@ -704,9 +736,11 @@ Install the signed C2+C4 release candidate on a clean Mac and sign into a deploy
 
 From one real attached agent, use a local model, a local MCP tool, a real Enclavis subscription model and a real Enclavis-governed tool without reconfiguration. Complete one real hosted approval or authorization continuation through Desktop. Stream one hosted artifact or MCP App bundle through the localhost sandbox and prove no local artifact row or persistent remote-domain copy is created.
 
-Disconnect the network during a hosted invocation. Local resources must remain usable, hosted resources must become honestly unavailable and recovery must reuse the same authority-qualified identities without duplicating the effect. Sign out and prove hosted grants disappear while local connections and agent configuration remain usable.
+Run two real attached agents under the same stable Account principal and session generation and prove they share one physical channel. Through that channel, stream a real hosted model response and tool result. Disconnect after a real effect is accepted but before its response: reconciliation must yield one remote invocation and one external effect. Disconnect during streaming: delivery must resume contiguously from the last acknowledged sequence and produce exactly one terminal. Saturate one stream and prove another stream plus ping/pong heartbeats remain live.
 
-`C4-LIVE` evidence includes public sign-in, deployed contract/release versions, local and hosted invocation identities, approval/auth continuation, network-loss recovery, sign-out behavior, SQLite inspection showing no remote-owned facts and Clavis source/import deletion guards.
+Expire the real short-lived token and prove exactly one refresh/reconnect or an honest `reauth_required`. Sign out and prove the pooled channel closes and hosted grants disappear immediately while local resources and agent configuration remain usable. Restart and inspect local durable state to prove no remote attempt, event or evidence mirror exists. Point the product at a remote-mounted SQLite data directory and prove rejection occurs before the database opens.
+
+`C4-LIVE` evidence includes public sign-in, deployed contract/release versions, shared-channel pool identity without bearer material, registration replay, local and hosted invocation identities, approval/auth continuation, contiguous sequence/digest recovery, ambiguous-effect reconciliation, queue isolation, ping/pong liveness, token expiry, sign-out behavior, remote-mount rejection, SQLite inspection showing no remote-owned facts and Clavis source/import deletion guards.
 
 ### C5 — Repeatable public release gate
 
@@ -797,8 +831,9 @@ Types, lint, unit, fixture, conformance, migration, security, database and scann
 - Replaced code is deleted in the same slice; compatibility requires an owner, expiry and negative guard.
 - Generated Executor preset and capability manifests fail CI on source addition, deletion, duplicate, locator or category drift.
 - Release claims are generated from validated, artifact-matched live-proof bundles, not manually toggled marketing text or test-suite status.
-- Every material failure follows one resolution loop: capture the exact failing evidence, reproduce it cleanly, consult current authoritative guidance and the relevant pinned public reference implementation (or record that none applies), identify the owning invariant, correct only that owner, add the deterministic or live regression, and rerun the same exact gate. Fallback branches, duplicated authorities, fixture-only acceptance and moving on while the live milestone is blocked are forbidden.
-- Worker implementation QA may run after each slice. A separate fresh-context milestone reviewer runs once, only after the integrated production-live `C*-LIVE` journey passes against the exact release artifacts. If the live journey fails, work returns to implementation and the milestone reviewer remains untouched.
+- Luna is the milestone implementation owner and may run its own development checks, but no separate reviewer audits or steers implementation slices. Luna first completes the entire integrated milestone and runs the full production-live `C*-LIVE` journey from its initial clean-environment preflight through a final `pass`, `fail` or `blocked` verdict against the exact release artifacts.
+- Only after that complete live-gate run does one fresh-context Sol milestone review occur. On a pass, Sol performs the final implementation and evidence review. On a `fail` or implementation-caused `blocked` verdict, Sol deeply traces the exact live evidence through the implementation, searches current primary/authoritative guidance, checks the relevant pinned reference codebases, identifies the single owning invariant and gives Luna one root-cause correction brief. Sol does not propose fallback branches, duplicate owners, fixture substitutions or patches that preserve the defect.
+- Luna applies the correction at the owning seam, adds the narrow deterministic or live regression and reruns the entire same `C*-LIVE` journey in fresh production-like environments. A partial rerun, pre-gate Sol review, per-slice external audit or unresearched correction brief cannot advance the milestone.
 
 ## 18. Architecture-review findings and disposition
 
@@ -866,5 +901,6 @@ Values selected during the named task, without changing architecture:
 - Tauri Node sidecar guidance: <https://v2.tauri.app/learn/sidecar-nodejs/>
 - Node single-executable applications: <https://nodejs.org/api/single-executable-applications.html>
 - Node SQLite: <https://nodejs.org/api/sqlite.html>
+- xAI Grok Build Computer Hub connection (`eb267feff13129e568df38fb6fdf0ceb65f735d6`): <https://github.com/xai-org/grok-build/blob/eb267feff13129e568df38fb6fdf0ceb65f735d6/crates/common/xai-computer-hub-sdk/src/connection.rs>
 
 Source pins, licences and exact adopted/rejected behavior are regenerated from verified public checkouts/raw commit-addressed sources by `pnpm run sources:fetch`; private registries and Clavis traces are never inputs.

@@ -22,6 +22,16 @@ const stop = async (child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") => 
 };
 
 describe("production daemon process ownership", () => {
+  it("accepts every current macOS 14+ major without an upper cap and uses a monotonic millisecond clock", () => {
+    const gate = 'os=$1; major=${os%%.*}; [[ "$major" == <-> && "$major" -ge 14 ]]';
+    for (const [version, expected] of [["13.6", false], ["14.0", true], ["19.0", true], ["26.3", true]] as const) {
+      if (expected) expect(() => execFileSync("zsh", ["-fc", gate, "_", version], { stdio: "ignore" })).not.toThrow();
+      else expect(() => execFileSync("zsh", ["-fc", gate, "_", version], { stdio: "ignore" })).toThrow();
+    }
+    const clock = 'zmodload zsh/datetime; start=$(printf "%.0f" "$(( EPOCHREALTIME * 1000 ))"); sleep 0.01; end=$(printf "%.0f" "$(( EPOCHREALTIME * 1000 ))"); [[ "$end" -gt "$start" ]]';
+    expect(() => execFileSync("zsh", ["-fc", clock], { stdio: "ignore" })).not.toThrow();
+  });
+
   it("allows one owner, rejects a concurrent start, and recovers once after kill", async () => {
     execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, stdio: "pipe" });
     const data = join(tmpdir(), `enclavis-connect-process-${process.pid}`);

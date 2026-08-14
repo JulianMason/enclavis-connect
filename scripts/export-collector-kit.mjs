@@ -4,7 +4,7 @@ import { build } from "esbuild";
 import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, relative, resolve } from "node:path";
-import { artifactSetDigest, canonicalInventoryBytes, compareBytes } from "./c0-live-canonical.mjs";
+import { artifactSetDigest, canonicalDigest, compareBytes } from "./c0-live-canonical.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const projectRoot = resolve(process.argv[2] ?? root);
@@ -46,7 +46,7 @@ for (const [source, name] of sources) {
 }
 files.sort((a, b) => compareBytes(a.path, b.path));
 const base = { schema: "C0CollectorKitV1", source_commit: inventory.source_commit, artifact_set_sha256: artifactSet, files };
-const kit = { ...base, kit_sha256: digest(Buffer.from(JSON.stringify(base) + "\n")) };
+const kit = { ...base, kit_sha256: canonicalDigest(base) };
 writeFileSync(join(output, "collector-kit.json"), `${JSON.stringify(kit, null, 2)}\n`, { flag: "wx" });
 const archive = join(artifactRoot, "collector-kit.tar.gz");
 rmSync(archive, { force: true });

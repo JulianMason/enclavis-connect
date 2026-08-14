@@ -2,6 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 const root = new URL("..", import.meta.url).pathname;
 const tarball = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
@@ -25,6 +26,14 @@ const launchdPid = () => {
 };
 const launchdLoaded = () => {
   try { execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { stdio: "ignore" }); return true; } catch { return false; }
+};
+const ownerLeaseHeld = () => {
+  const lock = join(data, "connectd-owner.sqlite");
+  if (!existsSync(lock)) return false;
+  let db;
+  try { db = new DatabaseSync(lock); db.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; ROLLBACK;"); return false; }
+  catch (error) { if (/SQLITE_BUSY|database is locked/i.test(String(error))) return true; throw error; }
+  finally { db?.close(); }
 };
 const mustFail = (args, commandEnv) => {
   try { run(args, commandEnv); throw new Error(`expected lifecycle command to fail: ${args.join(" ")}`); } catch (error) {
@@ -84,10 +93,11 @@ try {
   const recoveredDeadline = Date.now() + 5_000;
   while (Date.now() < recoveredDeadline && !recoveredStatus) { try { recoveredStatus = JSON.parse(run(["status"])); } catch { await sleep(50); } }
   if (!recoveredStatus) throw new Error("SIGKILL launchd restart did not settle a responding control socket");
+  if (!ownerLeaseHeld()) throw new Error("SIGKILL recovery did not hold exactly one kernel SQLite owner lease");
   if (recoveredStatus.database?.owner !== "connectd" || !existsSync(join(data, "connectd.sock")) || !readFileSync(stableSidecar).equals(readFileSync(alternateSidecar))) throw new Error("SIGKILL recovery did not settle one live owner/socket with stable package bytes");
   run(["stop"]);
   await sleep(250);
-  if (launchdPid() || launchdLoaded() || existsSync(join(data, "connectd.sock"))) throw new Error("clean lifecycle stop did not unload the LaunchAgent and settle socket");
+  if (launchdPid() || launchdLoaded() || existsSync(join(data, "connectd.sock")) || ownerLeaseHeld()) throw new Error("clean lifecycle stop did not unload the LaunchAgent and settle socket/owner lease");
   run(["start"]);
   rmSync(alternateSidecar);
   const sourceRemovedStatus = JSON.parse(run(["status"]));

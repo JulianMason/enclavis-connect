@@ -68,10 +68,14 @@
       "type": "object", "additionalProperties": false,
       "required": ["role", "machine_id", "user_id", "os", "cpu_architecture", "fresh", "preflight", "boot_identity_before", "boot_identity_after", "reboot_verified", "process_identities", "recovery", "cleanup", "public_action_evidence_paths"],
       "properties": {
-        "role": { "enum": ["desktop", "cli"] }, "machine_id": { "$ref": "#/$defs/digest" }, "user_id": { "$ref": "#/$defs/digest" }, "os": { "pattern": "^macOS 1[4-9]\\." }, "cpu_architecture": { "const": "arm64" }, "fresh": { "const": true },
+        "role": { "enum": ["desktop", "cli"] }, "machine_id": { "$ref": "#/$defs/digest" }, "user_id": { "$ref": "#/$defs/digest" }, "os": { "type": "string", "pattern": "^macOS [0-9]+\\." }, "cpu_architecture": { "const": "arm64" }, "fresh": { "const": true },
         "preflight": { "oneOf": [{ "$ref": "#/$defs/preflightDesktop" }, { "$ref": "#/$defs/preflightCli" }] }, "boot_identity_before": { "type": "string", "pattern": "^(pending|[0-9a-f]{64})$" }, "boot_identity_after": { "type": "string", "pattern": "^(pending|[0-9a-f]{64})$" }, "reboot_verified": { "type": "boolean" },
         "process_identities": { "type": "array", "items": { "$ref": "#/$defs/process" } }, "recovery": { "$ref": "#/$defs/recovery" }, "cleanup": { "$ref": "#/$defs/cleanup" }, "public_action_evidence_paths": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/safePath" } }
-      }
+      },
+      "allOf": [
+        { "if": { "properties": { "role": { "const": "desktop" } } }, "then": { "properties": { "preflight": { "$ref": "#/$defs/preflightDesktop" } } } },
+        { "if": { "properties": { "role": { "const": "cli" } } }, "then": { "properties": { "preflight": { "$ref": "#/$defs/preflightCli" } } } }
+      ]
     }
   }
 }
