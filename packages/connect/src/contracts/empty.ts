@@ -32,7 +32,7 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   schema: "ProductProjectionV1",
   daemon: {
     status: "healthy",
-    mode: "offline-empty",
+    mode: "empty",
     socketTransport: "unix-domain",
   },
   connections: EMPTY_CONNECTIONS,

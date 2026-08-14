@@ -2,7 +2,7 @@
   "schema": "ProductProjectionV1",
   "daemon": {
     "status": "healthy",
-    "mode": "offline-empty",
+    "mode": "empty",
     "socketTransport": "unix-domain"
   },
   "connections": {

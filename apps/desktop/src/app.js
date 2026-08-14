@@ -10,10 +10,18 @@ const render = (value) => {
 };
 
 const invoke = window.__TAURI__?.core?.invoke;
+let refreshing = false;
+let refreshTimer;
 const refresh = async () => {
   if (!invoke) return;
-  try { render(await invoke("connect_status")); }
-  catch { status.textContent = "connectd is unavailable"; transport.textContent = "Waiting for the packaged daemon"; }
+  if (refreshing) return;
+  refreshing = true;
+  const pending = invoke("connect_status");
+  try { render(await Promise.race([pending, new Promise((_, reject) => setTimeout(() => reject(new Error("status timeout")), 2_500))])); }
+  catch { status.textContent = "connectd is unavailable"; transport.textContent = "Waiting for the packaged daemon (retrying)"; }
+  // Do not clear the single-flight guard until the original bridge call settles;
+  // the Rust side has its own bounded socket timeout, so this cannot strand the UI.
+  void pending.catch(() => undefined).finally(() => { refreshing = false; refreshTimer = setTimeout(() => void refresh(), 1_000); });
 };
 const runUninstall = async (removeState) => {
   if (removeState && !window.confirm("Remove Connect and its local state? This cannot be undone.")) return;
@@ -29,7 +37,6 @@ const runUninstall = async (removeState) => {
 };
 if (invoke) {
   void refresh();
-  setInterval(() => void refresh(), 1_000);
   document.querySelector("#uninstall-preserve").addEventListener("click", () => void runUninstall(false));
   document.querySelector("#uninstall-remove").addEventListener("click", () => void runUninstall(true));
 } else {

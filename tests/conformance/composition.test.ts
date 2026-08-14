@@ -16,7 +16,7 @@ describe("sole C0 composition path", () => {
     try {
       await expect(host.projection.snapshot()).resolves.toEqual({
         schema: "ProductProjectionV1",
-        daemon: { status: "healthy", mode: "offline-empty", socketTransport: "unix-domain" },
+        daemon: { status: "healthy", mode: "empty", socketTransport: "unix-domain" },
         connections: { schema: "ConnectionSnapshotV1", authorityId: "local", status: "empty", models: [], toolSources: [], generation: 0 },
         catalogue: { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] },
         agentAccess: { schema: "AgentSnapshotV1", status: "empty", agents: [] },
@@ -25,7 +25,7 @@ describe("sole C0 composition path", () => {
       expect(host.database.path).toContain("connect.sqlite");
       await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).rejects.toBeInstanceOf(C0BoundaryError);
       await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).rejects.toBeInstanceOf(C0BoundaryError);
-      await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).rejects.toBeInstanceOf(C0BoundaryError);
+      await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).rejects.toBeInstanceOf(C0BoundaryError);
     } finally {
       await host.close();
     }

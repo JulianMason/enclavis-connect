@@ -32,7 +32,7 @@ export const createProductProjection = (
     ]);
     return {
       schema: "ProductProjectionV1",
-      daemon: { status: "healthy", mode: "offline-empty", socketTransport: "unix-domain" },
+      daemon: { status: "healthy", mode: connectionSnapshot.status === "empty" && searchPage.status === "empty" && agentSnapshot.status === "empty" ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
       catalogue: catalogueSnapshot(searchPage),
       agentAccess: agentSnapshot,

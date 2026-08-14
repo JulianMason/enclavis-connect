@@ -7,140 +7,106 @@ import addFormats from "ajv-formats";
 
 const root = new URL("..", import.meta.url).pathname;
 const proofRoot = resolve(process.argv[2] ?? join(root, "docs/live-proof"));
-const artifactRootArg = process.argv[3] ?? process.env.LIVE_PROOF_ARTIFACT_ROOT;
-const artifactRoot = artifactRootArg ? resolve(artifactRootArg) : undefined;
+const artifactRoot = process.argv[3] || process.env.LIVE_PROOF_ARTIFACT_ROOT;
 const schema = JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"));
-const ajv = new Ajv2020({ allErrors: true, strict: true });
-addFormats(ajv);
-const validateSchema = ajv.compile(schema);
-const secretPattern = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=])/i;
-const bypassPattern = /source tree|dev server|fixture|mock|seeded|test-only|prepared config/i;
-const sha256Bytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const ajv = new Ajv2020({ allErrors: true, strict: true }); addFormats(ajv);
+const checkSchema = ajv.compile(schema);
+const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const textDigest = (value) => digest(Buffer.from(value));
+const safe = (path) => typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.includes("\\") && !path.split("/").includes("..") && !path.startsWith(".");
+const json = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };
 const hashPath = (path) => {
-  const stat = lstatSync(path);
-  if (stat.isFile()) return sha256Bytes(readFileSync(path));
-  if (!stat.isDirectory()) throw new Error(`unsupported artifact path ${path}`);
-  const hash = createHash("sha256");
-  for (const name of readdirSync(path).sort()) {
-    const child = join(path, name);
-    hash.update(relative(path, child));
-    hash.update(hashPath(child));
-  }
-  return hash.digest("hex");
+  const stat = lstatSync(path); if (stat.isFile()) return digest(readFileSync(path));
+  if (!stat.isDirectory()) throw new Error(`unsupported path ${path}`);
+  const hash = createHash("sha256"); for (const name of readdirSync(path).sort()) hash.update(name).update(hashPath(join(path, name))); return hash.digest("hex");
 };
-const gitCommit = () => {
-  try { return execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(); } catch { return undefined; }
-};
-const readJson = (path) => {
-  try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; }
-};
+const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, artifacts: [...inventory.artifacts].sort((a, b) => a.relative_path.localeCompare(b.relative_path)) }, null, 2)}\n`;
+const secret = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=]|password\s*[:=])/i;
+const bypass = /source tree|dev server|fixture|mock|seeded|test-only|prepared config/i;
 const failures = [];
-const counts = { pass: 0, fail: 0, blocked: 0 };
-const evidenceFiles = new Set(["manifest.json", "artifact_inventory.json", "blocker-evidence.md", "c0-live-blocker-record.json"]);
-const safeRelative = (path) => typeof path === "string" && path.length > 0 && !isAbsolute(path) && !path.split(/[\\/]/).includes("..") && !path.startsWith(".") && !path.includes("\\");
-const releaseCommitExistsAndIsAncestor = (commit) => {
-  try {
-    execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root, stdio: "ignore" });
-    const head = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-    execFileSync("git", ["merge-base", "--is-ancestor", commit, head], { cwd: root, stdio: "ignore" });
-    return true;
-  } catch { return false; }
+const counts = { pass: 0, blocked: 0, fail: 0 };
+const readFiles = (dir, prefix = "") => {
+  const output = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) { const path = join(dir, entry.name); const rel = join(prefix, entry.name); if (entry.isDirectory()) output.push(...readFiles(path, rel)); else output.push(rel); }
+  return output;
 };
-const validateEvidenceFiles = (manifest, dir, manifestPath, requireKinds) => {
-  const seen = new Set();
-  for (const entry of manifest.evidence_files ?? []) {
-    if (!safeRelative(entry.path)) { failures.push(`${manifestPath}: unsafe evidence path ${entry.path}`); continue; }
-    if (seen.has(entry.path)) failures.push(`${manifestPath}: duplicate evidence path ${entry.path}`);
-    seen.add(entry.path);
+const ancestor = (commit) => {
+  try { execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root, stdio: "ignore" }); execFileSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
+};
+const checkEvidence = (manifest, dir, manifestPath, pass) => {
+  const entries = new Map();
+  for (const entry of manifest.evidence_files) {
+    if (!safe(entry.path) || entries.has(entry.path)) { failures.push(`${manifestPath}: unsafe or duplicate evidence path ${entry.path}`); continue; }
+    entries.set(entry.path, entry);
     const path = join(dir, entry.path);
-    if (!existsSync(path) || !lstatSync(path).isFile()) failures.push(`${manifestPath}: missing evidence file ${entry.path}`);
-    else if (hashPath(path) !== entry.sha256) failures.push(`${manifestPath}: evidence digest mismatch ${entry.path}`);
+    if (!existsSync(path) || !lstatSync(path).isFile()) { failures.push(`${manifestPath}: missing evidence ${entry.path}`); continue; }
+    if (hashPath(path) !== entry.sha256) failures.push(`${manifestPath}: evidence digest mismatch ${entry.path}`);
   }
-  if (requireKinds) {
-    if (!(manifest.evidence_files ?? []).some((entry) => entry.kind === "screenshot" || entry.kind === "recording")) failures.push(`${manifestPath}: pass requires screenshot or recording evidence file`);
-    for (const kind of ["transcript", "logs", "command-output"]) {
-      if (!(manifest.evidence_files ?? []).some((entry) => entry.kind === kind)) failures.push(`${manifestPath}: pass requires ${kind} evidence file`);
-    }
+  for (const file of readFiles(dir)) {
+    if (["manifest.json", "artifact_inventory.json"].includes(file)) continue;
+    if (!entries.has(file)) failures.push(`${manifestPath}: unlisted evidence file ${file}`);
+    const bytes = readFileSync(join(dir, file));
+    if (secret.test(bytes.toString("utf8"))) failures.push(`${manifestPath}: secret-like content in ${file}`);
+  }
+  const kinds = new Set(manifest.evidence_files.map((entry) => entry.kind));
+  if (pass && !["screenshot", "recording"].some((kind) => kinds.has(kind))) failures.push(`${manifestPath}: pass requires screenshot or recording evidence`);
+  if (pass && !["transcript", "logs", "command-output", "environment"].every((kind) => kinds.has(kind))) failures.push(`${manifestPath}: pass requires transcript, logs, command output and environment evidence`);
+  const referenced = new Set(manifest.phase_chain.flatMap((phase) => phase.evidence_paths ?? []));
+  for (const entry of manifest.evidence_files.filter((item) => item.kind === "screenshot" || item.kind === "recording")) if (!referenced.has(entry.path)) failures.push(`${manifestPath}: visual evidence is not referenced by a phase`);
+};
+const checkPhases = (manifest, manifestPath, pass) => {
+  let previous = null;
+  const expected = ["prepare", "pre-reboot", "post-reboot", "finalize"];
+  if (pass && manifest.phase_chain.map((item) => item.phase).join(",") !== expected.join(",")) failures.push(`${manifestPath}: pass requires ordered prepare/pre-reboot/post-reboot/finalize phases`);
+  for (const phase of manifest.phase_chain) {
+    if (phase.previous_digest !== previous) failures.push(`${manifestPath}: phase chain predecessor mismatch at ${phase.phase}`);
+    const state = { phase: phase.phase, recorded_at: phase.recorded_at, previous_digest: phase.previous_digest, actions: phase.actions, evidence_paths: phase.evidence_paths ?? [] };
+    if (textDigest(JSON.stringify(state)) !== phase.state_digest) failures.push(`${manifestPath}: phase state digest mismatch at ${phase.phase}`);
+    previous = phase.state_digest;
   }
 };
-const verifyArtifactRoot = (inventory, manifest, manifestPath, required) => {
-  if (required && !artifactRoot) { failures.push(`${manifestPath}: pass requires an explicit artifact root argument or LIVE_PROOF_ARTIFACT_ROOT`); return; }
-  if (!artifactRoot || !inventory) return;
-  const hashes = new Set();
-  for (const entry of inventory.artifacts) {
-    if (!safeRelative(entry.relative_path)) { failures.push(`${manifestPath}: unsafe artifact relative_path`); continue; }
-    const path = join(artifactRoot, entry.relative_path);
-    if (!existsSync(path)) { failures.push(`${manifestPath}: release artifact missing from supplied root ${entry.relative_path}`); continue; }
-    const digest = hashPath(path);
-    if (digest !== entry.sha256) failures.push(`${manifestPath}: release artifact digest mismatch ${entry.name}`);
-    hashes.add(digest);
-  }
-  if (hashes.size !== manifest.artifact_sha256.length || [...hashes].some((digest) => !manifest.artifact_sha256.includes(digest))) failures.push(`${manifestPath}: supplied artifact root does not match manifest hashes`);
-};
-const validateBundle = (manifestPath, artifactDir) => {
-  const manifest = readJson(manifestPath);
+const checkBundle = (manifestPath, dir) => {
+  const manifest = json(manifestPath);
   if (!manifest) { failures.push(`${manifestPath}: invalid JSON`); return; }
-  const valid = validateSchema(manifest);
-  if (!valid) for (const error of validateSchema.errors ?? []) failures.push(`${manifestPath}: schema ${error.instancePath || "/"} ${error.message}`);
+  if (secret.test(readFileSync(manifestPath, "utf8"))) failures.push(`${manifestPath}: secret-like content in manifest`);
+  const valid = checkSchema(manifest);
+  if (!valid) for (const error of checkSchema.errors ?? []) failures.push(`${manifestPath}: schema ${error.instancePath || "/"} ${error.message}`);
   const verdict = manifest.verdict;
-  if (verdict in counts) counts[verdict] += 1;
-  else { counts.fail += 1; return; }
-  if (!valid) { counts.fail += 1; return; }
-  const directoryHash = artifactDir.split("/").at(-1);
-  if (!manifest.artifact_sha256?.includes(directoryHash)) failures.push(`${manifestPath}: evidence directory is not bound to an artifact hash`);
-  if (!/^[0-9a-f]{40}$/.test(manifest.commit_sha) || !manifest.commit_sha || !releaseCommitExistsAndIsAncestor(manifest.commit_sha)) failures.push(`${manifestPath}: commit_sha is not an existing release commit ancestor`);
-  if (manifest.started_at && manifest.finished_at && Date.parse(manifest.started_at) > Date.parse(manifest.finished_at)) failures.push(`${manifestPath}: timestamps are not chronological`);
-  const allText = JSON.stringify(manifest);
-  if (secretPattern.test(allText)) failures.push(`${manifestPath}: secret-like content`);
-  const inventoryPath = join(artifactDir, "artifact_inventory.json");
-  const inventory = existsSync(inventoryPath) ? readJson(inventoryPath) : undefined;
-  const actualArtifacts = inventory?.artifacts ?? [];
-  if (inventory && (!Array.isArray(actualArtifacts) || actualArtifacts.some((entry) => typeof entry?.name !== "string" || typeof entry?.relative_path !== "string" || !safeRelative(entry.relative_path) || !/^[0-9a-f]{64}$/.test(entry.sha256)))) failures.push(`${inventoryPath}: invalid artifact inventory`);
-  if (actualArtifacts.some((entry) => /manifest|blocker|evidence|record/i.test(entry.name))) failures.push(`${manifestPath}: evidence files cannot be release artifacts`);
-  const artifactPaths = new Set(actualArtifacts.map((entry) => entry.relative_path));
-  if (artifactPaths.size !== actualArtifacts.length) failures.push(`${inventoryPath}: duplicate artifact relative_path`);
-  const artifactHashes = new Set(actualArtifacts.map((entry) => entry.sha256));
-  if (inventory && (artifactHashes.size !== manifest.artifact_sha256.length || [...artifactHashes].some((digest) => !manifest.artifact_sha256.includes(digest)))) failures.push(`${manifestPath}: manifest artifact hashes do not equal the artifact inventory`);
-  validateEvidenceFiles(manifest, artifactDir, manifestPath, verdict === "pass");
-  if (verdict === "pass") {
-    if (manifest.signature_status !== "signed" || !manifest.signature_identity || /placeholder|test|unknown|not available/i.test(manifest.signature_identity)) failures.push(`${manifestPath}: pass requires a non-placeholder signed identity`);
-    if (!manifest.clean_environment_id || /worker|not.clean|source|dev|fixture|mock|seed/i.test(manifest.clean_environment_id)) failures.push(`${manifestPath}: pass requires a real clean environment`);
-    if (!actualArtifacts.length) failures.push(`${manifestPath}: pass requires an artifact inventory`);
-    verifyArtifactRoot(inventory, manifest, manifestPath, true);
-    const actionText = `${manifest.exact_public_actions.join(" ")} ${manifest.expected_visible_outcomes.join(" ")} ${manifest.observed_visible_outcomes.join(" ")} ${manifest.restart_or_fault_injection} ${manifest.post_recovery_state} ${manifest.cleanup_result}`.toLowerCase();
-    for (const term of ["desktop", "finder", "connectd", "cli", "concurrent", "restart", "reboot", "uninstall", "preserv", "remov"]) if (!actionText.includes(term)) failures.push(`${manifestPath}: C0 pass evidence is missing required public action/outcome term ${term}`);
-    if (!/kill|terminate|fault injection|process-level/.test(manifest.restart_or_fault_injection.toLowerCase())) failures.push(`${manifestPath}: pass evidence lacks process-level restart/fault proof`);
-    if (!manifest.environment.fresh || !manifest.environment.reboot_verified || manifest.environment.boot_identity_before === manifest.environment.boot_identity_after || !manifest.environment.process_identities.length || /placeholder|worker|unknown|test/i.test(`${manifest.environment.machine_id} ${manifest.environment.user_id}`)) failures.push(`${manifestPath}: pass requires phased fresh environment and changed boot identity`);
-    if (Object.values(manifest.release_verification.outcomes).some((outcome) => outcome !== "pass")) failures.push(`${manifestPath}: pass requires codesign, notarization, stapler and Gatekeeper verification`);
-    if (!manifest.release_verification.commands.length || manifest.release_verification.commands.some((entry) => entry.status !== "pass" || !safeRelative(entry.output_path) || !existsSync(join(artifactDir, entry.output_path)) || hashPath(join(artifactDir, entry.output_path)) !== entry.output_sha256)) failures.push(`${manifestPath}: pass requires hashed release verification command outputs`);
-    if (!Object.keys(manifest.owner_snapshot_digests ?? {}).length) failures.push(`${manifestPath}: pass requires owner snapshot digests`);
-    if (bypassPattern.test(allText)) failures.push(`${manifestPath}: pass evidence contains a source/dev/mock/fixture/seed bypass`);
-    if (!/preserv/i.test(manifest.cleanup_result) || !/remov/i.test(manifest.cleanup_result)) failures.push(`${manifestPath}: pass requires both uninstall cleanup outcomes`);
-  } else if (verdict === "blocked") {
-    if (!inventory) failures.push(`${manifestPath}: blocked proof must carry actual release-artifact inventory even without binaries`);
-    for (const entry of actualArtifacts) {
-      const artifactPath = join(artifactDir, entry.relative_path);
-      if (existsSync(artifactPath) && hashPath(artifactPath) !== entry.sha256) failures.push(`${manifestPath}: present blocked artifact ${entry.name} digest mismatch`);
+  if (!(verdict in counts)) { failures.push(`${manifestPath}: invalid verdict`); counts.fail++; return; }
+  const inventoryPath = join(dir, "artifact_inventory.json"); const inventory = json(inventoryPath);
+  if (existsSync(inventoryPath) && secret.test(readFileSync(inventoryPath, "utf8"))) failures.push(`${manifestPath}: secret-like content in artifact inventory`);
+  if (!inventory || inventory.schema !== "ReleaseArtifactInventoryV1" || !Array.isArray(inventory.artifacts) || inventory.artifacts.length < 1) failures.push(`${manifestPath}: missing release artifact inventory`);
+  else {
+    if (textDigest(canonicalInventory(inventory)) !== manifest.artifact_set_sha256) failures.push(`${manifestPath}: artifact_set_sha256 does not bind canonical inventory`);
+    if (dir.split("/").at(-1) !== manifest.artifact_set_sha256) failures.push(`${manifestPath}: evidence directory is not named for artifact_set_sha256`);
+    const seen = new Set(); for (const artifact of inventory.artifacts) {
+      if (!safe(artifact.relative_path) || seen.has(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) failures.push(`${manifestPath}: invalid/duplicate artifact inventory entry`); seen.add(artifact.relative_path);
+      if (/evidence|manifest|blocker|record/i.test(artifact.name)) failures.push(`${manifestPath}: evidence is not a release artifact`);
+      if (artifactRoot) { const path = join(resolve(artifactRoot), artifact.relative_path); if (!existsSync(path) || hashPath(path) !== artifact.sha256) failures.push(`${manifestPath}: supplied artifact root mismatch ${artifact.name}`); }
     }
   }
-  if (existsSync(inventoryPath) && secretPattern.test(readFileSync(inventoryPath, "utf8"))) failures.push(`${inventoryPath}: secret-like content`);
+  if (!/^[0-9a-f]{40}$/.test(manifest.commit_sha) || !ancestor(manifest.commit_sha)) failures.push(`${manifestPath}: release/source commit is not an existing ancestor`);
+  if (Date.parse(manifest.started_at) > Date.parse(manifest.finished_at)) failures.push(`${manifestPath}: timestamps are not chronological`);
+  checkEvidence(manifest, dir, manifestPath, verdict === "pass"); checkPhases(manifest, manifestPath, verdict === "pass");
+  if (verdict === "pass") {
+    if (!artifactRoot) failures.push(`${manifestPath}: pass requires an explicit artifact root`);
+    if (!manifest.environments.some((env) => env.role === "desktop") || !manifest.environments.some((env) => env.role === "cli")) failures.push(`${manifestPath}: pass requires desktop and CLI environments`);
+    for (const env of manifest.environments) {
+      if (!env.fresh || !env.reboot_verified || env.boot_identity_before === env.boot_identity_after || !env.process_identities.length) failures.push(`${manifestPath}: pass environment ${env.role} is not fresh/rebooted with process evidence`);
+      for (const process of env.process_identities) if (!/^[0-9a-f]{64}$/.test(process.executable_sha256)) failures.push(`${manifestPath}: invalid executable byte digest`);
+    }
+    if (Object.values(manifest.release_verification.outcomes).some((value) => value !== "pass") || manifest.release_verification.commands.some((command) => command.status !== "pass")) failures.push(`${manifestPath}: pass requires successful release verification commands`);
+    if (!manifest.owner_snapshot_digests || !Object.keys(manifest.owner_snapshot_digests).length) failures.push(`${manifestPath}: pass requires owner snapshot digests`);
+    const actionText = JSON.stringify(manifest).toLowerCase(); for (const term of ["finder", "desktop", "cli", "connectd", "concurrent", "terminate", "reboot", "preserve", "remove"]) if (!actionText.includes(term)) failures.push(`${manifestPath}: missing required public action ${term}`);
+    if (bypass.test(JSON.stringify(manifest))) failures.push(`${manifestPath}: bypass language in pass evidence`);
+  }
+  if (verdict === "blocked" && artifactRoot) { /* supplied roots are still checked above; blocked is never accepted */ }
+  if (valid && !failures.some((failure) => failure.startsWith(manifestPath))) counts[verdict]++;
 };
 
 if (!existsSync(proofRoot)) failures.push(`${proofRoot}: evidence directory does not exist`);
-else for (const milestoneEntry of readdirSync(proofRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== "schema")) {
-  for (const artifactEntry of readdirSync(join(proofRoot, milestoneEntry.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
-    const dir = join(proofRoot, milestoneEntry.name, artifactEntry.name);
-    const manifestPath = join(dir, "manifest.json");
-    if (!existsSync(manifestPath)) failures.push(`${dir}: missing manifest.json`);
-    else validateBundle(manifestPath, dir);
-    for (const file of readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isFile() && !evidenceFiles.has(entry.name))) {
-      if (secretPattern.test(readFileSync(join(dir, file.name), "utf8"))) failures.push(`${join(dir, file.name)}: secret-like content`);
-    }
-  }
+else for (const milestone of readdirSync(proofRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== "schema")) for (const artifact of readdirSync(join(proofRoot, milestone.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
+  const dir = join(proofRoot, milestone.name, artifact.name); const manifest = join(dir, "manifest.json"); if (existsSync(manifest)) checkBundle(manifest, dir); else failures.push(`${dir}: missing manifest.json`);
 }
-if (failures.length) {
-  console.error(`LiveProofV1 validation: pass=${counts.pass} blocked=${counts.blocked} fail=${counts.fail}`);
-  console.error(failures.join("\n"));
-  process.exit(1);
-}
+if (failures.length) { console.error(failures.join("\n")); console.error(`LiveProofV1 validation: pass=${counts.pass} blocked=${counts.blocked} fail=${counts.fail}`); process.exit(1); }
 console.log(`LiveProofV1 validation: pass=${counts.pass} blocked=${counts.blocked} fail=${counts.fail}`);

@@ -55,9 +55,14 @@ fn connect_uninstall(app: AppHandle, remove_state: bool) -> Result<(), String> {
 #[tauri::command]
 fn connect_status() -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
+    let timeout = std::time::Duration::from_secs(2);
+    stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
+    stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.write_all(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n").map_err(|error| error.to_string())?;
-    let mut response = String::new();
-    stream.read_to_string(&mut response).map_err(|error| error.to_string())?;
+    let mut response = Vec::with_capacity(4096);
+    stream.read_to_end(&mut response).map_err(|error| error.to_string())?;
+    if response.len() > 1_048_576 { return Err("connectd status response exceeded 1 MiB".to_string()); }
+    let response = String::from_utf8(response).map_err(|error| error.to_string())?;
     let body = response.split("\r\n\r\n").nth(1).ok_or_else(|| "invalid connectd response".to_string())?;
     serde_json::from_str(body).map_err(|error| error.to_string())
 }

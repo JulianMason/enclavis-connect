@@ -43,7 +43,7 @@ describe("production daemon process ownership", () => {
     const recovered = start();
     let recoveredOutput = "";
     recovered.stdout?.on("data", (chunk) => { recoveredOutput += chunk.toString(); });
-    await waitFor(async () => { try { return (await createConnectClient(socket).status()).product.daemon.mode === "offline-empty"; } catch { return false; } });
+    await waitFor(async () => { try { return (await createConnectClient(socket).status()).product.daemon.mode === "empty"; } catch { return false; } });
     expect(JSON.parse(readFileSync(lockPath, "utf8")).pid).toBe(recovered.pid);
     if (recovered.exitCode === null) { recovered.kill("SIGTERM"); recovered.kill("SIGINT"); }
     await stop(recovered);

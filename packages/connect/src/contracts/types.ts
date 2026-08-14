@@ -31,6 +31,7 @@ export interface OwnerConfirmationV1 {
   readonly planId: string;
   readonly planDigest: string;
   readonly confirmedAt: string;
+  readonly confirmationDigest: string;
 }
 
 export interface ConnectionQueryV1 {
@@ -100,31 +101,77 @@ export interface AgentSummaryV1 {
   readonly generation: number;
 }
 
-export interface ConnectionPlanV1 {
+export interface PlanChangeSummaryV1 {
+  readonly redactedChanges: readonly string[];
+  readonly sourceDigest: string;
+}
+
+export interface ReadyConnectionPlanV1 {
   readonly schema: "ConnectionPlanV1";
   readonly planId: string;
-  readonly status: "ready" | "expired" | "rejected" | "unsupported_in_c0";
+  readonly status: "ready";
   readonly command: ConnectionCommandV1;
+  readonly planDigest: string;
+  readonly expiresAt: string;
+  readonly expectedGeneration: number;
+  readonly expectedSourceDigest: string;
+  readonly changeSummary: PlanChangeSummaryV1;
 }
 
-export interface AgentPlanV1 {
+export interface RejectedPlanV1 {
+  readonly status: "rejected";
+  readonly reason: "unsupported_in_c0" | "invalid" | "conflict" | "not_authorized";
+  readonly message: string;
+}
+
+export interface ExpiredPlanV1 {
+  readonly status: "expired";
+  readonly reason: "expired";
+  readonly expiredAt: string;
+}
+
+export type ConnectionPlanV1 = ReadyConnectionPlanV1 | (RejectedPlanV1 & { readonly schema: "ConnectionPlanV1"; readonly planId: string }) | (ExpiredPlanV1 & { readonly schema: "ConnectionPlanV1"; readonly planId: string });
+
+export interface ReadyAgentPlanV1 {
   readonly schema: "AgentPlanV1";
   readonly planId: string;
-  readonly status: "ready" | "expired" | "rejected" | "unsupported_in_c0";
+  readonly status: "ready";
   readonly command: AgentCommandV1;
+  readonly planDigest: string;
+  readonly expiresAt: string;
+  readonly expectedGeneration: number;
+  readonly expectedSourceDigest: string;
+  readonly changeSummary: PlanChangeSummaryV1;
 }
 
-export interface ConnectionResultV1 {
+export type AgentPlanV1 = ReadyAgentPlanV1 | (RejectedPlanV1 & { readonly schema: "AgentPlanV1"; readonly planId: string }) | (ExpiredPlanV1 & { readonly schema: "AgentPlanV1"; readonly planId: string });
+
+export interface AppliedConnectionResultV1 {
   readonly schema: "ConnectionResultV1";
-  readonly status: "applied" | "rejected" | "unsupported_in_c0";
+  readonly status: "applied";
   readonly planId: string;
+  readonly planDigest: string;
+  readonly currentGeneration: number;
+  readonly currentStateDigest: string;
 }
 
-export interface AgentResultV1 {
-  readonly schema: "AgentResultV1";
-  readonly status: "applied" | "rejected" | "unsupported_in_c0";
-  readonly planId: string;
+export type ConnectionResultV1 = AppliedConnectionResultV1 | ({ readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: string });
+
+export interface AgentVerificationV1 {
+  readonly modelCanary: "pass" | "fail" | "not_run";
+  readonly mcpToolCanary: "pass" | "fail" | "not_run";
 }
+
+export interface AppliedAgentResultV1 {
+  readonly schema: "AgentResultV1";
+  readonly status: "applied";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly currentGeneration: number;
+  readonly verification: AgentVerificationV1;
+}
+
+export type AgentResultV1 = AppliedAgentResultV1 | ({ readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: string });
 
 export interface ResourceDescriptionV1 {
   readonly schema: "ResourceDescriptionV1";
@@ -140,27 +187,50 @@ export interface InvocationRequestV1 {
   readonly schema: "InvocationRequestV1";
   readonly clientRequestId: string;
   readonly address: ResourceAddressV1;
+  readonly attachmentId: string;
+  readonly catalogueRevision: number;
   readonly input: Readonly<Record<string, unknown>>;
 }
 
 export interface ResumeRequestV1 {
   readonly schema: "ResumeRequestV1";
   readonly invocationId: string;
+  readonly continuationId: string;
+  readonly continuationKind: "approval" | "authorization" | "retry";
+  readonly decisionDigest: string;
+  readonly authorizationPayload?: Readonly<Record<string, unknown>>;
 }
 
-export interface InvocationResultV1 {
+export interface InvocationCompletedV1 {
   readonly schema: "InvocationResultV1";
-  readonly status: "completed" | "failed" | "unsupported_in_c0";
-  readonly invocationId?: string;
-  readonly output?: unknown;
-  readonly error?: { readonly code: string; readonly message: string };
+  readonly status: "completed";
+  readonly invocationId: string;
+  readonly output: unknown;
 }
+
+export interface InvocationFailedV1 {
+  readonly schema: "InvocationResultV1";
+  readonly status: "failed";
+  readonly invocationId: string;
+  readonly error: { readonly code: string; readonly message: string };
+}
+
+export interface InvocationEffectUnknownV1 {
+  readonly schema: "InvocationResultV1";
+  readonly status: "effect_unknown";
+  readonly invocationId: string;
+  readonly reason: string;
+}
+
+export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | InvocationEffectUnknownV1;
 
 export interface InvocationContinuationV1 {
   readonly schema: "InvocationContinuationV1";
   readonly status: "continuation";
   readonly invocationId: string;
   readonly continuationId: string;
+  readonly continuationKind: "approval" | "authorization" | "retry";
+  readonly decisionDigest: string;
   readonly prompt: string;
 }
 
@@ -169,8 +239,8 @@ export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 export interface ProductProjectionV1 {
   readonly schema: "ProductProjectionV1";
   readonly daemon: {
-    readonly status: "healthy";
-    readonly mode: "offline-empty";
+    readonly status: "healthy" | "degraded" | "offline";
+    readonly mode: "empty" | "active" | "degraded";
     readonly socketTransport: "unix-domain";
   };
   readonly connections: ConnectionSnapshotV1;
@@ -196,29 +266,17 @@ export interface LiveProofV1 {
   readonly schema: "LiveProofV1";
   readonly milestone: string;
   readonly commit_sha: string;
-  readonly artifact_sha256: readonly string[];
-  readonly signature_status: "signed" | "unsigned" | "not_available";
-  readonly signature_identity: string | null;
-  readonly macos_version: string;
-  readonly cpu_architecture: string;
-  readonly clean_environment_id: string;
-  readonly agent_versions: readonly string[];
-  readonly upstream_versions_or_account_kinds: readonly string[];
+  readonly artifact_set_sha256: string;
+  readonly environments: readonly LiveEnvironmentV1[];
+  readonly phase_chain: readonly LivePhaseV1[];
   readonly started_at: string;
   readonly finished_at: string;
   readonly operator: string;
   readonly exact_public_actions: readonly string[];
   readonly expected_visible_outcomes: readonly string[];
   readonly observed_visible_outcomes: readonly string[];
-  readonly redacted_screenshots_or_recording: readonly string[];
-  readonly redacted_cli_transcript: string;
-  readonly redacted_daemon_logs: string;
   readonly evidence_files: readonly EvidenceFileV1[];
-  readonly environment: LiveEnvironmentV1;
   readonly release_verification: ReleaseVerificationV1;
-  readonly restart_or_fault_injection: string;
-  readonly post_recovery_state: string;
-  readonly cleanup_result: string;
   readonly owner_snapshot_digests: Readonly<Record<string, string>>;
   readonly verdict: "pass" | "fail" | "blocked";
 }
@@ -226,17 +284,31 @@ export interface LiveProofV1 {
 export interface EvidenceFileV1 {
   readonly path: string;
   readonly sha256: string;
-  readonly kind: "screenshot" | "recording" | "transcript" | "logs" | "command-output" | "environment";
+  readonly kind: "screenshot" | "recording" | "transcript" | "logs" | "command-output" | "environment" | "phase-state";
 }
 
 export interface LiveEnvironmentV1 {
+  readonly role: "desktop" | "cli";
   readonly machine_id: string;
   readonly user_id: string;
+  readonly os: string;
+  readonly cpu_architecture: "arm64";
   readonly boot_identity_before: string;
   readonly boot_identity_after: string;
   readonly fresh: boolean;
   readonly reboot_verified: boolean;
-  readonly process_identities: readonly { readonly name: string; readonly pid: number; readonly executable_sha256: string }[];
+  readonly process_identities: readonly { readonly name: string; readonly pid: number; readonly executable_path: string; readonly executable_sha256: string }[];
+  readonly public_actions: readonly string[];
+  readonly outcomes: readonly string[];
+}
+
+export interface LivePhaseV1 {
+  readonly phase: "prepare" | "pre-reboot" | "post-reboot" | "finalize";
+  readonly recorded_at: string;
+  readonly previous_digest: string | null;
+  readonly state_digest: string;
+  readonly actions: readonly string[];
+  readonly evidence_paths?: readonly string[];
 }
 
 export interface ReleaseVerificationV1 {

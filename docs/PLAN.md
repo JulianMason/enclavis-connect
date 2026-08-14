@@ -546,6 +546,10 @@ The implementation language is TypeScript. The Desktop shell is Tauri. The daemo
 
 The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. It bundles SQLite and the credential adapter, requires no system runtime, and is copied byte-for-byte into the npm tarball and Tauri external-binary slot before the outer Desktop bundle is signed. The production release command emits a Finder-installable ZIP, signs nested code explicitly with Developer ID hardened runtime/timestamp, rejects `get-task-allow`, and fails closed without notarization credentials. No second daemon packaging path survives.
 
+The release state machine signs the canonical SEA once, copies those signed bytes into npm and the Tauri external-binary layout, signs the outer app last, submits a temporary ZIP with `notarytool --wait`, staples before Gatekeeper assessment, then rebuilds and verifies the final Finder-installable ZIP. Its inventory contains only immutable public ZIP/npm files. The selected support window is Apple Silicon arm64 on macOS 14+; Intel and other operating systems are explicit post-beta gaps.
+
+Every distribution carries the Enclavis MIT license, the verified Node runtime LICENSE and generated Tauri/Rust license texts from the locked Cargo metadata. The npm package uses a real local `npm install <tarball>` acceptance probe and the installed `.bin/connect`; the Desktop leg remains Node-free.
+
 ## 14. Delivery plan
 
 ### 14.1 Production-live milestone contract
@@ -568,22 +572,9 @@ Every production-live journey must:
 - reconcile the visible result with the owning module snapshots and durable state without exposing credentials; and
 - produce an immutable `LiveProofV1` bundle whose `commit_sha` names the exact release/source commit (which must exist and be an ancestor of the later evidence commit), and whose artifact inventory can be rehashed from a supplied immutable release-artifact root.
 
-`LiveProofV1` contains:
+`LiveProofV1` contains one canonical `artifact_set_sha256` (the SHA-256 of the canonical release inventory), two role-qualified `environments[]` entries (`desktop` and `cli`), an append-only `phase_chain[]` for prepare/pre-reboot/post-reboot/finalize, real hashed evidence files, release-verification command outputs, public actions/outcomes, owner snapshot digests and a `pass | fail | blocked` verdict. The Desktop leg uses Finder/LaunchServices on a clean Apple-Silicon macOS 14+ environment with no Node or source checkout; the CLI leg uses a separate clean environment with supported Node, `npm install <exact-tarball>` and the installed `.bin/connect`. Process identities hash executable bytes, never path strings. A pass requires both legs, changed reboot identity, concurrency/recovery, one SQLite owner, snapshot agreement and both cleanup outcomes.
 
-```text
-milestone + commit_sha + artifact_sha256[] + signature_status + signature_identity
-+ macos_version + cpu_architecture + clean_environment_id
-+ agent_versions[] + upstream_versions_or_account_kinds[]
-+ started_at + finished_at + operator
-+ exact_public_actions[] + expected_visible_outcomes[] + observed_visible_outcomes[]
-redacted_screenshots_or_recording[] + evidence_files[path, kind, sha256]
-environment[machine_id, user_id, boot identities, fresh, reboot_verified, process identities]
-release_verification[hashed command outputs, codesign/notarization/stapler/Gatekeeper outcomes]
-+ restart_or_fault_injection + post_recovery_state + cleanup_result
-+ owner_snapshot_digests + verdict
-```
-
-The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact-sha>/`. `commit_sha` names the exact release/source commit and may be an ancestor of the later evidence commit. The artifact inventory names immutable release assets and is rehashed from a supplied/downloaded artifact root during live acceptance; a pass is never satisfied by a manually typed digest or by the evidence note itself. The validator accepts a blocked structural bundle without binaries; a pass additionally requires the artifact root, real hashed evidence files, signed verification command outputs, and the phased C0 runner's prepare/pre-reboot/post-reboot/finalize state. Future release publication should use GitHub Actions build attestation and immutable `JulianMason/enclavis-connect` release assets; ordinary CI has no release permissions. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
+The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact_set_sha256>/`. `commit_sha` names the exact release/source commit and may be an ancestor of the later evidence commit. The artifact inventory names immutable release assets and is rehashed from a supplied/downloaded artifact root during live acceptance; a pass is never satisfied by a manually typed digest or by the evidence note itself. The validator accepts a blocked structural bundle without binaries; a pass additionally requires the artifact root, real hashed evidence files, signed verification command outputs, and the phased C0 runner's prepare/pre-reboot/post-reboot/finalize state. Future release publication should use GitHub Actions build attestation and immutable `JulianMason/enclavis-connect` release assets; ordinary CI has no release permissions. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
 
 Parallel lanes may merge after their own merge-safety gates, but they do not independently complete a milestone. Milestone acceptance runs once against the integrated release-candidate commit. A failed live journey reopens the owning lane and the entire journey reruns from a fresh environment after repair; a partial rerun cannot turn the milestone green.
 

@@ -23,7 +23,7 @@
     "dist/connections/index.js", "dist/connections/index.d.ts",
     "dist/catalogue/index.js", "dist/catalogue/index.d.ts",
     "dist/agent-access/index.js", "dist/agent-access/index.d.ts",
-    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "THIRD_PARTY_NOTICES", "README.md"
+    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "THIRD_PARTY_NOTICES", "LICENSE", "NODE_RUNTIME_LICENSE", "README.md"
   ],
   "scripts": {
     "build": "node ../../scripts/build-connect.mjs",

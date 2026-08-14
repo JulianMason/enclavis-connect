@@ -20,7 +20,7 @@ describe("C0 public contracts", () => {
 
   it("keeps the V1 spine capable of non-empty C1 states", () => {
     const model: ConnectionModelSummaryV1 = { connectionId: "model-1", provider: "openai", label: "Model", enabled: true, generation: 1 };
-    const continuation: InvocationContinuationV1 = { schema: "InvocationContinuationV1", status: "continuation", invocationId: "inv-1", continuationId: "continue-1", prompt: "approve" };
+    const continuation: InvocationContinuationV1 = { schema: "InvocationContinuationV1", status: "continuation", invocationId: "inv-1", continuationId: "continue-1", continuationKind: "approval", decisionDigest: "d".repeat(64), prompt: "approve" };
     expect(model.generation).toBe(1);
     expect(continuation.status).toBe("continuation");
   });

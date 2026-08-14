@@ -45,7 +45,7 @@ try {
   while (Date.now() < deadline && !observed) {
     try { observed = await status(); startupMs = Date.now() - startedAt; } catch { await new Promise((resolve) => setTimeout(resolve, 50)); }
   }
-  if (!observed || observed.database.owner !== "connectd" || observed.product.daemon.mode !== "offline-empty") {
+  if (!observed || observed.database.owner !== "connectd" || observed.product.daemon.mode !== "empty") {
     const errorLog = join(data, "connectd.error.log");
     const output = existsSync(errorLog) ? readFileSync(errorLog, "utf8") : "missing stderr log";
     throw new Error(`packaged Desktop did not start the packaged daemon and expose the healthy empty projection\n${output}`);

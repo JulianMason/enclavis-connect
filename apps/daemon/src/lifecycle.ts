@@ -1,6 +1,6 @@
 import { isSea } from "node:sea";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -20,6 +20,16 @@ const sidecarPath = (): string => {
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const lockPath = () => join(dataDirectory(), "connectd.owner.lock");
 const markerPath = () => join(dataDirectory(), ownershipMarkerName);
+const ownedStatePaths = (): readonly string[] => [
+  markerPath(),
+  join(dataDirectory(), "connect.sqlite"),
+  join(dataDirectory(), "connect.sqlite-wal"),
+  join(dataDirectory(), "connect.sqlite-shm"),
+  socketPath(),
+  lockPath(),
+  join(dataDirectory(), "connectd.log"),
+  join(dataDirectory(), "connectd.error.log"),
+];
 
 const assertNarrowDataDirectory = (): string => {
   const path = normalize(dataDirectory());
@@ -118,16 +128,20 @@ const stop = (): void => {
 };
 
 const uninstall = async (removeState: boolean): Promise<void> => {
-  if (removeState) {
-    ensureOwnedDataDirectory();
-    if (!existsSync(join(dataDirectory(), "connect.sqlite")) || !isConnectDatabase(join(dataDirectory(), "connect.sqlite"))) throw new Error("refusing state removal without a valid Connect database");
-  }
   stop();
   await waitForSettlement();
   if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
   if (removeState) {
     assertNarrowDataDirectory();
-    rmSync(dataDirectory(), { recursive: true, force: true });
+    const data = dataDirectory();
+    const database = join(data, "connect.sqlite");
+    const owned = existsSync(markerPath()) && readFileSync(markerPath(), "utf8") === ownershipMarker;
+    const validDatabase = existsSync(database) && isConnectDatabase(database);
+    if (!owned || !validDatabase) throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
+    for (const path of ownedStatePaths()) {
+      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    if (existsSync(data) && readdirSync(data).length === 0) rmdirSync(data);
   }
 };
 

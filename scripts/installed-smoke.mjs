@@ -29,7 +29,7 @@ try {
       try { status = JSON.parse(execFileSync(process.execPath, [join(packageRoot, "dist/public/cli.js"), "status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })); }
       catch { await new Promise((resolve) => setTimeout(resolve, 30)); }
     }
-    if (!status || status.database.owner !== "connectd" || status.product.daemon.mode !== "offline-empty") throw new Error("packed CLI did not reach the packaged daemon control contract");
+    if (!status || status.database.owner !== "connectd" || status.product.daemon.mode !== "empty") throw new Error("packed CLI did not reach the packaged daemon control contract");
     console.log(JSON.stringify({ status: "installed-artifact-smoke-pass", sidecar_sha256: hash(packagedSidecar), daemon_owner: status.database.owner }));
   } finally {
     daemon.kill("SIGTERM");

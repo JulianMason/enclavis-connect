@@ -1,7 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { build } from "esbuild";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -11,6 +11,10 @@ const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? execFileSync(process.ex
 const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
 const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.19.0";
 if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
+const runtimeLicense = join(dirname(seaNode), "..", "LICENSE");
+if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE is missing beside ${seaNode}`);
+copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
+copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
 mkdirSync(artifacts, { recursive: true });
 const bundle = join(artifacts, "connectd-sea-entry.cjs");
 await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
