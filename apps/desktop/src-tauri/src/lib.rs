@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
 
@@ -63,6 +63,12 @@ fn connect_status() -> Result<serde_json::Value, String> {
     serde_json::from_str(body).map_err(|error| error.to_string())
 }
 
+#[tauri::command]
+fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
+    if title.len() > 128 || !title.starts_with("Enclavis Connect") { return Err("invalid Connect window title".to_string()); }
+    app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?.set_title(&title).map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -72,7 +78,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, set_window_title])
         .run(tauri::generate_context!())
         .expect("error while running Enclavis Connect Desktop");
 }

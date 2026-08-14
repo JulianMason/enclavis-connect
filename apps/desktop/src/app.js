@@ -42,8 +42,10 @@ const refresh = async () => {
   try {
     render(await host.status());
     refreshCount += 1;
+    const title = `Enclavis Connect · refresh ${refreshCount}`;
     transport.textContent += ` · refresh ${refreshCount}`;
-    document.title = `Enclavis Connect · refresh ${refreshCount}`;
+    document.title = title;
+    if (invoke) void invoke("set_window_title", { title });
     return true;
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "connectd is unavailable";
