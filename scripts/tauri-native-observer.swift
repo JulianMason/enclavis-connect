@@ -26,8 +26,20 @@ func matchingApplication() -> NSRunningApplication? {
     }
 }
 
-if mode == "activate", let application = matchingApplication() {
-    _ = application.activate(options: [.activateAllWindows])
+if mode == "activate" {
+    let configuration = NSWorkspace.OpenConfiguration()
+    configuration.activates = true
+    configuration.createsNewApplicationInstance = false
+    configuration.allowsRunningApplicationSubstitution = false
+    configuration.promptsUserIfNeeded = false
+    var activationFinished = false
+    NSWorkspace.shared.openApplication(at: targetURL, configuration: configuration) { application, _ in
+        if let application { _ = application.activate(options: [.activateAllWindows]) }
+        activationFinished = true
+    }
+    let deadline = Date().addingTimeInterval(1.0)
+    while !activationFinished && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    if let application = matchingApplication() { _ = application.activate(options: [.activateAllWindows]) }
     RunLoop.current.run(until: Date().addingTimeInterval(0.2))
 }
 
