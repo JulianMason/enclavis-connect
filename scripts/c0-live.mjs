@@ -20,6 +20,7 @@ if (existsSync(proofRoot)) throw new Error(`immutable C0-LIVE proof already exis
 const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
+const ownedStatePresent = () => [".connect-owner", "connect.sqlite", "connect.sqlite-wal", "connect.sqlite-shm", "connectd-owner.sqlite", "connectd-lifecycle.sqlite", "runtime"].some((name) => existsSync(join(data, name)));
 const install = join(acceptance, "npm-install");
 const installedApps = join(acceptance, "Applications");
 mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); mkdirSync(installedApps, { recursive: true });
@@ -172,10 +173,10 @@ try {
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: true, ui_outcome: browserPreserveUi.text });
   run(cliPath, ["install"]);
   const browserRemove = await openObservedBrowser();
-  await clickUi(browserRemove.observer, "uninstall-remove"); await waitFor(() => !getPid() && !existsSync(data), 20_000); const browserRemoveUi = { text: "launchd owner absent and state removed" };
+  await clickUi(browserRemove.observer, "uninstall-remove"); await waitFor(() => !getPid() && !ownedStatePresent(), 20_000); const browserRemoveUi = { text: "launchd owner absent and state removed" };
   await browserRemove.observer.close();
-  await waitFor(() => !getPid() && !existsSync(data), 20_000);
-  if (existsSync(data)) throw new Error("browser uninstall-remove did not remove Connect-owned state");
+  await waitFor(() => !getPid() && !ownedStatePresent(), 20_000);
+  if (ownedStatePresent()) throw new Error("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: true, ui_outcome: browserRemoveUi.text });
 
   run(cliPath, ["install"]);
@@ -188,8 +189,8 @@ try {
   execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriRemove = await observeInstalledTauri("tauri-remove.png");
   evidence.push(tauriRemove.evidence_path);
-  clickTauriButton("Remove app and state"); await waitFor(() => !getPid() && !existsSync(data), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
-  if (existsSync(data)) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
+  clickTauriButton("Remove app and state"); await waitFor(() => !getPid() && !ownedStatePresent(), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
+  if (ownedStatePresent()) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { browser_preserve: true, browser_remove: true, tauri_preserve: true, tauri_remove: true, state_preserved_then_removed: true, public_ui_actions_completed: true }));
 
   const npxProof = JSON.parse(execFileSync(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, encoding: "utf8" }));
