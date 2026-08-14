@@ -4,4 +4,4 @@ The only public product modules are `Connections`, `Catalogue`, and `AgentAccess
 
 `composeProductionHost` is the sole construction path. It creates one SQLite owner, the three empty owners, one read-only projection, and one Unix-domain control server. The daemon entrypoint calls that composition root. Desktop and CLI are control clients; neither constructs a product graph.
 
-The local authority is deliberately empty. No connection, credential, catalogue, attachment, invocation, event, audit or shadow table is created in C0. The SQLite database stores only host metadata required to prove one durable owner and schema version.
+The local authority is deliberately empty. No connection, credential, catalogue, attachment, invocation, event, audit, shadow or metadata table is created in C0. SQLite `user_version` and `application_id` pragmas prove the schema version and owner contract; the per-user atomic owner lock proves the singular daemon process.

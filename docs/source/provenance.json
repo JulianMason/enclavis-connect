@@ -4,8 +4,8 @@
   "sources": [
     {
       "name": "Vercel Connect",
-      "repository": "https://github.com/vercel-labs/connect",
-      "commit": "17d9ebaf8e9b335d550dea1a243743a74edc772e",
+      "repository": "https://github.com/vercel/vercel-plugin",
+      "commit": "11c32588786a9d49791372657433b88d49561874",
       "license": "Apache-2.0",
       "used_for": [
         "subject/installation/audience/resource/scope-bound grants",
@@ -15,7 +15,8 @@
         "Vercel-hosted custody/API",
         "in-process cache as durable truth"
       ],
-      "license_digest": "976f3e3ae25c25b1f34968ed06d902d43d10ee32beae55fbb1e968593f04078a"
+      "license_path": "LICENSE",
+      "license_digest": "5c67ad692a469fa14d325db4c1e392f9343a77b9ac82ae87f70cfb47b2387c22"
     },
     {
       "name": "Executor",
@@ -38,7 +39,8 @@
         "workflow/run state",
         "direct network authority"
       ],
-      "license_digest": "83af118b1158aea4bf8915d687bafa2d66ac005b17c2e296b9e1c7218e65a223"
+      "license_path": "LICENSE",
+      "license_digest": "216e92ed2c5b69ae52480c2a1638bce00b098f6dc85c787ce03cd5a7e95b8f4b"
     },
     {
       "name": "CLIProxyAPI",
@@ -57,7 +59,8 @@
         "model catalogue",
         "hot-reload authority"
       ],
-      "license_digest": "c9da962d690687fe10bc4324fc0f39f45f20b60b685d21d1c6875ef1af365914"
+      "license_path": "LICENSE",
+      "license_digest": "879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6"
     },
     {
       "name": "add-mcp",
@@ -72,7 +75,8 @@
         "unattended fallback",
         "raw writes"
       ],
-      "license_digest": "f976a041d37e850af747dc129ab925e64a3cc4b861fb45ebc39943860346ac21"
+      "license_path": "LICENSE",
+      "license_digest": "83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5"
     }
   ]
 }

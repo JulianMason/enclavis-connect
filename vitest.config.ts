@@ -1,6 +1,16 @@
 import { defineConfig } from "vitest/config";
+import { resolve } from "node:path";
 
 export default defineConfig({
+  resolve: {
+    alias: [
+      { find: "@enclavis/connect/client", replacement: resolve(process.cwd(), "packages/connect/src/client.ts") },
+      { find: "@enclavis/connect/connections", replacement: resolve(process.cwd(), "packages/connect/src/connections/index.ts") },
+      { find: "@enclavis/connect/catalogue", replacement: resolve(process.cwd(), "packages/connect/src/catalogue/index.ts") },
+      { find: "@enclavis/connect/agent-access", replacement: resolve(process.cwd(), "packages/connect/src/agent-access/index.ts") },
+      { find: "@enclavis/connect", replacement: resolve(process.cwd(), "packages/connect/src/index.ts") },
+    ],
+  },
   test: {
     include: ["tests/**/*.test.ts"],
     environment: "node",

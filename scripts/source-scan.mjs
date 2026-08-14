@@ -7,7 +7,7 @@ const blocked = [/Clavis_Prod/, /private registry/, /BEGIN (RSA|EC|OPENSSH) PRIV
 const files = [];
 const walk = (directory) => {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (["node_modules", "dist", "target"].includes(entry.name)) continue;
+    if (["node_modules", "dist", "target", "artifacts", ".cache", "gen"].includes(entry.name)) continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) walk(path);
     else if (/\.(ts|js|json|rs|toml|html|css)$/.test(entry.name)) files.push(path);

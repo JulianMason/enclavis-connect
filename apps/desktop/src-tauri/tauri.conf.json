@@ -15,6 +15,8 @@
     "active": true,
     "targets": "app",
     "createUpdaterArtifacts": false,
+    "icon": [],
+    "resources": ["resources/connectd-macos-arm64"],
     "macOS": { "minimumSystemVersion": "14.0" }
   }
 }

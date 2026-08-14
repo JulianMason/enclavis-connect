@@ -6,14 +6,16 @@
   "license": "MIT",
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=26.0.0"
+    "node": ">=24.15.0 <25"
   },
   "scripts": {
-    "build": "pnpm run generate:artifacts && pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && pnpm --filter @enclavis/desktop build",
+    "build": "pnpm run generate:artifacts && pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs && pnpm --filter @enclavis/desktop build",
     "build:types": "pnpm --filter @enclavis/connect build",
-    "generate:artifacts": "pnpm run generate:provenance && pnpm run generate:manifest",
+    "generate:artifacts": "pnpm run sources:verify && pnpm run generate:provenance && pnpm run generate:manifest",
     "generate:provenance": "node scripts/generate-provenance.mjs",
     "generate:manifest": "node scripts/generate-executor-manifest.mjs",
+    "sources:fetch": "node scripts/fetch-public-sources.mjs",
+    "sources:verify": "node scripts/fetch-public-sources.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon typecheck",
@@ -22,12 +24,20 @@
     "package:spike": "node scripts/packaging-spike.mjs",
     "record:c0-blocker": "node scripts/record-c0-blocker.mjs",
     "package:daemon": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
-    "package:cli": "pnpm --filter @enclavis/connect pack --pack-destination artifacts",
-    "ci": "pnpm run generate:artifacts && pnpm run typecheck && pnpm run test && pnpm run guard && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
+    "package:cli": "pnpm run package:daemon && pnpm --filter @enclavis/connect pack --pack-destination artifacts",
+    "smoke:installed": "node scripts/installed-smoke.mjs",
+    "smoke:host-lifecycle": "node scripts/host-lifecycle-smoke.mjs",
+    "smoke:desktop": "node scripts/desktop-smoke.mjs",
+    "test:installed-package": "node scripts/installed-package-test.mjs",
+    "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
+    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run test && pnpm run guard && pnpm run validate:live-proof && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
   },
   "devDependencies": {
-    "@types/node": "^26.0.0",
+    "@types/node": "^24.13.3",
+    "ajv": "^8.17.1",
+    "ajv-formats": "^3.0.1",
     "esbuild": "^0.25.0",
+    "postject": "1.0.0-alpha.6",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   }

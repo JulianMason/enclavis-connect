@@ -1,8 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyProductProjection } from "../../packages/connect/src/contracts/empty.js";
-import type { ResourceAddressV1 } from "../../packages/connect/src/contracts/types.js";
+import { emptyProductProjection, type ResourceAddressV1 } from "@enclavis/connect";
 
 const root = new URL("../..", import.meta.url).pathname;
 

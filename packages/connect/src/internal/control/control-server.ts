@@ -4,13 +4,19 @@ import type { ProductProjection } from "../projection/product-projection.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
-import { controlSocketPath, requestStatus } from "./control-client.js";
+import { controlSocketPath } from "./control-client.js";
 
 export interface ControlServer {
   readonly socketPath: string;
   readonly server: Server;
   close(): Promise<void>;
 }
+
+export const removeStaleControlSocket = (socketPath: string): void => {
+  try { unlinkSync(socketPath); } catch (error) {
+    if (!(error instanceof Error) || !("code" in error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+};
 
 const statusFor = (projection: ProductProjection, database: OwnerDatabase): ControlStatusV1 => ({
   schema: "ControlStatusV1",
@@ -24,15 +30,6 @@ export const startControlServer = async (
   database: OwnerDatabase,
   socketPath = controlSocketPath(),
 ): Promise<ControlServer> => {
-  if (existsSync(socketPath)) {
-    try {
-      await requestStatus(socketPath);
-      throw new Error(`connectd is already running at ${socketPath}`);
-    } catch (error) {
-      if (error instanceof Error && error.message.startsWith("connectd is already running")) throw error;
-      unlinkSync(socketPath);
-    }
-  }
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
       const body = `${JSON.stringify(statusFor(projection, database))}\n`;
@@ -51,6 +48,10 @@ export const startControlServer = async (
   return {
     socketPath,
     server,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve()))),
+    close: () => new Promise<void>((resolve, reject) => server.close((error) => {
+      if (error) { reject(error); return; }
+      if (existsSync(socketPath)) unlinkSync(socketPath);
+      resolve();
+    })),
   };
 };

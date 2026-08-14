@@ -4,17 +4,27 @@
   "description": "Enclavis Connect public contracts, client and CLI",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=26.0.0" },
-  "bin": { "connect": "./dist/cli.js" },
+  "engines": { "node": ">=24.15.0 <25" },
+  "bin": { "connect": "./dist/public/cli.js" },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./client": { "types": "./dist/client.d.ts", "import": "./dist/client.js" },
-    "./daemon": { "types": "./dist/daemon.d.ts", "import": "./dist/daemon.js" },
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/public/index.js" },
+    "./client": { "types": "./dist/client.d.ts", "import": "./dist/public/client.js" },
+    "./connections": { "types": "./dist/connections/index.d.ts", "import": "./dist/connections/index.js" },
+    "./catalogue": { "types": "./dist/catalogue/index.d.ts", "import": "./dist/catalogue/index.js" },
+    "./agent-access": { "types": "./dist/agent-access/index.d.ts", "import": "./dist/agent-access/index.js" },
     "./package.json": "./package.json"
   },
-  "files": ["dist", "README.md"],
+  "files": [
+    "dist/index.d.ts",
+    "dist/public/index.js", "dist/public/client.js", "dist/public/cli.js",
+    "dist/client.d.ts", "dist/cli.d.ts",
+    "dist/connections/index.js", "dist/connections/index.d.ts",
+    "dist/catalogue/index.js", "dist/catalogue/index.d.ts",
+    "dist/agent-access/index.js", "dist/agent-access/index.d.ts",
+    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "README.md"
+  ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../../scripts/build-connect.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   }

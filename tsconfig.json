@@ -1,7 +1,6 @@
 {
   "files": [],
   "references": [
-    { "path": "./packages/connect/tsconfig.json" },
-    { "path": "./apps/daemon/tsconfig.json" }
+    { "path": "./packages/connect/tsconfig.json" }
   ]
 }

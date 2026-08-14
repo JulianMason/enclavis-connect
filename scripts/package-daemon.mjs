@@ -1,24 +1,33 @@
-import { mkdirSync, writeFileSync, chmodSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { execFileSync } from "node:child_process";
 
 const root = new URL("..", import.meta.url).pathname;
 const artifacts = join(root, "artifacts");
 const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? process.execPath;
+const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
+const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.15.0";
+if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
 mkdirSync(artifacts, { recursive: true });
 const bundle = join(artifacts, "connectd-sea-entry.cjs");
-await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", minify: false });
+await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
+const blob = join(artifacts, "connectd-sea-prep.blob");
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-writeFileSync(config, JSON.stringify({ main: bundle, mainFormat: "commonjs", executable: seaNode, output: executable, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
-execFileSync(seaNode, ["--build-sea", config], { cwd: root, stdio: "inherit" });
-try {
-  chmodSync(executable, 0o755);
-  writeFileSync(`${executable}.sha256`, `${execFileSync("shasum", ["-a", "256", executable], { encoding: "utf8" }).split(" ")[0]}  connectd-macos-arm64\n`);
-  console.log(`created ${executable}`);
-} catch (error) {
-  console.error("Node SEA executable was built, but artifact hashing failed; unsigned packaging remains unaccepted.");
-  throw error;
-}
+writeFileSync(config, JSON.stringify({ main: bundle, mainFormat: "commonjs", output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
+execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
+copyFileSync(seaNode, executable);
+chmodSync(executable, 0o755);
+try { execFileSync("codesign", ["--remove-signature", executable], { stdio: "ignore" }); } catch { /* unsigned Node binaries have no signature to remove */ }
+execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), executable, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", "--macho-segment-name", "NODE_SEA"], { cwd: root, stdio: "inherit" });
+execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", executable], { cwd: root, stdio: "inherit" });
+const digest = createHash("sha256").update(readFileSync(executable)).digest("hex");
+writeFileSync(`${executable}.sha256`, `${digest}  connectd-macos-arm64\n`);
+const packageRuntime = join(root, "packages/connect/dist/runtime");
+mkdirSync(packageRuntime, { recursive: true });
+copyFileSync(executable, join(packageRuntime, "connectd-macos-arm64"));
+chmodSync(join(packageRuntime, "connectd-macos-arm64"), 0o755);
+console.log(`created ${executable} sha256=${digest}`);

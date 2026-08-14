@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { composeProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
+import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
 
 describe("sole C0 composition path", () => {
   it("projects identical empty snapshots through the daemon-owned owners", async () => {
@@ -17,6 +18,9 @@ describe("sole C0 composition path", () => {
       });
       expect(host.database.schemaVersion).toBe(1);
       expect(host.database.path).toContain("connect.sqlite");
+      await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).rejects.toBeInstanceOf(C0BoundaryError);
+      await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).rejects.toBeInstanceOf(C0BoundaryError);
+      await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).rejects.toBeInstanceOf(C0BoundaryError);
     } finally {
       await host.close();
     }

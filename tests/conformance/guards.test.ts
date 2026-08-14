@@ -1,9 +1,31 @@
 import { execFileSync } from "node:child_process";
-import { describe, it } from "vitest";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { basename } from "node:path";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
 
 describe("architecture and source guards", () => {
   it("pass on the integrated C0 tree", () => {
     execFileSync(process.execPath, ["scripts/architecture-guard.mjs"], { stdio: "pipe" });
     execFileSync(process.execPath, ["scripts/source-scan.mjs"], { stdio: "pipe" });
   });
+
+  it("fails closed when the sole composition path is deleted or duplicated", () => {
+    const makeTree = () => {
+      const tree = mkdtempSync(join(tmpdir(), "enclavis-connect-guard-"));
+      const generated = new Set(["node_modules", "dist", "target", "artifacts", ".cache", "gen"]);
+      for (const directory of ["packages", "apps", "scripts"]) cpSync(directory, join(tree, directory), { recursive: true, filter: (path) => !generated.has(basename(path)) });
+      return tree;
+    };
+    const deleted = makeTree();
+    rmSync(join(deleted, "packages/connect/src/internal/composition/compose.ts"));
+    expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", deleted], { stdio: "pipe" })).toThrow();
+    rmSync(deleted, { recursive: true, force: true });
+    const duplicated = makeTree();
+    mkdirSync(join(duplicated, "packages/connect/src/internal/composition-copy"), { recursive: true });
+    writeFileSync(join(duplicated, "packages/connect/src/internal/composition-copy/compose.ts"), "export const composeProductionHost = async () => { throw new Error('duplicate'); };\n");
+    expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", duplicated], { stdio: "pipe" })).toThrow();
+    rmSync(duplicated, { recursive: true, force: true });
+  }, 15_000);
 });

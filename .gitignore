@@ -1,7 +1,11 @@
 node_modules/
 dist/
 artifacts/
+.cache/
 *.tsbuildinfo
 apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/icons/
+apps/desktop/src-tauri/resources/
+apps/desktop/src-tauri/gen/
 .DS_Store
 *.log

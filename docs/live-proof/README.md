@@ -1,12 +1,13 @@
 # Live proof evidence
 
-`LiveProofV1` is the only C0 acceptance format. A bundle is valid only when its manifest is schema-valid, artifact hashes match files in the same artifact directory, the commit matches the current repository, evidence is redacted, and the verdict is supported by a real production-like run.
+`LiveProofV1` is the only C0 acceptance format. The validator uses Draft 2020-12 schema validation plus semantic checks. A `pass` bundle must match the current commit and rehash every release artifact in its directory; a `blocked` bundle may carry an artifact inventory without binaries, but it is never accepted as a milestone. `artifact_sha256` always identifies actual Desktop, daemon, or npm release artifacts; it never identifies this evidence note.
 
-The repository currently contains the schema and validator contract but no accepted C0 bundle. The live journey is blocked by the missing Apple signing identity and fresh disposable macOS environment recorded in the preflight.
+The repository contains an honest blocked C0 bundle after the correction pass. C0-LIVE remains blocked by the missing production Apple signing identity and fresh disposable macOS environment.
 
 Expected layout:
 
 ```text
 docs/live-proof/C0/<artifact-sha256>/manifest.json
-docs/live-proof/C0/<artifact-sha256>/evidence/<redacted-files>
+docs/live-proof/C0/<artifact-sha256>/artifact_inventory.json
+docs/live-proof/C0/<artifact-sha256>/<redacted-evidence>
 ```

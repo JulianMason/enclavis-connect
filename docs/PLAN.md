@@ -865,4 +865,4 @@ Values selected during the named task, without changing architecture:
 - Node single-executable applications: <https://nodejs.org/api/single-executable-applications.html>
 - Node SQLite: <https://nodejs.org/api/sqlite.html>
 
-Source pins, licences and exact adopted/rejected behavior remain those recorded by the Clavis integration trace until regenerated into the public repository during C0.
+Source pins, licences and exact adopted/rejected behavior are regenerated from verified public checkouts/raw commit-addressed sources by `pnpm run sources:fetch`; private registries and Clavis traces are never inputs.

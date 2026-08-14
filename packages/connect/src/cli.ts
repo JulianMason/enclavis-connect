@@ -1,10 +1,42 @@
 #!/usr/bin/env node
 import { createConnectClient } from "./client.js";
+import { startInstalledDaemon, stopInstalledDaemon, uninstallDaemon } from "./internal/lifecycle/daemon-lifecycle.js";
 
 const command = process.argv[2] ?? "status";
-if (command !== "status") {
-  console.error("Usage: connect status");
+if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
+  console.error("Usage: connect status | install | start | stop | uninstall [--preserve|--remove]");
   process.exitCode = 2;
+} else if (command === "install" || command === "start") {
+  try {
+    startInstalledDaemon();
+    process.stdout.write("connectd launch agent installed and started\n");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "connectd start failed");
+    process.exitCode = 1;
+  }
+} else if (command === "stop") {
+  try {
+    stopInstalledDaemon();
+    process.stdout.write("connectd stopped\n");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "connectd stop failed");
+    process.exitCode = 1;
+  }
+} else if (command === "uninstall") {
+  const removeState = process.argv.slice(3).includes("--remove");
+  const preserveState = process.argv.slice(3).includes("--preserve");
+  if (!removeState && !preserveState) {
+    console.error("Usage: connect uninstall --preserve | connect uninstall --remove");
+    process.exitCode = 2;
+  } else {
+    try {
+      uninstallDaemon(removeState);
+      process.stdout.write(`connectd uninstalled; state ${removeState ? "removed" : "preserved"}\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd uninstall failed");
+      process.exitCode = 1;
+    }
+  }
 } else {
   try {
     const status = await createConnectClient().status();

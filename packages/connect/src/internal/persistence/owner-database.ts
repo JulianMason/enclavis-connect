@@ -9,6 +9,18 @@ export interface OwnerDatabase {
   close(): void;
 }
 
+const applicationId = 0x45434f4e;
+export const plannedTableNames = [
+  "model_connections",
+  "tool_connections",
+  "oauth_operations",
+  "model_catalogue",
+  "tool_catalogue",
+  "attachments",
+  "invocations",
+  "artifacts",
+] as const;
+
 const defaultDataDirectory = (): string =>
   join(homedir(), "Library", "Application Support", "Enclavis Connect");
 
@@ -22,21 +34,24 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(path);
   chmodSync(path, 0o600);
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF;");
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS connect_metadata (
-      key TEXT PRIMARY KEY NOT NULL,
-      value TEXT NOT NULL
-    ) STRICT;
-  `);
-  db.prepare("INSERT OR REPLACE INTO connect_metadata (key, value) VALUES (?, ?)").run(
-    "schema_version",
-    "1",
-  );
-  db.prepare("INSERT OR REPLACE INTO connect_metadata (key, value) VALUES (?, ?)").run(
-    "owner",
-    "connectd",
-  );
+  db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;`);
+  const version = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
+  const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
+  if (version !== 1 || actualApplicationId !== applicationId) {
+    db.close();
+    throw new Error("connectd database metadata pragmas are invalid");
+  }
+  const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
+  const planned = new Set<string>(plannedTableNames);
+  const unexpectedTables = userTables.filter((table) => !planned.has(table.name));
+  if (unexpectedTables.length !== 0) {
+    db.close();
+    throw new Error(`connectd database contains tables outside the planned eight-table migration chain: ${unexpectedTables.map((table) => table.name).join(", ")}`);
+  }
+  if (userTables.length !== 0) {
+    db.close();
+    throw new Error(`C0 database contains unexpected user tables: ${userTables.map((table) => table.name).join(", ")}`);
+  }
   return {
     path,
     schemaVersion: 1,

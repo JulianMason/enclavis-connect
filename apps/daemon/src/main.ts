@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-import { startConnectDaemon } from "@enclavis/connect/daemon";
+import { composeProductionHost } from "../../../packages/connect/src/internal/composition/compose.js";
 
 const main = async () => {
-  const daemon = await startConnectDaemon();
-  console.log(`connectd ready transport=unix-domain socket=${daemon.host.control.socketPath}`);
+  const host = await composeProductionHost();
+  console.log(`connectd ready transport=unix-domain socket=${host.control.socketPath}`);
 
   const stop = async (signal: string) => {
-    await daemon.close();
+    await host.close();
     console.log(`connectd stopped signal=${signal}`);
     process.exit(0);
   };

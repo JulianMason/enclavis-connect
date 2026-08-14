@@ -1,35 +1,47 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = resolve(process.argv[2] ?? new URL("..", import.meta.url).pathname);
 const failures = [];
 const files = [];
+const sourceRoots = ["packages", "apps", "scripts", "tests"];
+const generatedDirectories = new Set(["node_modules", ".git", "dist", "target", "artifacts", ".cache", "gen"]);
+const sourceExtensions = /\.(ts|js|json|rs|toml|html|css|yml|yaml|mjs)$/;
 const walk = (directory) => {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    if (["node_modules", ".git", "dist", "target"].includes(entry.name)) continue;
+    if (generatedDirectories.has(entry.name)) continue;
     const path = join(directory, entry.name);
     if (entry.isDirectory()) walk(path);
-    else files.push(path);
+    else if (sourceExtensions.test(entry.name)) files.push(path);
   }
 };
-walk(root);
-for (const path of files) {
-  const rel = relative(root, path);
-  if (rel.startsWith("artifacts/")) continue;
-  if (!/\.(ts|js|json|rs|toml|md|html|css|yml|yaml)$/.test(path)) continue;
-  const lineCount = readFileSync(path, "utf8").split("\n").length;
-  if (lineCount > 800 && !path.endsWith("docs/PLAN.md") && !path.endsWith("pnpm-lock.yaml")) failures.push(`${relative(root, path)} exceeds roughly 800 lines`);
-  const content = readFileSync(path, "utf8");
-  if (rel === "scripts/architecture-guard.mjs") continue;
-  if (rel !== "packages/connect/src/internal/composition/compose.ts" && /composeProductionHost\s*=|function composeProductionHost/.test(content)) failures.push(`${rel}: second composition root`);
-  if (!rel.startsWith("packages/connect/src/") && !rel.startsWith("tests/") && /from ["'][^"']*\/internal\//.test(content)) failures.push(`${rel}: internal import crosses package boundary`);
-  if (!rel.startsWith("packages/connect/src/internal/persistence/") && /new DatabaseSync|CREATE TABLE/i.test(content)) failures.push(`${rel}: durable database ownership outside persistence seam`);
-  if (/from ["']@enclavis\/connect\/(connections|catalogue|agent-access)/.test(content)) failures.push(`${rel}: host imports product implementation directly`);
-  if (/Clavis|Gateway|UAL|private package registry/.test(content) && !rel.startsWith("docs/") && !rel.startsWith("sources/")) failures.push(`${rel}: private/legacy dependency vocabulary in implementation`);
+for (const directory of sourceRoots) if (readdirSync(root, { withFileTypes: true }).some((entry) => entry.name === directory)) walk(join(root, directory));
+const rel = (path) => relative(root, path);
+const sourceFiles = files.map((path) => ({ path, rel: rel(path), content: readFileSync(path, "utf8") }));
+const compositionFiles = sourceFiles.filter(({ rel: path, content }) => path !== "tests/conformance/guards.test.ts" && /export const composeProductionHost\s*=/.test(content));
+if (compositionFiles.length !== 1 || compositionFiles[0].rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`expected exactly one composition definition at packages/connect/src/internal/composition/compose.ts; found ${compositionFiles.map((file) => file.rel).join(", ") || "none"}`);
+for (const file of sourceFiles) {
+  if (file.rel === "tests/conformance/guards.test.ts") continue;
+  if (file.content.split("\n").length > 800 && !file.rel.endsWith("scripts/architecture-guard.mjs")) failures.push(`${file.rel} exceeds roughly 800 lines`);
+  if (file.rel === "scripts/architecture-guard.mjs") continue;
+  if (/composeProductionHost\s*=|function composeProductionHost/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: second composition root`);
+  if (/new DatabaseSync|CREATE TABLE|connect_metadata/i.test(file.content) && file.rel.startsWith("packages/connect/src/") && !file.rel.startsWith("packages/connect/src/internal/persistence/")) failures.push(`${file.rel}: durable database ownership or unplanned table outside persistence seam`);
+  if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "tests/conformance/composition.test.ts") failures.push(`${file.rel}: internal import crosses the private composition boundary`);
+  if (/from ["']@enclavis\/connect\/(connections|catalogue|agent-access)/.test(file.content) && file.rel.startsWith("apps/")) failures.push(`${file.rel}: host imports product implementation directly`);
+  if (/Clavis|Gateway|UAL|private package registry/.test(file.content) && !file.rel.startsWith("scripts/source") && !file.rel.startsWith("tests/")) failures.push(`${file.rel}: private/legacy dependency vocabulary in implementation`);
+  if (file.rel.startsWith("tests/") && file.rel !== "tests/conformance/composition.test.ts" && (/\/src\/internal\//.test(file.content) || /empty-owner/.test(file.content) || /packages\/connect\/src\/(connections|catalogue|agent-access)\//.test(file.content))) failures.push(`${file.rel}: ordinary conformance test enters a source/private seam`);
+  if (file.rel.includes("/src/") && /@enclavis\/connect\/daemon|from ["'][^"']*\/daemon["']/.test(file.content) && file.rel !== "apps/daemon/src/main.ts") failures.push(`${file.rel}: daemon is a forbidden public/import surface`);
 }
-const packages = readdirSync(join(root, "packages"), { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-if (packages.length !== 1 || packages[0] !== "connect") failures.push(`packages must contain exactly connect, found ${packages.join(", ")}`);
+const compositionEntrants = sourceFiles.filter(({ rel: path, content }) => path !== "scripts/architecture-guard.mjs" && path !== "tests/conformance/guards.test.ts" && /from ["'][^"']*internal\/composition\//.test(content)).map((file) => file.rel).filter((path) => path !== "packages/connect/src/internal/composition/compose.ts");
+for (const entrant of compositionEntrants) if (!["apps/daemon/src/main.ts", "tests/conformance/composition.test.ts"].includes(entrant)) failures.push(`${entrant}: only the daemon and dedicated composition test may enter composition`);
 const packageJson = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8"));
-if (Object.keys(packageJson.exports).some((key) => key.includes("internal"))) failures.push("public export map exposes internal/*");
+const allowedExports = new Set([".", "./client", "./connections", "./catalogue", "./agent-access", "./package.json"]);
+for (const key of Object.keys(packageJson.exports)) if (!allowedExports.has(key)) failures.push(`public export ${key} is outside the C0 package surface`);
+for (const key of allowedExports) if (!(key in packageJson.exports)) failures.push(`required public export ${key} is missing`);
+if (Object.keys(packageJson.exports).some((key) => key.includes("internal") || key === "./daemon")) failures.push("public export map exposes a forbidden internal/daemon path");
+const packagesDirectory = join(root, "packages");
+const packages = readdirSync(packagesDirectory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+if (packages.length !== 1 || packages[0] !== "connect") failures.push(`packages must contain exactly connect, found ${packages.join(", ")}`);
+if (sourceFiles.some(({ rel: path, content }) => path !== "scripts/architecture-guard.mjs" && /connect_metadata/.test(content))) failures.push("connect_metadata is forbidden; C0 metadata must be SQLite pragmas");
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
-console.log(`architecture guard clean: ${files.length} files`);
+console.log(`architecture guard clean: ${sourceFiles.length} source files; generated outputs excluded`);
