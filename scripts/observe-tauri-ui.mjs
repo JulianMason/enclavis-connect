@@ -21,6 +21,7 @@ const validateScreenshotPath = (path, allowedRoot) => {
  */
 export const observeTauriUi = async ({ screenshotPath, allowedRoot, timeoutMs = 5_000 } = {}) => {
   const path = validateScreenshotPath(screenshotPath, allowedRoot);
+  try { runAppleScript('tell application id "com.enclavis.connect" to activate', 3_000); } catch {}
   const deadline = Date.now() + timeoutMs;
   let frontmost = "";
   while (Date.now() < deadline) {
