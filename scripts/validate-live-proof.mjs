@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
@@ -24,7 +25,8 @@ const secretOrPii = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|acc
 const textKinds = new Set(["transcript", "logs", "command-output", "environment", "phase-state"]);
 const counts = { pass: 0, blocked: 0, fail: 0 };
 const failures = [];
-const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => a.relative_path.localeCompare(b.relative_path)) }, null, 2)}\n`;
+const compareBytes = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => compareBytes(a.relative_path, b.relative_path)) }, null, 2)}\n`;
 const filesUnder = (directory, prefix = "") => {
   const output = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -50,6 +52,13 @@ const validateMedia = (path, entry) => {
   const bytes = readFileSync(path);
   if (bytes.length < 128) throw new Error(`media evidence is too small: ${entry.path}`);
   if (entry.kind === "screenshot" && !(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))) throw new Error(`screenshot is not a PNG: ${entry.path}`);
+  if (entry.kind === "screenshot") {
+    try {
+      const dimensions = `${execFileSync("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], { encoding: "utf8" })}`;
+      const values = [...dimensions.matchAll(/pixel(?:Width|Height):\s+(\d+)/g)].map((match) => Number(match[1]));
+      if (values.length !== 2 || values.some((value) => value < 2)) throw new Error("invalid screenshot dimensions");
+    } catch (error) { throw new Error(`screenshot cannot be decoded by native tooling: ${entry.path}`); }
+  }
   if (entry.kind === "recording" && !(bytes.subarray(4, 8).toString("ascii") === "ftyp" || bytes.subarray(0, 4).toString("ascii") === "\x1aE\xdf\xa3")) throw new Error(`recording is not a recognized media file: ${entry.path}`);
 };
 const checkEvidence = (manifest, dir, pass) => {
@@ -85,13 +94,34 @@ const checkPhaseChain = (manifest, pass) => {
 const checkC0Pass = (manifest, inventory, artifactRootPath, dir) => {
   if (manifest.milestone !== "C0-LIVE") throw new Error("only C0 profile is implemented for observed pass validation");
   if (!artifactRootPath) throw new Error("pass requires --artifact-root");
+  if (!/^[0-9a-f]{64}$/.test(manifest.collector_kit_sha256 ?? "")) throw new Error("pass requires an immutable collector-kit digest");
   const sidecars = actualSidecars(artifactRootPath, inventory);
   if (sidecars.sidecar !== sidecars.npmSidecar || sidecars.sidecar !== manifest.release_verification.sidecar_sha256) throw new Error("ZIP/npm/installed sidecar bytes are not identical");
   const zip = artifactBy(inventory, ".zip")[0]; const npm = artifactBy(inventory, ".tgz")[0];
   if (manifest.release_verification.zip_sha256 !== zip.sha256 || manifest.release_verification.npm_sha256 !== npm.sha256) throw new Error("release artifacts are not bound to inventory");
   if (!/^Developer ID Application: .+\([A-Z0-9]+\)$/.test(manifest.release_verification.identity)) throw new Error("pass requires exact Developer ID identity");
   if (Object.values(manifest.release_verification.outcomes).some((value) => value !== "pass") || !manifest.release_verification.commands.length || manifest.release_verification.commands.some((command) => command.status !== "pass")) throw new Error("pass requires complete release verification");
+  const requiredCommands = ["codesign", "xcrun stapler", "spctl"];
+  if (!requiredCommands.every((needle) => manifest.release_verification.commands.some((command) => command.command.includes(needle)))) throw new Error("pass requires the complete signed/notarized/stapled/Gatekeeper command set");
   for (const command of manifest.release_verification.commands) { const path = join(dir, command.output_path); if (!pathIn(dir, command.output_path) || !existsSync(path) || fileSha(path) !== command.output_sha256) throw new Error(`release output is not evidence-bound ${command.output_path}`); }
+  const extracted = mkdtempSync(join(tmpdir(), "enclavis-live-proof-"));
+  try {
+    execFileSync("unzip", ["-q", "-o", join(artifactRootPath, zip.relative_path), "-d", extracted], { stdio: "pipe" });
+    for (const path of filesUnder(extracted)) if (path.includes("/../") || path.startsWith("../")) throw new Error("ZIP contains an unsafe path");
+    const app = join(extracted, "Enclavis Connect.app");
+    const nested = join(app, "Contents/MacOS/connectd");
+    if (!existsSync(app) || !existsSync(nested) || fileSha(nested) !== sidecars.sidecar) throw new Error("extracted distributed app sidecar is not bound to the release bytes");
+    const verify = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: "pipe" });
+    const codesign = verify("codesign", ["--verify", "--deep", "--strict", app]);
+    const details = verify("codesign", ["-dv", "--verbose=4", app]);
+    const sidecarDetails = verify("codesign", ["-dv", "--verbose=4", nested]);
+    const combined = `${details}\n${sidecarDetails}`;
+    if (!/^Authority=Developer ID Application: .+\([A-Z0-9]+\)$/m.test(combined) || /Timestamp=none/m.test(combined) || !/flags=.*runtime/m.test(combined) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(combined)) throw new Error("distributed app/nested sidecar is not securely Developer ID signed");
+    void codesign;
+    verify("xcrun", ["stapler", "validate", app]);
+    verify("spctl", ["--assess", "--type", "execute", "--verbose=4", app]);
+  } catch (error) { throw new Error(`independent distributed release verification failed: ${error instanceof Error ? error.message : String(error)}`); }
+  finally { rmSync(extracted, { recursive: true, force: true }); }
   const roles = manifest.environments ?? []; if (roles.length !== 2 || new Set(roles.map((e) => e.role)).size !== 2 || new Set(roles.map((e) => e.machine_id)).size !== 2 || !roles.some((e) => e.role === "desktop") || !roles.some((e) => e.role === "cli")) throw new Error("C0 pass requires distinct desktop and CLI environments");
   for (const env of roles) {
     if (!env.fresh || env.cpu_architecture !== "arm64" || !env.reboot_verified || env.boot_identity_before === env.boot_identity_after) throw new Error(`environment ${env.role} is not fresh/rebooted arm64 evidence`);

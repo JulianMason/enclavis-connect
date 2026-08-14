@@ -6,8 +6,9 @@ import { join } from "node:path";
 // This is the only production macOS release state machine. It intentionally has
 // no ad-hoc or simulated branch: missing Apple credentials fail before mutation.
 const root = new URL("..", import.meta.url).pathname;
-const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, stdio: "inherit", ...options });
-const capture = (file, args) => spawnSync(file, args, { cwd: root, encoding: "utf8" });
+const releaseEnv = { ...process.env, APPLE_SIGNING_IDENTITY: process.env.DEVELOPER_ID_APPLICATION ?? "" };
+const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, stdio: "inherit", env: releaseEnv, ...options });
+const capture = (file, args) => spawnSync(file, args, { cwd: root, encoding: "utf8", env: releaseEnv });
 const sidecar = join(root, "artifacts/connectd-macos-arm64");
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const appSidecar = join(app, "Contents/MacOS/connectd");
@@ -35,12 +36,18 @@ const recordTool = (file, args, label) => {
 const verifySignature = (path, label, requireRuntime = false) => {
   const result = capture("codesign", ["-d", "--verbose=4", "--entitlements", "-", path]);
   const text = `${redact(result.stdout ?? "")}\n${redact(result.stderr ?? "")}`;
-  failIf(result.status !== 0 || !text.includes(`Authority=${identity}`) || !/Timestamp=/.test(text) || (requireRuntime && !/flags=0x10000\(runtime\)/.test(text)) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(text), `${label} is not signed by the exact Developer ID identity with a secure timestamp, required runtime flag, and safe entitlements`);
+  failIf(result.status !== 0 || !text.includes(`Authority=${identity}`) || !/Timestamp=(?!none\b).+/.test(text) || (requireRuntime && !/flags=.*runtime/.test(text)) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(text), `${label} is not signed by the exact Developer ID identity with a secure timestamp, required runtime flag, and safe entitlements`);
   const outputPath = join(root, `artifacts/release-verification/${label.replaceAll(/[^A-Za-z0-9._-]/g, "-")}.txt`); mkdirSync(join(root, "artifacts/release-verification"), { recursive: true }); const output = `$ codesign -d --verbose=4 --entitlements - ${redact(path)}\n${text}`; writeFileSync(outputPath, output); verificationOutputs.push({ command: `codesign -d --verbose=4 --entitlements - ${redact(path)}`, output_path: `artifacts/release-verification/${outputPath.split("/").at(-1)}`, output_sha256: hashBytes(output), status: "pass" });
 };
 
 if (!identity || !/^Developer ID Application: .+\([A-Z0-9]+\)$/.test(identity)) throw new Error("C0 production release blocked: DEVELOPER_ID_APPLICATION must be an exact Developer ID Application identity");
 if (!notaryProfile) throw new Error("C0 production release blocked: NOTARYTOOL_PROFILE keychain profile is required");
+const availableIdentities = capture("security", ["find-identity", "-v", "-p", "codesigning"]);
+failIf(availableIdentities.status !== 0 || !availableIdentities.stdout.includes(`\"${identity}\"`), "C0 production release blocked: the exact Developer ID Application identity is not available in the keychain");
+for (const tool of ["codesign", "security", "xcrun", "spctl", "ditto", "pnpm"]) {
+  const available = capture("which", [tool]);
+  failIf(available.status !== 0, `C0 production release blocked: required tool ${tool} is unavailable`);
+}
 failIf(!/^[0-9a-f]{40}$/.test(sourceCommit), "release source commit is unavailable");
 failIf(spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout.trim() !== "", "release requires a clean source checkout");
 for (const target of [sidecar, npm, zip, join(root, "artifacts/release-inventory.json"), join(root, "artifacts/notarytool-result.json"), join(root, "artifacts/notarytool-log.json"), join(root, "artifacts/live-proof-release-verification.json")]) if (existsSync(target) && !lstatSync(target).isFile()) throw new Error(`release output target is not a regular file: ${target}`);
@@ -56,23 +63,24 @@ run("pnpm", ["run", "package:daemon"]);
 requireFile(sidecar, "canonical SEA sidecar");
 run("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity, sidecar]);
 verifySignature(sidecar, "sea", true);
-run("codesign", ["--verify", "--strict", "--verbose=2", sidecar]);
+recordTool("codesign", ["--verify", "--strict", "--verbose=2", sidecar], "codesign-verify-sea");
 
 // The signed SEA is the canonical byte sequence. Every later package receives a copy.
 const runtimeInput = join(root, "packages/connect/dist/runtime/connectd-macos-arm64");
 mkdirSync(join(root, "packages/connect/dist/runtime"), { recursive: true });
 copyFileSync(sidecar, runtimeInput);
-run("pnpm", ["--filter", "@enclavis/connect", "pack", "--pack-destination", "artifacts"]);
 run("pnpm", ["--filter", "@enclavis/desktop", "build"]);
-requireFile(npm, "npm release tarball");
 requireFile(appSidecar, "Tauri external sidecar");
+failIf(hashFile(sidecar) !== hashFile(appSidecar), "Tauri changed the exact signed SEA bytes while embedding the external sidecar");
+copyFileSync(appSidecar, runtimeInput);
+run("pnpm", ["--filter", "@enclavis/connect", "pack", "--pack-destination", "artifacts"]);
+requireFile(npm, "npm release tarball");
 const npmSidecar = execFileSync("tar", ["-xOf", npm, "package/dist/runtime/connectd-macos-arm64"]);
-failIf(hashFile(sidecar) !== hashFile(appSidecar) || hashBytes(npmSidecar) !== hashFile(sidecar), "signed SEA bytes differ across canonical, npm and Tauri copies");
+failIf(hashBytes(npmSidecar) !== hashFile(appSidecar), "signed Tauri sidecar bytes differ from the npm runtime copy");
 
-// Nested code is already signed. Only the outer app is signed here; --deep is verification only.
-run("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity, app]);
+// Tauri owns the single nested-code signing traversal. This state machine only verifies it.
 verifySignature(app, "app", true);
-run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+recordTool("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app], "codesign-verify-app");
 
 const staging = mkdtempSync(join(root, "artifacts/.notary-") );
 const notaryZip = join(staging, "Enclavis-Connect-notary.zip");
@@ -80,9 +88,9 @@ try {
   run("ditto", ["-c", "-k", "--keepParent", app, notaryZip]);
   const args = ["notarytool", "submit", notaryZip, "--wait", "--output-format", "json", "--keychain-profile", notaryProfile];
   const result = capture("xcrun", args);
-  const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  writeFileSync(join(root, "artifacts/notarytool-result.json"), redact(output));
-  verificationOutputs.push({ command: redact(`xcrun ${args.join(" ")}`), output_path: "artifacts/notarytool-result.json", output_sha256: hashBytes(redact(output)), status: result.status === 0 ? "pass" : "fail" });
+  const output = redact(result.stdout ?? "");
+  writeFileSync(join(root, "artifacts/notarytool-result.json"), output);
+  verificationOutputs.push({ command: redact(`xcrun ${args.join(" ")}`), output_path: "artifacts/notarytool-result.json", output_sha256: hashBytes(output), status: result.status === 0 ? "pass" : "fail" });
   failIf(result.status !== 0, "Apple notarization command failed");
   let submission;
   try { submission = JSON.parse(result.stdout ?? ""); } catch { throw new Error("notarytool Accepted result was not valid JSON"); }
@@ -90,7 +98,7 @@ try {
   const submissionId = submission.id ?? submission.submissionId;
   failIf(typeof submissionId !== "string" || submissionId.length < 8, "notarytool Accepted result did not include a submission id");
   const logArgs = ["notarytool", "log", submissionId, "--output-format", "json", "--keychain-profile", notaryProfile];
-  const logResult = capture("xcrun", logArgs); const logOutput = `${logResult.stdout ?? ""}\n${logResult.stderr ?? ""}`; writeFileSync(join(root, "artifacts/notarytool-log.json"), redact(logOutput)); verificationOutputs.push({ command: redact(`xcrun ${logArgs.join(" ")}`), output_path: "artifacts/notarytool-log.json", output_sha256: hashBytes(redact(logOutput)), status: logResult.status === 0 ? "pass" : "fail" });
+  const logResult = capture("xcrun", logArgs); const logOutput = redact(logResult.stdout ?? ""); writeFileSync(join(root, "artifacts/notarytool-log.json"), logOutput); verificationOutputs.push({ command: redact(`xcrun ${logArgs.join(" ")}`), output_path: "artifacts/notarytool-log.json", output_sha256: hashBytes(logOutput), status: logResult.status === 0 ? "pass" : "fail" });
   failIf(logResult.status !== 0, "notarytool log retrieval failed");
   let notaryLog; try { notaryLog = JSON.parse(logResult.stdout ?? ""); } catch { throw new Error("notarytool log was not valid JSON"); }
   const issues = Array.isArray(notaryLog.issues) ? notaryLog.issues : [];
@@ -108,7 +116,7 @@ try {
     failIf(hashFile(extractedSidecar) !== hashFile(sidecar), "post-staple extracted sidecar differs from the signed canonical SEA");
     verifySignature(extractedSidecar, "extracted-sea", true);
     verifySignature(extractedApp, "extracted-app", true);
-    run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", extractedApp]);
+    recordTool("codesign", ["--verify", "--deep", "--strict", "--verbose=2", extractedApp], "codesign-verify-extracted-app");
     recordTool("xcrun", ["stapler", "validate", extractedApp], "stapler-validate-extracted");
     recordTool("spctl", ["--assess", "--type", "execute", "--verbose", extractedApp], "gatekeeper-extracted");
   } finally { rmSync(extracted, { recursive: true, force: true }); }

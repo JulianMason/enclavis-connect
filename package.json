@@ -20,11 +20,13 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon typecheck",
+    "typecheck:contracts": "pnpm --filter @enclavis/connect build && tsc -p tsconfig.contracts.json --noEmit",
     "guard": "node scripts/architecture-guard.mjs && node scripts/source-scan.mjs",
     "validate:live-proof": "node scripts/validate-live-proof.mjs",
     "package:spike": "node scripts/packaging-spike.mjs",
     "record:c0-blocker": "node scripts/record-c0-blocker.mjs",
     "live:c0": "node scripts/live-proof-c0.mjs",
+    "export:collector-kit": "node scripts/export-collector-kit.mjs",
     "release:macos": "node scripts/release-macos.mjs",
     "package:daemon": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter @enclavis/connect pack --pack-destination artifacts",
@@ -33,7 +35,7 @@
     "smoke:desktop": "node scripts/desktop-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
-    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run test && pnpm run guard && pnpm run validate:live-proof && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
+    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && pnpm run validate:live-proof && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

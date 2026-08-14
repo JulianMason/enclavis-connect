@@ -35,8 +35,8 @@ describe("source-generated Executor manifest", () => {
     expect(manifest.entries.filter((entry: { category: string }) => entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging").every((entry: { connect_owner: string }) => entry.connect_owner === "HostComposition")).toBe(true);
     expect(manifest.entries.some((entry: { connect_owner: string }) => entry.connect_owner === "AgentAccess")).toBe(true);
     expect(manifest.entries.filter((entry: { connect_owner: string }) => entry.connect_owner === "AgentAccess").every((entry: { capability_id: string }) => /opencode|connect-handoff|mcp-client|real-agent|agent-session/i.test(entry.capability_id))).toBe(true);
-    const allowedDelivery = new Set(["C1/C1-LIVE", "C2/C2-LIVE", "C3/C3-LIVE", "C4/C4-LIVE", "C5/C5-LIVE", "post-beta-unsupported/post-beta-unsupported"]);
-    expect(manifest.entries.every((entry: { delivery_task: string; live_proof: string }) => allowedDelivery.has(`${entry.delivery_task}/${entry.live_proof}`))).toBe(true);
+    const allowedDelivery = new Set(["C1/C1-LIVE", "C2/C2-LIVE", "C3/C3-LIVE", "C4/C4-LIVE", "C5/C5-LIVE"]);
+    expect(manifest.entries.every((entry: { delivery_task: string; live_proof?: string }) => entry.delivery_task === "post-beta-unsupported" ? entry.live_proof === undefined : allowedDelivery.has(`${entry.delivery_task}/${entry.live_proof}`))).toBe(true);
     expect(manifest.entries.some((entry: { delivery_task: string }) => entry.delivery_task === "C4")).toBe(true);
     expect(manifest.entries.every((entry: { shipped_reachable: boolean; disposition: string }) => !entry.shipped_reachable && entry.disposition === "blocking_gap")).toBe(true);
     expect(new Set(manifest.entries.map((entry: { capability_id: string }) => entry.capability_id)).size).toBe(manifest.entries.length);

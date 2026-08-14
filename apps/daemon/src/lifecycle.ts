@@ -1,10 +1,11 @@
 import { isSea } from "node:sea";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize, relative } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
+import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 
 const launchAgentLabel = "com.enclavis.connect.connectd";
 const ownershipMarkerName = ".connect-owner";
@@ -19,7 +20,7 @@ const sidecarPath = (): string => {
   throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
 };
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const lockPath = () => join(dataDirectory(), "connectd.owner.lock");
+const lockPath = () => ownerLockPath(dataDirectory());
 const markerPath = () => join(dataDirectory(), ownershipMarkerName);
 const installedSidecarPath = () => join(dataDirectory(), "connectd-macos-arm64");
 const ownedStatePaths = (): readonly string[] => [
@@ -27,8 +28,12 @@ const ownedStatePaths = (): readonly string[] => [
   join(dataDirectory(), "connect.sqlite"),
   join(dataDirectory(), "connect.sqlite-wal"),
   join(dataDirectory(), "connect.sqlite-shm"),
+  join(dataDirectory(), "connect.sqlite-journal"),
   socketPath(),
   lockPath(),
+  join(dataDirectory(), "connectd-owner.sqlite-wal"),
+  join(dataDirectory(), "connectd-owner.sqlite-shm"),
+  join(dataDirectory(), "connectd-owner.sqlite-journal"),
   installedSidecarPath(),
   join(dataDirectory(), "connectd.log"),
   join(dataDirectory(), "connectd.error.log"),
@@ -63,16 +68,6 @@ const launchctl = (args: readonly string[], allowFailure = false): string => {
   catch (error) { if (allowFailure) return ""; throw error; }
 };
 const loaded = (): boolean => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true).length > 0;
-const ownerLockIsLive = (): boolean => {
-  try {
-    const record = JSON.parse(readFileSync(lockPath(), "utf8")) as { pid?: number };
-    if (!record.pid || !Number.isInteger(record.pid)) return false;
-    process.kill(record.pid, 0); return true;
-  } catch (error) {
-    return error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 const launchAgentPlist = (): string => {
   const data = dataDirectory();
   const installed = installedSidecarPath();
@@ -83,7 +78,8 @@ const launchAgentPlist = (): string => {
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
 <key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
 <key>RunAtLoad</key><true/>
-<key>KeepAlive</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>ThrottleInterval</key><integer>1</integer>
 <key>ProcessType</key><string>Background</string>
 <key>StandardOutPath</key><string>${xml(join(data, "connectd.log"))}</string>
 <key>StandardErrorPath</key><string>${xml(join(data, "connectd.error.log"))}</string>
@@ -96,10 +92,9 @@ const installStableSidecar = (source: string): boolean => {
   const destination = installedSidecarPath();
   if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) return false;
   const temporary = `${destination}.tmp-${process.pid}`;
-  copyFileSync(source, temporary);
-  // The signed source is never chmod'ed. A newly copied stable executable is
-  // created with the executable mode before launchd can observe it.
-  execFileSync("chmod", ["755", temporary]);
+  // Preserve the signed source mode byte-for-byte; never chmod a signed
+  // resource during lifecycle installation.
+  execFileSync("cp", ["-p", source, temporary]);
   renameSync(temporary, destination);
   return true;
 };
@@ -119,19 +114,13 @@ const writeValidatedPlist = (path: string, content: string): void => {
 const waitForSettlement = async (timeout = 5_000, requireUnloaded = true): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !existsSync(lockPath())) return;
+    if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  // A daemon that rejected its database during launch can leave a stale
-  // owner record after launchd has booted it out. Recover only a lock whose
-  // recorded PID is dead, and only remove the socket after that same proof.
-  if (existsSync(lockPath()) && !ownerLockIsLive()) {
-    try { unlinkSync(lockPath()); } catch {}
-  }
-  if ((!requireUnloaded || !loaded()) && existsSync(socketPath()) && !existsSync(lockPath())) {
+  if ((!requireUnloaded || !loaded()) && existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) {
     try { unlinkSync(socketPath()); } catch {}
   }
-  if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !existsSync(lockPath())) return;
+  if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
   throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
 };
 const waitForLoaded = async (timeout = 5_000): Promise<void> => {
@@ -204,7 +193,7 @@ const stop = async (): Promise<void> => {
     launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
     launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   }
-  await waitForSettlement(15_000, false);
+  await waitForSettlement(15_000, true);
 };
 
 const uninstall = async (removeState: boolean): Promise<void> => {
@@ -213,7 +202,7 @@ const uninstall = async (removeState: boolean): Promise<void> => {
   // launchd may immediately re-adopt the process while it is settling.
   if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
   let settlementError: unknown;
-  try { await waitForSettlement(15_000, false); } catch (error) { settlementError = error; }
+  try { await waitForSettlement(15_000, true); } catch (error) { settlementError = error; }
   // Uninstall owns the registration independently of database validity. A
   // corrupt/missing DB must not strand a LaunchAgent even when the failed
   // process leaves a bounded stale owner record behind.

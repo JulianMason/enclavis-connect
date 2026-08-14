@@ -14,7 +14,8 @@ const makeBlocked = (milestone = "C0-LIVE") => {
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
   const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: sourceCommit, artifacts: [{ name: "Desktop ZIP", relative_path: "release/Desktop.zip", sha256: sha("zip") }, { name: "npm tarball", relative_path: "release/connect.tgz", sha256: sha("npm") }] };
   const inventoryBytes = `${JSON.stringify(inventory, null, 2)}\n`;
-  const artifactSet = sha(`${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => a.relative_path.localeCompare(b.relative_path)) }, null, 2)}\n`);
+  const compareBytes = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
+  const artifactSet = sha(`${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => compareBytes(a.relative_path, b.relative_path)) }, null, 2)}\n`);
   const directory = join(tmpdir(), `enclavis-connect-proof-${process.pid}-${Math.random().toString(16).slice(2)}`, milestone, artifactSet);
   mkdirSync(directory, { recursive: true });
   const note = "Observed local release preflight; Apple signing credentials and clean acceptance environments were unavailable.\n";

@@ -1,6 +1,7 @@
 import { request } from "node:http";
 import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
+import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 
 export const controlSocketPath = (): string =>
@@ -23,7 +24,9 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 2_00
         }
         try {
           settled = true;
-          resolve(JSON.parse(body) as ControlStatusV1);
+          const value: unknown = JSON.parse(body);
+          if (!value || typeof value !== "object" || !("product" in value) || !validateProductProjection(value.product)) { fail(new Error("connectd returned invalid product projection")); return; }
+          resolve(value as ControlStatusV1);
         } catch {
           fail(new Error("connectd returned invalid status JSON"));
         }

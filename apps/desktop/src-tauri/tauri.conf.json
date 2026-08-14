@@ -19,6 +19,6 @@
     "icon": [],
     "externalBin": ["binaries/connectd"],
     "resources": ["THIRD_PARTY_NOTICES", "LICENSE", "NODE_RUNTIME_LICENSE", "resources/licenses"],
-    "macOS": { "minimumSystemVersion": "14.0" }
+    "macOS": { "minimumSystemVersion": "14.0", "entitlements": "entitlements.plist" }
   }
 }

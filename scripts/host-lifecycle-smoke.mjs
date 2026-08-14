@@ -14,10 +14,27 @@ let packageRoot;
 let cli;
 let sidecar;
 const run = (args, commandEnv = env) => execFileSync(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const launchdPid = () => {
+  try {
+    const output = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { encoding: "utf8" });
+    const pid = output.match(/\bpid = (\d+)\b/)?.[1];
+    return pid ? Number(pid) : undefined;
+  } catch { return undefined; }
+};
 const mustFail = (args, commandEnv) => {
   try { run(args, commandEnv); throw new Error(`expected lifecycle command to fail: ${args.join(" ")}`); } catch (error) {
     if (error instanceof Error && error.message.startsWith("expected lifecycle")) throw error;
   }
+};
+const waitForLaunchdPid = async (timeout = 5_000) => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    const pid = launchdPid();
+    if (pid) return pid;
+    await sleep(50);
+  }
+  return undefined;
 };
 try {
   execFileSync("tar", ["-xzf", tarball, "-C", staging]);
@@ -31,7 +48,7 @@ try {
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
   const stableSidecar = join(data, "connectd-macos-arm64");
-  if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock"))) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar and exact data/socket paths");
+  if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, and conditional crash-only KeepAlive");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;
   run(["install"]);
@@ -43,6 +60,25 @@ try {
   run(["install"], changedEnv);
   if (!readFileSync(launchAgent, "utf8").includes(stableSidecar) || readFileSync(launchAgent, "utf8").includes(alternateSidecar) || !readFileSync(stableSidecar).equals(readFileSync(alternateSidecar))) throw new Error("changed sidecar install did not atomically replace the stable installed sidecar");
   env.ENCLAVIS_CONNECT_SIDECAR = alternateSidecar;
+  run(["start"]);
+  const crashedPid = await waitForLaunchdPid();
+  if (!crashedPid) throw new Error("packaged start did not expose one LaunchAgent PID");
+  // launchd applies its ten-second minimum-runtime throttle to a newly
+  // bootstrapped agent; let the healthy process clear that policy before the
+  // intentional crash observation.
+  await sleep(10_500);
+  execFileSync("kill", ["-KILL", String(crashedPid)]);
+  let restartedPid;
+  const restartDeadline = Date.now() + 5_000;
+  while (Date.now() < restartDeadline) {
+    const candidate = launchdPid();
+    if (candidate && candidate !== crashedPid) { restartedPid = candidate; break; }
+    await sleep(50);
+  }
+  if (!restartedPid || restartedPid === crashedPid) throw new Error("crash-only KeepAlive did not produce one bounded distinct restart");
+  run(["stop"]);
+  await sleep(250);
+  if (launchdPid()) throw new Error("clean lifecycle stop respawned the LaunchAgent");
   run(["start"]);
   rmSync(alternateSidecar);
   const sourceRemovedStatus = JSON.parse(run(["status"]));

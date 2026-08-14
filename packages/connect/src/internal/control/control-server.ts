@@ -4,6 +4,7 @@ import type { ProductProjection } from "../projection/product-projection.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
+import { validateProductProjection } from "../../contracts/validation.js";
 import { controlSocketPath } from "./control-client.js";
 
 export interface ControlServer {
@@ -18,12 +19,11 @@ export const removeStaleControlSocket = (socketPath: string): void => {
   }
 };
 
-const statusFor = async (projection: ProductProjection, database: OwnerDatabase): Promise<ControlStatusV1> => ({
-  schema: "ControlStatusV1",
-  product: await projection.snapshot(),
-  database: { owner: "connectd", schemaVersion: database.schemaVersion },
-  credentialStore: inspectCredentialStore(),
-});
+const statusFor = async (projection: ProductProjection, database: OwnerDatabase): Promise<ControlStatusV1> => {
+  const product = await projection.snapshot();
+  if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
+  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore() };
+};
 
 export const startControlServer = async (
   projection: ProductProjection,

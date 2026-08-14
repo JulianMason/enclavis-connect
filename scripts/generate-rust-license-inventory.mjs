@@ -17,7 +17,7 @@ const expressionIds = (expression) => {
   return found;
 };
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const stableBytes = (bytes) => Buffer.from(bytes.toString("utf8").replaceAll("\r\n", "\n").replaceAll("\r", "\n").normalize("NFC"));
+const exactBytes = (bytes) => Buffer.from(bytes);
 const filesFor = (directory) => readdirSync(directory).filter((name) => /^(?:license|licen[cs]e|copying|unlicense|copyright)/i.test(name)).map((name) => join(directory, name)).filter((path) => { try { return readFileSync(path).length >= 300; } catch { return false; } });
 const marker = {
   "0BSD": /zero-clause|permission to use, copy, modify, and\/or distribute/i,
@@ -35,21 +35,36 @@ const marker = {
   "LLVM-exception": /llvm exception/i,
 };
 const localText = (pkg, id) => {
-  if (!pkg.source && id === "MIT" && existsSync(join(root, "LICENSE"))) return { path: "LICENSE", bytes: stableBytes(readFileSync(join(root, "LICENSE"))) };
+  if (!pkg.source && id === "MIT" && existsSync(join(root, "LICENSE"))) return { path: "LICENSE", bytes: exactBytes(readFileSync(join(root, "LICENSE"))), checksum: undefined };
   const directory = dirname(pkg.manifest_path);
   const candidates = filesFor(directory);
+  const checked = (path, sourcePath) => {
+    const bytes = exactBytes(readFileSync(path));
+    if (pkg.source) {
+      const checksumPath = join(directory, ".cargo-checksum.json");
+      if (existsSync(checksumPath)) {
+        const checksums = JSON.parse(readFileSync(checksumPath, "utf8"));
+        const relativePath = path.slice(directory.length + 1);
+        const expected = checksums.files?.[relativePath];
+        if (typeof expected !== "string" || digest(bytes) !== expected) throw new Error(`${pkg.name}@${pkg.version}: licence bytes do not match .cargo-checksum.json for ${relativePath}`);
+        return { path: sourcePath, bytes, checksum: expected };
+      }
+      return { path: sourcePath, bytes, checksum: undefined };
+    }
+    return { path: sourcePath, bytes, checksum: undefined };
+  };
   if (pkg.license_file) {
     const path = join(directory, pkg.license_file);
     if (!existsSync(path)) throw new Error(`${pkg.name}@${pkg.version}: Cargo license_file is missing`);
-    return { path: `${pkg.name}@${pkg.version}/${pkg.license_file}`, bytes: stableBytes(readFileSync(path)) };
+    return checked(path, `${pkg.name}@${pkg.version}/${pkg.license_file}`);
   }
   const matching = candidates.filter((path) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", "")));
-  if (matching.length === 1) return { path: `${pkg.name}@${pkg.version}/${matching[0].slice(directory.length + 1)}`, bytes: stableBytes(readFileSync(matching[0])) };
-  if (matching.length > 1) { const path = matching.sort()[0]; return { path: `${pkg.name}@${pkg.version}/${path.slice(directory.length + 1)}`, bytes: stableBytes(readFileSync(path)) }; }
+  if (matching.length === 1) return checked(matching[0], `${pkg.name}@${pkg.version}/${matching[0].slice(directory.length + 1)}`);
+  if (matching.length > 1) { const path = matching.sort()[0]; return checked(path, `${pkg.name}@${pkg.version}/${path.slice(directory.length + 1)}`); }
   const fallback = join(root, "docs/source/spdx", `${id}.txt`);
-  if (existsSync(fallback)) return { path: `docs/source/spdx/${id}.txt`, bytes: stableBytes(readFileSync(fallback)) };
+  if (existsSync(fallback)) return { path: `docs/source/spdx/${id}.txt`, bytes: exactBytes(readFileSync(fallback)), checksum: undefined };
   const canonical = orderedPackages.flatMap((candidate) => filesFor(dirname(candidate.manifest_path)).map((path) => ({ candidate, path }))).filter(({ path }) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", ""))).sort((a, b) => compare(`${a.candidate.name}/${a.path}`, `${b.candidate.name}/${b.path}`))[0];
-  if (canonical) return { path: `spdx/${id}.txt`, bytes: stableBytes(readFileSync(canonical.path)) };
+  if (canonical) return { path: `spdx/${id}.txt`, bytes: exactBytes(readFileSync(canonical.path)), checksum: undefined };
   throw new Error(`${pkg.name}@${pkg.version}: no package-local licence text for ${id}`);
 };
 const outputDir = join(root, "apps/desktop/src-tauri/resources/licenses");
@@ -57,7 +72,8 @@ rmSync(outputDir, { recursive: true, force: true }); mkdirSync(outputDir, { recu
 const packages = orderedPackages.map((pkg) => {
   const expression = pkg.license; const packageIds = expressionIds(expression); const covers = packageIds.map((id) => ({ id, source: localText(pkg, id) }));
   const outputName = `${pkg.name.replaceAll(/[^A-Za-z0-9._-]/g, "_")}-${pkg.version}.LICENSE.txt`;
-  const body = Buffer.from([`Package: ${pkg.name}@${pkg.version}`, `Declared SPDX expression: ${expression}`, ...covers.flatMap(({ id, source }) => [``, `===== ${id} =====`, `Source: ${source.path}`, source.bytes.toString("utf8").trimEnd()]), ""].join("\n"));
+  const sections = [Buffer.from(`Package: ${pkg.name}@${pkg.version}\nDeclared SPDX expression: ${expression}\n`), ...covers.flatMap(({ id, source }) => [Buffer.from(`\n===== ${id} =====\nSource: ${source.path}\n`), source.bytes, source.bytes.at(-1) === 10 ? Buffer.alloc(0) : Buffer.from("\n")]), Buffer.from("\n")];
+  const body = Buffer.concat(sections);
   writeFileSync(join(outputDir, outputName), body);
   return { name: pkg.name, version: pkg.version, license: expression, source: pkg.source ?? "workspace", bundled_text: `resources/licenses/${outputName}`, text_sha256: digest(body), covers: covers.map(({ id, source }) => ({ spdx: id, source_path: source.path, source_sha256: digest(source.bytes) })) };
 });

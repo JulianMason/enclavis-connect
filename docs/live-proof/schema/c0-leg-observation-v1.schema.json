@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://enclavis.dev/schemas/c0-leg-observation-v1.json",
+  "title": "C0LegObservationV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "source_commit", "artifact_set_sha256", "phase", "recorded_at", "previous_digest", "state_digest", "evidence_paths", "environment"],
+  "properties": {
+    "schema": { "const": "C0LegObservationV1" },
+    "source_commit": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "artifact_set_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "phase": { "enum": ["prepare", "pre-reboot", "post-reboot", "finalize"] },
+    "recorded_at": { "type": "string", "format": "date-time" },
+    "previous_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+    "state_digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "evidence_paths": { "type": "array", "items": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+" } },
+    "evidence_files": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["path", "sha256", "kind", "phase", "purpose"], "properties": { "path": { "type": "string" }, "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }, "kind": { "type": "string" }, "phase": { "type": "string" }, "purpose": { "type": "string" } } } },
+    "environment": { "type": "object" }
+  }
+}

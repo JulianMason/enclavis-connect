@@ -53,9 +53,11 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   const versionBefore = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
   const applicationIdBefore = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
   const userTablesBefore = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
-  if (existed && (applicationIdBefore !== 0 && applicationIdBefore !== applicationId || versionBefore !== 0 && versionBefore !== 1 || userTablesBefore.length !== 0)) {
+  const planned = new Set<string>(plannedTableNames);
+  const foreignTablesBefore = userTablesBefore.filter((table) => !planned.has(table.name));
+  if (existed && (applicationIdBefore !== 0 && applicationIdBefore !== applicationId || versionBefore !== 0 && versionBefore !== 1 || foreignTablesBefore.length !== 0)) {
     db.close();
-    throw new Error(`connectd refused existing foreign database before metadata mutation (application_id=${applicationIdBefore}, user_version=${versionBefore}, tables=${userTablesBefore.map((table) => table.name).join(",") || "none"})`);
+    throw new Error(`connectd refused existing foreign database before metadata mutation (application_id=${applicationIdBefore}, user_version=${versionBefore}, tables=${foreignTablesBefore.map((table) => table.name).join(",") || "none"})`);
   }
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId}; PRAGMA user_version = 1;`);
   chmodSync(path, 0o600);
@@ -63,15 +65,10 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
   if (version !== 1 || actualApplicationId !== applicationId) { db.close(); throw new Error("connectd database metadata pragmas are invalid"); }
   const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
-  const planned = new Set<string>(plannedTableNames);
   const unexpectedTables = userTables.filter((table) => !planned.has(table.name));
   if (unexpectedTables.length !== 0) {
     db.close();
     throw new Error(`connectd database contains tables outside the planned eight-table migration chain: ${unexpectedTables.map((table) => table.name).join(", ")}`);
-  }
-  if (userTables.length !== 0) {
-    db.close();
-    throw new Error(`C0 database contains unexpected user tables: ${userTables.map((table) => table.name).join(", ")}`);
   }
   return {
     path,

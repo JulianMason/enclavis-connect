@@ -18,24 +18,31 @@ export const createOwnerConfirmation = (input: {
   decisionDigest: digest(canonicalDecision(input.planId, input.planDigest, input.decision, input.confirmationContext)),
 });
 
-export const validateOwnerConfirmation = (confirmation: OwnerConfirmationV1): boolean =>
-  confirmation.schema === "OwnerConfirmationV1" && /^[0-9a-f]{64}$/.test(confirmation.planDigest) &&
-  confirmation.decisionDigest === digest(canonicalDecision(confirmation.planId, confirmation.planDigest, confirmation.decision, confirmation.confirmationContext));
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const validateOwnerConfirmation = (input: unknown): input is OwnerConfirmationV1 => {
+  if (!record(input) || input.schema !== "OwnerConfirmationV1" || typeof input.planId !== "string" || typeof input.planDigest !== "string" || !/^[0-9a-f]{64}$/.test(input.planDigest) || !["approve", "deny"].includes(String(input.decision)) || typeof input.confirmationContext !== "string" || typeof input.confirmedAt !== "string" || typeof input.decisionDigest !== "string") return false;
+  return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext));
+};
 
 /** Runtime boundary validation for JSON/control responses. */
-export const validateProductProjection = (projection: ProductProjectionV1): boolean => {
+export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
+  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess)) return false;
+  const projection = input as unknown as ProductProjectionV1;
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";
   const agentsEmpty = projection.agentAccess.status === "empty";
   const empty = connectionsEmpty && catalogueEmpty && agentsEmpty;
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
+  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Array.isArray(projection.agentAccess.agents)) return false;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;
-  if (!connectionsEmpty && (projection.connections.generation < 1 || connectionItems === 0)) return false;
+  if (!connectionsEmpty && (!Number.isInteger(projection.connections.generation) || projection.connections.generation < 1 || connectionItems === 0)) return false;
   if (catalogueEmpty && (projection.catalogue.authorityRevision !== 0 || catalogueItems !== 0)) return false;
-  if (!catalogueEmpty && (projection.catalogue.authorityRevision < 1 || catalogueItems === 0)) return false;
+  if (!catalogueEmpty && (!Number.isInteger(projection.catalogue.authorityRevision) || projection.catalogue.authorityRevision < 1 || catalogueItems === 0)) return false;
   if (agentsEmpty && projection.agentAccess.agents.length !== 0) return false;
   if (!agentsEmpty && projection.agentAccess.agents.length === 0) return false;
+  if (!["empty", "ready", "degraded"].includes(projection.connections.status) || !["empty", "ready", "degraded"].includes(projection.catalogue.status) || !["empty", "ready", "degraded"].includes(projection.agentAccess.status)) return false;
   if (projection.daemon.status === "healthy" && projection.daemon.mode !== (empty ? "empty" : "active")) return false;
   if (projection.daemon.status === "degraded" && projection.daemon.mode !== "degraded") return false;
   return true;

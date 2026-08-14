@@ -22,7 +22,8 @@ const entries = (release.artifacts ?? []).map((artifact) => {
   return { ...artifact, sha256: fileSha(path) };
 });
 if (entries.length !== 2 || entries.filter((entry) => entry.relative_path.endsWith(".zip")).length !== 1 || entries.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) throw new Error("C0 blocker requires exactly one Desktop ZIP and one npm tarball");
-const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: release.source_commit ?? commit, artifacts: entries.sort((a, b) => a.relative_path.localeCompare(b.relative_path)) };
+const compareBytes = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: commit, artifacts: entries.sort((a, b) => compareBytes(a.relative_path, b.relative_path)) };
 const inventoryBytes = `${JSON.stringify(inventory, null, 2)}\n`;
 const artifactSet = sha(inventoryBytes);
 const target = join(proofRoot, artifactSet);

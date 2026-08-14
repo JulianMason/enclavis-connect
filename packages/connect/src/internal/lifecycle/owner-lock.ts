@@ -1,36 +1,40 @@
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 
+/**
+ * The lock database is a kernel-backed owner lease. Its existence is never
+ * authority: the open connection's BEGIN EXCLUSIVE transaction is.
+ */
 export interface OwnerLock {
   readonly path: string;
   release(): void;
 }
 
-interface LockRecord {
-  readonly pid: number;
-  readonly token: string;
-  readonly startedAt: string;
-}
+export const ownerLockPath = (dataDir: string): string => join(dataDir, "connectd-owner.sqlite");
 
-const ownerLockPath = (dataDir: string): string => `${dataDir}/connectd.owner.lock`;
+const sqliteBusy = (error: unknown): boolean =>
+  error instanceof Error && /SQLITE_BUSY|database is locked/i.test(error.message);
 
-const processIsAlive = (pid: number): boolean => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
+export const ownerLockIsHeld = (dataDir: string): boolean => {
+  const path = ownerLockPath(dataDir);
+  if (!existsSync(path)) return false;
   try {
-    process.kill(pid, 0);
-    return true;
+    const probe = new DatabaseSync(path);
+    probe.exec("PRAGMA busy_timeout = 0");
+    try {
+      probe.exec("BEGIN EXCLUSIVE");
+      probe.exec("ROLLBACK");
+      probe.close();
+      return false;
+    } catch (error) {
+      probe.close();
+      if (sqliteBusy(error)) return true;
+      throw error;
+    }
   } catch (error) {
-    return error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
-const readRecord = (path: string): LockRecord | undefined => {
-  try {
-    const value = JSON.parse(readFileSync(path, "utf8")) as Partial<LockRecord>;
-    if (typeof value.pid !== "number" || typeof value.token !== "string" || typeof value.startedAt !== "string") return undefined;
-    return value as LockRecord;
-  } catch {
-    return undefined;
+    if (sqliteBusy(error)) return true;
+    return false;
   }
 };
 
@@ -38,41 +42,21 @@ export const acquireOwnerLock = (dataDir: string): OwnerLock => {
   mkdirSync(dirname(dataDir), { recursive: true, mode: 0o700 });
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   const path = ownerLockPath(dataDir);
-  const token = `${process.pid}:${Date.now()}:${Math.random().toString(16).slice(2)}`;
-  const record: LockRecord = { pid: process.pid, token, startedAt: new Date().toISOString() };
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const fd = openSync(path, "wx", 0o600);
-      try {
-        writeFileSync(fd, `${JSON.stringify(record)}\n`);
-      } finally {
-        closeSync(fd);
-      }
-      let released = false;
-      return {
-        path,
-        release: () => {
-          if (released) return;
-          released = true;
-          const current = readRecord(path);
-          if (current?.token === token) unlinkSync(path);
-        },
-      };
-    } catch (error) {
-      if (!(error instanceof Error) || !("code" in error) || (error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      const current = readRecord(path);
-      if (current && processIsAlive(current.pid)) throw new Error(`connectd is already owned by process ${current.pid}`);
-      if (attempt === 1) throw new Error(`connectd owner lock is stale but could not be recovered at ${path}`);
-      const quarantine = `${path}.stale-${process.pid}-${Date.now()}`;
-      try {
-        renameSync(path, quarantine);
-        try { unlinkSync(quarantine); } catch (unlinkError) {
-          if (!(unlinkError instanceof Error) || !("code" in unlinkError) || (unlinkError as NodeJS.ErrnoException).code !== "ENOENT") throw unlinkError;
-        }
-      } catch (renameError) {
-        if (!(renameError instanceof Error) || !("code" in renameError) || (renameError as NodeJS.ErrnoException).code !== "ENOENT") throw renameError;
-      }
-    }
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("PRAGMA busy_timeout = 0; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = NORMAL; BEGIN EXCLUSIVE;");
+  } catch (error) {
+    database.close();
+    if (sqliteBusy(error)) throw new Error("connectd is already owned by another process");
+    throw error;
   }
-  throw new Error(`could not acquire connectd owner lock at ${path}`);
+  let released = false;
+  return {
+    path,
+    release: () => {
+      if (released) return;
+      released = true;
+      try { database.exec("ROLLBACK"); } finally { database.close(); }
+    },
+  };
 };

@@ -21,7 +21,7 @@ const common = (executorSource, entry) => {
   })();
   const sourceLocators = entry.locators.map(({ path, line, suffix }) => `${path}#L${line}${suffix}`);
   const unsupportedDeployment = /(?:windows|linux|docker|cloudflare)/i.test(entry.capability_id) || entry.locators.some(({ path }) => /(?:windows|linux|docker|cloudflare)/i.test(path));
-  const delivery = unsupportedDeployment ? { delivery_task: "post-beta-unsupported", live_proof: "post-beta-unsupported" } : owner === "AgentAccess" ? { delivery_task: "C1", live_proof: "C1-LIVE" } : owner === "HostComposition" ? { delivery_task: "C5", live_proof: "C5-LIVE" } : /executor\.e2e\.e2e\.(?:cloud|hosted)\./i.test(entry.capability_id) ? { delivery_task: "C4", live_proof: "C4-LIVE" } : owner === "Connections" || ["openapi", "graphql", "mcp", "google_discovery", "microsoft_graph"].includes(entry.category) ? { delivery_task: "C2", live_proof: "C2-LIVE" } : { delivery_task: "C3", live_proof: "C3-LIVE" };
+  const delivery = unsupportedDeployment ? { delivery_task: "post-beta-unsupported" } : owner === "AgentAccess" ? { delivery_task: "C1", live_proof: "C1-LIVE" } : owner === "HostComposition" ? { delivery_task: "C5", live_proof: "C5-LIVE" } : /executor\.e2e\.e2e\.(?:cloud|hosted)\./i.test(entry.capability_id) ? { delivery_task: "C4", live_proof: "C4-LIVE" } : owner === "Connections" || ["openapi", "graphql", "mcp", "google_discovery", "microsoft_graph"].includes(entry.category) ? { delivery_task: "C2", live_proof: "C2-LIVE" } : { delivery_task: "C3", live_proof: "C3-LIVE" };
   return {
     capability_id: entry.capability_id,
     category: entry.category,
@@ -40,7 +40,8 @@ const extracted = [
   ...parsePresetRecords(executor.checkout),
   ...parseSemanticBehaviorInventory(executor.checkout),
 ];
-const entries = extracted.map((entry) => common(executor, entry)).sort((a, b) => a.capability_id.localeCompare(b.capability_id));
+const compareBytes = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+const entries = extracted.map((entry) => common(executor, entry)).sort((a, b) => compareBytes(a.capability_id, b.capability_id));
 const ids = new Set();
 const locators = new Set();
 for (const entry of entries) {
