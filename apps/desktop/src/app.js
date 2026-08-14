@@ -56,7 +56,7 @@ const refresh = async () => {
 const action = async (name, message, confirmation) => {
   if (confirmation && !window.confirm(confirmation)) return;
   status.textContent = message;
-  try { await host.lifecycle(name); transport.textContent = "Lifecycle action completed"; }
+  try { await host.lifecycle(name); transport.textContent = "Lifecycle action accepted; daemon is settling"; }
   catch (error) { status.textContent = `Connect action failed: ${error instanceof Error ? error.message : error}`; }
 };
 document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));

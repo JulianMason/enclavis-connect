@@ -90,13 +90,12 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (!["stop", "uninstall-preserve", "uninstall-remove"].includes(String(action))) { send(response, 400, JSON.stringify({ error: "invalid_lifecycle_action" })); return; }
         const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
         const args = lifecycleCommand(String(action));
-        const child = spawn(sidecar, args, { stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar } });
-        const exitCode = await new Promise<number>((resolve, reject) => {
-          child.once("error", reject);
-          child.once("exit", (code, signal) => resolve(typeof code === "number" ? code : signal ? 128 : 1));
-        });
-        if (exitCode !== 0) { send(response, 502, JSON.stringify({ error: "lifecycle_failed", action, exitCode })); return; }
-        send(response, 200, JSON.stringify({ schema: "LifecycleCompletedV1", action, terminal: "completed" })); return;
+        // Uninstall/stop can terminate this daemon. A detached short-lived
+        // child must finish the same lifecycle mapping after its parent exits;
+        // it is not a durable owner and carries no alternate product state.
+        const child = spawn(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar } });
+        child.unref();
+        send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" })); return;
       }
       send(response, 404, JSON.stringify({ error: "not_found" }));
     })().catch(() => send(response, 500, JSON.stringify({ error: "internal_error" })));
