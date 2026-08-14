@@ -49,6 +49,7 @@ const recordFile = (name, source) => { const path = join(proofRoot, "evidence", 
 const browserUrl = (output) => output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
 const transcript = [];
 const event = (surface, action, outcome) => transcript.push({ surface, action, outcome });
+let tauriForcedQuit = false;
 const statusFromCli = () => JSON.parse(run(cliPath, ["status"]));
 const openObservedBrowser = async () => {
   const output = run(cliPath, ["open"]);
@@ -58,7 +59,7 @@ const openObservedBrowser = async () => {
   const rendered = await navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]);
   return { observer, url, rendered, output };
 };
-const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (pid) { process.kill(pid, "SIGTERM"); await waitFor(() => !getTauriPid(binary), 5_000, "installed Tauri process termination"); } };
+const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (!pid) return; process.kill(pid, "SIGTERM"); try { await waitFor(() => !getTauriPid(binary), 2_000, "installed Tauri graceful termination"); } catch { const remaining = getTauriPid(binary); if (!remaining) return; tauriForcedQuit = true; process.kill(remaining, "SIGKILL"); await waitFor(() => !getTauriPid(binary), 3_000, "installed Tauri forced termination"); } };
 const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
 const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, `--c0-data-dir=${data}`, `--c0-socket=${socket}`, ...args], { env, stdio: "ignore" });
 const observeInstalledTauri = async (name, expectedWindowTitle) => {
@@ -162,7 +163,7 @@ try {
   await recoveredBrowser.observer.close();
   const afterTauriQuitPid = await stopTauri(tauriBinary).then(() => getPid());
   if (afterTauriQuitPid !== recoveredPid) throw new Error("fully quitting the Tauri control panel changed the connectd owner");
-  evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true, database_owner: "connectd" }));
+  evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd" }));
 
   run(cliPath, ["install"]);
   const browserPreserve = await openObservedBrowser();
