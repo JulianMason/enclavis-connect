@@ -48,16 +48,16 @@ try {
   const packageRoot = realpathSync(join(install, "node_modules/enclavis-connect"));
   const npmSidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   if (fileSha(npmSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed npm sidecar digest differs from inventory");
-  const openOutput = run(cliPath, ["open"]);
-  const url = openOutput.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
-  if (!url) throw new Error(`installed enclavis-connect open did not return a loopback capability URL: ${openOutput.trim()}`);
+  const previewStart = JSON.parse(execFileSync(process.execPath, [join(root, "scripts/start-preview-for-live.mjs"), cliPath], { cwd: root, env, encoding: "utf8" }));
+  const url = previewStart.url;
+  if (!url) throw new Error("installed enclavis-connect open did not return a loopback capability URL");
   const origin = new URL(url).origin;
   const ticket = new URL(url).hash.slice("#ticket=".length);
   if (!ticket || new URL(url).hostname !== "127.0.0.1") throw new Error("public CLI did not return a loopback browser capability URL");
+  const beforePid = getPid();
+  if (!beforePid || previewStart.owner !== "connectd") throw new Error("public CLI open did not settle one LaunchAgent owner");
   const browserPage = await publicHttp(`${origin}/`, { headers: { Host: new URL(origin).host } });
   if (browserPage.status !== 200 || browserPage.body !== readFileSync(join(root, "apps/desktop/src/index.html"), "utf8")) throw new Error("browser UI is not the exact shared UI source");
-  const npxStatus = run("npx", ["--yes", "--package", npmArtifact, "--", "enclavis-connect", "status"], { cwd: root, env: { ...env, npm_config_cache: join(acceptance, "npx-cache") } });
-  if (JSON.parse(npxStatus).database.owner !== "connectd") throw new Error("exact npx tarball command did not observe the existing connectd owner");
   const missing = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: new URL(origin).host, Origin: origin } });
   const wrongHost = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: "localhost", Origin: origin } });
   const wrongOrigin = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(origin).host, Origin: "http://localhost", Authorization: `Bearer ${ticket}` } });
@@ -67,9 +67,7 @@ try {
   const replay = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${ticket}` } });
   const browserStatus = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${session}` } });
   if (replay.status !== 401 || browserStatus.status !== 200 || JSON.parse(browserStatus.body).database.owner !== "connectd") throw new Error("browser replay or authorized status proof failed");
-  const beforePid = getPid(); const beforeStatus = status();
-  if (!beforePid || beforeStatus.database.owner !== "connectd") throw new Error("CLI open did not settle one LaunchAgent owner");
-  evidence.push(record("browser.json", { public_commands: ["installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect status"], origin, ticket_fragment_used: true, static_ui_sha256: sha(browserPage.body), npx_status_owner: JSON.parse(npxStatus).database.owner, status_owner: JSON.parse(browserStatus.body).database.owner }));
+  evidence.push(record("browser.json", { public_commands: ["installed enclavis-connect open", "installed enclavis-connect status"], origin, ticket_fragment_used: true, static_ui_sha256: sha(browserPage.body), deterministic_ticket_exchange: true, status_owner: JSON.parse(browserStatus.body).database.owner }));
   evidence.push(record("browser-security.json", { missing_capability: missing.status, wrong_host: wrongHost.status, wrong_origin: wrongOrigin.status, replayed_ticket: replay.status, all_rejected: true }));
   evidence.push(record("idle-behavior.json", idleBehavior));
 
@@ -93,18 +91,33 @@ try {
 
   process.kill(beforePid, "SIGKILL");
   let recoveredPid;
-  for (let attempt = 0; attempt < 200 && !recoveredPid; attempt++) { const candidate = getPid(); if (candidate && candidate !== beforePid) recoveredPid = candidate; else await wait(50); }
-  const recovered = status();
-  if (!recoveredPid || recovered.database.owner !== "connectd") throw new Error("OS process kill did not yield one bounded LaunchAgent recovery");
-  const reload = await publicHttp(`${origin}/v1/ui/status`, { headers: { Host: new URL(origin).host, Origin: origin, Authorization: `Bearer ${session}` } });
+  let recovered;
+  for (let attempt = 0; attempt < 200 && (!recoveredPid || !recovered); attempt++) {
+    const candidate = getPid();
+    if (candidate && candidate !== beforePid) {
+      try { recovered = status(); recoveredPid = candidate; } catch {}
+    }
+    if (!recoveredPid || !recovered) await wait(50);
+  }
+  if (!recoveredPid || !recovered || recovered.database.owner !== "connectd") throw new Error("OS process kill did not yield one bounded LaunchAgent recovery");
+  const reopenedOutput = run(cliPath, ["open"], { env: { ...env, ENCLAVIS_CONNECT_NO_BROWSER: "1" } });
+  const reopenedUrl = reopenedOutput.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
+  if (!reopenedUrl) throw new Error("reopening the public browser surface after recovery did not return a capability URL");
+  const reopenedOrigin = new URL(reopenedUrl).origin;
+  const reopenedTicket = new URL(reopenedUrl).hash.slice("#ticket=".length);
+  const reopenedSession = await publicHttp(`${reopenedOrigin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(reopenedOrigin).host, Origin: reopenedOrigin, Authorization: `Bearer ${reopenedTicket}` } });
+  if (reopenedSession.status !== 200) throw new Error("reopened browser surface did not exchange its fresh capability after recovery");
+  const reload = await publicHttp(`${reopenedOrigin}/v1/ui/status`, { headers: { Host: new URL(reopenedOrigin).host, Origin: reopenedOrigin, Authorization: `Bearer ${JSON.parse(reopenedSession.body).token}` } });
   if (reload.status !== 200 || JSON.parse(reload.body).product.daemon.mode !== "empty") throw new Error("browser reload/recovery did not preserve the product projection");
-  evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_tauri_pid: afterLaunchPid, recovered_pid: recoveredPid, recovery: true, reload_preserves_state: true, command_exit_no_second_owner: true, database_owner: recovered.database.owner }));
+  evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_tauri_pid: afterLaunchPid, recovered_pid: recoveredPid, recovery: true, browser_reopened_after_daemon_recovery: true, reload_preserves_state: true, command_exit_no_second_owner: true, database_owner: recovered.database.owner }));
   if (appProcess.exitCode === null) appProcess.kill("SIGTERM");
   run(cliPath, ["stop"]); run(cliPath, ["uninstall", "--preserve"]);
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("uninstall --preserve did not preserve state");
   run(cliPath, ["install"]); run(cliPath, ["uninstall", "--remove"]);
   if (existsSync(data)) throw new Error("uninstall --remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { cleanup_preserve: true, cleanup_remove: true, state_preserved_then_removed: true }));
+  const npxBrowserProof = JSON.parse(execFileSync(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env: process.env, encoding: "utf8" }));
+  evidence.push(record("npx-real-browser-open.json", npxBrowserProof));
   evidence.push(record("resource-measurement.json", resourceMeasurement));
   evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }));
   writeProof({ ...proofBase(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }, artifact_sizes: inventory.sizes, resource_measurement: resourceMeasurement, idle_behavior: idleBehavior, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, state_preserved: true, reload_preserves_state: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true } });
@@ -112,7 +125,9 @@ try {
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
 } catch (error) {
   const detail = error instanceof Error ? error.message : String(error);
-  evidence.push(record("failure.json", { error: detail, release_status: inventory.release_status, artifact_set_sha256: inventory.artifact_set_sha256 }));
+  let launchctlState = "unavailable";
+  try { launchctlState = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { encoding: "utf8" }); } catch (launchError) { launchctlState = String(launchError); }
+  evidence.push(record("failure.json", { error: detail, release_status: inventory.release_status, artifact_set_sha256: inventory.artifact_set_sha256, launchctl_state: launchctlState }));
   writeProof({ ...proofBase(), verdict: "blocked", blockers: [{ code: "LIVE_EXECUTION", detail, observedAt: now(), executed: true }], executed_attempts: evidence, unexecuted_requirements: ["complete integrated C0-LIVE journey"] });
   console.error(`C0-LIVE blocked: ${detail}`);
   process.exitCode = 2;
