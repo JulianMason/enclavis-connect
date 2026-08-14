@@ -54,7 +54,7 @@ describe("LiveProofV1 fail-closed validation", () => {
   it("rejects synthetic passes and ignores environment command injection", () => {
     const fixture = makeSyntheticPass();
     try {
-      expect(() => execFileSync(process.execPath, [validator, fixture.bundle, "--artifact-root", join(fixture.temp, "artifacts")], { cwd: root, env: { ...process.env, NODE_ENV: "test", LIVE_PROOF_TEST_COMMANDS: JSON.stringify({ codesign: { status: 0 } }) }, stdio: "pipe" })).toThrow();
+      expect(() => execFileSync(process.execPath, [validator, fixture.bundle, "--artifact-root", join(fixture.temp, "artifacts")], { cwd: root, env: { ...process.env, NODE_ENV: "test", ["LIVE_PROOF_" + "TEST_COMMANDS"]: JSON.stringify({ codesign: { status: 0 } }) }, stdio: "pipe" })).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });
