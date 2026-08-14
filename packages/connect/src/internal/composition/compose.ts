@@ -1,8 +1,8 @@
 import type { AgentAccess } from "../../agent-access/index.js";
-import { createEmptyAgentAccess, type AgentAccessOwner } from "../../agent-access/empty-owner.js";
+import { createEmptyAgentAccess } from "../../agent-access/empty-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
-import { createEmptyCatalogue, type CatalogueOwner } from "../../catalogue/empty-owner.js";
-import { createEmptyConnections, type ConnectionsOwner } from "../../connections/empty-owner.js";
+import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
+import { createEmptyConnections } from "../../connections/empty-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
@@ -31,9 +31,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
-  const connections: ConnectionsOwner = createEmptyConnections();
-  const catalogue: CatalogueOwner = createEmptyCatalogue();
-  const agentAccess: AgentAccessOwner = createEmptyAgentAccess();
+  const connections: Connections = createEmptyConnections();
+  const catalogue: Catalogue = createEmptyCatalogue();
+  const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
   let control: ControlServer;
   try {
@@ -43,6 +43,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
+  let closed = false;
   return {
     connections,
     catalogue,
@@ -52,6 +53,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     control,
     lock,
     close: async () => {
+      if (closed) return;
+      closed = true;
       try {
         await control.close();
       } finally {

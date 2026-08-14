@@ -1,17 +1,55 @@
+import { isSea } from "node:sea";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, normalize, relative } from "node:path";
+import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 
 const launchAgentLabel = "com.enclavis.connect.connectd";
-const dataDirectory = (): string =>
-  process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect");
-const socketPath = (): string =>
-  process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
+const ownershipMarkerName = ".connect-owner";
+const ownershipMarker = "Enclavis Connect owned data directory v1\n";
+const dataDirectory = (): string => process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect");
+const socketPath = (): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
 const launchAgentPath = (): string => join(homedir(), "Library", "LaunchAgents", `${launchAgentLabel}.plist`);
 const launchDomain = (): string => `gui/${process.getuid?.() ?? ""}`;
-const sidecarPath = (): string => process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
+const sidecarPath = (): string => {
+  if (process.env.ENCLAVIS_CONNECT_SIDECAR) return process.env.ENCLAVIS_CONNECT_SIDECAR;
+  if (isSea()) return process.execPath;
+  throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
+};
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+const lockPath = () => join(dataDirectory(), "connectd.owner.lock");
+const markerPath = () => join(dataDirectory(), ownershipMarkerName);
+
+const assertNarrowDataDirectory = (): string => {
+  const path = normalize(dataDirectory());
+  if (!isAbsolute(path)) throw new Error("Connect data directory must be absolute");
+  const broad = new Set([normalize("/"), normalize(homedir()), normalize(join(homedir(), "Library")), normalize(join(homedir(), "Library", "Application Support")), normalize("/tmp")]);
+  if (broad.has(path)) throw new Error(`refusing broad Connect data directory ${path}`);
+  return path;
+};
+
+const ensureOwnedDataDirectory = (): void => {
+  const path = assertNarrowDataDirectory();
+  if (existsSync(path) && !lstatSync(path).isDirectory()) throw new Error(`Connect data path is not a directory: ${path}`);
+  mkdirSync(path, { recursive: true, mode: 0o700 });
+  const marker = markerPath();
+  if (existsSync(marker)) {
+    if (readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
+    return;
+  }
+  const entries = readdirSync(path).filter((entry) => entry !== ".DS_Store");
+  if (entries.length !== 0) throw new Error(`refusing unowned non-empty Connect data directory: ${path}`);
+  const temporary = `${marker}.tmp-${process.pid}`;
+  writeFileSync(temporary, ownershipMarker, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, marker);
+};
+
+const launchctl = (args: readonly string[], allowFailure = false): string => {
+  try { return execFileSync("launchctl", [...args], { encoding: "utf8", stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"] }); }
+  catch (error) { if (allowFailure) return ""; throw error; }
+};
+const loaded = (): boolean => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true).length > 0;
 
 const launchAgentPlist = (): string => {
   const data = dataDirectory();
@@ -20,41 +58,57 @@ const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(sidecarPath())}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(sidecarPath())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
-<key>ProcessType</key><string>Interactive</string>
+<key>ProcessType</key><string>Background</string>
 <key>StandardOutPath</key><string>${xml(join(data, "connectd.log"))}</string>
 <key>StandardErrorPath</key><string>${xml(join(data, "connectd.error.log"))}</string>
 </dict></plist>
 `;
 };
 
-const launchctl = (args: readonly string[], allowFailure = false): string => {
+const writeValidatedPlist = (path: string, content: string): void => {
+  const temporary = `${path}.tmp-${process.pid}`;
+  writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
   try {
-    return execFileSync("launchctl", [...args], { encoding: "utf8", stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"] });
+    execFileSync("plutil", ["-lint", temporary], { stdio: "ignore" });
+    renameSync(temporary, path);
   } catch (error) {
-    if (allowFailure) return "";
+    try { unlinkSync(temporary); } catch {}
     throw error;
   }
 };
 
-const loaded = (): boolean => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true).length > 0;
-
-const install = (): void => {
-  const sidecar = sidecarPath();
-  if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
-  chmodSync(sidecar, 0o755);
-  mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true, mode: 0o700 });
-  mkdirSync(dataDirectory(), { recursive: true, mode: 0o700 });
-  const path = launchAgentPath();
-  writeFileSync(path, launchAgentPlist(), { mode: 0o600 });
-  chmodSync(path, 0o600);
-  if (!loaded()) launchctl(["bootstrap", launchDomain(), path]);
+const waitForSettlement = async (timeout = 5_000): Promise<void> => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (!loaded() && !existsSync(socketPath()) && !existsSync(lockPath())) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
 };
 
-const start = (): void => {
-  install();
+const install = async (): Promise<void> => {
+  ensureOwnedDataDirectory();
+  const sidecar = sidecarPath();
+  if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
+  if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
+  mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true, mode: 0o700 });
+  const desired = launchAgentPlist();
+  const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
+  const changed = current !== desired;
+  if (!changed && loaded()) return;
+  if (changed && loaded()) {
+    launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+    await waitForSettlement();
+  }
+  writeValidatedPlist(launchAgentPath(), desired);
+  if (!loaded()) launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+};
+
+const start = async (): Promise<void> => {
+  await install();
   launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
 };
 
@@ -62,29 +116,34 @@ const stop = (): void => {
   if (loaded()) launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
 };
 
-const uninstall = (removeState: boolean): void => {
+const uninstall = async (removeState: boolean): Promise<void> => {
+  if (removeState) {
+    ensureOwnedDataDirectory();
+    if (!existsSync(join(dataDirectory(), "connect.sqlite")) || !isConnectDatabase(join(dataDirectory(), "connect.sqlite"))) throw new Error("refusing state removal without a valid Connect database");
+  }
   stop();
-  const path = launchAgentPath();
-  if (existsSync(path)) unlinkSync(path);
-  if (removeState) rmSync(dataDirectory(), { recursive: true, force: true });
+  await waitForSettlement();
+  if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
+  if (removeState) {
+    assertNarrowDataDirectory();
+    rmSync(dataDirectory(), { recursive: true, force: true });
+  }
 };
 
-/** The only host lifecycle interface. Returns false when args target the daemon product path. */
-export const runLifecycleCommand = (args: readonly string[]): boolean => {
+/** The only host lifecycle interface. */
+export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
-  if (command === "install") install();
-  else if (command === "start") start();
+  if (command === "install") await install();
+  else if (command === "start") await start();
   else if (command === "stop") stop();
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
     if (remove === preserve) throw new Error("usage: connectd lifecycle uninstall --preserve | --remove");
-    uninstall(remove);
+    await uninstall(remove);
   } else if (command === "status") {
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
-  } else {
-    throw new Error("usage: connectd lifecycle install | start | stop | uninstall --preserve|--remove | status");
-  }
+  } else throw new Error("usage: connectd lifecycle install | start | stop | uninstall --preserve|--remove | status");
   return true;
 };

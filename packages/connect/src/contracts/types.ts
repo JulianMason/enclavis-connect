@@ -1,6 +1,8 @@
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "HostComposition";
+export type DeliveryTaskV1 = "C1" | "C2" | "C3" | "C4" | "C5" | "post-beta-unsupported";
+export type LiveProofGateV1 = "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE" | "post-beta-unsupported";
 
 export interface ResourceAddressV1 {
   readonly schema: "ResourceAddressV1";
@@ -48,56 +50,90 @@ export interface SearchQueryV1 {
 export interface ConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
   readonly authorityId: "local";
-  readonly status: "empty";
-  readonly models: readonly [];
-  readonly toolSources: readonly [];
-  readonly generation: 0;
+  readonly status: "empty" | "ready" | "degraded";
+  readonly models: readonly ConnectionModelSummaryV1[];
+  readonly toolSources: readonly ToolSourceSummaryV1[];
+  readonly generation: number;
+}
+
+export interface ConnectionModelSummaryV1 {
+  readonly connectionId: string;
+  readonly provider: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly generation: number;
+}
+
+export interface ToolSourceSummaryV1 {
+  readonly connectionId: string;
+  readonly protocol: "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly generation: number;
 }
 
 export interface CatalogueSnapshotV1 {
   readonly schema: "CatalogueSnapshotV1";
-  readonly status: "empty";
-  readonly authorityRevision: 0;
-  readonly models: readonly [];
-  readonly tools: readonly [];
+  readonly status: "empty" | "ready" | "degraded";
+  readonly authorityRevision: number;
+  readonly models: readonly ResourceSummaryV1[];
+  readonly tools: readonly ResourceSummaryV1[];
+}
+
+export interface ResourceSummaryV1 {
+  readonly address: ResourceAddressV1;
+  readonly label: string;
+  readonly description?: string;
 }
 
 export interface AgentSnapshotV1 {
   readonly schema: "AgentSnapshotV1";
-  readonly status: "empty";
-  readonly agents: readonly [];
+  readonly status: "empty" | "ready" | "degraded";
+  readonly agents: readonly AgentSummaryV1[];
+}
+
+export interface AgentSummaryV1 {
+  readonly agentId: string;
+  readonly displayName: string;
+  readonly installed: boolean;
+  readonly attached: boolean;
+  readonly generation: number;
 }
 
 export interface ConnectionPlanV1 {
   readonly schema: "ConnectionPlanV1";
   readonly planId: string;
-  readonly status: "unsupported_in_c0";
+  readonly status: "ready" | "expired" | "rejected" | "unsupported_in_c0";
   readonly command: ConnectionCommandV1;
 }
 
 export interface AgentPlanV1 {
   readonly schema: "AgentPlanV1";
   readonly planId: string;
-  readonly status: "unsupported_in_c0";
+  readonly status: "ready" | "expired" | "rejected" | "unsupported_in_c0";
   readonly command: AgentCommandV1;
 }
 
 export interface ConnectionResultV1 {
   readonly schema: "ConnectionResultV1";
-  readonly status: "unsupported_in_c0";
+  readonly status: "applied" | "rejected" | "unsupported_in_c0";
   readonly planId: string;
 }
 
 export interface AgentResultV1 {
   readonly schema: "AgentResultV1";
-  readonly status: "unsupported_in_c0";
+  readonly status: "applied" | "rejected" | "unsupported_in_c0";
   readonly planId: string;
 }
 
 export interface ResourceDescriptionV1 {
   readonly schema: "ResourceDescriptionV1";
-  readonly status: "empty";
+  readonly status: "available" | "not_found" | "unsupported_in_c0";
   readonly address: ResourceAddressV1;
+  readonly label?: string;
+  readonly description?: string;
+  readonly inputSchema?: Readonly<Record<string, unknown>>;
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
 }
 
 export interface InvocationRequestV1 {
@@ -114,8 +150,21 @@ export interface ResumeRequestV1 {
 
 export interface InvocationResultV1 {
   readonly schema: "InvocationResultV1";
-  readonly status: "unsupported_in_c0";
+  readonly status: "completed" | "failed" | "unsupported_in_c0";
+  readonly invocationId?: string;
+  readonly output?: unknown;
+  readonly error?: { readonly code: string; readonly message: string };
 }
+
+export interface InvocationContinuationV1 {
+  readonly schema: "InvocationContinuationV1";
+  readonly status: "continuation";
+  readonly invocationId: string;
+  readonly continuationId: string;
+  readonly prompt: string;
+}
+
+export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 
 export interface ProductProjectionV1 {
   readonly schema: "ProductProjectionV1";
@@ -204,8 +253,8 @@ export interface ExecutorCapabilityEntryV1 {
   readonly shipped_reachable: boolean;
   readonly disposition: ExecutorDispositionV1;
   readonly connect_owner: ConnectOwnerV1;
-  readonly delivery_task: string;
-  readonly live_proof: string;
+  readonly delivery_task: DeliveryTaskV1;
+  readonly live_proof: LiveProofGateV1;
   readonly license_status: "clear" | "review_required" | "not_shipped";
   readonly evidence_refs: readonly string[];
 }

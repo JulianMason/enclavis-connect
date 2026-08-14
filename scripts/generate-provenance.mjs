@@ -1,21 +1,32 @@
-import { writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifiedPinnedSources } from "./public-source-lib.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
+const runtime = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
+const rustInventoryPath = join(root, "docs/source/tauri-rust-license-inventory.json");
+const rustInventory = readFileSync(rustInventoryPath, "utf8");
 const output = {
   schema: "SourceProvenanceV1",
   generated_at: "2026-08-14",
-  sources: verifiedPinnedSources().map(({ checkout: _checkout, ...source }) => source),
+  sources: [...verifiedPinnedSources().map(({ checkout: _checkout, ...source }) => source), { name: "Node.js bundled SEA runtime", license: "Node.js MIT plus bundled third-party notices", repository: "https://github.com/nodejs/node", source_url: runtime.url, version: runtime.version, source_commit: null, source_subdirectory: null, license_path: runtime.license_path, license_digest: runtime.license_sha256, distribution_sha256: runtime.sha256, bundled: true }],
 };
 writeFileSync(join(root, "docs/source/provenance.json"), `${JSON.stringify(output, null, 2)}\n`);
 const notices = [
   "Enclavis Connect source and original implementation: MIT (Julian Mason, 2026).",
   "",
-  "Reference and conformance sources reviewed; no source code is copied or bundled in C0:",
-  ...output.sources.map((source) => `- ${source.name}: ${source.license}; ${source.repository}; commit ${source.commit}${source.source_subdirectory ? `; source ${source.source_subdirectory}` : ""}; ${source.license_path} sha256=${source.license_digest}.`),
+  "Reference and conformance sources reviewed; their source code is not copied or bundled in C0:",
+  ...output.sources.filter((source) => !source.bundled).map((source) => `- ${source.name}: ${source.license}; ${source.repository}; commit ${source.commit}${source.source_subdirectory ? `; source ${source.source_subdirectory}` : ""}; ${source.license_path} sha256=${source.license_digest}.`),
+  "",
+  "Bundled runtime code:",
+  ...output.sources.filter((source) => source.bundled).map((source) => `- ${source.name}: ${source.repository}; ${source.source_url}; distribution sha256=${source.distribution_sha256}; ${source.license_path} sha256=${source.license_digest}.`),
+  "",
+  `Tauri/Rust dependency licence inventory: docs/source/tauri-rust-license-inventory.json sha256=${createHash("sha256").update(rustInventory).digest("hex")}.`,
   "",
   "Apache-2.0 sources remain metadata/conformance references in C0 and are not included as dependencies.",
   "",
 ].join("\n");
 writeFileSync(join(root, "THIRD_PARTY_NOTICES"), notices);
+writeFileSync(join(root, "packages/connect/THIRD_PARTY_NOTICES"), notices);
+writeFileSync(join(root, "apps/desktop/src-tauri/THIRD_PARTY_NOTICES"), notices);

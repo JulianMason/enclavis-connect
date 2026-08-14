@@ -3,18 +3,18 @@ import { composeProductionHost } from "../../../packages/connect/src/internal/co
 import { runLifecycleCommand } from "./lifecycle.js";
 
 const main = async () => {
-  if (runLifecycleCommand(process.argv.slice(2))) return;
+  if (await runLifecycleCommand(process.argv.slice(2))) return;
   const host = await composeProductionHost();
   console.log(`connectd ready transport=unix-domain socket=${host.control.socketPath}`);
 
-  const stop = async (signal: string) => {
-    await host.close();
+  let stopping: Promise<void> | undefined;
+  const stop = (signal: string): Promise<void> => stopping ??= host.close().then(() => {
     console.log(`connectd stopped signal=${signal}`);
     process.exit(0);
-  };
+  });
 
-  process.once("SIGINT", () => void stop("SIGINT"));
-  process.once("SIGTERM", () => void stop("SIGTERM"));
+  process.on("SIGINT", () => void stop("SIGINT"));
+  process.on("SIGTERM", () => void stop("SIGTERM"));
 };
 
 void main();

@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
-const packagedSidecar = (): string => process.env.ENCLAVIS_CONNECT_SIDECAR ?? join(dirname(fileURLToPath(import.meta.url)), "../../runtime/connectd-macos-arm64");
+const packagedSidecar = (): string => process.env.ENCLAVIS_CONNECT_SIDECAR ?? join(dirname(fileURLToPath(import.meta.url)), "../runtime/connectd-macos-arm64");
 
 export const invokePackagedLifecycle = (args: readonly string[]): string => {
   const sidecar = packagedSidecar();

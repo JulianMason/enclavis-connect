@@ -18,7 +18,7 @@ const waitFor = async (check: () => Promise<boolean>, timeout = 4_000) => {
 
 const stop = async (child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") => {
   if (child.exitCode === null) child.kill(signal);
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  if (child.exitCode === null) await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 };
 
 describe("production daemon process ownership", () => {
@@ -41,9 +41,13 @@ describe("production daemon process ownership", () => {
     expect(existsSync(lockPath)).toBe(true);
     await wait(150);
     const recovered = start();
+    let recoveredOutput = "";
+    recovered.stdout?.on("data", (chunk) => { recoveredOutput += chunk.toString(); });
     await waitFor(async () => { try { return (await createConnectClient(socket).status()).product.daemon.mode === "offline-empty"; } catch { return false; } });
     expect(JSON.parse(readFileSync(lockPath, "utf8")).pid).toBe(recovered.pid);
+    if (recovered.exitCode === null) { recovered.kill("SIGTERM"); recovered.kill("SIGINT"); }
     await stop(recovered);
+    expect((recoveredOutput.match(/connectd stopped/g) ?? []).length).toBe(1);
     expect(existsSync(lockPath)).toBe(false);
     expect(existsSync(socket)).toBe(false);
     rmSync(data, { recursive: true, force: true });

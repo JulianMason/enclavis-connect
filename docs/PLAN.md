@@ -61,6 +61,8 @@ This is the smallest architecture that satisfies the product promise. Removing t
 - optional Enclavis-hosted authority adapter; and
 - signed releases, SBOM, licence notices and source provenance.
 
+C0 developer-preview support is deliberately limited to Apple Silicon (`arm64`) on macOS 14 or newer. The npm package declares the same Darwin/arm64 constraint and does not imply Intel, Windows or Linux support.
+
 ### 3.2 Explicit non-goals
 
 - managing an agent's native session, transcript, filesystem or worktree;
@@ -407,6 +409,8 @@ Claims are explicit:
 - “Executor tool-surface parity” requires zero gap across connection, catalogue, invocation, continuation, code-mode, artifact and MCP App entries plus C2-C3 live proof.
 - Unqualified “Executor parity” additionally requires zero packaging/deployment gap. It remains blocked while Windows, Linux, Docker or Cloudflare assemblies are deliberately out of scope; Enclavis hosting cannot be used to conceal a missing public self-host option.
 
+Each generated corpus entry has one exact delivery gate: agent attachment entries are `C1/C1-LIVE`; connection, discovery and the five preset registries are `C2/C2-LIVE`; catalogue, invocation, continuation, code-mode, artifact and MCP App entries are `C3/C3-LIVE`; explicitly hosted behavior is `C4/C4-LIVE`; packaging and deployment surfaces are `C5/C5-LIVE`; and deliberate Windows/Linux/Docker/Cloudflare gaps are `post-beta-unsupported` for both fields. Mixed ownership or a missing classification fails generation.
+
 The manifest maps behavior to Connect owners; it never imports Executor's database, vault, OAuth, policy, catalogue or execution authority.
 
 ### 10.4 Bounded code mode
@@ -540,7 +544,7 @@ enclavis-connect/
 
 The implementation language is TypeScript. The Desktop shell is Tauri. The daemon is packaged as a signed self-contained sidecar so Desktop users do not install Node.js. The npm CLI uses a supported Node LTS and can install/locate the same signed daemon; it contains no connection, credential, catalogue or agent lifecycle implementation.
 
-The exact sidecar bundler is selected in C0 by a release spike, not by application code. It must bundle SQLite and the credential adapter, require no system runtime, survive macOS signing/notarization, start within two seconds on the oldest supported Mac and pass byte-identical contract fixtures. The simplest passing candidate is selected in one ADR; the loser is deleted. No second daemon packaging path survives.
+The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. It bundles SQLite and the credential adapter, requires no system runtime, and is copied byte-for-byte into the npm tarball and Tauri external-binary slot before the outer Desktop bundle is signed. The production release command emits a Finder-installable ZIP, signs nested code explicitly with Developer ID hardened runtime/timestamp, rejects `get-task-allow`, and fails closed without notarization credentials. No second daemon packaging path survives.
 
 ## 14. Delivery plan
 
@@ -579,7 +583,7 @@ release_verification[hashed command outputs, codesign/notarization/stapler/Gatek
 + owner_snapshot_digests + verdict
 ```
 
-The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact-sha>/`. The validator accepts a blocked structural bundle without binaries; a pass additionally requires an explicit artifact root and rehashes every `relative_path` in the inventory. The phased C0 runner records prepare, pre-reboot, post-reboot and finalize state. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
+The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact-sha>/`. `commit_sha` names the exact release/source commit and may be an ancestor of the later evidence commit. The artifact inventory names immutable release assets and is rehashed from a supplied/downloaded artifact root during live acceptance; a pass is never satisfied by a manually typed digest or by the evidence note itself. The validator accepts a blocked structural bundle without binaries; a pass additionally requires the artifact root, real hashed evidence files, signed verification command outputs, and the phased C0 runner's prepare/pre-reboot/post-reboot/finalize state. Future release publication should use GitHub Actions build attestation and immutable `JulianMason/enclavis-connect` release assets; ordinary CI has no release permissions. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
 
 Parallel lanes may merge after their own merge-safety gates, but they do not independently complete a milestone. Milestone acceptance runs once against the integrated release-candidate commit. A failed live journey reopens the owning lane and the entire journey reruns from a fresh environment after repair; a partial rerun cannot turn the milestone green.
 

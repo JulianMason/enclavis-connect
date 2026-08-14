@@ -15,4 +15,6 @@ The daemon is started with `node apps/daemon/dist/main.js`. The bundled CLI is a
 
 The supported build/runtime baseline is official Node 24.19.0 LTS. The packaged CLI contains the same self-contained SEA sidecar bytes as Desktop; `connect install`, `connect start`, `connect stop`, and `connect uninstall --preserve|--remove` manage one per-user LaunchAgent without a postinstall action.
 
+The C0 developer preview supports Apple Silicon (`arm64`) on macOS 14+. Intel, Windows and Linux artifacts are deliberately not implied or shipped.
+
 The C0 production-live journey is not accepted by this checkout: signing identity, a clean disposable macOS environment, and reboot/uninstall evidence must be provisioned externally. See `docs/live-proof/README.md`.

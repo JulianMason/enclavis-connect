@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { composeProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
 import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
+import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 
 describe("sole C0 composition path", () => {
   it("projects identical empty snapshots through the daemon-owned owners", async () => {
@@ -9,7 +14,7 @@ describe("sole C0 composition path", () => {
     process.env.ENCLAVIS_CONNECT_SOCKET = `${dataDirectory}/connectd.sock`;
     const host = await composeProductionHost();
     try {
-      expect(host.projection.snapshot()).toEqual({
+      await expect(host.projection.snapshot()).resolves.toEqual({
         schema: "ProductProjectionV1",
         daemon: { status: "healthy", mode: "offline-empty", socketTransport: "unix-domain" },
         connections: { schema: "ConnectionSnapshotV1", authorityId: "local", status: "empty", models: [], toolSources: [], generation: 0 },
@@ -24,5 +29,24 @@ describe("sole C0 composition path", () => {
     } finally {
       await host.close();
     }
+  });
+});
+
+describe("private persistence seam exercised only by composition tests", () => {
+  it("rejects a foreign database without mutating its bytes or metadata", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-foreign-db-"));
+    const path = join(directory, "foreign.sqlite");
+    const foreign = new DatabaseSync(path);
+    foreign.exec("PRAGMA application_id = 0x12345678; CREATE TABLE foreign_state (value TEXT); INSERT INTO foreign_state VALUES ('keep');");
+    foreign.close();
+    const before = readFileSync(path);
+    expect(() => openOwnerDatabase(path)).toThrow(/foreign database/);
+    expect(readFileSync(path)).toEqual(before);
+    const verify = new DatabaseSync(path, { readOnly: true });
+    expect((verify.prepare("PRAGMA application_id").get() as { application_id: number }).application_id).toBe(0x12345678);
+    expect((verify.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(0);
+    expect(verify.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='foreign_state'").all()).toHaveLength(1);
+    verify.close();
+    rmSync(directory, { recursive: true, force: true });
   });
 });

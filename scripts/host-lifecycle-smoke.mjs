@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,7 +13,12 @@ const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLA
 let packageRoot;
 let cli;
 let sidecar;
-const run = (args) => execFileSync(process.execPath, [cli, ...args], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const run = (args, commandEnv = env) => execFileSync(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const mustFail = (args, commandEnv) => {
+  try { run(args, commandEnv); throw new Error(`expected lifecycle command to fail: ${args.join(" ")}`); } catch (error) {
+    if (error instanceof Error && error.message.startsWith("expected lifecycle")) throw error;
+  }
+};
 try {
   execFileSync("tar", ["-xzf", tarball, "-C", staging]);
   packageRoot = join(staging, "package");
@@ -26,6 +31,17 @@ try {
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
   if (!plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock"))) throw new Error("LaunchAgent does not bind the packaged sidecar and exact data/socket paths");
+  const unchangedBytes = readFileSync(launchAgent);
+  const unchangedMtime = statSync(launchAgent).mtimeMs;
+  run(["install"]);
+  if (!readFileSync(launchAgent).equals(unchangedBytes) || statSync(launchAgent).mtimeMs !== unchangedMtime) throw new Error("idempotent install rewrote unchanged LaunchAgent bytes");
+  const alternateSidecar = join(staging, "connectd-alternate");
+  copyFileSync(sidecar, alternateSidecar);
+  chmodSync(alternateSidecar, 0o755);
+  const changedEnv = { ...env, ENCLAVIS_CONNECT_SIDECAR: alternateSidecar };
+  run(["install"], changedEnv);
+  if (!readFileSync(launchAgent, "utf8").includes(alternateSidecar)) throw new Error("changed sidecar install did not replace the loaded LaunchAgent");
+  env.ENCLAVIS_CONNECT_SIDECAR = alternateSidecar;
   run(["start"]);
   let status;
   const deadline = Date.now() + 10_000;
@@ -43,9 +59,18 @@ try {
   run(["uninstall", "--preserve"]);
   if (!existsSync(data) || existsSync(launchAgent)) throw new Error("uninstall --preserve did not preserve state and remove the LaunchAgent");
   run(["install"]);
-  run(["stop"]);
+  run(["start"]);
   run(["uninstall", "--remove"]);
   if (existsSync(data) || existsSync(launchAgent)) throw new Error("uninstall --remove did not remove state and the LaunchAgent");
+  for (const broad of ["/", home, join(home, "Library"), join(home, "Library/Application Support")]) {
+    mustFail(["install"], { ...env, ENCLAVIS_CONNECT_DATA_DIR: broad });
+  }
+  const unowned = join(staging, "unowned");
+  writeFileSync(join(mkdtempSync(join(staging, "unowned-parent-")), "sentinel"), "sentinel");
+  rmSync(unowned, { recursive: true, force: true });
+  execFileSync("mkdir", ["-p", unowned]);
+  writeFileSync(join(unowned, "sentinel"), "not Connect state");
+  mustFail(["install"], { ...env, ENCLAVIS_CONNECT_DATA_DIR: unowned });
   console.log(JSON.stringify({ status: "host-lifecycle-smoke-pass", preserve: true, remove: true }));
 } finally {
   try { if (cli && existsSync(cli)) run(["uninstall", "--remove"]); } catch {}

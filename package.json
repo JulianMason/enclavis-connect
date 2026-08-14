@@ -11,7 +11,8 @@
   "scripts": {
     "build": "pnpm run generate:artifacts && pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs && pnpm --filter @enclavis/desktop build",
     "build:types": "pnpm --filter @enclavis/connect build",
-    "generate:artifacts": "pnpm run sources:verify && pnpm run generate:provenance && pnpm run generate:manifest",
+    "generate:artifacts": "pnpm run sources:verify && pnpm run generate:rust-licenses && pnpm run generate:provenance && pnpm run generate:manifest",
+    "generate:rust-licenses": "node scripts/generate-rust-license-inventory.mjs",
     "generate:provenance": "node scripts/generate-provenance.mjs",
     "generate:manifest": "node scripts/generate-executor-manifest.mjs",
     "sources:fetch": "node scripts/fetch-public-sources.mjs",

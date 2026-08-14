@@ -41,7 +41,7 @@ const db = new DatabaseSync(join(data, "connect.sqlite"));
 const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
 db.close();
 const signability = (() => {
-  try { execFileSync("codesign", ["--verify", "--deep", executable], { stdio: "pipe" }); return { status: "verified", output: "codesign verification passed" }; }
+  try { execFileSync("codesign", ["--verify", "--deep", executable], { stdio: "pipe" }); return { status: "ad_hoc_only", output: "ad-hoc codesign verification passed; Developer ID production signing was not run" }; }
   catch (error) { return { status: "not_signed", output: error instanceof Error ? error.message.replaceAll(/\s+/g, " ").slice(0, 240) : "codesign verification failed" }; }
 })();
 let tauriToolchain;
@@ -71,7 +71,7 @@ const report = {
     {
       name: "Tauri native shell + bundled sidecar",
       selected: false,
-      implementation_present: true,
+      implementation_present: false,
       ...(desktopSmoke ? {
         artifact: "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app",
         artifact_sha256: desktopSmoke.app_sha256,
@@ -81,7 +81,7 @@ const report = {
         credential_adapter_bundled: desktopSmoke.credential_adapter_bundled,
         byte_identical_fixture: desktopSmoke.byte_identical_fixture,
         startup_under_two_seconds: desktopSmoke.startup_under_two_seconds,
-        macos_signability: { status: "verified", output: "ad-hoc Desktop app smoke signature verified", mode: "ad-hoc smoke signature only; production identity remains unproven" },
+        macos_signability: { status: "ad_hoc_only", output: "ad-hoc Desktop app smoke signature verified; Developer ID production signing was not run", mode: "ad-hoc smoke signature only; production identity remains unproven" },
         measurements: { startup_ms: desktopSmoke.startup_ms, sidecar_sha256: desktopSmoke.sidecar_sha256 },
       } : {}),
       toolchain_probe: tauriToolchain,

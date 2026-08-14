@@ -2,7 +2,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "HOME is required".to_string())
@@ -19,7 +19,8 @@ fn socket_path() -> Result<PathBuf, String> {
 }
 
 fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
-    app.path().resource_dir().map(|path| path.join("resources/connectd-macos-arm64")).map_err(|error| error.to_string())
+    let _ = app;
+    std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().map(|parent| parent.join("connectd")).ok_or_else(|| "Desktop executable has no parent directory".to_string()))
 }
 
 fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {

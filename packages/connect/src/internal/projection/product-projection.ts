@@ -1,25 +1,41 @@
-import { emptyProductProjection } from "../../contracts/empty.js";
-import type { ProductProjectionV1 } from "../../contracts/types.js";
-import type { ConnectionsOwner } from "../../connections/empty-owner.js";
-import type { CatalogueOwner } from "../../catalogue/empty-owner.js";
-import type { AgentAccessOwner } from "../../agent-access/empty-owner.js";
+import type { AgentAccess } from "../../agent-access/index.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import type { Connections } from "../../connections/index.js";
+import type { CatalogueSnapshotV1, ProductProjectionV1 } from "../../contracts/types.js";
 
 export interface ProductProjection {
-  snapshot(): ProductProjectionV1;
+  snapshot(): Promise<ProductProjectionV1>;
 }
 
+const catalogueSnapshot = (page: Awaited<ReturnType<Catalogue["search"]>>): CatalogueSnapshotV1 => {
+  const models = page.items.filter((item) => item.address.resourceKind === "model");
+  const tools = page.items.filter((item) => item.address.resourceKind === "tool");
+  return {
+    schema: "CatalogueSnapshotV1",
+    status: page.status,
+    authorityRevision: page.authorityRevision,
+    models,
+    tools,
+  };
+};
+
 export const createProductProjection = (
-  connections?: ConnectionsOwner,
-  catalogue?: CatalogueOwner,
-  agentAccess?: AgentAccessOwner,
+  connections: Connections,
+  catalogue: Catalogue,
+  agentAccess: AgentAccess,
 ): ProductProjection => ({
-  snapshot: () => {
-    const empty = emptyProductProjection();
+  snapshot: async () => {
+    const [connectionSnapshot, searchPage, agentSnapshot] = await Promise.all([
+      connections.snapshot({ authorityId: "local" }),
+      catalogue.search({}),
+      agentAccess.snapshot({}),
+    ]);
     return {
-      ...empty,
-      connections: connections?.snapshotSync() ?? empty.connections,
-      catalogue: catalogue?.snapshot() ?? empty.catalogue,
-      agentAccess: agentAccess?.snapshotSync() ?? empty.agentAccess,
+      schema: "ProductProjectionV1",
+      daemon: { status: "healthy", mode: "offline-empty", socketTransport: "unix-domain" },
+      connections: connectionSnapshot,
+      catalogue: catalogueSnapshot(searchPage),
+      agentAccess: agentSnapshot,
     };
   },
 });

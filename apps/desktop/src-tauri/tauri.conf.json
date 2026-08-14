@@ -9,6 +9,7 @@
   },
   "app": {
     "windows": [{ "title": "Enclavis Connect", "width": 980, "height": 760, "resizable": true }],
+    "withGlobalTauri": true,
     "security": { "csp": "default-src 'self'; style-src 'self'; script-src 'self'" }
   },
   "bundle": {
@@ -16,7 +17,8 @@
     "targets": "app",
     "createUpdaterArtifacts": false,
     "icon": [],
-    "resources": ["resources/connectd-macos-arm64"],
+    "externalBin": ["binaries/connectd"],
+    "resources": ["THIRD_PARTY_NOTICES"],
     "macOS": { "minimumSystemVersion": "14.0" }
   }
 }

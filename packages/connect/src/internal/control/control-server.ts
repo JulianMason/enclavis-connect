@@ -18,9 +18,9 @@ export const removeStaleControlSocket = (socketPath: string): void => {
   }
 };
 
-const statusFor = (projection: ProductProjection, database: OwnerDatabase): ControlStatusV1 => ({
+const statusFor = async (projection: ProductProjection, database: OwnerDatabase): Promise<ControlStatusV1> => ({
   schema: "ControlStatusV1",
-  product: projection.snapshot(),
+  product: await projection.snapshot(),
   database: { owner: "connectd", schemaVersion: database.schemaVersion },
   credentialStore: inspectCredentialStore(),
 });
@@ -32,9 +32,14 @@ export const startControlServer = async (
 ): Promise<ControlServer> => {
   const server = createServer((req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
-      const body = `${JSON.stringify(statusFor(projection, database))}\n`;
-      res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
-      res.end(body);
+      void statusFor(projection, database).then((status) => {
+        const body = `${JSON.stringify(status)}\n`;
+        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+        res.end(body);
+      }).catch(() => {
+        res.writeHead(503, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "projection_unavailable" }));
+      });
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

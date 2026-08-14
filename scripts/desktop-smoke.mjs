@@ -8,7 +8,7 @@ import { request } from "node:http";
 const root = new URL("..", import.meta.url).pathname;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const binary = join(app, "Contents/MacOS/enclavis-connect-desktop");
-const sidecar = join(app, "Contents/Resources/resources/connectd-macos-arm64");
+const sidecar = join(app, "Contents/MacOS/connectd");
 if (!existsSync(binary) || !existsSync(sidecar)) throw new Error("desktop smoke requires the built Tauri .app and packaged sidecar resource");
 const hash = (path) => {
   const stat = lstatSync(path);
@@ -56,6 +56,6 @@ try {
 } finally {
   try { execFileSync(sidecar, ["lifecycle", "uninstall", "--remove"], { env, stdio: "ignore" }); } catch {}
   appProcess.kill("SIGTERM");
-  await new Promise((resolve) => appProcess.once("exit", resolve));
+  if (appProcess.exitCode === null) await new Promise((resolve) => appProcess.once("exit", resolve));
   rmSync(staging, { recursive: true, force: true });
 }

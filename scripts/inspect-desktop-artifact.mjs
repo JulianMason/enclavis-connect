@@ -14,8 +14,8 @@ const hashPath = (path) => {
   for (const name of readdirSync(path).sort()) { const child = join(path, name); hash.update(name); hash.update(hashPath(child)); }
   return hash.digest("hex");
 };
-const sidecar = join(app, "Contents/Resources/resources/connectd-macos-arm64");
-if (!existsSync(sidecar)) throw new Error("Desktop app does not contain the packaged connectd resource at the expected host path");
+const sidecar = join(app, "Contents/MacOS/connectd");
+if (!existsSync(sidecar)) throw new Error("Desktop app does not contain the packaged connectd external binary at the expected host path");
 const daemonHash = hashPath(daemon);
 const sidecarHash = hashPath(sidecar);
 if (daemonHash !== sidecarHash) throw new Error(`Desktop sidecar hash ${sidecarHash} differs from daemon ${daemonHash}`);

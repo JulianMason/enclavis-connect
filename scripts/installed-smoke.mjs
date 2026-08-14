@@ -33,7 +33,7 @@ try {
     console.log(JSON.stringify({ status: "installed-artifact-smoke-pass", sidecar_sha256: hash(packagedSidecar), daemon_owner: status.database.owner }));
   } finally {
     daemon.kill("SIGTERM");
-    await new Promise((resolve) => daemon.once("exit", resolve));
+    if (daemon.exitCode === null) await new Promise((resolve) => daemon.once("exit", resolve));
   }
 } finally {
   rmSync(staging, { recursive: true, force: true });

@@ -3,6 +3,8 @@
   "version": "0.1.0-c0.0",
   "description": "Enclavis Connect public contracts, client and CLI",
   "license": "MIT",
+  "os": ["darwin"],
+  "cpu": ["arm64"],
   "type": "module",
   "engines": { "node": ">=24.19.0 <25" },
   "bin": { "connect": "./dist/public/cli.js" },
@@ -21,7 +23,7 @@
     "dist/connections/index.js", "dist/connections/index.d.ts",
     "dist/catalogue/index.js", "dist/catalogue/index.d.ts",
     "dist/agent-access/index.js", "dist/agent-access/index.d.ts",
-    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "README.md"
+    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "THIRD_PARTY_NOTICES", "README.md"
   ],
   "scripts": {
     "build": "node ../../scripts/build-connect.mjs",

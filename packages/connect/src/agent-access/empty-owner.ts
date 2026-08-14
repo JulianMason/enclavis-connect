@@ -10,12 +10,7 @@ import type {
   OwnerConfirmationV1,
 } from "../contracts/types.js";
 
-export interface AgentAccessOwner extends AgentAccess {
-  snapshotSync(): AgentSnapshotV1;
-}
-
-export const createEmptyAgentAccess = (): AgentAccessOwner => ({
-  snapshotSync: () => EMPTY_AGENTS,
+export const createEmptyAgentAccess = (): AgentAccess => ({
   snapshot: async (_query: AgentQueryV1): Promise<AgentSnapshotV1> => EMPTY_AGENTS,
   prepare: async (_command: AgentCommandV1): Promise<AgentPlanV1> => {
     throw new C0BoundaryError("AgentAccess.prepare");

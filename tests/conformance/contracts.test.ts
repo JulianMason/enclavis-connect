@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyProductProjection, type ResourceAddressV1 } from "@enclavis/connect";
+import { emptyProductProjection, type ConnectionModelSummaryV1, type InvocationContinuationV1, type ResourceAddressV1 } from "@enclavis/connect";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -16,6 +16,13 @@ describe("C0 public contracts", () => {
     expect(address.authorityId).toBe("local");
     expect(address.connectionGeneration).toBe(7);
     expect(address.operationKey).toBe("search");
+  });
+
+  it("keeps the V1 spine capable of non-empty C1 states", () => {
+    const model: ConnectionModelSummaryV1 = { connectionId: "model-1", provider: "openai", label: "Model", enabled: true, generation: 1 };
+    const continuation: InvocationContinuationV1 = { schema: "InvocationContinuationV1", status: "continuation", invocationId: "inv-1", continuationId: "continue-1", prompt: "approve" };
+    expect(model.generation).toBe(1);
+    expect(continuation.status).toBe("continuation");
   });
 
   it("does not expose an internal export path", () => {

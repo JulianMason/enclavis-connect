@@ -78,6 +78,19 @@
       ],
       "license_path": "LICENSE",
       "license_digest": "83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5"
+    },
+    {
+      "name": "Node.js bundled SEA runtime",
+      "license": "Node.js MIT plus bundled third-party notices",
+      "repository": "https://github.com/nodejs/node",
+      "source_url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz",
+      "version": "24.19.0",
+      "source_commit": null,
+      "source_subdirectory": null,
+      "license_path": "node-v24.19.0-darwin-arm64/LICENSE",
+      "license_digest": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5",
+      "distribution_sha256": "8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d",
+      "bundled": true
     }
   ]
 }
