@@ -129,8 +129,13 @@ const stop = (): void => {
 
 const uninstall = async (removeState: boolean): Promise<void> => {
   stop();
-  await waitForSettlement();
+  let settlementError: unknown;
+  try { await waitForSettlement(); } catch (error) { settlementError = error; }
+  // Uninstall owns the registration independently of database validity. A
+  // corrupt/missing DB must not strand a LaunchAgent even when the failed
+  // process leaves a bounded stale owner record behind.
   if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
+  if (settlementError) throw settlementError;
   if (removeState) {
     assertNarrowDataDirectory();
     const data = dataDirectory();
