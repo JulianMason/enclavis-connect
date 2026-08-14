@@ -18,7 +18,7 @@ if (!/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "")) throw new Error("coll
 const artifacts = inventory.artifacts ?? [];
 if (artifacts.length !== 2 || artifacts.filter((entry) => entry.relative_path.endsWith(".zip")).length !== 1 || artifacts.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) throw new Error("collector kit export requires exactly one Desktop ZIP and one npm tarball");
 for (const artifact of artifacts) {
-  const path = join(artifactRoot, artifact.relative_path);
+  const path = join(projectRoot, artifact.relative_path);
   if (!existsSync(path) || !lstatSync(path).isFile() || fileDigest(path) !== artifact.sha256) throw new Error(`collector kit export found changed or missing artifact ${artifact.relative_path}`);
 }
 const artifactSet = digest(Buffer.from(canonicalInventory(inventory)));
