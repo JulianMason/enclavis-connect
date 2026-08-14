@@ -106,7 +106,7 @@ export const launchChromeObserver = async () => {
   cdp.on("Network.loadingFailed", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }); });
   const close = async () => {
-    try { await cdp.send("Browser.close"); } catch { try { child.kill("SIGTERM"); } catch {} }
+    try { child.kill("SIGTERM"); } catch {}
     if (child.exitCode === null) { try { child.kill("SIGTERM"); } catch {} await Promise.race([new Promise((resolve) => child.once("exit", resolve)), wait(2_000)]); }
     if (child.exitCode === null) { try { child.kill("SIGKILL"); } catch {} await Promise.race([new Promise((resolve) => child.once("exit", resolve)), wait(2_000)]); }
     cdp.close();
