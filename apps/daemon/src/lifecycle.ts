@@ -130,7 +130,7 @@ const stop = (): void => {
 const uninstall = async (removeState: boolean): Promise<void> => {
   stop();
   let settlementError: unknown;
-  try { await waitForSettlement(); } catch (error) { settlementError = error; }
+  try { await waitForSettlement(15_000); } catch (error) { settlementError = error; }
   // Uninstall owns the registration independently of database validity. A
   // corrupt/missing DB must not strand a LaunchAgent even when the failed
   // process leaves a bounded stale owner record behind.
