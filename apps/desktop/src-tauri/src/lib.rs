@@ -9,6 +9,8 @@ include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
 
 static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
+static C0_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
 
 fn c0_argument(prefix: &str) -> Option<String> {
     std::env::args().find_map(|argument| argument.strip_prefix(prefix).map(String::from))
@@ -17,6 +19,8 @@ fn c0_argument(prefix: &str) -> Option<String> {
 fn configure_c0_arguments() {
     if let Some(path) = c0_argument("--c0-observation-path=") { let _ = C0_OBSERVATION_PATH.set(PathBuf::from(path)); }
     if let Some(action) = c0_argument("--c0-lifecycle=") { let _ = C0_LIFECYCLE_ACTION.set(action); }
+    if let Some(path) = c0_argument("--c0-data-dir=") { let _ = C0_DATA_DIR.set(PathBuf::from(path)); }
+    if let Some(path) = c0_argument("--c0-socket=") { let _ = C0_SOCKET_PATH.set(PathBuf::from(path)); }
 }
 
 fn home() -> Result<PathBuf, String> {
@@ -24,11 +28,13 @@ fn home() -> Result<PathBuf, String> {
 }
 
 fn data_dir() -> Result<PathBuf, String> {
+    if let Some(value) = C0_DATA_DIR.get() { return Ok(value.clone()); }
     if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_DATA_DIR") { return Ok(PathBuf::from(value)); }
     Ok(home()?.join("Library/Application Support/Enclavis Connect"))
 }
 
 fn socket_path() -> Result<PathBuf, String> {
+    if let Some(value) = C0_SOCKET_PATH.get() { return Ok(value.clone()); }
     if let Some(value) = std::env::var_os("ENCLAVIS_CONNECT_SOCKET") { return Ok(PathBuf::from(value)); }
     Ok(data_dir()?.join("connectd.sock"))
 }
@@ -79,11 +85,11 @@ fn connect_status() -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
     if title.len() > 128 || !title.starts_with("Enclavis Connect") { return Err("invalid Connect window title".to_string()); }
-    app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?.set_title(&title).map_err(|error| error.to_string())?;
     if let Some(path) = C0_OBSERVATION_PATH.get() {
         let payload = serde_json::json!({ "schema": "C0RenderedTitleV1", "title": title });
         std::fs::write(path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     }
+    app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?.set_title(&title).map_err(|error| error.to_string())?;
     Ok(())
 }
 

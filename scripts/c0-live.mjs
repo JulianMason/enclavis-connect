@@ -60,7 +60,7 @@ const openObservedBrowser = async () => {
 };
 const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (pid) { process.kill(pid, "SIGTERM"); await waitFor(() => !getTauriPid(binary), 5_000); } };
 const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
-const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, ...args], { env, stdio: "ignore" });
+const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, `--c0-data-dir=${data}`, `--c0-socket=${socket}`, ...args], { env, stdio: "ignore" });
 const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const temporaryScreenshot = join(acceptance, name);
   const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath });
