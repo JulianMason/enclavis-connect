@@ -90,10 +90,10 @@ const writeValidatedPlist = (path: string, content: string): void => {
   }
 };
 
-const waitForSettlement = async (timeout = 5_000): Promise<void> => {
+const waitForSettlement = async (timeout = 5_000, requireUnloaded = true): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if (!loaded() && !existsSync(socketPath()) && !existsSync(lockPath())) return;
+    if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !existsSync(lockPath())) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
@@ -124,17 +124,22 @@ const start = async (): Promise<void> => {
 };
 
 const stop = (): void => {
-  if (loaded()) launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+  if (loaded()) {
+    launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+    launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+  }
 };
 
 const uninstall = async (removeState: boolean): Promise<void> => {
   stop();
+  // Remove the desired KeepAlive registration before waiting; otherwise
+  // launchd may immediately re-adopt the process while it is settling.
+  if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
   let settlementError: unknown;
-  try { await waitForSettlement(15_000); } catch (error) { settlementError = error; }
+  try { await waitForSettlement(15_000, false); } catch (error) { settlementError = error; }
   // Uninstall owns the registration independently of database validity. A
   // corrupt/missing DB must not strand a LaunchAgent even when the failed
   // process leaves a bounded stale owner record behind.
-  if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
   if (settlementError) throw settlementError;
   if (removeState) {
     assertNarrowDataDirectory();
