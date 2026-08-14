@@ -17,6 +17,7 @@ const expressionIds = (expression) => {
   return found;
 };
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const stableBytes = (bytes) => Buffer.from(bytes.toString("utf8").replaceAll("\r\n", "\n").replaceAll("\r", "\n").normalize("NFC"));
 const filesFor = (directory) => readdirSync(directory).filter((name) => /^(?:license|licen[cs]e|copying|unlicense|copyright)/i.test(name)).map((name) => join(directory, name)).filter((path) => { try { return readFileSync(path).length >= 300; } catch { return false; } });
 const marker = {
   "0BSD": /zero-clause|permission to use, copy, modify, and\/or distribute/i,
@@ -39,15 +40,15 @@ const localText = (pkg, id) => {
   if (pkg.license_file) {
     const path = join(directory, pkg.license_file);
     if (!existsSync(path)) throw new Error(`${pkg.name}@${pkg.version}: Cargo license_file is missing`);
-    return { path: `${pkg.name}@${pkg.version}/${pkg.license_file}`, bytes: readFileSync(path) };
+    return { path: `${pkg.name}@${pkg.version}/${pkg.license_file}`, bytes: stableBytes(readFileSync(path)) };
   }
   const matching = candidates.filter((path) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", "")));
-  if (matching.length === 1) return { path: `${pkg.name}@${pkg.version}/${matching[0].slice(directory.length + 1)}`, bytes: readFileSync(matching[0]) };
-  if (matching.length > 1) { const path = matching.sort()[0]; return { path: `${pkg.name}@${pkg.version}/${path.slice(directory.length + 1)}`, bytes: readFileSync(path) }; }
+  if (matching.length === 1) return { path: `${pkg.name}@${pkg.version}/${matching[0].slice(directory.length + 1)}`, bytes: stableBytes(readFileSync(matching[0])) };
+  if (matching.length > 1) { const path = matching.sort()[0]; return { path: `${pkg.name}@${pkg.version}/${path.slice(directory.length + 1)}`, bytes: stableBytes(readFileSync(path)) }; }
   const fallback = join(root, "docs/source/spdx", `${id}.txt`);
-  if (existsSync(fallback)) return { path: `docs/source/spdx/${id}.txt`, bytes: readFileSync(fallback) };
+  if (existsSync(fallback)) return { path: `docs/source/spdx/${id}.txt`, bytes: stableBytes(readFileSync(fallback)) };
   const canonical = orderedPackages.flatMap((candidate) => filesFor(dirname(candidate.manifest_path)).map((path) => ({ candidate, path }))).filter(({ path }) => marker[id]?.test(readFileSync(path, "utf8")) || path.toLowerCase().includes(id.toLowerCase().replaceAll("-", ""))).sort((a, b) => compare(`${a.candidate.name}/${a.path}`, `${b.candidate.name}/${b.path}`))[0];
-  if (canonical) return { path: `spdx/${id}.txt`, bytes: readFileSync(canonical.path) };
+  if (canonical) return { path: `spdx/${id}.txt`, bytes: stableBytes(readFileSync(canonical.path)) };
   throw new Error(`${pkg.name}@${pkg.version}: no package-local licence text for ${id}`);
 };
 const outputDir = join(root, "apps/desktop/src-tauri/resources/licenses");

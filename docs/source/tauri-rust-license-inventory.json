@@ -2028,12 +2028,12 @@
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "bundled_text": "resources/licenses/generic-array-0.14.7.LICENSE.txt",
-      "text_sha256": "3ccd01de92613d9ed27a5b37fa401245938d91b73cc5a9984dc698ca8c1c2f69",
+      "text_sha256": "46e44d31eacd6b77dbe16a7f39b8efdc00d6cc476b1cbb602ab8d3cc0cb6a505",
       "covers": [
         {
           "spdx": "MIT",
           "source_path": "generic-array@0.14.7/LICENSE",
-          "source_sha256": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583"
+          "source_sha256": "ad4fcfaf8d5b12b97409c137a03d4a4e4b21024c65c54f976cc3b609c1bd5b0f"
         }
       ]
     },
@@ -4388,12 +4388,12 @@
       "license": "MIT OR Apache-2.0",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "bundled_text": "resources/licenses/proc-macro-error-1.0.4.LICENSE.txt",
-      "text_sha256": "cda6055fa6ce60d484fd8c0a29e8d470904f15c3ccc19bdc20dedbc97d718f8c",
+      "text_sha256": "4c8626385f5008dd424e306320dab2551dde4020698dd153ca283cd749c5ba75",
       "covers": [
         {
           "spdx": "Apache-2.0",
           "source_path": "proc-macro-error@1.0.4/LICENSE-APACHE",
-          "source_sha256": "4665f973ccb9393807a7fb1264add6b3513d19abc6b357e4cb52c6fe59cc6a3b"
+          "source_sha256": "6fd0f3522047150ca7c1939f02bc4a15662a4741a89bc03ae784eefa18caa299"
         },
         {
           "spdx": "MIT",
@@ -4428,12 +4428,12 @@
       "license": "MIT",
       "source": "registry+https://github.com/rust-lang/crates.io-index",
       "bundled_text": "resources/licenses/quick-xml-0.41.0.LICENSE.txt",
-      "text_sha256": "6e17935df98d7c2b1012f7927f0f8862a095a0ff9dc5c3250ab767910380e1d5",
+      "text_sha256": "1bfa4dbe4c3c12b0d5baa7c9cf22781427c4d0b19b54d9eb10458d5b46fa3652",
       "covers": [
         {
           "spdx": "MIT",
           "source_path": "quick-xml@0.41.0/LICENSE-MIT.md",
-          "source_sha256": "5b2c207dcf571267ebe0bbdd5bf321f561ddc22ff597e7b363e96f4539507a29"
+          "source_sha256": "f0cf9b1c62bbe3bd3a69f5f79c7158f513f612b4940a0a812d1db39d605318bc"
         }
       ]
     },
