@@ -1,3 +1,5 @@
+import { createVisibleRefreshController } from "./refresh-controller.js";
+
 const invoke = window.__TAURI__?.core?.invoke;
 
 const json = async (response) => {
@@ -35,13 +37,15 @@ const render = (value) => {
   document.querySelector("#catalogue").textContent = `${value.product.catalogue.models.length} models · ${value.product.catalogue.tools.length} tools`;
   document.querySelector("#agents").textContent = `${value.product.agentAccess.agents.length} attached agents`;
 };
-let refreshing = false;
 const refresh = async () => {
-  if (refreshing) return;
-  refreshing = true;
-  try { render(await host.status()); }
-  catch (error) { status.textContent = error instanceof Error ? error.message : "connectd is unavailable"; transport.textContent = "Waiting for the one local owner"; }
-  finally { refreshing = false; setTimeout(() => void refresh(), 1_000); }
+  try {
+    render(await host.status());
+    return true;
+  } catch (error) {
+    status.textContent = error instanceof Error ? error.message : "connectd is unavailable";
+    transport.textContent = "Waiting for the one local owner";
+    return false;
+  }
 };
 const action = async (name, message, confirmation) => {
   if (confirmation && !window.confirm(confirmation)) return;
@@ -52,4 +56,10 @@ const action = async (name, message, confirmation) => {
 document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));
 document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing the app; preserving local state…"));
 document.querySelector("#uninstall-remove").addEventListener("click", () => void action("uninstall-remove", "Removing Connect and local state…", "Remove Connect and its local state? This cannot be undone."));
-void refresh();
+const refreshController = createVisibleRefreshController({
+  refresh,
+  isVisible: () => document.visibilityState === "visible",
+});
+document.addEventListener("visibilitychange", () => refreshController.handleVisibilityChange());
+window.addEventListener("focus", () => refreshController.handleFocus());
+refreshController.start();

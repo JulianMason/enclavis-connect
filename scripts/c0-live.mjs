@@ -4,6 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { request as httpRequest } from "node:http";
+import { measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const inventoryPath = join(root, "artifacts/release-inventory.json");
@@ -21,8 +22,10 @@ const dmgArtifact = join(root, inventory.artifacts.find((entry) => entry.relativ
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") };
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
-const uiSha = () => sha(["index.html", "app.js", "styles.css"].map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0"));
+const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
+const uiSha = () => sha(uiFiles.map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0"));
 const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options });
+const idleBehavior = JSON.parse(execFileSync(process.execPath, [join(root, "scripts/idle-refresh-smoke.mjs")], { cwd: root, encoding: "utf8" }));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const cliPath = join(install, "node_modules/.bin/enclavis-connect");
 const getPid = () => { try { const text = execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { encoding: "utf8" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
@@ -64,6 +67,7 @@ try {
   if (!beforePid || beforeStatus.database.owner !== "connectd") throw new Error("CLI open did not settle one LaunchAgent owner");
   evidence.push(record("browser.json", { public_commands: ["installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect status"], origin, ticket_fragment_used: true, static_ui_sha256: sha(browserPage.body), npx_status_owner: JSON.parse(npxStatus).database.owner, status_owner: JSON.parse(browserStatus.body).database.owner }));
   evidence.push(record("browser-security.json", { missing_capability: missing.status, wrong_host: wrongHost.status, wrong_origin: wrongOrigin.status, replayed_ticket: replay.status, all_rejected: true }));
+  evidence.push(record("idle-behavior.json", idleBehavior));
 
   const attachOutput = execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", dmgArtifact], { encoding: "utf8" });
   mount = attachOutput.split("\n").map((line) => line.match(/\t(\/Volumes\/.*)$/)?.[1]).find(Boolean);
@@ -77,9 +81,10 @@ try {
   let tauriStatus;
   for (let attempt = 0; attempt < 100 && !tauriStatus; attempt++) { try { tauriStatus = status(); } catch {} await wait(50); }
   if (!tauriStatus || tauriStatus.database.owner !== "connectd" || tauriStatus.product.daemon.mode !== "empty") throw new Error("installed DMG Tauri app did not observe the one daemon projection");
+  const resourceMeasurement = await measureIdleResources({ appPid: appProcess.pid });
   const afterLaunchPid = getPid();
   if (afterLaunchPid !== beforePid) throw new Error("Tauri launch created a second connectd owner");
-  evidence.push(record("tauri-dmg.json", { dmg_sha256: fileSha(dmgArtifact), mounted: true, installed_app: "<acceptance>/Applications/Enclavis Connect.app", public_actions: ["hdiutil attach", "open mounted DMG", "ditto app install", "launch installed Tauri app"], app_sidecar_sha256: fileSha(join(installedApp, "Contents/MacOS/connectd")), ui_build_sha256: uiSha(), observed_owner: tauriStatus.database.owner }));
+  evidence.push(record("tauri-dmg.json", { dmg_sha256: fileSha(dmgArtifact), mounted: true, installed_app: "<acceptance>/Applications/Enclavis Connect.app", public_actions: ["hdiutil attach", "open mounted DMG", "ditto app install", "launch installed Tauri app"], app_sidecar_sha256: fileSha(join(installedApp, "Contents/MacOS/connectd")), ui_build_sha256: uiSha(), observed_owner: tauriStatus.database.owner, idle_resource_measurement: resourceMeasurement }));
 
   process.kill(beforePid, "SIGKILL");
   let recoveredPid;
@@ -95,8 +100,9 @@ try {
   run(cliPath, ["install"]); run(cliPath, ["uninstall", "--remove"]);
   if (existsSync(data)) throw new Error("uninstall --remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { cleanup_preserve: true, cleanup_remove: true, state_preserved_then_removed: true }));
-  evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }));
-  writeProof({ ...proofBase(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true } });
+  evidence.push(record("resource-measurement.json", resourceMeasurement));
+  evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }));
+  writeProof({ ...proofBase(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }, artifact_sizes: inventory.sizes, resource_measurement: resourceMeasurement, idle_behavior: idleBehavior, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256 } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, state_preserved: true, reload_preserves_state: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true } });
   execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--require-pass", "C0-LIVE", "--artifact-set", inventory.artifact_set_sha256, "--artifact-root", root], { cwd: root, stdio: "inherit" });
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
 } catch (error) {

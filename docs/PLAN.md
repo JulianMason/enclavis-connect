@@ -578,9 +578,15 @@ enclavis-connect/
 
 The implementation language is TypeScript. The Desktop shell is Tauri and the browser host is served by the same `connectd` process. Both hosts consume the exact same built UI source and the same daemon-owned SQLite state; neither host constructs a product graph or becomes a second daemon.
 
-The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. It bundles SQLite and the credential adapter, requires no system runtime, and is staged once in Tauri's external-binary slot and once in a versioned Connect-owned application-data runtime location for npm lifecycle installation. The preview release command builds one daemon payload, builds the shared UI once, creates an ad-hoc signed `.app` and `.dmg`, then copies the exact final sidecar bytes into the npm tarball. No second daemon packaging path survives.
+The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwin-arm64 distribution, whose archive and LICENSE bytes are pinned and verified in `sources/runtime-pins.json`. Its SEA envelope uses the documented `execArgv` field with the stable `--jitless` flag: on the supported real Mac this avoids the reproducible V8 CodeRange reservation failure while keeping the same bundled daemon payload and no system runtime. It bundles SQLite and the credential adapter, requires no system runtime, and is staged once in Tauri's external-binary slot and once in a versioned Connect-owned application-data runtime location for npm lifecycle installation. The preview release command builds one daemon payload, builds the shared UI once, creates an ad-hoc signed `.app` and `.dmg`, then copies the exact final sidecar bytes into the npm tarball. No second daemon packaging path survives.
 
 C0 ships `enclavis-connect-<version>.tgz` and `Enclavis-Connect-<version>-macos-arm64.dmg` as local developer-preview artifacts. The release inventory records `Developer Preview — not notarized`, `ad-hoc`, `not_run` notarization, exact artifact hashes, the daemon sidecar digest and shared UI digest. Developer ID signing, notarization, stapling and warning-free public Gatekeeper distribution are deferred to the repeatable C5 release gate. Intel and other operating systems remain explicit post-beta gaps.
+
+The Tauri host is intentionally thin and idle-efficient. It has no tray, updater, telemetry, watcher, background window, framework runtime or unnecessary plugin. Its stable release profile is `codegen-units = 1`, `lto = true`, `opt-level = "s"`, `panic = "abort"`, `strip = true`, with unused commands removed. The exact shared UI is dependency-free and copied as files into both the npm UI payload and Tauri frontend; the four files are `index.html`, `app.js`, `styles.css` and `refresh-controller.js`, with one content digest and no duplicate UI authority.
+
+The shared UI refresh is change-aware at the host seam: one immediate refresh, no overlapping request, no timer while hidden, immediate refresh on visibility/focus, then a visible-only 15-second interval with bounded 60-second failure backoff. The deterministic guard and C0-LIVE evidence must prove hidden/backgrounded polling stops, one foreground refresh occurs and state remains correct. This follows the Tauri size guidance and Apple's timer/App Nap guidance: use a small release, avoid periodic work when idle, and do not rely on App Nap to hide work.
+
+The C0 artifact inventory and live proof record exact `.app`, `.dmg`, Tauri executable, daemon sidecar and shared-UI byte sizes. The real release artifact is measured over a five-second quiescent window across the Tauri parent, all owned WebKit child processes and `connectd`, recording process count, RSS/footprint, CPU sample/wakeups where available, network connections and file activity. `docs/live-proof/resource-profile-v1.json` sets conservative ceilings from the observed clean baseline plus documented headroom; any available measurement violation fails C0-LIVE.
 
 Every distribution carries the Enclavis MIT license, the verified Node runtime LICENSE and generated Tauri/Rust license texts from the locked Cargo metadata. The npm package uses a real local `npm install <exact-tarball>` probe and the installed `node_modules/.bin/enclavis-connect`; the Tauri leg remains Node-free.
 
@@ -628,6 +634,7 @@ Artifacts:
 - the one internal composition path and read-only product-projection fixture;
 - authority-qualified resource identities;
 - source-generated `ExecutorCapabilityManifestV1` with every shipped capability classified;
+- lightweight Tauri release profile, shared-idle refresh guard and artifact-bound resource profile;
 - package/import direction guard;
 - source provenance and `THIRD_PARTY_NOTICES` pipeline;
 - shared UI/host-adapter contract, browser capability rules and ad-hoc DMG/npm packaging ADR; and
@@ -641,9 +648,10 @@ Production-live acceptance (`C0-LIVE`):
 - Reload the browser and relaunch the Tauri app. The daemon and empty state recover without a source tree, development server or private dependency.
 - Exercise missing, wrong, expired and replayed browser capabilities plus hostile Host/Origin attempts; all fail closed.
 - Uninstall once while preserving state and once with explicit state removal. The daemon, versioned runtime registration and Connect-owned files follow the selected outcome.
-- Record the exact DMG/npm artifacts, payload/UI digests, ad-hoc/not-notarized status, process identities, public actions, UI/CLI transcript, recovery outcome and filesystem cleanup in `C0-LIVE` evidence. This proof cannot satisfy the later C5 signed/notarized-release claim.
+- Prove the shared UI's hidden/background behavior: no periodic status request while hidden, one immediate foreground refresh, no overlapping request and correct state after returning visible.
+- Record the exact DMG/npm artifacts, payload/UI digests and sizes, ad-hoc/not-notarized status, process identities, public actions, UI/CLI transcript, recovery outcome, filesystem cleanup and five-second parent+WebKit+connectd idle resource measurement. The resource report includes conservative budget comparison, network/file activity and privileged wakeup availability. A missing or violated available metric fails C0-LIVE. This proof cannot satisfy the later C5 signed/notarized-release claim.
 
-Merge-safety checks additionally enforce the import/export direction, the sole composition path, no private imports, the file-size limit and the deletion test. They can fail C0 but cannot pass `C0-LIVE`.
+Merge-safety checks additionally enforce the import/export direction, the sole composition path, no private imports, the file-size limit and the deletion test. Lightweight guards deterministically reject weakened release-profile values, forbidden Tauri plugins/features/resources, duplicate UI bytes and sub-second/unconditional polling. They can fail C0 but cannot pass `C0-LIVE`.
 
 ### C1 — First useful local vertical
 
@@ -812,7 +820,7 @@ The arrows describe acceptance dependencies, not a ban on safe parallel work. A 
 | Executor manifest | every source capability is classified and every claimed dimension has zero gap | preset-count proxy, unclassified source behavior or fixture-only parity |
 | UI honesty | one product projection survives UI/daemon reload and matches the three owner snapshots | browser joins raw owner rows, keeps copied optimistic truth or reports `connected` after partial verification |
 | Host composition | the daemon and dedicated composition tests construct the product graph through one composition path; Desktop and CLI reach it only through the local control interface | a host constructs its own lifecycle implementation or a second daemon assembly survives |
-| Live-proof integrity | manifest validator content-matches commit, plan hash, DMG/npm hashes, one integrated environment, public actions, redacted evidence, security negatives, recovery and cleanup | edited/stale evidence, missing hash, secret leakage, two-machine substitution or a bundle produced against another build |
+| Live-proof integrity | manifest validator content-matches commit, plan hash, DMG/npm hashes and sizes, one integrated environment, public actions, redacted evidence, security negatives, recovery, cleanup and artifact-bound idle resource budgets | edited/stale evidence, missing hash/size/resource record, secret leakage, two-machine substitution or a bundle produced against another build |
 
 Types, lint, unit, fixture, conformance, migration, security, database and scanner checks remain mandatory where applicable and may block unsafe code. They cannot complete a product milestone, unlock a dependency or support a release claim. Only the exact integrated `C*-LIVE` journey can do that.
 
@@ -889,6 +897,8 @@ Values selected during the named task, without changing architecture:
 
 - exact supported macOS versions and CPU architectures — C0;
 - exact Node SEA payload, shared UI build, Tauri ad-hoc DMG and npm packaging pipeline — C0; Developer ID signing/notarization is C5;
+- lightweight Tauri host with stable release profile, no C0-unneeded plugins/resources, shared four-file UI and visible-only idle refresh — C0;
+- five-second quiescent resource profile over Tauri plus WebKit children and `connectd`, with artifact sizes and conservative ceilings bound into C0-LIVE evidence — C0;
 - source/operation/result/CPU/memory quotas — C2/C3;
 - exact supported versions of each agent — its adapter task;
 - exact website read-only origin policy — C2; and
@@ -903,6 +913,10 @@ Values selected during the named task, without changing architecture:
 - add-mcp (`c8170811732fdf183ebc4f451a8b8ecbd97b6478`): <https://github.com/neon-solutions/add-mcp>
 - MCP specification: <https://modelcontextprotocol.io/specification/>
 - Tauri Node sidecar guidance: <https://v2.tauri.app/learn/sidecar-nodejs/>
+- Tauri app size and release-profile guidance: <https://v2.tauri.app/concept/size/>
+- Tauri macOS ad-hoc signing guidance: <https://v2.tauri.app/distribute/sign/macos/>
+- Apple timer efficiency guidance: <https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/Timers.html>
+- Apple App Nap and idle behavior guidance: <https://developer.apple.com/library/archive/documentation/Performance/Conceptual/power_efficiency_guidelines_osx/AppNap.html>
 - Node single-executable applications: <https://nodejs.org/api/single-executable-applications.html>
 - Node SQLite: <https://nodejs.org/api/sqlite.html>
 - xAI Grok Build Computer Hub connection (`eb267feff13129e568df38fb6fdf0ceb65f735d6`): <https://github.com/xai-org/grok-build/blob/eb267feff13129e568df38fb6fdf0ceb65f735d6/crates/common/xai-computer-hub-sdk/src/connection.rs>

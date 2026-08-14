@@ -1,0 +1,18 @@
+{
+  "schema": "C0IdleResourceProfileV1",
+  "observed_baseline_source": "clean macOS 14 arm64 release-artifact desktop smoke",
+  "idle_window_ms": 5000,
+  "headroom": "Budgets are conservative ceilings set above the first clean release-artifact baseline: 2x observed RSS/CPU/process values, with fixed floors for WebKit startup variance and a zero allowance for idle network or filesystem activity.",
+  "budgets": {
+  "app_bytes": 200000000,
+  "dmg_bytes": 80000000,
+  "tauri_executable_bytes": 20000000,
+  "daemon_sidecar_bytes": 150000000,
+  "shared_ui_bytes": 65536,
+    "max_process_count": 12,
+    "max_total_rss_bytes": 629145600,
+    "max_cpu_percent_sum": 25,
+    "max_network_connections": 0,
+    "max_file_activity_events": 0
+  }
+}

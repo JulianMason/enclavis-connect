@@ -11,11 +11,13 @@ const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavi
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
+const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return hash(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`cannot hash non-file artifact ${path}`); return hash(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
+const fileSize = (path) => { const stat = lstatSync(path); if (stat.isFile()) return stat.size; if (!stat.isDirectory()) throw new Error(`cannot size non-file artifact ${path}`); return readdirSync(path).reduce((sum, name) => sum + fileSize(join(path, name)), 0); };
 const run = (file, args) => execFileSync(file, args, { cwd: root, stdio: "inherit" });
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 }));
+const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
 rmSync(npm, { force: true });
 mkdirSync(artifacts, { recursive: true });
@@ -35,14 +37,22 @@ const signature = spawnSync("codesign", ["-dv", "--verbose=4", app], { encoding:
 const signatureText = `${signature.stdout ?? ""}\n${signature.stderr ?? ""}`;
 if (signature.status !== 0 || !/Signature=adhoc/.test(signatureText) || !/flags=.*adhoc/.test(signatureText)) throw new Error("preview app is not ad-hoc signed");
 const inventory = {
-  schema: "ReleaseArtifactInventoryV2", platform: "darwin-arm64", source_commit: sourceCommit,
+  schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit,
   release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run",
   artifacts: [
     { name: "Enclavis Connect macOS arm64 DMG", relative_path: `artifacts/${previewDmg.split("/").at(-1)}`, sha256: fileHash(previewDmg) },
     { name: "enclavis-connect npm tarball", relative_path: `artifacts/${npm.split("/").at(-1)}`, sha256: fileHash(npm) },
   ],
   daemon_sidecar_sha256: fileHash(appSidecar),
-  ui_build_sha256: hash(["index.html", "app.js", "styles.css"].map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")),
+  ui_build_sha256: hash(uiFiles.map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")),
+  sizes: {
+    app_bytes: fileSize(app),
+    dmg_bytes: fileSize(previewDmg),
+    tauri_executable_bytes: fileSize(join(app, "Contents/MacOS/enclavis-connect-desktop")),
+    daemon_sidecar_bytes: fileSize(appSidecar),
+    shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0),
+    ui_file_bytes: Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(root, "apps/desktop/src", name)).byteLength])),
+  },
 };
 inventory.artifact_set_sha256 = digestInventory(inventory);
 writeFileSync(join(artifacts, "release-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);

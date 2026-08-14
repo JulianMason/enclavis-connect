@@ -68,7 +68,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
       const path = new URL(request.url ?? "/", origin).pathname;
       if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets.index, "text/html; charset=utf-8"); return; }
-      if (path === "/app.js" || path === "/styles.css") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, path === "/app.js" ? uiAssets.app : uiAssets.styles, path === "/app.js" ? "text/javascript; charset=utf-8" : "text/css; charset=utf-8"); return; }
+      if (["/app.js", "/styles.css", "/refresh-controller.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/app.js" ? uiAssets.app : path === "/styles.css" ? uiAssets.styles : uiAssets.refreshController; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
       if (!path.startsWith("/v1/ui/") || request.headers.origin !== origin) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
       const token = bearer(request);
       if (path === "/v1/ui/session" && request.method === "POST") {

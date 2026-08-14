@@ -21,7 +21,7 @@
     "test:watch": "vitest",
     "typecheck": "pnpm --filter enclavis-connect build && pnpm --filter @enclavis/daemon typecheck",
     "typecheck:contracts": "pnpm --filter enclavis-connect build && tsc -p tsconfig.contracts.json --noEmit",
-    "guard": "node scripts/architecture-guard.mjs && node scripts/source-scan.mjs",
+    "guard": "node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs",
     "validate:live-proof": "node scripts/validate-live-proof.mjs",
     "live:c0": "node scripts/c0-live.mjs",
     "release:macos": "node scripts/release-preview-macos.mjs",

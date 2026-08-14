@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import { createVisibleRefreshController } from "../apps/desktop/src/refresh-controller.js";
+
+let visible = false;
+let now = 0;
+let nextTimer = 1;
+const timers = new Map();
+const setTimeoutFn = (callback, delay) => { const id = nextTimer++; timers.set(id, { callback, due: now + delay }); return id; };
+const clearTimeoutFn = (id) => timers.delete(id);
+const runDue = async () => {
+  const due = [...timers.entries()].filter(([, timer]) => timer.due <= now);
+  for (const [id, timer] of due) { timers.delete(id); timer.callback(); }
+  await Promise.resolve();
+  await Promise.resolve();
+};
+let calls = 0;
+let resolveCall;
+const refresh = () => { calls += 1; return new Promise((resolve) => { resolveCall = resolve; }); };
+const controller = createVisibleRefreshController({ refresh, isVisible: () => visible, setTimeoutFn, clearTimeoutFn });
+controller.start();
+assert.equal(calls, 0, "hidden UI must not refresh at startup");
+visible = true;
+controller.handleVisibilityChange();
+controller.handleFocus();
+assert.equal(calls, 1, "foregrounding must issue one immediate refresh");
+controller.handleFocus();
+assert.equal(calls, 1, "focus must not overlap an in-flight refresh");
+resolveCall(true);
+await runDue();
+visible = false;
+controller.handleVisibilityChange();
+now += 60_000;
+await runDue();
+assert.equal(calls, 1, "hidden UI must stop periodic refreshes");
+visible = true;
+controller.handleVisibilityChange();
+assert.equal(calls, 2, "returning to foreground must refresh immediately");
+resolveCall(true);
+await runDue();
+controller.dispose();
+console.log(JSON.stringify({ schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_start_calls: 0, foreground_refreshes: 2, overlap_calls: 1, hidden_periodic_calls: 0, visible_interval_ms: 15000 }));

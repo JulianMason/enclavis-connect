@@ -9,6 +9,7 @@ const daemon = join(root, "artifacts/connectd-macos-arm64");
 const inventoryPath = join(root, "artifacts/release-inventory.json");
 if (!existsSync(app) || !existsSync(daemon) || !existsSync(inventoryPath)) throw new Error("Desktop artifact inspection requires the packaged app, daemon and preview inventory");
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
+if (inventory.schema !== "ReleaseArtifactInventoryV3") throw new Error("desktop inspection requires ReleaseArtifactInventoryV3");
 const dmg = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"))?.relative_path ?? "");
 if (!existsSync(dmg)) throw new Error("preview inventory DMG is missing");
 const hashPath = (path) => {
@@ -18,6 +19,7 @@ const hashPath = (path) => {
   for (const name of readdirSync(path).sort()) { const child = join(path, name); hash.update(name); hash.update(hashPath(child)); }
   return hash.digest("hex");
 };
+const sizePath = (path) => { const stat = lstatSync(path); if (stat.isFile()) return stat.size; if (!stat.isDirectory()) throw new Error(`cannot size ${path}`); return readdirSync(path).reduce((sum, name) => sum + sizePath(join(path, name)), 0); };
 const sidecar = join(app, "Contents/MacOS/connectd");
 if (!existsSync(sidecar)) throw new Error("Desktop app does not contain the packaged connectd external binary at the expected host path");
 for (const required of ["LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES", "resources/licenses"]) if (!existsSync(join(app, "Contents/Resources", required))) throw new Error(`Desktop distribution is missing ${required}`);
@@ -38,9 +40,14 @@ const daemonHash = hashPath(daemon);
 const sidecarHash = hashPath(sidecar);
 if (daemonHash !== sidecarHash) throw new Error(`Desktop sidecar hash ${sidecarHash} differs from daemon ${daemonHash}`);
 if (createHash("sha256").update(readFileSync(dmg)).digest("hex") !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256) throw new Error("DMG digest differs from preview inventory");
-const uiDigest = createHash("sha256").update(["index.html", "app.js", "styles.css"].map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")).digest("hex");
+const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
+const uiDigest = createHash("sha256").update(uiFiles.map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")).digest("hex");
 if (inventory.ui_build_sha256 !== uiDigest) throw new Error("preview inventory UI digest differs from the shared UI source");
+const measuredSizes = { app_bytes: sizePath(app), dmg_bytes: sizePath(dmg), tauri_executable_bytes: sizePath(join(app, "Contents/MacOS/enclavis-connect-desktop")), daemon_sidecar_bytes: sizePath(sidecar), shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0), ui_file_bytes: Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(root, "apps/desktop/src", name)).byteLength])) };
+if (JSON.stringify(measuredSizes) !== JSON.stringify(inventory.sizes)) throw new Error("release inventory sizes do not match the exact app, DMG, sidecar and shared UI bytes");
 const signatureProbe = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
 const appSignature = `${signatureProbe.stdout ?? ""}${signatureProbe.stderr ?? ""}`;
 const signature = signatureProbe.status !== 0 ? "invalid" : /Authority=Developer ID Application:/.test(appSignature) ? "Developer ID" : /adhoc/i.test(appSignature) ? "ad-hoc" : "unsigned";
-console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, dmg, release_status: inventory.release_status, app_sha256: hashPath(app), dmg_sha256: createHash("sha256").update(readFileSync(dmg)).digest("hex"), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, ui_build_sha256: uiDigest, signature }));
+const executableFile = spawnSync("file", [join(app, "Contents/MacOS/enclavis-connect-desktop")], { encoding: "utf8" });
+if (/not stripped/i.test(`${executableFile.stdout ?? ""}${executableFile.stderr ?? ""}`)) throw new Error("Tauri release executable is not stripped");
+console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, dmg, release_status: inventory.release_status, sizes: measuredSizes, app_sha256: hashPath(app), dmg_sha256: createHash("sha256").update(readFileSync(dmg)).digest("hex"), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, ui_build_sha256: uiDigest, signature }));

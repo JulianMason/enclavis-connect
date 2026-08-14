@@ -5,7 +5,8 @@
   "identifier": "com.enclavis.connect",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:1420"
+    "devUrl": "http://localhost:1420",
+    "removeUnusedCommands": true
   },
   "app": {
     "windows": [{ "title": "Enclavis Connect", "width": 980, "height": 760, "resizable": true }],

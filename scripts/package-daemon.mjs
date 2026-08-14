@@ -22,7 +22,7 @@ const blob = join(artifacts, "connectd-sea-prep.blob");
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-writeFileSync(config, JSON.stringify({ main: bundle, mainFormat: "commonjs", output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
+writeFileSync(config, JSON.stringify({ main: bundle, mainFormat: "commonjs", output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--jitless"] }, null, 2));
 execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);

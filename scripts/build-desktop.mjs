@@ -15,5 +15,4 @@ const seaNode = execFileSync(process.execPath, [join(root, "scripts/verify-node-
 cpSync(join(dirname(seaNode), "..", "LICENSE"), join(root, "apps/desktop/src-tauri/NODE_RUNTIME_LICENSE"));
 mkdirSync(join(root, "apps/desktop/src-tauri/binaries"), { recursive: true });
 cpSync(join(root, "artifacts/connectd-macos-arm64"), join(root, "apps/desktop/src-tauri/binaries/connectd-aarch64-apple-darwin"));
-execFileSync("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "icon", join(root, "apps/desktop/src-tauri/icon.svg"), "--output", join(root, "apps/desktop/src-tauri/icons")], { cwd: root, stdio: "inherit" });
 execFileSync("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "build", "--config", join(root, "apps/desktop/src-tauri/tauri.conf.json")], { cwd: root, stdio: "inherit" });
