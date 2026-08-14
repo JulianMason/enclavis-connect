@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { request as httpRequest } from "node:http";
-import { measureIdleResources } from "./idle-resource-measure.mjs";
+import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const inventoryPath = join(root, "artifacts/release-inventory.json");
@@ -77,11 +77,12 @@ try {
   if (fileSha(join(mountedApp, "Contents/MacOS/connectd")) !== inventory.daemon_sidecar_sha256) throw new Error("DMG sidecar digest differs from npm/inventory");
   const installedApp = join(installedApps, "Enclavis Connect.app");
   execFileSync("ditto", [mountedApp, installedApp], { stdio: "ignore" });
+  const webkitBaselinePids = listWebkitPids();
   appProcess = spawn(join(installedApp, "Contents/MacOS/enclavis-connect-desktop"), [], { cwd: acceptance, env, stdio: ["ignore", "pipe", "pipe"] });
   let tauriStatus;
   for (let attempt = 0; attempt < 100 && !tauriStatus; attempt++) { try { tauriStatus = status(); } catch {} await wait(50); }
   if (!tauriStatus || tauriStatus.database.owner !== "connectd" || tauriStatus.product.daemon.mode !== "empty") throw new Error("installed DMG Tauri app did not observe the one daemon projection");
-  const resourceMeasurement = await measureIdleResources({ appPid: appProcess.pid });
+  const resourceMeasurement = await measureIdleResources({ appPid: appProcess.pid, webkitBaselinePids });
   const afterLaunchPid = getPid();
   if (afterLaunchPid !== beforePid) throw new Error("Tauri launch created a second connectd owner");
   evidence.push(record("tauri-dmg.json", { dmg_sha256: fileSha(dmgArtifact), mounted: true, installed_app: "<acceptance>/Applications/Enclavis Connect.app", public_actions: ["hdiutil attach", "open mounted DMG", "ditto app install", "launch installed Tauri app"], app_sidecar_sha256: fileSha(join(installedApp, "Contents/MacOS/connectd")), ui_build_sha256: uiSha(), observed_owner: tauriStatus.database.owner, idle_resource_measurement: resourceMeasurement }));

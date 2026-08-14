@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
-import { measureIdleResources } from "./idle-resource-measure.mjs";
+import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
@@ -36,6 +36,7 @@ const status = () => new Promise((resolve, reject) => {
   req.on("error", reject);
   req.end();
 });
+const webkitBaselinePids = listWebkitPids();
 const appProcess = spawn(binary, [], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 try {
   let observed;
@@ -50,7 +51,7 @@ try {
     const output = existsSync(errorLog) ? readFileSync(errorLog, "utf8") : "missing stderr log";
     throw new Error(`packaged Desktop did not start the packaged daemon and expose the healthy empty projection\n${output}`);
   }
-  const idleResources = await measureIdleResources({ appPid: appProcess.pid });
+  const idleResources = await measureIdleResources({ appPid: appProcess.pid, webkitBaselinePids });
   const report = { schema: "DesktopArtifactSmokeV2", status: "desktop-artifact-smoke-pass", app_sha256: hash(app), sidecar_sha256: hash(sidecar), daemon_owner: observed.database.owner, startup_ms: startupMs, sqlite_control_contract: observed.database.schemaVersion === 1, credential_adapter_bundled: observed.credentialStore.secretMaterialRead === false, startup_under_two_seconds: startupMs < 2_000, idle_resources: idleResources };
   writeFileSync(join(root, "artifacts/desktop-smoke.json"), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report));

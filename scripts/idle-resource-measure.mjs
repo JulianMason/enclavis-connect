@@ -13,7 +13,9 @@ const childPids = (pid) => {
   const children = command("pgrep", ["-P", String(pid)]).split(/\s+/).filter(Boolean).map(Number);
   return children.flatMap((child) => [child, ...childPids(child)]);
 };
-const processIds = (appPid, daemonPid) => [...new Set([appPid, ...childPids(appPid), daemonPid].filter((pid) => Number.isInteger(pid) && pid > 0))];
+const allWebkitPids = () => command("ps", ["-axo", "pid=,comm="]).trim().split("\n").map((line) => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).filter(([, , commandName]) => /WebKit\.(WebContent|Networking|GPU)/.test(commandName)).map(([, pid]) => Number(pid));
+export const listWebkitPids = () => allWebkitPids();
+const processIds = (appPid, daemonPid, webkitPids = []) => [...new Set([appPid, ...childPids(appPid), daemonPid, ...webkitPids].filter((pid) => Number.isInteger(pid) && pid > 0))];
 const psSnapshot = (pids) => {
   if (!pids.length) return [];
   return command("ps", ["-o", "pid=,ppid=,rss=,%cpu=,comm=", "-p", pids.join(",")]).trim().split("\n").filter(Boolean).map((line) => {
@@ -26,7 +28,9 @@ const networkConnections = (pids) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
   const output = command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
   const lines = output.split("\n").filter((line) => line && !/^COMMAND\s/.test(line));
-  return { available: Boolean(command("sh", ["-lc", "command -v lsof"])), count: lines.length, lines: lines.slice(0, 20) };
+  const localLoopback = lines.filter((line) => /127\.0\.0\.1|\[?::1\]?/.test(line));
+  const unexpected = lines.filter((line) => !localLoopback.includes(line) && !/\(LISTEN\)/.test(line));
+  return { available: Boolean(command("sh", ["-lc", "command -v lsof"])), count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, lines: lines.slice(0, 20) };
 };
 const fileActivity = (durationMs, pids) => {
   const output = command("fs_usage", ["-w", "-f", "filesys", "-t", String(Math.max(1, Math.ceil(durationMs / 1000)))], { timeout: durationMs + 3000 });
@@ -41,11 +45,12 @@ const footprint = (pids) => {
 };
 
 export const loadResourceProfile = () => profile;
-export const measureIdleResources = async ({ appPid, daemonPid = daemonPidFromLaunchd(), durationMs = profile.idle_window_ms ?? 5000 }) => {
-  const pids = processIds(appPid, daemonPid);
+export const measureIdleResources = async ({ appPid, daemonPid = daemonPidFromLaunchd(), webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000 }) => {
+  const webkitPids = allWebkitPids().filter((pid) => !webkitBaselinePids.includes(pid));
+  const pids = processIds(appPid, daemonPid, webkitPids);
   const before = psSnapshot(pids);
   await new Promise((resolve) => setTimeout(resolve, durationMs));
-  const after = psSnapshot(processIds(appPid, daemonPid));
+  const after = psSnapshot(processIds(appPid, daemonPid, webkitPids));
   const totalRss = after.reduce((sum, entry) => sum + entry.rss_bytes, 0);
   const cpuSum = after.reduce((sum, entry) => sum + entry.cpu_percent, 0);
   const network = networkConnections(processIds(appPid, daemonPid));
@@ -53,14 +58,15 @@ export const measureIdleResources = async ({ appPid, daemonPid = daemonPidFromLa
   const report = {
     schema: "C0IdleResourceMeasurementV1",
     window_ms: durationMs,
-    pids: processIds(appPid, daemonPid),
+    pids: processIds(appPid, daemonPid, webkitPids),
+    webkit_child_pids: webkitPids,
     process_count: after.length,
     before,
     after,
     total_rss_bytes: totalRss,
     cpu_percent_sum_sample: cpuSum,
     cpu_samples: after.map(({ pid, command, cpu_percent }) => ({ pid, command, cpu_percent })),
-    footprint: footprint(processIds(appPid, daemonPid)),
+    footprint: footprint(processIds(appPid, daemonPid, webkitPids)),
     network,
     file_activity: files,
     budgets: profile.budgets,
