@@ -6,7 +6,7 @@ import { join } from "node:path";
 // This is the only production macOS release state machine. It intentionally has
 // no ad-hoc or simulated branch: missing Apple credentials fail before mutation.
 const root = new URL("..", import.meta.url).pathname;
-const releaseEnv = { ...process.env, APPLE_SIGNING_IDENTITY: process.env.DEVELOPER_ID_APPLICATION ?? "" };
+const releaseEnv = { ...process.env, APPLE_SIGNING_IDENTITY: process.env.DEVELOPER_ID_APPLICATION ?? "", ENCLAVIS_CONNECT_SKIP_ADHOC: "1" };
 const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, stdio: "inherit", env: releaseEnv, ...options });
 const capture = (file, args) => spawnSync(file, args, { cwd: root, encoding: "utf8", env: releaseEnv });
 const sidecar = join(root, "artifacts/connectd-macos-arm64");
@@ -61,9 +61,8 @@ for (const stale of [sidecar, npm, zip, join(root, "artifacts/release-inventory.
 
 run("pnpm", ["run", "package:daemon"]);
 requireFile(sidecar, "canonical SEA sidecar");
-run("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", entitlements, "--sign", identity, sidecar]);
-verifySignature(sidecar, "sea", true);
-recordTool("codesign", ["--verify", "--strict", "--verbose=2", sidecar], "codesign-verify-sea");
+// Tauri is the sole nested-code signing owner. The sidecar is deliberately
+// unsigned/ad-hoc staging input until Tauri's configured traversal runs.
 
 // The signed SEA is the canonical byte sequence. Every later package receives a copy.
 const runtimeInput = join(root, "packages/connect/dist/runtime/connectd-macos-arm64");
@@ -71,7 +70,11 @@ mkdirSync(join(root, "packages/connect/dist/runtime"), { recursive: true });
 copyFileSync(sidecar, runtimeInput);
 run("pnpm", ["--filter", "@enclavis/desktop", "build"]);
 requireFile(appSidecar, "Tauri external sidecar");
-failIf(hashFile(sidecar) !== hashFile(appSidecar), "Tauri changed the exact signed SEA bytes while embedding the external sidecar");
+verifySignature(appSidecar, "sea", true);
+recordTool("codesign", ["--verify", "--strict", "--verbose=2", appSidecar], "codesign-verify-sea");
+// The signed sidecar inside the final Tauri app is the canonical release
+// byte sequence. All other distributions receive this exact copy.
+copyFileSync(appSidecar, sidecar);
 copyFileSync(appSidecar, runtimeInput);
 run("pnpm", ["--filter", "@enclavis/connect", "pack", "--pack-destination", "artifacts"]);
 requireFile(npm, "npm release tarball");

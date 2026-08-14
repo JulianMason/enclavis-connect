@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { emptyProductProjection, type ConnectionModelSummaryV1, type InvocationContinuationV1, type ResourceAddressV1 } from "@enclavis/connect";
+import { emptyProductProjection, validateProductProjection, type ConnectionModelSummaryV1, type InvocationContinuationV1, type ResourceAddressV1 } from "@enclavis/connect";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -19,7 +19,7 @@ describe("C0 public contracts", () => {
   });
 
   it("keeps the V1 spine capable of non-empty C1 states", () => {
-    const model: ConnectionModelSummaryV1 = { connectionId: "model-1", provider: "openai", label: "Model", enabled: true, generation: 1 };
+    const model: ConnectionModelSummaryV1 = { connectionId: "model-1", authorityId: "local", provider: "openai", label: "Model", enabled: true, generation: 1 };
     const continuation: InvocationContinuationV1 = { schema: "InvocationContinuationV1", status: "continuation", invocationId: "inv-1", continuationId: "continue-1", continuationKind: "approval", decisionDigest: "d".repeat(64), prompt: "approve" };
     expect(model.generation).toBe(1);
     expect(continuation.status).toBe("continuation");
@@ -28,5 +28,9 @@ describe("C0 public contracts", () => {
   it("does not expose an internal export path", () => {
     const packageJson = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8"));
     expect(Object.keys(packageJson.exports).some((key: string) => key.includes("internal"))).toBe(false);
+  });
+
+  it("rejects malformed control projections without throwing", () => {
+    expect(validateProductProjection({ schema: "ProductProjectionV1", daemon: {}, connections: { models: null }, catalogue: {}, agentAccess: {} })).toBe(false);
   });
 });

@@ -28,9 +28,10 @@ copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
 try { execFileSync("codesign", ["--remove-signature", executable], { stdio: "ignore" }); } catch { /* unsigned Node binaries have no signature to remove */ }
 execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"), executable, "NODE_SEA_BLOB", blob, "--sentinel-fuse", "NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2", "--macho-segment-name", "NODE_SEA"], { cwd: root, stdio: "inherit" });
-// macOS requires an ad-hoc seal for a locally runnable unsigned SEA. The production
-// release command replaces this staging seal with Developer ID before distribution.
-execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", executable], { cwd: root, stdio: "inherit" });
+// Local smoke needs an executable seal. The production release path passes
+// ENCLAVIS_CONNECT_SKIP_ADHOC and lets Tauri perform the sole nested signing
+// traversal with the supplied Developer ID identity.
+if (process.env.ENCLAVIS_CONNECT_SKIP_ADHOC !== "1") execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", executable], { cwd: root, stdio: "inherit" });
 const digest = createHash("sha256").update(readFileSync(executable)).digest("hex");
 writeFileSync(`${executable}.sha256`, `${digest}  connectd-macos-arm64\n`);
 const packageRuntime = join(root, "packages/connect/dist/runtime");

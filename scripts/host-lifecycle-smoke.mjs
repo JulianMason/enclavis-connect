@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +14,7 @@ let packageRoot;
 let cli;
 let sidecar;
 const run = (args, commandEnv = env) => execFileSync(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const runAsync = (args, commandEnv = env) => new Promise((resolve, reject) => { const child = spawn(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, stdio: ["ignore", "pipe", "pipe"] }); let stderr = ""; child.stderr?.on("data", (chunk) => { stderr += chunk; }); child.on("error", reject); child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`concurrent lifecycle failed (${code}): ${stderr}`))); });
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const launchdPid = () => {
   try {
@@ -21,6 +22,9 @@ const launchdPid = () => {
     const pid = output.match(/\bpid = (\d+)\b/)?.[1];
     return pid ? Number(pid) : undefined;
   } catch { return undefined; }
+};
+const launchdLoaded = () => {
+  try { execFileSync("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`], { stdio: "ignore" }); return true; } catch { return false; }
 };
 const mustFail = (args, commandEnv) => {
   try { run(args, commandEnv); throw new Error(`expected lifecycle command to fail: ${args.join(" ")}`); } catch (error) {
@@ -43,7 +47,7 @@ try {
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   chmodSync(sidecar, 0o755);
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
-  run(["install"]);
+  await Promise.all([runAsync(["install"]), runAsync(["install"])]);
   const launchAgent = join(home, "Library/LaunchAgents/com.enclavis.connect.connectd.plist");
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
@@ -76,9 +80,14 @@ try {
     await sleep(50);
   }
   if (!restartedPid || restartedPid === crashedPid) throw new Error("crash-only KeepAlive did not produce one bounded distinct restart");
+  let recoveredStatus;
+  const recoveredDeadline = Date.now() + 5_000;
+  while (Date.now() < recoveredDeadline && !recoveredStatus) { try { recoveredStatus = JSON.parse(run(["status"])); } catch { await sleep(50); } }
+  if (!recoveredStatus) throw new Error("SIGKILL launchd restart did not settle a responding control socket");
+  if (recoveredStatus.database?.owner !== "connectd" || !existsSync(join(data, "connectd.sock")) || !readFileSync(stableSidecar).equals(readFileSync(alternateSidecar))) throw new Error("SIGKILL recovery did not settle one live owner/socket with stable package bytes");
   run(["stop"]);
   await sleep(250);
-  if (launchdPid()) throw new Error("clean lifecycle stop respawned the LaunchAgent");
+  if (launchdPid() || launchdLoaded() || existsSync(join(data, "connectd.sock"))) throw new Error("clean lifecycle stop did not unload the LaunchAgent and settle socket");
   run(["start"]);
   rmSync(alternateSidecar);
   const sourceRemovedStatus = JSON.parse(run(["status"]));

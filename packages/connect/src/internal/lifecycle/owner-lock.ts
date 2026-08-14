@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { existsSync, mkdirSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 /**
@@ -19,30 +19,30 @@ const sqliteBusy = (error: unknown): boolean =>
 export const ownerLockIsHeld = (dataDir: string): boolean => {
   const path = ownerLockPath(dataDir);
   if (!existsSync(path)) return false;
+  if (lstatSync(path).isSymbolicLink()) throw new Error("Connect owner database must not be a symlink");
+  let probe: DatabaseSync | undefined;
   try {
-    const probe = new DatabaseSync(path);
+    probe = new DatabaseSync(path);
     probe.exec("PRAGMA busy_timeout = 0");
-    try {
-      probe.exec("BEGIN EXCLUSIVE");
-      probe.exec("ROLLBACK");
-      probe.close();
-      return false;
-    } catch (error) {
-      probe.close();
-      if (sqliteBusy(error)) return true;
-      throw error;
-    }
+    probe.exec("BEGIN EXCLUSIVE");
+    probe.exec("ROLLBACK");
+    return false;
   } catch (error) {
     if (sqliteBusy(error)) return true;
-    return false;
+    throw error;
+  } finally {
+    probe?.close();
   }
 };
 
 export const acquireOwnerLock = (dataDir: string): OwnerLock => {
   mkdirSync(dirname(dataDir), { recursive: true, mode: 0o700 });
   mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  chmodSync(dataDir, 0o700);
   const path = ownerLockPath(dataDir);
+  if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("Connect owner database must not be a symlink");
   const database = new DatabaseSync(path);
+  chmodSync(path, 0o600);
   try {
     database.exec("PRAGMA busy_timeout = 0; PRAGMA journal_mode = DELETE; PRAGMA locking_mode = NORMAL; BEGIN EXCLUSIVE;");
   } catch (error) {

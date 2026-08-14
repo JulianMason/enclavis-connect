@@ -1,7 +1,8 @@
 import { isSea } from "node:sea";
+import { DatabaseSync } from "node:sqlite";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -23,6 +24,9 @@ const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll
 const lockPath = () => ownerLockPath(dataDirectory());
 const markerPath = () => join(dataDirectory(), ownershipMarkerName);
 const installedSidecarPath = () => join(dataDirectory(), "connectd-macos-arm64");
+// Short-lived installer serialization only; daemon ownership remains the
+// lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
+const lifecycleLockPath = () => join(dataDirectory(), "connectd-lifecycle.sqlite");
 const ownedStatePaths = (): readonly string[] => [
   markerPath(),
   join(dataDirectory(), "connect.sqlite"),
@@ -31,6 +35,7 @@ const ownedStatePaths = (): readonly string[] => [
   join(dataDirectory(), "connect.sqlite-journal"),
   socketPath(),
   lockPath(),
+  lifecycleLockPath(),
   join(dataDirectory(), "connectd-owner.sqlite-wal"),
   join(dataDirectory(), "connectd-owner.sqlite-shm"),
   join(dataDirectory(), "connectd-owner.sqlite-journal"),
@@ -56,7 +61,8 @@ const ensureOwnedDataDirectory = (): void => {
     if (readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
     return;
   }
-  const entries = readdirSync(path).filter((entry) => entry !== ".DS_Store");
+  const lifecycleLeaseFiles = new Set(["connectd-lifecycle.sqlite", "connectd-lifecycle.sqlite-wal", "connectd-lifecycle.sqlite-shm", "connectd-lifecycle.sqlite-journal"]);
+  const entries = readdirSync(path).filter((entry) => entry !== ".DS_Store" && !lifecycleLeaseFiles.has(entry));
   if (entries.length !== 0) throw new Error(`refusing unowned non-empty Connect data directory: ${path}`);
   const temporary = `${marker}.tmp-${process.pid}`;
   writeFileSync(temporary, ownershipMarker, { mode: 0o600, flag: "wx" });
@@ -140,6 +146,22 @@ const waitForSocket = async (timeout = 5_000): Promise<void> => {
   throw new Error("timed out waiting for connectd control socket");
 };
 
+const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
+  assertNarrowDataDirectory();
+  const path = lifecycleLockPath(); mkdirSync(dataDirectory(), { recursive: true, mode: 0o700 });
+  const deadline = Date.now() + 5_000; let database: DatabaseSync | undefined;
+  while (Date.now() < deadline) {
+    try { database = new DatabaseSync(path); chmodSync(path, 0o600); database.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); break; }
+    catch (error) {
+      database?.close(); database = undefined;
+      if (!/SQLITE_BUSY|database is locked/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+  if (!database) throw new Error("timed out acquiring the Connect lifecycle serialization lease");
+  try { return await operation(); } finally { try { database.exec("ROLLBACK"); } finally { database.close(); } }
+};
+
 const install = async (): Promise<void> => {
   ensureOwnedDataDirectory();
   const sidecar = sidecarPath();
@@ -218,7 +240,7 @@ const uninstall = async (removeState: boolean): Promise<void> => {
     // The marker is the authority for a retry, so it is deliberately deleted
     // last. A failed exact-path deletion leaves the marker and permits a safe
     // retry without ever broad-recursing through user data.
-    for (const path of ownedStatePaths().filter((path) => path !== markerPath())) {
+    for (const path of ownedStatePaths().filter((path) => path !== markerPath() && path !== lifecycleLockPath())) {
       try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
     try { unlinkSync(markerPath()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
@@ -230,14 +252,18 @@ const uninstall = async (removeState: boolean): Promise<void> => {
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
-  if (command === "install") await install();
-  else if (command === "start") await start();
-  else if (command === "stop") await stop();
+  if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
+  else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
+  else if (command === "stop") { if (existsSync(dataDirectory())) await withLifecycleLock(stop); else await stop(); }
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
     if (remove === preserve) throw new Error("usage: connectd lifecycle uninstall --preserve | --remove");
-    await uninstall(remove);
+    if (existsSync(dataDirectory())) await withLifecycleLock(() => uninstall(remove)); else await uninstall(remove);
+    if (remove) for (const path of [lifecycleLockPath(), `${lifecycleLockPath()}-wal`, `${lifecycleLockPath()}-shm`, `${lifecycleLockPath()}-journal`]) {
+      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    if (remove && existsSync(dataDirectory()) && readdirSync(dataDirectory()).length === 0) rmdirSync(dataDirectory());
   } else if (command === "status") {
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
   } else throw new Error("usage: connectd lifecycle install | start | stop | uninstall --preserve|--remove | status");

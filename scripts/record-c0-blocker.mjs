@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { artifactSetDigest, canonicalInventoryBytes, compareBytes } from "./c0-live-canonical.mjs";
 
 // This command records only observed local attempts and external blockers. It
 // deliberately does not manufacture environments, owner snapshots, process
@@ -22,10 +23,9 @@ const entries = (release.artifacts ?? []).map((artifact) => {
   return { ...artifact, sha256: fileSha(path) };
 });
 if (entries.length !== 2 || entries.filter((entry) => entry.relative_path.endsWith(".zip")).length !== 1 || entries.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) throw new Error("C0 blocker requires exactly one Desktop ZIP and one npm tarball");
-const compareBytes = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: release.source_commit ?? commit, artifacts: entries.sort((a, b) => compareBytes(a.relative_path, b.relative_path)) };
-const inventoryBytes = `${JSON.stringify(inventory, null, 2)}\n`;
-const artifactSet = sha(inventoryBytes);
+const inventoryBytes = canonicalInventoryBytes(inventory);
+const artifactSet = artifactSetDigest(inventory);
 const target = join(proofRoot, artifactSet);
 mkdirSync(proofRoot, { recursive: true });
 if (existsSync(target)) {

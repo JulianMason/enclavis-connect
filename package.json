@@ -27,6 +27,7 @@
     "record:c0-blocker": "node scripts/record-c0-blocker.mjs",
     "live:c0": "node scripts/live-proof-c0.mjs",
     "export:collector-kit": "node scripts/export-collector-kit.mjs",
+    "smoke:collector-kit": "node scripts/collector-kit-smoke.mjs",
     "release:macos": "node scripts/release-macos.mjs",
     "package:daemon": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter @enclavis/connect pack --pack-destination artifacts",

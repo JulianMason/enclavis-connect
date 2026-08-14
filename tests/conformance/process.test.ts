@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -37,6 +37,8 @@ describe("production daemon process ownership", () => {
     expect(secondExit).not.toBe(0);
     const lockPath = join(data, "connectd-owner.sqlite");
     expect(existsSync(lockPath)).toBe(true);
+    expect(statSync(data).mode & 0o777).toBe(0o700);
+    expect(statSync(lockPath).mode & 0o777).toBe(0o600);
     await stop(first, "SIGKILL");
     expect(existsSync(lockPath)).toBe(true);
     await wait(150);
@@ -51,5 +53,20 @@ describe("production daemon process ownership", () => {
     expect(existsSync(lockPath)).toBe(true);
     expect(existsSync(socket)).toBe(false);
     rmSync(data, { recursive: true, force: true });
+  });
+
+  it("fails closed for corrupt and symlinked owner databases", async () => {
+    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, stdio: "pipe" });
+    for (const kind of ["corrupt", "symlink"]) {
+      const data = join(tmpdir(), `enclavis-connect-owner-${kind}-${process.pid}`);
+      rmSync(data, { recursive: true, force: true }); mkdirSync(data, { recursive: true });
+      const lock = join(data, "connectd-owner.sqlite");
+      if (kind === "corrupt") writeFileSync(lock, "not a sqlite database\n");
+      else { writeFileSync(join(data, "other.sqlite"), "not a sqlite database\n"); symlinkSync(join(data, "other.sqlite"), lock); }
+      const child = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") }, stdio: "ignore" });
+      const code = await new Promise<number>((resolve) => child.once("exit", (value) => resolve(value ?? 1)));
+      expect(code).not.toBe(0);
+      rmSync(data, { recursive: true, force: true });
+    }
   });
 });

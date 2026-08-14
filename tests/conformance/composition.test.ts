@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { readFileSync, rmSync, mkdtempSync } from "node:fs";
+import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
 import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
+import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/internal/lifecycle/owner-lock.js";
 
 describe("sole C0 composition path", () => {
   it("projects identical empty snapshots through the daemon-owned owners", async () => {
@@ -33,6 +34,18 @@ describe("sole C0 composition path", () => {
 });
 
 describe("private persistence seam exercised only by composition tests", () => {
+  it("uses the kernel lock as authority and fails closed on an unprobeable existing database", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-owner-probe-"));
+    expect(ownerLockIsHeld(directory)).toBe(false);
+    const owner = acquireOwnerLock(directory);
+    expect(ownerLockIsHeld(directory)).toBe(true);
+    owner.release();
+    expect(ownerLockIsHeld(directory)).toBe(false);
+    writeFileSync(join(directory, "connectd-owner.sqlite"), "not sqlite\n");
+    expect(() => ownerLockIsHeld(directory)).toThrow();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
   it("rejects a foreign database without mutating its bytes or metadata", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-foreign-db-"));
     const path = join(directory, "foreign.sqlite");

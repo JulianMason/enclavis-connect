@@ -1,13 +1,20 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { artifactSetDigest, canonicalDigest, canonicalInventoryBytes, compareBytes } from "./c0-live-canonical.mjs";
 
-const root = new URL("..", import.meta.url).pathname;
+const moduleDirectory = new URL(".", import.meta.url).pathname;
+// The exported collector kit places its bundled validator beside the schemas;
+// the source checkout keeps them under docs/. This is one locator rule for
+// both forms, not a dependency on the source tree at acceptance time.
+const root = existsSync(join(moduleDirectory, "live-proof-v1.schema.json"))
+  ? moduleDirectory
+  : new URL("..", import.meta.url).pathname;
 const args = process.argv.slice(2);
 const requirePass = args.includes("--require-pass");
 const passArg = (flag) => { const index = args.indexOf(flag); return index === -1 ? undefined : args[index + 1]; };
@@ -15,18 +22,29 @@ const proofRoot = resolve(args.find((arg, index) => index === 0 || (args[index -
 const artifactRootArg = passArg("--artifact-root") ?? (args[1] && !args[1].startsWith("--") ? args[1] : undefined);
 const artifactRoot = artifactRootArg ? resolve(artifactRootArg) : process.env.LIVE_PROOF_ARTIFACT_ROOT;
 const selectedArtifact = passArg("--artifact-set");
-const schema = JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"));
+const schemaPath = existsSync(join(moduleDirectory, "live-proof-v1.schema.json"))
+  ? join(moduleDirectory, "live-proof-v1.schema.json")
+  : join(root, "docs/live-proof/schema/live-proof-v1.schema.json");
+const schema = JSON.parse(readFileSync(schemaPath, "utf8"));
 const ajv = new Ajv2020({ allErrors: true, strict: true }); addFormats(ajv);
 const validateSchema = ajv.compile(schema);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
 const safePath = (value) => typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !value.split("/").includes("");
+const safeZipEntry = (value) => { const trimmed = value.replace(/\/+$/, ""); return trimmed.length > 0 && !trimmed.startsWith("/") && !value.includes("\\") && !trimmed.split("/").includes(".."); };
 const secretOrPii = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=]|password\s*[:=]|\/Users\/|\/home\/|\buid\s*[:=])/i;
 const textKinds = new Set(["transcript", "logs", "command-output", "environment", "phase-state"]);
 const counts = { pass: 0, blocked: 0, fail: 0 };
 const failures = [];
-const compareBytes = (a, b) => a < b ? -1 : a > b ? 1 : 0;
-const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => compareBytes(a.relative_path, b.relative_path)) }, null, 2)}\n`;
+const injectedTools = process.env.NODE_ENV === "test" && process.env.LIVE_PROOF_TEST_COMMANDS ? JSON.parse(process.env.LIVE_PROOF_TEST_COMMANDS) : null;
+const executeTool = (command, args, options = {}) => {
+  if (injectedTools) {
+    const key = [command, ...args].join(" "); const prefix = Object.keys(injectedTools).find((candidate) => key.startsWith(candidate));
+    if (prefix) return { status: injectedTools[prefix].status ?? 0, stdout: injectedTools[prefix].stdout ?? "", stderr: injectedTools[prefix].stderr ?? "" };
+  }
+  return spawnSync(command, args, { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, ...options });
+};
+const canonicalInventory = (inventory) => canonicalInventoryBytes(inventory);
 const filesUnder = (directory, prefix = "") => {
   const output = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -44,6 +62,10 @@ const artifactBy = (inventory, suffix) => inventory.artifacts.filter((item) => i
 const actualSidecars = (artifactRootPath, inventory) => {
   const [zip] = artifactBy(inventory, ".zip"); const [npm] = artifactBy(inventory, ".tgz");
   if (!zip || !npm) throw new Error("inventory must contain one ZIP and one npm tarball");
+  const entries = execFileSync("unzip", ["-Z1", join(artifactRootPath, zip.relative_path)], { encoding: "utf8" }).split("\n").filter(Boolean);
+  for (const entry of entries) if (!safeZipEntry(entry)) throw new Error(`ZIP contains an unsafe entry before extraction: ${entry}`);
+  const verbose = execFileSync("unzip", ["-Z", "-v", join(artifactRootPath, zip.relative_path)], { encoding: "utf8" });
+  if (/symbolic link|->/i.test(verbose)) throw new Error("ZIP contains a symbolic link");
   const zipSidecar = execFileSync("unzip", ["-p", join(artifactRootPath, zip.relative_path), "Enclavis Connect.app/Contents/MacOS/connectd"], { maxBuffer: 256 * 1024 * 1024 });
   const npmSidecar = execFileSync("tar", ["-xOf", join(artifactRootPath, npm.relative_path), "package/dist/runtime/connectd-macos-arm64"], { maxBuffer: 256 * 1024 * 1024 });
   return { zip, npm, sidecar: sha(zipSidecar), npmSidecar: sha(npmSidecar) };
@@ -54,7 +76,8 @@ const validateMedia = (path, entry) => {
   if (entry.kind === "screenshot" && !(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))) throw new Error(`screenshot is not a PNG: ${entry.path}`);
   if (entry.kind === "screenshot") {
     try {
-      const dimensions = `${execFileSync("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path], { encoding: "utf8" })}`;
+      const dimensionsResult = executeTool("sips", ["-g", "pixelWidth", "-g", "pixelHeight", path]); if (dimensionsResult.status !== 0) throw new Error("sips failed");
+      const dimensions = `${dimensionsResult.stdout}`;
       const values = [...dimensions.matchAll(/pixel(?:Width|Height):\s+(\d+)/g)].map((match) => Number(match[1]));
       if (values.length !== 2 || values.some((value) => value < 2)) throw new Error("invalid screenshot dimensions");
     } catch (error) { throw new Error(`screenshot cannot be decoded by native tooling: ${entry.path}`); }
@@ -74,9 +97,15 @@ const checkEvidence = (manifest, dir, pass) => {
   }
   for (const file of filesUnder(dir)) if (!["manifest.json", "artifact_inventory.json"].includes(file) && !listed.has(file)) throw new Error(`unlisted evidence file ${file}`);
   const refs = new Set((manifest.phase_chain ?? []).flatMap((phase) => phase.evidence_paths ?? []));
+  for (const environment of manifest.environments ?? []) {
+    for (const path of environment.public_action_evidence_paths ?? []) refs.add(path);
+    for (const path of environment.recovery?.evidence_paths ?? []) refs.add(path);
+    for (const path of [environment.recovery?.termination_evidence, ...(environment.cleanup?.preserve?.evidence_paths ?? []), ...(environment.cleanup?.remove?.evidence_paths ?? [])]) if (path) refs.add(path);
+  }
   for (const command of manifest.release_verification?.commands ?? []) refs.add(command.output_path);
   if (manifest.verdict === "blocked") refs.add("c0-live-blocker-record.json");
   for (const entry of manifest.evidence_files ?? []) if (!refs.has(entry.path)) throw new Error(`unreferenced evidence ${entry.path}`);
+  for (const phase of manifest.phase_chain ?? []) for (const path of phase.evidence_paths ?? []) if (!listed.has(path)) throw new Error(`phase references unlisted evidence ${path}`);
   if (pass) {
     for (const purpose of ["visible_empty_state", "cleanup_preserve", "cleanup_remove"]) if (!(manifest.evidence_files ?? []).some((e) => e.purpose === purpose && ["screenshot", "recording"].includes(e.kind))) throw new Error(`missing required visual evidence ${purpose}`);
   }
@@ -86,7 +115,7 @@ const checkPhaseChain = (manifest, pass) => {
   for (const phase of phases) {
     const current = Date.parse(phase.recorded_at); if (!Number.isFinite(current) || current < time) throw new Error("phase timestamps are not chronological");
     if (phase.previous_digest !== prior) throw new Error(`phase predecessor mismatch at ${phase.phase}`);
-    const content = { ...phase }; delete content.state_digest; if (sha(JSON.stringify(content)) !== phase.state_digest) throw new Error(`phase digest mismatch at ${phase.phase}`);
+    const content = { ...phase }; delete content.state_digest; if (canonicalDigest(content) !== phase.state_digest) throw new Error(`phase digest mismatch at ${phase.phase}`);
     prior = phase.state_digest; time = current;
   }
   if (pass && phases.map((p) => p.phase).join(",") !== "prepare,pre-reboot,post-reboot,finalize") throw new Error("pass requires complete C0 phase chain");
@@ -107,19 +136,20 @@ const checkC0Pass = (manifest, inventory, artifactRootPath, dir) => {
   const extracted = mkdtempSync(join(tmpdir(), "enclavis-live-proof-"));
   try {
     execFileSync("unzip", ["-q", "-o", join(artifactRootPath, zip.relative_path), "-d", extracted], { stdio: "pipe" });
-    for (const path of filesUnder(extracted)) if (path.includes("/../") || path.startsWith("../")) throw new Error("ZIP contains an unsafe path");
+    for (const path of filesUnder(extracted)) if (!safePath(path) || path.includes("/../") || path.startsWith("../")) throw new Error("ZIP contains an unsafe path");
     const app = join(extracted, "Enclavis Connect.app");
     const nested = join(app, "Contents/MacOS/connectd");
     if (!existsSync(app) || !existsSync(nested) || fileSha(nested) !== sidecars.sidecar) throw new Error("extracted distributed app sidecar is not bound to the release bytes");
-    const verify = (command, args) => execFileSync(command, args, { encoding: "utf8", stdio: "pipe" });
-    const codesign = verify("codesign", ["--verify", "--deep", "--strict", app]);
-    const details = verify("codesign", ["-dv", "--verbose=4", app]);
-    const sidecarDetails = verify("codesign", ["-dv", "--verbose=4", nested]);
+    const verify = (command, args) => { const result = executeTool(command, args); const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`; if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed: ${text}`); return text; };
+    verify("codesign", ["--verify", "--strict", nested]); verify("codesign", ["--verify", "--deep", "--strict", app]);
+    const details = verify("codesign", ["-d", "--verbose=4", "--entitlements", "-", app]); const sidecarDetails = verify("codesign", ["-d", "--verbose=4", "--entitlements", "-", nested]);
     const combined = `${details}\n${sidecarDetails}`;
-    if (!/^Authority=Developer ID Application: .+\([A-Z0-9]+\)$/m.test(combined) || /Timestamp=none/m.test(combined) || !/flags=.*runtime/m.test(combined) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(combined)) throw new Error("distributed app/nested sidecar is not securely Developer ID signed");
-    void codesign;
-    verify("xcrun", ["stapler", "validate", app]);
-    verify("spctl", ["--assess", "--type", "execute", "--verbose=4", app]);
+    if (!combined.includes(`Authority=${manifest.release_verification.identity}`) || !/^Authority=Developer ID Application: .+\([A-Z0-9]+\)$/m.test(combined) || /Timestamp=none/m.test(combined) || !/flags=.*runtime/m.test(combined) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(combined) || /<key>com\.apple\.security\.get-task-allow<\/key>\s*<true\s*\/>/i.test(combined)) throw new Error("distributed app/nested sidecar is not securely Developer ID signed");
+    const notarySubmit = manifest.release_verification.commands.find((command) => /notarytool submit/.test(command.command)); const notaryLog = manifest.release_verification.commands.find((command) => /notarytool log/.test(command.command));
+    if (!notarySubmit || !notaryLog) throw new Error("release evidence lacks structured notarization submit/log outputs");
+    const parseJsonEvidence = (command) => { const text = readFileSync(join(dir, command.output_path), "utf8").trim(); try { return JSON.parse(text); } catch { const start = text.indexOf("{"); const end = text.lastIndexOf("}"); if (start < 0 || end <= start) throw new Error(`notarization evidence is not JSON: ${command.output_path}`); return JSON.parse(text.slice(start, end + 1)); } };
+    const submission = parseJsonEvidence(notarySubmit); const log = parseJsonEvidence(notaryLog); const submissionId = submission.id ?? submission.submissionId; if (submission.status !== "Accepted" || typeof submissionId !== "string") throw new Error("notarization was not explicitly Accepted"); if (log.id && log.id !== submissionId) throw new Error("notary log submission id mismatch"); if ((log.issues ?? []).some((issue) => String(issue.severity).toLowerCase() === "error")) throw new Error("notary log contains error issues");
+    verify("xcrun", ["stapler", "validate", app]); verify("spctl", ["--assess", "--type", "execute", "--verbose=4", app]);
   } catch (error) { throw new Error(`independent distributed release verification failed: ${error instanceof Error ? error.message : String(error)}`); }
   finally { rmSync(extracted, { recursive: true, force: true }); }
   const roles = manifest.environments ?? []; if (roles.length !== 2 || new Set(roles.map((e) => e.role)).size !== 2 || new Set(roles.map((e) => e.machine_id)).size !== 2 || !roles.some((e) => e.role === "desktop") || !roles.some((e) => e.role === "cli")) throw new Error("C0 pass requires distinct desktop and CLI environments");
@@ -128,8 +158,8 @@ const checkC0Pass = (manifest, inventory, artifactRootPath, dir) => {
     if (env.preflight.state_directory !== manifest.artifact_set_sha256 || env.preflight.source_checkout !== "absent" || env.preflight.prior_connect_state !== "absent") throw new Error(`environment ${env.role} is not artifact-bound clean preflight`);
     if (env.role === "desktop" && env.preflight.node !== "absent") throw new Error("Desktop pass requires Node absence");
     if (env.role === "cli" && (env.preflight.node !== "supported" || env.preflight.npm_install !== "exact_tarball" || !env.preflight.installed_bin)) throw new Error("CLI pass requires supported Node/npm install/installed bin");
-    if (env.process_identities.length !== 1 || env.recovery.termination !== "os_signal" || env.recovery.restart_ms === null || env.recovery.restart_ms > env.recovery.restart_bound_ms || env.recovery.process_count_before !== 1 || env.recovery.process_count_after !== 1 || env.recovery.sqlite_owner_count !== 1) throw new Error(`environment ${env.role} lacks measured singleton recovery`);
-    const process = env.process_identities[0]; if (process.pid < 1 || process.executable_sha256 !== process.signed_sidecar_sha256 || process.signed_sidecar_sha256 !== manifest.release_verification.sidecar_sha256 || env.recovery.executable_sha256 !== process.executable_sha256) throw new Error(`environment ${env.role} process identity is not bound to signed sidecar`);
+    if (env.process_identities.length !== 1 || env.recovery.termination !== "os_signal" || env.recovery.restart_ms === null || env.recovery.restart_ms > env.recovery.restart_bound_ms || env.recovery.old_pid === null || env.recovery.new_pid === null || env.recovery.old_pid === env.recovery.new_pid || env.recovery.process_count_before !== 1 || env.recovery.process_count_after !== 1 || env.recovery.sqlite_owner_count !== 1) throw new Error(`environment ${env.role} lacks measured singleton recovery`);
+    const process = env.process_identities[0]; if (process.pid < 1 || process.executable_path !== "<stable-sidecar>" || process.executable_sha256 !== process.signed_sidecar_sha256 || process.signed_sidecar_sha256 !== manifest.release_verification.sidecar_sha256 || env.recovery.executable_sha256 !== process.executable_sha256) throw new Error(`environment ${env.role} process identity is not bound to signed sidecar`);
     if (env.cleanup.preserve.service !== "removed" || env.cleanup.preserve.state !== "preserved" || env.cleanup.remove.service !== "removed" || env.cleanup.remove.state !== "removed") throw new Error(`environment ${env.role} lacks cleanup outcomes`);
   }
   const snapshots = manifest.owner_snapshot_digests; for (const key of ["connections", "catalogue", "agent_access", "desktop_projection", "cli_projection"]) if (!/^[0-9a-f]{64}$/.test(snapshots[key])) throw new Error(`missing snapshot ${key}`);
@@ -142,7 +172,7 @@ const checkBundle = (manifestPath, dir) => {
   if (inventory.schema !== "ReleaseArtifactInventoryV1" || inventory.platform !== "darwin-arm64" || !/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "")) throw new Error("invalid artifact inventory/source commit");
   if (!Array.isArray(inventory.artifacts) || inventory.artifacts.length !== 2 || artifactBy(inventory, ".zip").length !== 1 || artifactBy(inventory, ".tgz").length !== 1) throw new Error("C0 inventory must contain exactly one ZIP and one npm tarball");
   const seen = new Set(); for (const artifact of inventory.artifacts) { if (!safePath(artifact.relative_path) || seen.has(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) throw new Error("invalid artifact entry"); seen.add(artifact.relative_path); }
-  if (sha(canonicalInventory(inventory)) !== manifest.artifact_set_sha256) throw new Error("artifact set digest mismatch");
+  if (artifactSetDigest(inventory) !== manifest.artifact_set_sha256) throw new Error("artifact set digest mismatch");
   if (relative(proofRoot, dir).split(sep).at(-1) !== manifest.artifact_set_sha256) throw new Error(`artifact set directory mismatch: ${relative(proofRoot, dir)} != ${manifest.artifact_set_sha256}`);
   if (artifactRoot) for (const artifact of inventory.artifacts) { if (!pathIn(artifactRoot, artifact.relative_path) || !existsSync(join(artifactRoot, artifact.relative_path)) || fileSha(join(artifactRoot, artifact.relative_path)) !== artifact.sha256) throw new Error(`artifact mismatch ${artifact.relative_path}`); }
   if (!/^[0-9a-f]{40}$/.test(manifest.commit_sha) || manifest.commit_sha !== inventory.source_commit || !ancestor(manifest.commit_sha)) throw new Error("release/source commit is not the bound existing ancestor");
