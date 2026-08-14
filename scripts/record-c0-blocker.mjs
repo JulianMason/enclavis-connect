@@ -41,5 +41,5 @@ const manifest = {
 writeFileSync(join(evidenceDir, "c0-live-blocker-record.json"), `${JSON.stringify(record, null, 2)}\n`);
 writeFileSync(join(evidenceDir, "artifact_inventory.json"), `${JSON.stringify({ schema: "ReleaseArtifactInventoryV1", artifacts }, null, 2)}\n`);
 writeFileSync(join(evidenceDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-writeFileSync(join(evidenceDir, "blocker-evidence.md"), `# C0-LIVE blocker evidence\n\n${record.non_acceptance}\n\nBound release commit: ${commit}\n\nActual release-artifact hashes:\n${artifacts.map((artifact) => `- ${artifact.name}: ${artifact.sha256}`).join("\n")}\n\nExecuted and not executed actions are enumerated in `c0-live-blocker-record.json`.\n`);
+writeFileSync(join(evidenceDir, "blocker-evidence.md"), `# C0-LIVE blocker evidence\n\n${record.non_acceptance}\n\nBound release commit: ${commit}\n\nActual release-artifact hashes:\n${artifacts.map((artifact) => `- ${artifact.name}: ${artifact.sha256}`).join("\n")}\n\nExecuted and not executed actions are enumerated in c0-live-blocker-record.json.\n`);
 console.log(`recorded blocked C0-LIVE evidence at ${evidenceDir}`);
