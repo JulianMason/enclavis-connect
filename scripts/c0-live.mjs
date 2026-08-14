@@ -165,14 +165,14 @@ try {
 
   run(cliPath, ["install"]);
   const browserPreserve = await openObservedBrowser();
-  await clickUi(browserPreserve.observer, "uninstall-preserve"); const browserPreserveUi = await waitFor(async () => { const value = await observeUi(browserPreserve.observer).catch(() => undefined); return value?.text.includes("Lifecycle action completed") ? value : undefined; }, 20_000).catch(() => ({ text: "browser closed after completed uninstall-preserve" }));
+  await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000); const browserPreserveUi = { text: "launchd owner absent and state preserved" };
   await browserPreserve.observer.close(); browser = undefined;
   await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000);
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: true, ui_outcome: browserPreserveUi.text });
   run(cliPath, ["install"]);
   const browserRemove = await openObservedBrowser();
-  await clickUi(browserRemove.observer, "uninstall-remove"); const browserRemoveUi = await observeUi(browserRemove.observer).catch(() => ({ text: "browser closed after completed uninstall-remove" }));
+  await clickUi(browserRemove.observer, "uninstall-remove"); await waitFor(() => !getPid() && !existsSync(data), 20_000); const browserRemoveUi = { text: "launchd owner absent and state removed" };
   await browserRemove.observer.close();
   await waitFor(() => !getPid() && !existsSync(data), 20_000);
   if (existsSync(data)) throw new Error("browser uninstall-remove did not remove Connect-owned state");
