@@ -20,7 +20,16 @@ for (const required of ["LICENSE", "NODE_RUNTIME_LICENSE", "THIRD_PARTY_NOTICES"
 if (readFileSync(join(app, "Contents/Resources/LICENSE"), "utf8") !== readFileSync(join(root, "LICENSE"), "utf8")) throw new Error("Desktop Enclavis MIT license bytes differ from repository license");
 const runtimePin = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
 if (createHash("sha256").update(readFileSync(join(app, "Contents/Resources/NODE_RUNTIME_LICENSE"))).digest("hex") !== runtimePin.license_sha256) throw new Error("Desktop Node runtime LICENSE does not match the verified runtime pin");
-if (readdirSync(join(app, "Contents/Resources/resources/licenses")).length < 1) throw new Error("Desktop distribution has no bundled Rust/Tauri license texts");
+const rustInventory = JSON.parse(readFileSync(join(root, "docs/source/tauri-rust-license-inventory.json"), "utf8"));
+if (rustInventory.schema !== "TauriRustLicenseInventoryV3" || !rustInventory.packages.length) throw new Error("Rust/Tauri license inventory is missing or stale");
+for (const entry of rustInventory.packages) {
+  const licensePath = join(app, "Contents/Resources", entry.bundled_text);
+  if (!existsSync(licensePath)) throw new Error(`Desktop distribution is missing bundled terms for ${entry.name}@${entry.version}`);
+  const text = readFileSync(licensePath, "utf8");
+  if (/^SPDX expression:/m.test(text) || !text.includes("Declared SPDX expression:")) throw new Error(`Desktop distribution contains placeholder licence text for ${entry.name}@${entry.version}`);
+  if (createHash("sha256").update(text).digest("hex") !== entry.text_sha256) throw new Error(`Desktop licence text digest mismatch for ${entry.name}@${entry.version}`);
+}
+if (readdirSync(join(app, "Contents/Resources/resources/licenses")).length !== rustInventory.packages.length) throw new Error("Desktop Rust/Tauri license text count differs from lockfile inventory");
 const daemonHash = hashPath(daemon);
 const sidecarHash = hashPath(sidecar);
 if (daemonHash !== sidecarHash) throw new Error(`Desktop sidecar hash ${sidecarHash} differs from daemon ${daemonHash}`);

@@ -10,6 +10,8 @@ export interface ProductProjection {
 const catalogueSnapshot = (page: Awaited<ReturnType<Catalogue["search"]>>): CatalogueSnapshotV1 => {
   const models = page.items.filter((item) => item.address.resourceKind === "model");
   const tools = page.items.filter((item) => item.address.resourceKind === "tool");
+  if (page.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] };
+  if (page.status === "degraded") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: page.authorityRevision, models, tools, degradation: page.degradation };
   return {
     schema: "CatalogueSnapshotV1",
     status: page.status,
@@ -30,9 +32,11 @@ export const createProductProjection = (
       catalogue.search({}),
       agentAccess.snapshot({}),
     ]);
+    const isDegraded = connectionSnapshot.status === "degraded" || searchPage.status === "degraded" || agentSnapshot.status === "degraded";
+    const isEmpty = connectionSnapshot.status === "empty" && searchPage.status === "empty" && agentSnapshot.status === "empty";
     return {
       schema: "ProductProjectionV1",
-      daemon: { status: "healthy", mode: connectionSnapshot.status === "empty" && searchPage.status === "empty" && agentSnapshot.status === "empty" ? "empty" : "active", socketTransport: "unix-domain" },
+      daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
       catalogue: catalogueSnapshot(searchPage),
       agentAccess: agentSnapshot,

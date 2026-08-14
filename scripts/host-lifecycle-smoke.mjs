@@ -64,17 +64,26 @@ try {
   writeFileSync(sentinel, "must survive Connect remove\n");
   run(["uninstall", "--remove"]);
   if (!existsSync(data) || !existsSync(sentinel) || existsSync(launchAgent)) throw new Error("uninstall --remove did not preserve unknown files while removing Connect-owned state");
-  run(["uninstall", "--preserve"]);
+  const absentData = join(staging, "absent-data");
+  const absentEnv = { ...env, ENCLAVIS_CONNECT_DATA_DIR: absentData, ENCLAVIS_CONNECT_SOCKET: join(absentData, "connectd.sock") };
+  run(["uninstall", "--remove"], absentEnv); run(["uninstall", "--remove"], absentEnv);
+  const partialData = join(staging, "partial-data");
+  const partialEnv = { ...env, ENCLAVIS_CONNECT_DATA_DIR: partialData, ENCLAVIS_CONNECT_SOCKET: join(partialData, "connectd.sock") };
+  run(["install"], partialEnv); run(["start"], partialEnv); run(["uninstall", "--preserve"], partialEnv);
+  rmSync(join(partialData, "connect.sqlite"), { force: true });
+  run(["uninstall", "--remove"], partialEnv);
+  if (existsSync(partialData)) throw new Error("marker-present/database-absent retry did not remove the now-empty owned state");
   const corruptData = join(staging, "corrupt-data");
   const corruptEnv = { ...env, ENCLAVIS_CONNECT_DATA_DIR: corruptData, ENCLAVIS_CONNECT_SOCKET: join(corruptData, "connectd.sock") };
   run(["install"], corruptEnv);
+  run(["stop"], corruptEnv);
   writeFileSync(join(corruptData, "connect.sqlite"), "not a SQLite database\n");
   mustFail(["uninstall", "--remove"], corruptEnv);
   if (existsSync(launchAgent)) throw new Error("corrupt-state uninstall left the LaunchAgent registered");
   const missingData = join(staging, "missing-data");
   const missingEnv = { ...env, ENCLAVIS_CONNECT_DATA_DIR: missingData, ENCLAVIS_CONNECT_SOCKET: join(missingData, "connectd.sock") };
   run(["install"], missingEnv);
-  mustFail(["uninstall", "--remove"], missingEnv);
+  run(["uninstall", "--remove"], missingEnv);
   if (existsSync(launchAgent)) throw new Error("missing-state uninstall left the LaunchAgent registered");
   for (const broad of ["/", home, join(home, "Library"), join(home, "Library/Application Support")]) {
     mustFail(["install"], { ...env, ENCLAVIS_CONNECT_DATA_DIR: broad });

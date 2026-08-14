@@ -1,44 +1,32 @@
+#!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
-const fileHash = (path) => hash(readFileSync(path));
-const artifactDir = join(root, "artifacts");
-const candidates = [];
-const inventoryPath = join(artifactDir, "release-inventory.json");
-if (existsSync(inventoryPath)) {
-  const release = JSON.parse(readFileSync(inventoryPath, "utf8"));
-  for (const artifact of release.artifacts ?? []) if (existsSync(join(root, artifact.relative_path))) candidates.push({ ...artifact, sha256: fileHash(join(root, artifact.relative_path)) });
-}
-if (!candidates.length) {
-  const sidecar = "artifacts/connectd-macos-arm64"; if (existsSync(join(root, sidecar))) candidates.push({ name: "connectd-macos-arm64 preview sidecar", relative_path: sidecar, sha256: fileHash(join(root, sidecar)) });
-  const npm = readdirSync(artifactDir).find((name) => name.endsWith(".tgz")); if (npm) candidates.push({ name: npm, relative_path: `artifacts/${npm}`, sha256: fileHash(join(root, `artifacts/${npm}`)) });
-}
-if (candidates.length < 2) throw new Error("record:c0-blocker requires at least two actual release-candidate files");
-const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", artifacts: candidates.sort((a, b) => a.relative_path.localeCompare(b.relative_path)) };
-const canonicalInventory = `${JSON.stringify(inventory, null, 2)}\n`;
-const artifactSet = hash(canonicalInventory);
-const evidenceRoot = join(root, "docs/live-proof/C0"); rmSync(evidenceRoot, { recursive: true, force: true });
-const dir = join(evidenceRoot, artifactSet); mkdirSync(dir, { recursive: true });
+const artifacts = join(root, "artifacts"); const proofRoot = join(root, "docs/live-proof/C0"); const pointer = join(proofRoot, ".generated-blocked-path");
+const sha = (value) => createHash("sha256").update(value).digest("hex");
+const fileSha = (path) => sha(readFileSync(path));
 const commit = process.env.C0_RELEASE_COMMIT ?? execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-const now = new Date().toISOString();
-const record = { schema: "C0LiveBlockerRecordV4", bound_commit: commit, artifact_set_sha256: artifactSet, production_artifacts: candidates, signature_status: "not_available", signature_identity: null, blockers: ["No valid Developer ID Application identity and notarization credentials are available on this host.", "No fresh Apple-Silicon macOS 14+ Desktop environment and separate supported-Node CLI environment are available for Finder, reboot and production uninstall evidence."], executed: ["Verified public sources and generated the semantic Executor manifest.", "Built the Node 24 SEA sidecar and packed the npm release candidate.", "Ran copied installed-artifact CLI/daemon, Desktop shell, lifecycle, singleton and database-owner merge-safety smoke checks.", "Validated that the production release command fails closed without Apple credentials."], not_executed: ["Developer ID nested/outer signing, notarization, stapling and Gatekeeper acceptance.", "Finder/LaunchServices installation and visible Desktop acceptance in a clean no-Node environment.", "Separate clean CLI npm-install journey, reboot recovery, concurrency and production preserve/remove cleanup."], non_acceptance: "This is an honest blocked evidence bundle. It does not accept C0-LIVE and does not treat unsigned or ad-hoc artifacts as production release evidence." };
-const files = [
-  ["c0-live-blocker-record.json", JSON.stringify(record, null, 2) + "\n", "environment"],
-  ["blocker-evidence.md", `# C0-LIVE blocked\n\n${record.non_acceptance}\n\nRelease/source commit: ${commit}\nArtifact set: ${artifactSet}\n\nExecuted and unexecuted actions are enumerated in c0-live-blocker-record.json.\n`, "environment"],
-  ["transcript.txt", "Installed-artifact merge-safety smoke completed; production live kit was not executed on a clean environment.\n", "transcript"],
-  ["daemon-log.txt", "connectd ready transport=unix-domain; production signing and live acceptance not run.\n", "logs"],
-  ["command-output.txt", "pnpm run ci; pnpm run package:daemon; pnpm run test:installed-package; pnpm run smoke:installed; pnpm run smoke:desktop; pnpm run release:macos (blocked before signing).\n", "command-output"],
-  ["environment.json", JSON.stringify({ desktop: { fresh: false, reboot_verified: false }, cli: { fresh: false, reboot_verified: false }, reason: "worker host is not a clean acceptance environment" }, null, 2) + "\n", "environment"],
-];
-const evidenceFiles = files.map(([name, content, kind]) => { writeFileSync(join(dir, name), content); return { path: name, sha256: hash(content), kind }; });
-const phase = (name, previous, actions) => { const state = { phase: name, recorded_at: now, previous_digest: previous, actions, evidence_paths: evidenceFiles.map((entry) => entry.path) }; return { ...state, state_digest: hash(JSON.stringify(state)) }; };
-const phases = [phase("prepare", null, ["Recorded actual artifact inventory and blocked release prerequisites."]), phase("pre-reboot", null, ["Not executed: clean-environment pre-reboot actions were unavailable."]), phase("post-reboot", null, ["Not executed: no clean reboot identity was available."]), phase("finalize", null, ["Recorded blocked outcome; public cleanup acceptance was not executed."])];
-for (let index = 1; index < phases.length; index++) { phases[index].previous_digest = phases[index - 1].state_digest; phases[index].state_digest = hash(JSON.stringify({ phase: phases[index].phase, recorded_at: phases[index].recorded_at, previous_digest: phases[index].previous_digest, actions: phases[index].actions, evidence_paths: phases[index].evidence_paths })); }
-const cpu = execFileSync("uname", ["-m"], { encoding: "utf8" }).trim();
-const manifest = { schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: commit, artifact_set_sha256: artifactSet, environments: [{ role: "desktop", machine_id: "worker-host", user_id: execFileSync("id", ["-u"], { encoding: "utf8" }).trim(), os: "worker-host", cpu_architecture: cpu === "arm64" ? "arm64" : "x86_64", fresh: false, boot_identity_before: "not-captured", boot_identity_after: "not-captured", reboot_verified: false, process_identities: [], public_actions: ["Clean Finder launch not executed"], outcomes: ["blocked"] }, { role: "cli", machine_id: "worker-host", user_id: execFileSync("id", ["-u"], { encoding: "utf8" }).trim(), os: "worker-host", cpu_architecture: cpu === "arm64" ? "arm64" : "x86_64", fresh: false, boot_identity_before: "not-captured", boot_identity_after: "not-captured", reboot_verified: false, process_identities: [], public_actions: ["Clean CLI install not executed"], outcomes: ["blocked"] }], phase_chain: phases, evidence_files: evidenceFiles, release_verification: { commands: [], outcomes: { codesign: "not_run", notarization: "not_run", stapler: "not_run", gatekeeper: "not_run" } }, exact_public_actions: record.executed, expected_visible_outcomes: ["Production-signed Desktop opens from Finder and agrees with installed CLI", "Bounded recovery, reboot registration and both cleanup outcomes are observed"], observed_visible_outcomes: ["Merge-safety installed-artifact checks passed; C0-LIVE remains blocked"], owner_snapshot_digests: {}, operator: "Luna implementation worker", started_at: now, finished_at: now, verdict: "blocked" };
-writeFileSync(join(dir, "c0-live-blocker-record.json"), `${JSON.stringify(record, null, 2)}\n`); writeFileSync(join(dir, "artifact_inventory.json"), canonicalInventory); writeFileSync(join(dir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-console.log(`recorded honest blocked C0-LIVE evidence at ${dir} artifact_set_sha256=${artifactSet}`);
+const inventoryPath = join(artifacts, "release-inventory.json");
+if (!existsSync(inventoryPath)) throw new Error("record:c0-blocker requires the actual release inventory; it will not substitute a sidecar for the public Desktop ZIP");
+const release = JSON.parse(readFileSync(inventoryPath, "utf8"));
+const entries = (release.artifacts ?? []).map((artifact) => ({ ...artifact, sha256: fileSha(join(root, artifact.relative_path)) }));
+if (entries.length !== 2 || entries.filter((entry) => entry.relative_path.endsWith(".zip")).length !== 1 || entries.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) throw new Error("record:c0-blocker requires exactly one actual Desktop ZIP and one npm tarball");
+const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", artifacts: entries.sort((a, b) => a.relative_path.localeCompare(b.relative_path)) };
+const inventoryBytes = `${JSON.stringify(inventory, null, 2)}\n`; const artifactSet = sha(inventoryBytes); const target = join(proofRoot, artifactSet);
+if (existsSync(pointer)) {
+  const old = resolve(readFileSync(pointer, "utf8").trim()); const allowed = old.startsWith(`${resolve(proofRoot)}/`) && old !== resolve(proofRoot);
+  const oldManifest = join(old, "manifest.json"); if (!allowed || !existsSync(oldManifest) || JSON.parse(readFileSync(oldManifest, "utf8")).verdict !== "blocked") throw new Error("refusing to replace a non-generated or accepted C0 evidence directory");
+  rmSync(old, { recursive: true, force: true });
+}
+mkdirSync(target, { recursive: true });
+const now = new Date().toISOString(); const zero = "0".repeat(64); const environment = (role) => ({ role, machine_id: `blocked-${role}`, user_id: "not-captured", os: "not-captured", cpu_architecture: "unknown", fresh: false, preflight: { node: role === "desktop" ? "absent" : "supported", source_checkout: "absent", prior_connect_state: "absent", ...(role === "cli" ? { npm_install: "exact_tarball" } : {}), state_directory: artifactSet, observed_at: now }, boot_identity_before: "not-captured", boot_identity_after: "not-captured", reboot_verified: false, process_identities: [], recovery: { termination: "not_executed", termination_evidence: "blocked-note.md", restart_ms: null, restart_bound_ms: 5000, process_count_before: 0, process_count_after: 0, executable_sha256: zero, sqlite_owner_count: 0, evidence_paths: [] }, cleanup: { preserve: { service: "not_executed", state: "not_executed", evidence_paths: [] }, remove: { service: "not_executed", state: "not_executed", evidence_paths: [] } }, snapshot_agreement_digest: zero, public_action_evidence_paths: ["blocked-note.md"] });
+const note = { schema: "C0LiveBlockerRecordV5", bound_commit: commit, artifact_set_sha256: artifactSet, production_artifacts: entries, blockers: ["No valid Developer ID Application identity and NOTARYTOOL_PROFILE are available on this host.", "No separate clean Apple-Silicon macOS 14+ Desktop and CLI environments are available for the two live journeys."], executed: ["Verified public source pins and generated the semantic Executor manifest.", "Built the preview SEA and npm artifact and inspected the local Desktop build where available.", "Ran local merge-safety, installed-package, lifecycle, singleton, database-owner and LiveProof negative checks.", "Probed the production release command and observed its fail-closed credential check."], not_executed: ["Developer ID signing, notarization, stapling and Gatekeeper acceptance.", "Native Node-free Desktop collector, Finder installation, reboot recovery and visible UI evidence.", "Separate clean CLI npm-install journey, concurrent live access, process termination/recovery and production cleanup."], non_acceptance: "Blocked evidence only. No live claim or release acceptance is made." };
+const noteBytes = `${JSON.stringify(note, null, 2)}\n`; const blockerBytes = `# C0-LIVE blocked\n\n${note.non_acceptance}\n\nThe live collector was not executed because the required clean environments and Apple credentials are unavailable. Executed and unexecuted actions are recorded in c0-live-blocker-record.json.\n`;
+writeFileSync(join(target, "c0-live-blocker-record.json"), noteBytes); writeFileSync(join(target, "blocked-note.md"), blockerBytes); writeFileSync(join(target, "artifact_inventory.json"), inventoryBytes);
+const evidence = [{ path: "c0-live-blocker-record.json", sha256: sha(noteBytes), kind: "phase-state", phase: "prepare", purpose: "operator_note", recorded_at: now }, { path: "blocked-note.md", sha256: sha(blockerBytes), kind: "environment", phase: "prepare", purpose: "operator_note", recorded_at: now }];
+const phaseState = { phase: "prepare", recorded_at: now, previous_digest: null, evidence_paths: evidence.map((entry) => entry.path) }; const phase = { ...phaseState, state_digest: sha(JSON.stringify(phaseState)) };
+const manifest = { schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: commit, artifact_set_sha256: artifactSet, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), environments: [environment("desktop"), environment("cli")], phase_chain: [phase], evidence_files: evidence, release_verification: { identity: "not_available", commands: [], outcomes: { codesign: "not_run", hardened_runtime: "not_run", timestamp: "not_run", notarization: "not_run", stapler: "not_run", gatekeeper: "not_run" }, sidecar_sha256: zero, zip_sha256: entries.find((entry) => entry.relative_path.endsWith(".zip")).sha256, npm_sha256: entries.find((entry) => entry.relative_path.endsWith(".tgz")).sha256 }, owner_snapshot_digests: { connections: zero, catalogue: zero, agent_access: zero, desktop_projection: zero, cli_projection: zero }, snapshot_agreement: { desktop_cli: false, owners: false }, operator: "Luna implementation worker", started_at: now, finished_at: now, verdict: "blocked" };
+writeFileSync(join(target, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`); writeFileSync(pointer, `${target}\n`); console.log(`recorded honest blocked C0-LIVE evidence at ${target} artifact_set_sha256=${artifactSet}`);

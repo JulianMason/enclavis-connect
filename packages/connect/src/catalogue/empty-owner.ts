@@ -1,5 +1,5 @@
 import { C0BoundaryError } from "../contracts/errors.js";
-import type { Catalogue, SearchPageV1 } from "./index.js";
+import type { Catalogue } from "./index.js";
 import type {
   InvocationRequestV1,
   InvocationOutcomeV1,
@@ -7,6 +7,7 @@ import type {
   ResourceDescriptionV1,
   ResumeRequestV1,
   SearchQueryV1,
+  SearchPageV1,
 } from "../contracts/types.js";
 
 export const createEmptyCatalogue = (): Catalogue => ({

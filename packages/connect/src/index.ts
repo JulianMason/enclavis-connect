@@ -39,10 +39,16 @@ export type {
   ResourceSummaryV1,
   ResumeRequestV1,
   SearchQueryV1,
+  SearchPageV1,
+  SearchPageV1 as CatalogueSearchPageV1,
+  ContinuationCompletionV1,
+  InvocationOutputV1,
+  ApprovalResumeV1,
+  AuthorizationResumeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";
-export type { Catalogue, SearchPageV1 } from "./catalogue/index.js";
+export type { Catalogue } from "./catalogue/index.js";
 export { createConnectClient, type ConnectClient } from "./client.js";

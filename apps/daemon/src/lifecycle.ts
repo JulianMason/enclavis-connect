@@ -56,10 +56,19 @@ const ensureOwnedDataDirectory = (): void => {
 };
 
 const launchctl = (args: readonly string[], allowFailure = false): string => {
-  try { return execFileSync("launchctl", [...args], { encoding: "utf8", stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"] }); }
+  try { return execFileSync("launchctl", [...args], { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"] }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
 const loaded = (): boolean => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true).length > 0;
+const ownerLockIsLive = (): boolean => {
+  try {
+    const record = JSON.parse(readFileSync(lockPath(), "utf8")) as { pid?: number };
+    if (!record.pid || !Number.isInteger(record.pid)) return false;
+    process.kill(record.pid, 0); return true;
+  } catch (error) {
+    return error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
 
 const launchAgentPlist = (): string => {
   const data = dataDirectory();
@@ -96,7 +105,33 @@ const waitForSettlement = async (timeout = 5_000, requireUnloaded = true): Promi
     if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !existsSync(lockPath())) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
+  // A daemon that rejected its database during launch can leave a stale
+  // owner record after launchd has booted it out. Recover only a lock whose
+  // recorded PID is dead, and only remove the socket after that same proof.
+  if (existsSync(lockPath()) && !ownerLockIsLive()) {
+    try { unlinkSync(lockPath()); } catch {}
+  }
+  if ((!requireUnloaded || !loaded()) && existsSync(socketPath()) && !existsSync(lockPath())) {
+    try { unlinkSync(socketPath()); } catch {}
+  }
+  if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !existsSync(lockPath())) return;
   throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
+};
+const waitForLoaded = async (timeout = 5_000): Promise<void> => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (loaded()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("timed out waiting for connectd LaunchAgent bootstrap");
+};
+const waitForSocket = async (timeout = 5_000): Promise<void> => {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (existsSync(socketPath())) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error("timed out waiting for connectd control socket");
 };
 
 const install = async (): Promise<void> => {
@@ -108,19 +143,42 @@ const install = async (): Promise<void> => {
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
   const changed = current !== desired;
-  if (!changed && loaded()) return;
+  if (!changed) {
+    if (!loaded()) {
+      launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+      await waitForLoaded();
+    }
+    await waitForSocket();
+    return;
+  }
   if (changed && loaded()) {
+    // Remove KeepAlive's desired registration before unloading the old
+    // sidecar. Otherwise launchd can re-adopt the old executable between
+    // bootout and bootstrap of the replacement plist.
+    if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
     launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
     launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
     await waitForSettlement(15_000);
   }
   writeValidatedPlist(launchAgentPath(), desired);
-  if (!loaded()) launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+  if (!loaded()) {
+    launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+    await waitForLoaded();
+  }
+  await waitForSocket();
 };
 
 const start = async (): Promise<void> => {
   await install();
-  launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
+  if (existsSync(socketPath())) return;
+  if (loaded()) {
+    launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
+    await waitForSocket();
+    return;
+  }
+  launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+  await waitForLoaded();
+  await waitForSocket();
 };
 
 const stop = (): void => {
@@ -144,13 +202,18 @@ const uninstall = async (removeState: boolean): Promise<void> => {
   if (removeState) {
     assertNarrowDataDirectory();
     const data = dataDirectory();
+    if (!existsSync(data)) return;
     const database = join(data, "connect.sqlite");
     const owned = existsSync(markerPath()) && readFileSync(markerPath(), "utf8") === ownershipMarker;
-    const validDatabase = existsSync(database) && isConnectDatabase(database);
+    const validDatabase = !existsSync(database) || isConnectDatabase(database);
     if (!owned || !validDatabase) throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
-    for (const path of ownedStatePaths()) {
+    // The marker is the authority for a retry, so it is deliberately deleted
+    // last. A failed exact-path deletion leaves the marker and permits a safe
+    // retry without ever broad-recursing through user data.
+    for (const path of ownedStatePaths().filter((path) => path !== markerPath())) {
       try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
+    try { unlinkSync(markerPath()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     if (existsSync(data) && readdirSync(data).length === 0) rmdirSync(data);
   }
 };

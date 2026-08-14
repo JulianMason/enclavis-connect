@@ -60,7 +60,8 @@ fn connect_status() -> Result<serde_json::Value, String> {
     stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.write_all(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n").map_err(|error| error.to_string())?;
     let mut response = Vec::with_capacity(4096);
-    stream.read_to_end(&mut response).map_err(|error| error.to_string())?;
+    let mut limited = stream.take(1_048_577);
+    limited.read_to_end(&mut response).map_err(|error| error.to_string())?;
     if response.len() > 1_048_576 { return Err("connectd status response exceeded 1 MiB".to_string()); }
     let response = String::from_utf8(response).map_err(|error| error.to_string())?;
     let body = response.split("\r\n\r\n").nth(1).ok_or_else(|| "invalid connectd response".to_string())?;
