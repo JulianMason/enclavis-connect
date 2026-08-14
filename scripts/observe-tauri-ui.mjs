@@ -5,8 +5,10 @@ const runAppleScript = (script, timeout = 3_000) => execFileSync("osascript", ["
 const frontmostProcess = () => {
   try { return runAppleScript('tell application "System Events" to get name of first process whose frontmost is true'); } catch { return ""; }
 };
-const validateScreenshotPath = (path) => {
-  if (typeof path !== "string" || !path.startsWith("/tmp/enclavis-connect-c0-live-") || path.includes("..")) throw new Error("refusing an unvalidated Tauri screenshot path");
+const validateScreenshotPath = (path, allowedRoot) => {
+  const validated = typeof allowedRoot === "string" && allowedRoot.length > 0 && !allowedRoot.includes("..") && path.startsWith(`${allowedRoot}/`);
+  const standalone = typeof path === "string" && path.startsWith("/tmp/enclavis-connect-c0-live-");
+  if (typeof path !== "string" || (!validated && !standalone) || path.includes("..")) throw new Error("refusing an unvalidated Tauri screenshot path");
   return path;
 };
 
@@ -17,8 +19,8 @@ const validateScreenshotPath = (path) => {
  * Launch Services window and a lossless screenshot of its rendered surface.
  * It never OCRs or manufactures DOM text.
  */
-export const observeTauriUi = async ({ screenshotPath, timeoutMs = 5_000 } = {}) => {
-  const path = validateScreenshotPath(screenshotPath);
+export const observeTauriUi = async ({ screenshotPath, allowedRoot, timeoutMs = 5_000 } = {}) => {
+  const path = validateScreenshotPath(screenshotPath, allowedRoot);
   const deadline = Date.now() + timeoutMs;
   let frontmost = "";
   while (Date.now() < deadline) {
