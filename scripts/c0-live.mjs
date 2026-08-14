@@ -9,6 +9,7 @@ const root = new URL("..", import.meta.url).pathname;
 const inventoryPath = join(root, "artifacts/release-inventory.json");
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 const proofRoot = join(root, "docs/live-proof/C0", inventory.artifact_set_sha256);
+rmSync(proofRoot, { recursive: true, force: true });
 const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
@@ -32,7 +33,7 @@ const now = () => new Date().toISOString();
 let appProcess;
 let mount;
 let evidence = [];
-const proofBase = () => ({ schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim(), plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: now(), finished_at: now() });
+const proofBase = () => ({ schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: now(), finished_at: now() });
 const writeProof = (manifest) => { mkdirSync(proofRoot, { recursive: true }); copyFileSync(inventoryPath, join(proofRoot, "artifact_inventory.json")); const files = evidence.map((path) => ({ path, sha256: fileSha(join(proofRoot, path)) })); writeFileSync(join(proofRoot, "manifest.json"), `${JSON.stringify({ ...manifest, evidence_files: files, finished_at: now() }, null, 2)}\n`); };
 try {
   if (inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run") throw new Error("release inventory is not the C0 ad-hoc preview inventory");
