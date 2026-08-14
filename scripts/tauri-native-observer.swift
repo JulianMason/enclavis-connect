@@ -17,12 +17,12 @@ struct Observation: Encodable {
 
 let appPath = CommandLine.arguments.dropFirst().first ?? ""
 let mode = CommandLine.arguments.dropFirst(2).first ?? "inspect"
-let targetURL = URL(fileURLWithPath: appPath).standardizedFileURL
+let targetURL = URL(fileURLWithPath: appPath).resolvingSymlinksInPath().standardizedFileURL
 let targetPath = targetURL.path
 
 func matchingApplication() -> NSRunningApplication? {
     NSWorkspace.shared.runningApplications.first { application in
-        application.bundleURL?.standardizedFileURL.path == targetPath
+        application.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path == targetPath
     }
 }
 
@@ -42,7 +42,7 @@ let observation = Observation(
     targetHidden: target?.isHidden ?? false,
     frontmostBundleIdentifier: frontmost?.bundleIdentifier,
     frontmostName: frontmost?.localizedName,
-    frontmostPath: frontmost?.bundleURL?.standardizedFileURL.path,
+    frontmostPath: frontmost?.bundleURL?.resolvingSymlinksInPath().standardizedFileURL.path,
     frontmostPid: frontmost?.processIdentifier,
     isTargetFrontmost: isTargetFrontmost,
     windowTitle: target?.localizedName
