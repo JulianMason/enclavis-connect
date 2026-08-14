@@ -49,7 +49,8 @@ try {
   const npmSidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   if (fileSha(npmSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed npm sidecar digest differs from inventory");
   const openOutput = run(cliPath, ["open"]);
-  const url = openOutput.trim().split("\n").at(-1);
+  const url = openOutput.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
+  if (!url) throw new Error(`installed enclavis-connect open did not return a loopback capability URL: ${openOutput.trim()}`);
   const origin = new URL(url).origin;
   const ticket = new URL(url).hash.slice("#ticket=".length);
   if (!ticket || new URL(url).hostname !== "127.0.0.1") throw new Error("public CLI did not return a loopback browser capability URL");
