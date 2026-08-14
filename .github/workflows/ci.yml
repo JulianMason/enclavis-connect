@@ -24,7 +24,12 @@ jobs:
           package-manager-cache: false
       - run: corepack enable && corepack install --global pnpm@10.33.0
       # Rustup installs the one pinned Rust toolchain used by Tauri (1.97.1).
-      - run: rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin && rustup default 1.97.1 && test "$(rustc -V | awk '{print $2}')" = "1.97.1" && rustc -vV | grep -q 'host: aarch64-apple-darwin'
+      - name: Install and assert the pinned Rust toolchain
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --target aarch64-apple-darwin
+          rustup default 1.97.1
+          test "$(rustc -V | awk '{print $2}')" = "1.97.1"
+          rustc -vV | grep -q "host: aarch64-apple-darwin"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run sources:fetch
       - run: pnpm run ci
