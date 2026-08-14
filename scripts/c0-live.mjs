@@ -137,12 +137,14 @@ try {
   const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
   evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", rendered_window_title: tauriRendered.window_title, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
   const tauriBeforeHidden = tauriRendered.window_title;
-  if (!/refresh \d+/.test(tauriBeforeHidden)) throw new Error(`installed Tauri observation did not expose a numeric refresh counter: ${tauriBeforeHidden}`);
+  const initialTauriRefresh = Number(tauriBeforeHidden.match(/refresh (\d+)/)?.[1] ?? 0);
+  if (!initialTauriRefresh) throw new Error(`installed Tauri observation did not expose a numeric refresh counter: ${tauriBeforeHidden}`);
   hideTauri(false); await wait(16_000); hideTauri(true); await wait(1_000);
-  const tauriForeground = await observeInstalledTauri("tauri-foreground.png", tauriBeforeHidden.match(/refresh \d+/)[0]);
+  const tauriForeground = await observeInstalledTauri("tauri-foreground.png", `refresh ${initialTauriRefresh + 1}`);
   evidence.push(tauriForeground.evidence_path);
   const tauriAfterHidden = tauriForeground.window_title;
-  if (!tauriBeforeHidden || !tauriAfterHidden || tauriBeforeHidden !== tauriAfterHidden) throw new Error("Tauri backgrounded UI performed periodic refresh work");
+  const foregroundTauriRefresh = Number(tauriAfterHidden.match(/refresh (\d+)/)?.[1] ?? 0);
+  if (foregroundTauriRefresh !== initialTauriRefresh + 1) throw new Error(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${tauriAfterHidden}`);
   event("tauri", "Launch Services launch and rendered projection", "pass");
   event("tauri", "backgrounded for one bounded cadence then foregrounded", { window_title_before: tauriBeforeHidden, window_title_after: tauriAfterHidden, no_periodic_refresh_observable: true });
 
