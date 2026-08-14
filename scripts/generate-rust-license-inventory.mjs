@@ -65,4 +65,5 @@ writeFileSync(join(root, "docs/source/tauri-rust-license-inventory.json"), `${JS
 const groups = [];
 for (let index = 0; index < packages.length; index += 25) groups.push(digest(Buffer.from(packages.slice(index, index + 25).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("\n"))));
 console.log(`license record groups=${groups.join(",")}`);
+console.log(`license group4 records=${packages.slice(75, 100).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("|")}`);
 console.log(`generated Rust/Tauri license inventory with package-local terms for ${packages.length} locked packages`);
