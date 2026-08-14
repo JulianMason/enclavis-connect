@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 export const REQUIRED_BEHAVIOR_CATEGORIES = [
@@ -9,99 +9,6 @@ export const REQUIRED_BEHAVIOR_CATEGORIES = [
   "behavior.artifact_crud_mcp_apps",
   "behavior.large_catalogue_real_agent",
   "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging",
-];
-
-const exportSpecs = [
-  ["behavior.discovery", "packages/plugins/mcp/src/sdk/discover.ts", ["discoverTools"]],
-  [
-    "behavior.discovery",
-    "packages/plugins/mcp/src/sdk/manifest.ts",
-    ["decodeListToolsPage", "joinToolPath", "extractManifestFromListToolsResult", "deriveMcpNamespace"],
-  ],
-  [
-    "behavior.discovery",
-    "packages/plugins/graphql/src/sdk/introspect.ts",
-    ["introspect", "parseIntrospectionJson"],
-  ],
-  [
-    "behavior.qualified_search_describe_invoke",
-    "apps/cli/src/tooling.ts",
-    [
-      "sanitizeCliOutputText", "inspectToolPath", "buildToolPath", "parseJsonObjectInput",
-      "resolveToolInvocation", "extractExecutionResult", "extractExecutionId", "normalizeCliErrorText",
-      "extractPausedInteraction", "buildResumeContentTemplate", "shellQuoteArg", "filterToolPathChildren",
-      "buildSearchToolsCode", "buildListIntegrationsCode", "buildDescribeToolCode", "buildInvokeToolCode",
-    ],
-  ],
-  [
-    "behavior.qualified_search_describe_invoke",
-    "packages/plugins/mcp/src/sdk/invoke.ts",
-    ["isUnknownToolMessage", "invokeMcpTool"],
-  ],
-  [
-    "behavior.qualified_search_describe_invoke",
-    "packages/plugins/graphql/src/sdk/invoke.ts",
-    ["endpointForTelemetry", "GRAPHQL_INVOCATION_TIMEOUT_MS", "effectiveOperationString", "invoke", "invokeWithLayer"],
-  ],
-  [
-    "behavior.policy_approval_auth_continuation",
-    "packages/hosts/mcp/src/browser-approval.ts",
-    [
-      "readElicitationMode", "readArtifactsEnabled", "buildResumeApprovalUrl", "approvalUrlForRequest",
-      "ResumeResponsePayload", "decodeResumeResponse", "formatResumeAcknowledgement",
-    ],
-  ],
-  [
-    "behavior.quickjs_code_mode_deterministic_resume",
-    "packages/kernel/runtime-quickjs/src/index.ts",
-    ["setQuickJSModule", "executeSealedBundle", "makeQuickJsExecutor"],
-  ],
-  [
-    "behavior.quickjs_code_mode_deterministic_resume",
-    "packages/kernel/runtime-dynamic-worker/src/executor.ts",
-    [
-      "DynamicWorkerExecutionError", "classifySandboxFailure", "serializeWorkerCause", "renderWorkerError",
-      "ToolDispatcher", "runEvaluateWithHostTimeout", "makeDynamicWorkerExecutor",
-    ],
-  ],
-  [
-    "behavior.artifact_crud_mcp_apps",
-    "packages/hosts/mcp/src/create-artifact.ts",
-    ["MCP_APPS_SHELL_RESOURCE_URI", "artifactUrlFor", "applyArtifactEdits", "smokeRenderRejection", "validateArtifactCode"],
-  ],
-  [
-    "behavior.artifact_crud_mcp_apps",
-    "packages/hosts/mcp/src/artifact-action.ts",
-    ["resolveArtifactAction"],
-  ],
-  [
-    "behavior.artifact_crud_mcp_apps",
-    "packages/hosts/mcp/src/artifact-bindings.ts",
-    ["RESERVED_TOOL_ROOTS", "oldStyleAddressRejection", "extractArtifactRoles", "resolveArtifactBindings", "resolveCallAddress"],
-  ],
-  [
-    "behavior.artifact_crud_mcp_apps",
-    "packages/hosts/mcp/src/tool-call-code.ts",
-    ["TOOL_CALL_CONTRACT_MESSAGE", "parseToolCallCode", "formatToolCallCode"],
-  ],
-  [
-    "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging",
-    "apps/cli/src/service.ts",
-    [
-      "SERVICE_LABEL", "DEFAULT_SERVICE_PORT", "generateLaunchdPlist", "generateSystemdUnit", "WINDOWS_TASK_NAME",
-      "cmdSetValue", "generateWindowsDaemonWrapper", "generateWindowsTaskXml", "generateWindowsHiddenLauncherVbs",
-      "parseSchtasksRunning", "parseNetstatListenerPids", "stopWindowsExecutorListenersOnPort", "getServiceBackend",
-    ],
-  ],
-];
-
-const packageSpecs = [
-  "apps/cli/package.json",
-  "apps/desktop/package.json",
-  "apps/cloud/package.json",
-  "apps/local/package.json",
-  "apps/host-selfhost/package.json",
-  "apps/host-cloudflare/package.json",
 ];
 
 const commandCategories = new Map([
@@ -168,20 +75,7 @@ const sourceRead = (checkout, path) => readFileSync(join(checkout, path), "utf8"
 const sameSet = (actual, expected) =>
   actual.length === expected.length && actual.every((value) => expected.includes(value));
 
-export const parseNamedExports = ({ checkout, path, expected }) => {
-  const content = sourceRead(checkout, path);
-  const found = [];
-  const pattern = /\bexport\s+(?:const|function|class)\s+([A-Za-z_$][\w$]*)/g;
-  let match;
-  while ((match = pattern.exec(content))) found.push({ name: match[1], line: lineOf(content, match.index) });
-  const names = found.map(({ name }) => name);
-  if (!sameSet(names, expected)) {
-    throw new Error(`${path}: exported behavior shape changed; expected ${expected.join(",")}, got ${names.join(",")}`);
-  }
-  return found;
-};
-
-const parseCommands = (checkout) => {
+export const parseCommands = (checkout) => {
   const path = "apps/cli/src/main.ts";
   const content = sourceRead(checkout, path);
   const found = [];
@@ -198,7 +92,7 @@ const parseCommands = (checkout) => {
   return found;
 };
 
-const parseMcpTools = (checkout) => {
+export const parseMcpTools = (checkout) => {
   const path = "packages/hosts/mcp/src/tool-server.ts";
   const content = sourceRead(checkout, path);
   const found = [];
@@ -230,6 +124,21 @@ const parsePackage = (checkout, path) => {
   return { name: packageJson.name, line: lineOf(content, nameOffset) };
 };
 
+const parsePackageEntrypoints = (checkout) => {
+  const paths = walk(checkout, checkout).filter((path) => /(^|\/)package\.json$/.test(path) && !path.includes("/node_modules/"));
+  const entries = [];
+  for (const path of paths.sort()) {
+    const packageJson = JSON.parse(sourceRead(checkout, path));
+    const scripts = packageJson.scripts && typeof packageJson.scripts === "object" ? Object.keys(packageJson.scripts) : [];
+    if (!packageJson.name || (!scripts.some((name) => ["build", "start", "dev", "deploy"].includes(name)) && !packageJson.bin && !packageJson.exports)) continue;
+    const { name, line } = parsePackage(checkout, path);
+    const category = /runtime-quickjs/.test(path) ? "behavior.quickjs_code_mode_deterministic_resume" : "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging";
+    entries.push({ category, capability_id: `executor.package.${name}`, locators: [{ path, line, suffix: `:package=${name}` }] });
+  }
+  if (!entries.length) throw new Error("Executor package/deployment entrypoint corpus is empty");
+  return entries;
+};
+
 const parseDocker = (checkout) => {
   const path = "apps/host-selfhost/Dockerfile";
   const content = sourceRead(checkout, path);
@@ -238,16 +147,58 @@ const parseDocker = (checkout) => {
   return { name: "host-selfhost", line: lineOf(content, match.index) };
 };
 
-export const parseSemanticBehaviorInventory = (checkout, commit) => {
+const walk = (directory, root, output = []) => {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) walk(path, root, output);
+    else output.push(path.slice(root.length + 1));
+  }
+  return output;
+};
+
+const e2eCategory = (path) => {
+  const relative = path.slice("e2e/".length);
+  if (/^(cli|desktop|desktop-packaged|desktop-vm)\//.test(relative)) return "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging";
+  if (/^mcp-apps\//.test(relative) || /artifact|mcp-app/i.test(relative)) return "behavior.artifact_crud_mcp_apps";
+  if (/^scenarios\/support\/large-catalog/i.test(relative) || /large-catalog|real-agent/i.test(relative)) return "behavior.large_catalogue_real_agent";
+  if (/google|microsoft|graphql|openapi|namespace-enumeration|discovery/i.test(relative)) return "behavior.discovery";
+  if (/auth|oauth|approval|policy|resume|scope|credential|elicitation/i.test(relative)) return "behavior.policy_approval_auth_continuation";
+  if (/^(cloud|cloudflare|local|selfhost)\//.test(relative) || /^scenarios\//.test(relative)) return "behavior.qualified_search_describe_invoke";
+  throw new Error(`unclassified Executor E2E corpus path ${path}`);
+};
+
+const parseE2eSuites = (checkout) => {
+  const e2eRoot = join(checkout, "e2e");
+  if (!existsSync(e2eRoot)) throw new Error("Executor E2E corpus root is missing");
+  const paths = walk(e2eRoot, checkout).filter((path) => /^e2e\/.+\.(?:test|spec)\.(?:ts|tsx|js)$/.test(path));
+  const entries = [];
+  for (const path of paths.sort()) {
+    const content = sourceRead(checkout, path);
+    const identities = [];
+    const pattern = /\b(describe|suite|test|it|scenario|register[A-Z][A-Za-z0-9_]*)\s*\(\s*(?:["']([^"']+)["'])?/g;
+    let match;
+    while ((match = pattern.exec(content))) identities.push({ name: match[2] ?? match[1], offset: match.index });
+    if (!identities.length) throw new Error(`${path}: E2E corpus file has no declared suite/test identity`);
+    for (const identity of identities) {
+      const identitySlug = identity.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      entries.push({ category: e2eCategory(path), capability_id: `executor.e2e.${path.replaceAll("/", ".").replace(/\.(?:test|spec)\.(?:ts|tsx|js)$/, "")}.${identitySlug}`, locators: [{ path, line: lineOf(content, identity.offset), suffix: `:suite=${identity.name}:offset=${identity.offset}` }] });
+    }
+  }
+  if (entries.length === 0) throw new Error("Executor E2E corpus is empty");
+  const grouped = new Map();
+  for (const entry of entries) {
+    const existing = grouped.get(entry.capability_id);
+    if (existing) existing.locators.push(...entry.locators);
+    else grouped.set(entry.capability_id, { ...entry, locators: [...entry.locators] });
+  }
+  return [...grouped.values()];
+};
+
+export const parseSemanticBehaviorInventory = (checkout) => {
   const entries = [];
   const add = (category, id, locators) => {
     entries.push({ category, capability_id: id, locators });
   };
-  for (const [category, path, expected] of exportSpecs) {
-    for (const { name, line } of parseNamedExports({ checkout, path, expected })) {
-      add(category, `executor.export.${name}`, [{ path, line, suffix: `:export=${name}` }]);
-    }
-  }
   for (const { name, command, line } of parseCommands(checkout)) {
     const category = commandCategories.get(name);
     add(category, `executor.cli.command.${name.replace(/Command$/, "")}`, [
@@ -261,13 +212,10 @@ export const parseSemanticBehaviorInventory = (checkout, commit) => {
     toolLocations.set(name, locations);
   }
   for (const [name, locations] of toolLocations) add(toolCategories.get(name), `executor.mcp.tool.${name}`, locations);
-  for (const path of packageSpecs) {
-    const { name, line } = parsePackage(checkout, path);
-    add("behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging", `executor.package.${name}`, [{ path, line, suffix: `:package=${name}` }]);
-  }
+  for (const entry of parsePackageEntrypoints(checkout)) add(entry.category, entry.capability_id, entry.locators);
   const docker = parseDocker(checkout);
   add("behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging", "executor.packaging.docker.host-selfhost", [{ path: "apps/host-selfhost/Dockerfile", line: docker.line, suffix: ":entrypoint=FROM" }]);
-  return entries;
+  return [...entries, ...parseE2eSuites(checkout)];
 };
 
 export const parsePresetRecords = (checkout) => {

@@ -10,20 +10,24 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           # LiveProof intentionally proves that its implementation commit is
           # present in repository history, not merely that the checkout has
           # the current tree. Keep immutable history available to that check.
           fetch-depth: 0
-      - uses: pnpm/action-setup@v4
+      # pnpm/action-setup v4.0.0
+      - uses: pnpm/action-setup@0c17529a66aca453f9227af23103ed11469b1e47
         with:
           version: 10.33.0
-      - uses: actions/setup-node@v4
+      # actions/setup-node v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: 24.15.0
+          node-version: 24.19.0
           cache: pnpm
-      - uses: dtolnay/rust-toolchain@1.97.1
+      # dtolnay/rust-toolchain 1.97.1
+      - uses: dtolnay/rust-toolchain@032958afbdc797a9164d3bc0b56325c1308924a5
         with:
           toolchain: 1.97.1
           targets: aarch64-apple-darwin

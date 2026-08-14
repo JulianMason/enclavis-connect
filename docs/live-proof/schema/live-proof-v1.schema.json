@@ -4,7 +4,7 @@
   "title": "LiveProofV1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "milestone", "commit_sha", "artifact_sha256", "signature_status", "signature_identity", "macos_version", "cpu_architecture", "clean_environment_id", "agent_versions", "upstream_versions_or_account_kinds", "started_at", "finished_at", "operator", "exact_public_actions", "expected_visible_outcomes", "observed_visible_outcomes", "redacted_screenshots_or_recording", "redacted_cli_transcript", "redacted_daemon_logs", "restart_or_fault_injection", "post_recovery_state", "cleanup_result", "owner_snapshot_digests", "verdict"],
+  "required": ["schema", "milestone", "commit_sha", "artifact_sha256", "signature_status", "signature_identity", "macos_version", "cpu_architecture", "clean_environment_id", "agent_versions", "upstream_versions_or_account_kinds", "started_at", "finished_at", "operator", "exact_public_actions", "expected_visible_outcomes", "observed_visible_outcomes", "redacted_screenshots_or_recording", "redacted_cli_transcript", "redacted_daemon_logs", "evidence_files", "environment", "release_verification", "restart_or_fault_injection", "post_recovery_state", "cleanup_result", "owner_snapshot_digests", "verdict"],
   "properties": {
     "schema": { "const": "LiveProofV1" },
     "milestone": { "type": "string", "pattern": "^C[0-5]-LIVE$" },
@@ -26,6 +26,77 @@
     "redacted_screenshots_or_recording": { "type": "array", "items": { "type": "string" } },
     "redacted_cli_transcript": { "type": "string" },
     "redacted_daemon_logs": { "type": "string" },
+    "evidence_files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256", "kind"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "kind": { "enum": ["screenshot", "recording", "transcript", "logs", "command-output", "environment"] }
+        }
+      }
+    },
+    "environment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machine_id", "user_id", "boot_identity_before", "boot_identity_after", "fresh", "reboot_verified", "process_identities"],
+      "properties": {
+        "machine_id": { "type": "string", "minLength": 1 },
+        "user_id": { "type": "string", "minLength": 1 },
+        "boot_identity_before": { "type": "string", "minLength": 1 },
+        "boot_identity_after": { "type": "string", "minLength": 1 },
+        "fresh": { "type": "boolean" },
+        "reboot_verified": { "type": "boolean" },
+        "process_identities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "pid", "executable_sha256"],
+            "properties": {
+              "name": { "type": "string", "minLength": 1 },
+              "pid": { "type": "integer", "minimum": 1 },
+              "executable_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
+      }
+    },
+    "release_verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands", "outcomes"],
+      "properties": {
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["command", "output_path", "output_sha256", "status"],
+            "properties": {
+              "command": { "type": "string", "minLength": 1 },
+              "output_path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+" },
+              "output_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "status": { "enum": ["pass", "fail"] }
+            }
+          }
+        },
+        "outcomes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["codesign", "notarization", "stapler", "gatekeeper"],
+          "properties": {
+            "codesign": { "enum": ["pass", "fail", "not_run"] },
+            "notarization": { "enum": ["pass", "fail", "not_run"] },
+            "stapler": { "enum": ["pass", "fail", "not_run"] },
+            "gatekeeper": { "enum": ["pass", "fail", "not_run"] }
+          }
+        }
+      }
+    },
     "restart_or_fault_injection": { "type": "string", "minLength": 1 },
     "post_recovery_state": { "type": "string", "minLength": 1 },
     "cleanup_result": { "type": "string", "minLength": 1 },

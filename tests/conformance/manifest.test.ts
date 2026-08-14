@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseNamedExports, parseSemanticBehaviorInventory } from "../../scripts/executor-manifest-parser.mjs";
+import { parseCommands, parseMcpTools, parseSemanticBehaviorInventory } from "../../scripts/executor-manifest-parser.mjs";
 
 const executorRoot = ".cache/public-sources/executor";
 const behaviorCategories = [
@@ -24,10 +26,13 @@ describe("source-generated Executor manifest", () => {
     expect(manifest.entries.filter((entry: { category: string }) => entry.category === "google_discovery")).toHaveLength(21);
     expect(manifest.entries.filter((entry: { category: string }) => entry.category === "microsoft_graph")).toHaveLength(27);
     for (const category of behaviorCategories) expect(manifest.entries.some((entry: { category: string }) => entry.category === category)).toBe(true);
-    const semantic = parseSemanticBehaviorInventory(executorRoot, manifest.source_commit);
+    const semantic = parseSemanticBehaviorInventory(executorRoot);
     const manifestBehaviorIds = manifest.entries.filter((entry: { category: string }) => entry.category.startsWith("behavior.")).map((entry: { capability_id: string }) => entry.capability_id).sort();
     expect(manifestBehaviorIds).toEqual(semantic.map((entry) => entry.capability_id).sort());
-    expect(manifest.entries.filter((entry: { category: string }) => entry.category.startsWith("behavior.")).length).toBeLessThan(2152);
+    const owners = new Set(["Connections", "Catalogue", "AgentAccess", "HostComposition"]);
+    expect(manifest.entries.every((entry: { connect_owner: string }) => owners.has(entry.connect_owner))).toBe(true);
+    expect(manifest.entries.filter((entry: { category: string }) => entry.category === "openapi" || entry.category === "graphql" || entry.category === "mcp" || entry.category === "google_discovery" || entry.category === "microsoft_graph").every((entry: { connect_owner: string }) => entry.connect_owner === "Connections")).toBe(true);
+    expect(manifest.entries.filter((entry: { category: string }) => entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging").every((entry: { connect_owner: string }) => entry.connect_owner === "HostComposition")).toBe(true);
     expect(manifest.entries.every((entry: { shipped_reachable: boolean; disposition: string }) => !entry.shipped_reachable && entry.disposition === "blocking_gap")).toBe(true);
     expect(new Set(manifest.entries.map((entry: { capability_id: string }) => entry.capability_id)).size).toBe(manifest.entries.length);
     const allLocators = manifest.entries.flatMap((entry: { source_locators: string[] }) => entry.source_locators);
@@ -38,11 +43,17 @@ describe("source-generated Executor manifest", () => {
     expect(createHash("sha256").update(JSON.stringify(base)).digest("hex")).toBe(manifest.manifest_digest);
   });
 
-  it("fails closed when a parsed export registry gains an unclassified behavior", () => {
-    expect(() => parseNamedExports({
-      checkout: executorRoot,
-      path: "apps/cli/src/tooling.ts",
-      expected: ["buildSearchToolsCode"],
-    })).toThrow(/exported behavior shape changed/);
+  it("fails closed when a source registry gains an unclassified identity", () => {
+    const directory = mkdtempSync(join(tmpdir(), "executor-registry-"));
+    mkdirSync(join(directory, "apps/cli/src"), { recursive: true });
+    mkdirSync(join(directory, "packages/hosts/mcp/src"), { recursive: true });
+    const commandSource = readFileSync(join(executorRoot, "apps/cli/src/main.ts"), "utf8");
+    const toolSource = readFileSync(join(executorRoot, "packages/hosts/mcp/src/tool-server.ts"), "utf8");
+    writeFileSync(join(directory, "apps/cli/src/main.ts"), `${commandSource}\nconst unknownCommand = Command.make("unknown");\n`);
+    writeFileSync(join(directory, "packages/hosts/mcp/src/tool-server.ts"), toolSource);
+    expect(() => parseCommands(directory)).toThrow(/registry shape changed|unclassified/);
+    expect(() => parseMcpTools(directory)).not.toThrow();
+    rmSync(directory, { recursive: true, force: true });
   });
+
 });

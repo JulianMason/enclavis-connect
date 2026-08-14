@@ -18,12 +18,17 @@ const walk = (directory) => {
 for (const directory of sourceRoots) if (readdirSync(root, { withFileTypes: true }).some((entry) => entry.name === directory)) walk(join(root, directory));
 const rel = (path) => relative(root, path);
 const sourceFiles = files.map((path) => ({ path, rel: rel(path), content: readFileSync(path, "utf8") }));
+const lifecycleOwners = sourceFiles.filter(({ rel: path, content }) => path.startsWith("apps/") && /launchctl|LaunchAgent|plist_for|plist\(/i.test(content));
+if (lifecycleOwners.length !== 1 || lifecycleOwners[0]?.rel !== "apps/daemon/src/lifecycle.ts") failures.push(`expected exactly one production lifecycle owner at apps/daemon/src/lifecycle.ts; found ${lifecycleOwners.map((file) => file.rel).join(", ") || "none"}`);
 const compositionFiles = sourceFiles.filter(({ rel: path, content }) => path !== "tests/conformance/guards.test.ts" && /export const composeProductionHost\s*=/.test(content));
 if (compositionFiles.length !== 1 || compositionFiles[0].rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`expected exactly one composition definition at packages/connect/src/internal/composition/compose.ts; found ${compositionFiles.map((file) => file.rel).join(", ") || "none"}`);
 for (const file of sourceFiles) {
   if (file.rel === "tests/conformance/guards.test.ts") continue;
   if (file.content.split("\n").length > 800 && !file.rel.endsWith("scripts/architecture-guard.mjs")) failures.push(`${file.rel} exceeds roughly 800 lines`);
   if (file.rel === "scripts/architecture-guard.mjs") continue;
+  if (/launchctl|LaunchAgent|launchAgent|plist_for|plist\(/i.test(file.content) && !file.rel.startsWith("apps/daemon/src/lifecycle.ts") && !file.rel.startsWith("scripts/host-lifecycle-smoke.mjs")) failures.push(`${file.rel}: host lifecycle ownership must remain in the packaged daemon lifecycle module`);
+  if (file.rel === "apps/desktop/src-tauri/src/lib.rs" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: Desktop duplicates daemon lifecycle ownership`);
+  if (file.rel === "packages/connect/src/cli.ts" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: CLI duplicates daemon lifecycle ownership`);
   if (/composeProductionHost\s*=|function composeProductionHost/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: second composition root`);
   if (/new DatabaseSync|CREATE TABLE|connect_metadata/i.test(file.content) && file.rel.startsWith("packages/connect/src/") && !file.rel.startsWith("packages/connect/src/internal/persistence/")) failures.push(`${file.rel}: durable database ownership or unplanned table outside persistence seam`);
   if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "tests/conformance/composition.test.ts") failures.push(`${file.rel}: internal import crosses the private composition boundary`);

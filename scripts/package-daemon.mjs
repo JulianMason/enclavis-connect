@@ -8,7 +8,7 @@ const root = new URL("..", import.meta.url).pathname;
 const artifacts = join(root, "artifacts");
 const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? process.execPath;
 const nodeVersion = execFileSync(seaNode, ["--version"], { encoding: "utf8" }).trim();
-const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.15.0";
+const expectedSeaNodeVersion = process.env.ENCLAVIS_CONNECT_SEA_NODE_VERSION ?? "v24.19.0";
 if (nodeVersion !== expectedSeaNodeVersion) throw new Error(`Node SEA packaging is pinned to ${expectedSeaNodeVersion}; got ${nodeVersion}`);
 mkdirSync(artifacts, { recursive: true });
 const bundle = join(artifacts, "connectd-sea-entry.cjs");

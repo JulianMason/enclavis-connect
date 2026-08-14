@@ -1,5 +1,6 @@
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
+export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "HostComposition";
 
 export interface ResourceAddressV1 {
   readonly schema: "ResourceAddressV1";
@@ -163,11 +164,35 @@ export interface LiveProofV1 {
   readonly redacted_screenshots_or_recording: readonly string[];
   readonly redacted_cli_transcript: string;
   readonly redacted_daemon_logs: string;
+  readonly evidence_files: readonly EvidenceFileV1[];
+  readonly environment: LiveEnvironmentV1;
+  readonly release_verification: ReleaseVerificationV1;
   readonly restart_or_fault_injection: string;
   readonly post_recovery_state: string;
   readonly cleanup_result: string;
   readonly owner_snapshot_digests: Readonly<Record<string, string>>;
   readonly verdict: "pass" | "fail" | "blocked";
+}
+
+export interface EvidenceFileV1 {
+  readonly path: string;
+  readonly sha256: string;
+  readonly kind: "screenshot" | "recording" | "transcript" | "logs" | "command-output" | "environment";
+}
+
+export interface LiveEnvironmentV1 {
+  readonly machine_id: string;
+  readonly user_id: string;
+  readonly boot_identity_before: string;
+  readonly boot_identity_after: string;
+  readonly fresh: boolean;
+  readonly reboot_verified: boolean;
+  readonly process_identities: readonly { readonly name: string; readonly pid: number; readonly executable_sha256: string }[];
+}
+
+export interface ReleaseVerificationV1 {
+  readonly commands: readonly { readonly command: string; readonly output_path: string; readonly output_sha256: string; readonly status: "pass" | "fail" }[];
+  readonly outcomes: { readonly codesign: "pass" | "fail" | "not_run"; readonly notarization: "pass" | "fail" | "not_run"; readonly stapler: "pass" | "fail" | "not_run"; readonly gatekeeper: "pass" | "fail" | "not_run" };
 }
 
 export type ExecutorDispositionV1 = "equivalent" | "ported_with_attribution" | "blocking_gap";
@@ -178,7 +203,7 @@ export interface ExecutorCapabilityEntryV1 {
   readonly source_locators: readonly string[];
   readonly shipped_reachable: boolean;
   readonly disposition: ExecutorDispositionV1;
-  readonly connect_owner: string;
+  readonly connect_owner: ConnectOwnerV1;
   readonly delivery_task: string;
   readonly live_proof: string;
   readonly license_status: "clear" | "review_required" | "not_shipped";

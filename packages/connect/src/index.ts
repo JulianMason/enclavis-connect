@@ -6,6 +6,7 @@ export type {
   AgentSnapshotV1,
   AuthorityIdV1,
   CatalogueSnapshotV1,
+  ConnectOwnerV1,
   ConnectionCommandV1,
   ConnectionPlanV1,
   ConnectionQueryV1,

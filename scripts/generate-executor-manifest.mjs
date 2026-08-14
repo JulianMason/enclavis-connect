@@ -9,6 +9,15 @@ const executor = verifiedPinnedSources().find((source) => source.name === "Execu
 if (!executor) throw new Error("Executor public source is not configured");
 
 const common = (executorSource, entry) => {
+  const owner = (() => {
+    if (!entry.category.startsWith("behavior.")) return "Connections";
+    if (entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging") return "HostComposition";
+    if (entry.category === "behavior.large_catalogue_real_agent" && /\.cli\.command\.(server|serverAdd|serverList|serverUse|serverRemove|serverRotateToken|login|logout|whoami)/.test(entry.capability_id)) return "Connections";
+    if (entry.category === "behavior.policy_approval_auth_continuation" && /\.cli\.command\.(login|logout|whoami|serverRotateToken)/.test(entry.capability_id)) return "Connections";
+    if (entry.category === "behavior.discovery") return "Connections";
+    if (["behavior.qualified_search_describe_invoke", "behavior.policy_approval_auth_continuation", "behavior.quickjs_code_mode_deterministic_resume", "behavior.artifact_crud_mcp_apps", "behavior.large_catalogue_real_agent"].includes(entry.category)) return "Catalogue";
+    throw new Error(`unclassified Connect owner for ${entry.capability_id}`);
+  })();
   const sourceLocators = entry.locators.map(({ path, line, suffix }) => `${path}#L${line}${suffix}`);
   return {
     capability_id: entry.capability_id,
@@ -16,7 +25,7 @@ const common = (executorSource, entry) => {
     source_locators: sourceLocators,
     shipped_reachable: false,
     disposition: "blocking_gap",
-    connect_owner: "Catalogue",
+    connect_owner: owner,
     delivery_task: entry.category.startsWith("behavior.") ? "C2-C3" : "C2",
     live_proof: entry.category.startsWith("behavior.") ? "C2-C3-LIVE" : "C2-LIVE",
     license_status: "not_shipped",
@@ -27,7 +36,7 @@ const common = (executorSource, entry) => {
 
 const extracted = [
   ...parsePresetRecords(executor.checkout),
-  ...parseSemanticBehaviorInventory(executor.checkout, executor.commit),
+  ...parseSemanticBehaviorInventory(executor.checkout),
 ];
 const entries = extracted.map((entry) => common(executor, entry)).sort((a, b) => a.capability_id.localeCompare(b.capability_id));
 const ids = new Set();

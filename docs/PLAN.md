@@ -392,7 +392,7 @@ ExecutorCapabilityManifestV1 {
 }
 ```
 
-The generator inventories every shipped, reachable behavior—not only integration presets—and CI fails on an unclassified addition, deletion or changed locator. Required categories include:
+The generator's explicit corpus boundary is the shipped surface that can be named without interpreting arbitrary implementation helpers: the five preset registries; the CLI `Command.make` registry; the MCP server `registerTool`/`registerAppTool` registry; declared app/package, Docker and deployment entrypoints; and every pinned-upstream `e2e` `*.test.*`/`*.spec.*` suite identity. It does not claim that every exported function or source file is a product capability. Each corpus parser verifies the registry shape and exact locator, and generated-diff CI fails on an added/deleted/unclassified item or changed locator. Required categories include:
 
 - protocol and preset discovery;
 - qualified catalogue search, describe and invocation;
@@ -562,7 +562,7 @@ Every production-live journey must:
 - begin from recorded clean state and exercise installation/configuration rather than seeding database rows or copying prepared config;
 - prove the happy path, one milestone-specific failure/recovery path, UI/CLI state after reload and daemon restart, and cleanup/uninstall behavior relevant to the slice;
 - reconcile the visible result with the owning module snapshots and durable state without exposing credentials; and
-- produce an immutable `LiveProofV1` bundle tied to the exact commit and artifact hashes.
+- produce an immutable `LiveProofV1` bundle whose `commit_sha` names the exact release/source commit (which must exist and be an ancestor of the later evidence commit), and whose artifact inventory can be rehashed from a supplied immutable release-artifact root.
 
 `LiveProofV1` contains:
 
@@ -572,12 +572,14 @@ milestone + commit_sha + artifact_sha256[] + signature_status + signature_identi
 + agent_versions[] + upstream_versions_or_account_kinds[]
 + started_at + finished_at + operator
 + exact_public_actions[] + expected_visible_outcomes[] + observed_visible_outcomes[]
-+ redacted_screenshots_or_recording[] + redacted_cli_transcript + redacted_daemon_logs
+redacted_screenshots_or_recording[] + evidence_files[path, kind, sha256]
+environment[machine_id, user_id, boot identities, fresh, reboot_verified, process identities]
+release_verification[hashed command outputs, codesign/notarization/stapler/Gatekeeper outcomes]
 + restart_or_fault_injection + post_recovery_state + cleanup_result
 + owner_snapshot_digests + verdict
 ```
 
-The public repository stores the redacted manifest, transcripts, screenshots and content hashes under `docs/live-proof/<milestone>/<artifact-sha>/`. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
+The public repository stores the redacted manifest, small evidence files and content hashes under `docs/live-proof/<milestone>/<artifact-sha>/`. The validator accepts a blocked structural bundle without binaries; a pass additionally requires an explicit artifact root and rehashes every `relative_path` in the inventory. The phased C0 runner records prepare, pre-reboot, post-reboot and finalize state. Secrets, access tokens and private account data are never evidence. A missing, expired, manually edited, fixture-backed or artifact-mismatched bundle is a failed milestone.
 
 Parallel lanes may merge after their own merge-safety gates, but they do not independently complete a milestone. Milestone acceptance runs once against the integrated release-candidate commit. A failed live journey reopens the owning lane and the entire journey reruns from a fresh environment after repair; a partial rerun cannot turn the milestone green.
 

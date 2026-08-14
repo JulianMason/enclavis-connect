@@ -8,6 +8,7 @@ const cacheRoot = process.env.PUBLIC_SOURCE_CACHE ?? join(root, ".cache/public-s
 const slug = (name) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-");
 const runGit = (args, cwd) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const licenseCandidates = ["LICENSE", "LICENSE.md", "LICENCE", "COPYING"];
+const normalizeRepository = (value) => value.replace(/\/$/, "").replace(/\.git$/, "");
 
 const checkoutFor = (source) => {
   if (source.name === "Executor" && process.env.EXECUTOR_SOURCE_DIR) return process.env.EXECUTOR_SOURCE_DIR;
@@ -20,6 +21,11 @@ const ensureCheckout = (source) => {
   if (!existsSync(join(checkout, ".git"))) {
     if (source.name === "Executor" && process.env.EXECUTOR_SOURCE_DIR) throw new Error(`Executor source directory is not a git checkout: ${checkout}`);
     execFileSync("git", ["clone", "--filter=blob:none", source.repository, checkout], { stdio: "inherit" });
+  }
+  let origin;
+  try { origin = runGit(["config", "--get", "remote.origin.url"], checkout); } catch { throw new Error(`${source.name}: existing checkout has no origin remote: ${checkout}`); }
+  if (normalizeRepository(origin) !== normalizeRepository(source.repository)) {
+    throw new Error(`${source.name}: refusing checkout with origin ${origin}; expected ${source.repository}`);
   }
   const actual = runGit(["rev-parse", "HEAD"], checkout);
   if (actual !== source.commit) {

@@ -4,7 +4,7 @@
   "description": "Enclavis Connect public contracts, client and CLI",
   "license": "MIT",
   "type": "module",
-  "engines": { "node": ">=24.15.0 <25" },
+  "engines": { "node": ">=24.19.0 <25" },
   "bin": { "connect": "./dist/public/cli.js" },
   "exports": {
     ".": { "types": "./dist/index.d.ts", "import": "./dist/public/index.js" },

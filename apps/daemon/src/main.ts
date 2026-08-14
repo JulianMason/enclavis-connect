@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { composeProductionHost } from "../../../packages/connect/src/internal/composition/compose.js";
+import { runLifecycleCommand } from "./lifecycle.js";
 
 const main = async () => {
+  if (runLifecycleCommand(process.argv.slice(2))) return;
   const host = await composeProductionHost();
   console.log(`connectd ready transport=unix-domain socket=${host.control.socketPath}`);
 

@@ -6,7 +6,7 @@
   "license": "MIT",
   "packageManager": "pnpm@10.33.0",
   "engines": {
-    "node": ">=24.15.0 <25"
+    "node": ">=24.19.0 <25"
   },
   "scripts": {
     "build": "pnpm run generate:artifacts && pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs && pnpm --filter @enclavis/desktop build",
@@ -23,6 +23,8 @@
     "validate:live-proof": "node scripts/validate-live-proof.mjs",
     "package:spike": "node scripts/packaging-spike.mjs",
     "record:c0-blocker": "node scripts/record-c0-blocker.mjs",
+    "live:c0": "node scripts/live-proof-c0.mjs",
+    "release:macos": "node scripts/release-macos.mjs",
     "package:daemon": "pnpm --filter @enclavis/connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
     "package:cli": "pnpm run package:daemon && pnpm --filter @enclavis/connect pack --pack-destination artifacts",
     "smoke:installed": "node scripts/installed-smoke.mjs",

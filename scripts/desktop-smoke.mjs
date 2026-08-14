@@ -36,8 +36,6 @@ const status = () => new Promise((resolve, reject) => {
   req.on("error", reject);
   req.end();
 });
-const launchDomain = `gui/${process.getuid?.() ?? ""}`;
-const launchAgent = `${launchDomain}/com.enclavis.connect.connectd`;
 const appProcess = spawn(binary, [], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 try {
   let observed;
@@ -48,17 +46,15 @@ try {
     try { observed = await status(); startupMs = Date.now() - startedAt; } catch { await new Promise((resolve) => setTimeout(resolve, 50)); }
   }
   if (!observed || observed.database.owner !== "connectd" || observed.product.daemon.mode !== "offline-empty") {
-    let launchState = "";
-    try { launchState = execFileSync("launchctl", ["print", launchAgent], { encoding: "utf8" }); } catch (error) { launchState = error instanceof Error ? error.message : "launchctl print failed"; }
     const errorLog = join(data, "connectd.error.log");
     const output = existsSync(errorLog) ? readFileSync(errorLog, "utf8") : "missing stderr log";
-    throw new Error(`packaged Desktop did not start the packaged daemon and expose the healthy empty projection\n${launchState}\n${output}`);
+    throw new Error(`packaged Desktop did not start the packaged daemon and expose the healthy empty projection\n${output}`);
   }
   const report = { schema: "DesktopArtifactSmokeV1", status: "desktop-artifact-smoke-pass", app_sha256: hash(app), sidecar_sha256: hash(sidecar), daemon_owner: observed.database.owner, startup_ms: startupMs, sqlite_control_contract: observed.database.schemaVersion === 1, credential_adapter_bundled: observed.credentialStore.secretMaterialRead === false, byte_identical_fixture: JSON.stringify(observed.product) === JSON.stringify(fixture), startup_under_two_seconds: startupMs < 2_000 };
   writeFileSync(join(root, "artifacts/desktop-smoke.json"), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report));
 } finally {
-  try { execFileSync("launchctl", ["bootout", launchAgent], { stdio: "ignore" }); } catch {}
+  try { execFileSync(sidecar, ["lifecycle", "uninstall", "--remove"], { env, stdio: "ignore" }); } catch {}
   appProcess.kill("SIGTERM");
   await new Promise((resolve) => appProcess.once("exit", resolve));
   rmSync(staging, { recursive: true, force: true });

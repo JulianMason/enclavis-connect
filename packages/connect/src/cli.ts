@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createConnectClient } from "./client.js";
-import { startInstalledDaemon, stopInstalledDaemon, uninstallDaemon } from "./internal/lifecycle/daemon-lifecycle.js";
+import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 
 const command = process.argv[2] ?? "status";
 if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
@@ -8,7 +8,7 @@ if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
   process.exitCode = 2;
 } else if (command === "install" || command === "start") {
   try {
-    startInstalledDaemon();
+    invokePackagedLifecycle([command]);
     process.stdout.write("connectd launch agent installed and started\n");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd start failed");
@@ -16,7 +16,7 @@ if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
   }
 } else if (command === "stop") {
   try {
-    stopInstalledDaemon();
+    invokePackagedLifecycle(["stop"]);
     process.stdout.write("connectd stopped\n");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd stop failed");
@@ -30,7 +30,7 @@ if (!["status", "install", "start", "stop", "uninstall"].includes(command)) {
     process.exitCode = 2;
   } else {
     try {
-      uninstallDaemon(removeState);
+      invokePackagedLifecycle(["uninstall", removeState ? "--remove" : "--preserve"]);
       process.stdout.write(`connectd uninstalled; state ${removeState ? "removed" : "preserved"}\n`);
     } catch (error) {
       console.error(error instanceof Error ? error.message : "connectd uninstall failed");
