@@ -19,7 +19,10 @@ const installedApps = join(acceptance, "Applications");
 mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); mkdirSync(installedApps, { recursive: true });
 const npmArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).relative_path);
 const dmgArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).relative_path);
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") };
+// Keep the ephemeral Unix socket below macOS's path-length limit when the
+// clean-state data directory is nested under a temporary acceptance root.
+const socket = join(acceptance, "connectd.sock");
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
 const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
