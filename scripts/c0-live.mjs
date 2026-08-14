@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
 import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
-import { clickTauriButton, observeTauriUi } from "./observe-tauri-ui.mjs";
+import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -41,7 +41,7 @@ const sanitize = (value) => {
 const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const publicHttp = (url, options = {}) => new Promise((resolve, reject) => { const parsed = new URL(url); const req = httpRequest({ hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {}, timeout: 5_000 }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode, body: value })); }); req.on("timeout", () => req.destroy(new Error("public browser request timed out"))); req.on("error", reject); if (options.body) req.write(options.body); req.end(); });
-const getPid = () => { try { const text = execFileSync("launchctl", ["print", productionLaunchLabel], { encoding: "utf8" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
+const getPid = () => { try { const text = execFileSync("launchctl", ["print", productionLaunchLabel], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
 const getTauriPid = (binary) => { try { return Number(execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" }).split("\n").map((line) => line.trim()).find((line) => line.endsWith(binary))?.match(/^(\d+)\s/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
 const waitFor = async (predicate, timeoutMs = 10_000) => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await predicate(); if (value) return value; await wait(50); } throw new Error("timed out waiting for live acceptance state"); };
 const record = (name, value) => { const path = join(proofRoot, "evidence", name); mkdirSync(join(proofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
@@ -59,11 +59,11 @@ const openObservedBrowser = async () => {
   return { observer, url, rendered, output };
 };
 const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (pid) { process.kill(pid, "SIGTERM"); await waitFor(() => !getTauriPid(binary), 5_000); } };
-const hideTauri = (visible) => execFileSync("osascript", ["-e", `tell application "System Events" to tell process "Enclavis Connect" to set visible to ${visible ? "true" : "false"}`], { stdio: "ignore" });
+const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
+const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, ...args], { env, stdio: "ignore" });
 const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const temporaryScreenshot = join(acceptance, name);
-  execFileSync("open", ["-a", installedApp], { env, stdio: "ignore" });
-  const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle });
+  const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath });
   const evidencePath = recordFile(name, temporaryScreenshot);
   return { ...observed, evidence_path: evidencePath, sha256: fileSha(temporaryScreenshot) };
 };
@@ -128,7 +128,7 @@ try {
   tauriBinary = join(installedApp, "Contents/MacOS/enclavis-connect-desktop");
   const installedSidecar = join(installedApp, "Contents/MacOS/connectd");
   if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed DMG sidecar digest differs from inventory");
-  execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" });
+  launchTauri();
   tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriRendered = await observeInstalledTauri("tauri-initial.png");
   evidence.push(tauriRendered.evidence_path);
@@ -141,21 +141,20 @@ try {
   const tauriBeforeHidden = tauriRendered.window_title;
   const initialTauriRefresh = Number(tauriBeforeHidden.match(/refresh (\d+)/)?.[1] ?? 0);
   if (!initialTauriRefresh) throw new Error(`installed Tauri observation did not expose a numeric refresh counter: ${tauriBeforeHidden}`);
-  hideTauri(false); await wait(16_000); hideTauri(true); await wait(1_000);
+  const tauriBackground = backgroundTauriUi(installedApp, acceptance); await wait(16_000); launchTauri(); await wait(1_000);
   const tauriForeground = await observeInstalledTauri("tauri-foreground.png", `refresh ${initialTauriRefresh + 1}`);
   evidence.push(tauriForeground.evidence_path);
   const tauriAfterHidden = tauriForeground.window_title;
   const foregroundTauriRefresh = Number(tauriAfterHidden.match(/refresh (\d+)/)?.[1] ?? 0);
   if (foregroundTauriRefresh !== initialTauriRefresh + 1) throw new Error(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${tauriAfterHidden}`);
   event("tauri", "Launch Services launch and rendered projection", "pass");
-  event("tauri", "backgrounded for one bounded cadence then foregrounded", { window_title_before: tauriBeforeHidden, window_title_after: tauriAfterHidden, no_periodic_refresh_observable: true });
+  event("tauri", "backgrounded for one bounded cadence then foregrounded", { background_frontmost: tauriBackground.frontmost_name, window_title_before: tauriBeforeHidden, window_title_after: tauriAfterHidden, no_periodic_refresh_observable: true });
 
   process.kill(beforePid, "SIGKILL");
   const recoveredPid = await waitFor(() => { const candidate = getPid(); return candidate && candidate !== beforePid ? candidate : undefined; }, 15_000);
   await stopTauri(tauriBinary); tauriPid = undefined;
   const recoveredBrowser = await openObservedBrowser();
-  const recoveredTauriLaunch = () => { execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); };
-  recoveredTauriLaunch(); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
+  launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
   evidence.push(recoveredTauri.evidence_path);
   const recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
@@ -181,16 +180,16 @@ try {
   event("browser", "uninstall-remove via rendered UI", { state_removed: true, ui_outcome: browserRemoveUi.text });
 
   run(cliPath, ["install"]);
-  execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
+  launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriPreserve = await observeInstalledTauri("tauri-preserve.png");
   evidence.push(tauriPreserve.evidence_path);
-  clickTauriButton("Remove app, preserve state"); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
+  launchTauri(["--c0-lifecycle=uninstall-preserve"]); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("Tauri uninstall-preserve did not preserve state");
   run(cliPath, ["install"]);
-  execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
+  launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriRemove = await observeInstalledTauri("tauri-remove.png");
   evidence.push(tauriRemove.evidence_path);
-  clickTauriButton("Remove app and state"); await waitFor(() => !getPid() && !ownedStatePresent(), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
+  launchTauri(["--c0-lifecycle=uninstall-remove"]); await waitFor(() => !getPid() && !ownedStatePresent(), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
   if (ownedStatePresent()) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { browser_preserve: true, browser_remove: true, tauri_preserve: true, tauri_remove: true, state_preserved_then_removed: true, public_ui_actions_completed: true }));
 

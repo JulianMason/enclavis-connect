@@ -2,9 +2,22 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 use tauri::{AppHandle, Manager};
 
 include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
+
+static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
+static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
+
+fn c0_argument(prefix: &str) -> Option<String> {
+    std::env::args().find_map(|argument| argument.strip_prefix(prefix).map(String::from))
+}
+
+fn configure_c0_arguments() {
+    if let Some(path) = c0_argument("--c0-observation-path=") { let _ = C0_OBSERVATION_PATH.set(PathBuf::from(path)); }
+    if let Some(action) = c0_argument("--c0-lifecycle=") { let _ = C0_LIFECYCLE_ACTION.set(action); }
+}
 
 fn home() -> Result<PathBuf, String> {
     std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "HOME is required".to_string())
@@ -66,15 +79,25 @@ fn connect_status() -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
     if title.len() > 128 || !title.starts_with("Enclavis Connect") { return Err("invalid Connect window title".to_string()); }
-    app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?.set_title(&title).map_err(|error| error.to_string())
+    app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?.set_title(&title).map_err(|error| error.to_string())?;
+    if let Some(path) = C0_OBSERVATION_PATH.get() {
+        let payload = serde_json::json!({ "schema": "C0RenderedTitleV1", "title": title });
+        std::fs::write(path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    configure_c0_arguments();
     tauri::Builder::default()
         .setup(|app| {
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 invoke_sidecar(&app.handle(), &["install"]).map_err(std::io::Error::other)?;
+            }
+            if let Some(action) = C0_LIFECYCLE_ACTION.get() {
+                let args = lifecycle_args(action).ok_or_else(|| std::io::Error::other("unsupported C0 lifecycle action"))?;
+                invoke_sidecar(&app.handle(), args).map_err(std::io::Error::other)?;
             }
             Ok(())
         })
