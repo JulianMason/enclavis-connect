@@ -4,10 +4,10 @@
   "title": "LiveProofV1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "milestone", "commit_sha", "artifact_set_sha256", "expires_at", "environments", "phase_chain", "evidence_files", "release_verification", "owner_snapshot_digests", "snapshot_agreement", "operator", "started_at", "finished_at", "verdict"],
+  "required": ["schema", "milestone", "commit_sha", "artifact_set_sha256", "expires_at", "evidence_files", "operator", "started_at", "finished_at", "verdict"],
   "properties": {
     "schema": { "const": "LiveProofV1" },
-    "milestone": { "const": "C0-LIVE" },
+    "milestone": { "enum": ["C0-LIVE", "C1-LIVE", "C2-LIVE", "C3-LIVE", "C4-LIVE", "C5-LIVE", "post-beta-unsupported"] },
     "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "artifact_set_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "expires_at": { "type": "string", "format": "date-time" },
@@ -20,10 +20,18 @@
     "operator": { "type": "string", "minLength": 1 },
     "started_at": { "type": "string", "format": "date-time" },
     "finished_at": { "type": "string", "format": "date-time" },
-    "verdict": { "enum": ["pass", "fail", "blocked"] }
+    "verdict": { "enum": ["pass", "fail", "blocked"] },
+    "blockers": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/blocker" } },
+    "executed_attempts": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "unexecuted_requirements": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } }
   },
+  "oneOf": [
+    { "properties": { "verdict": { "const": "blocked" }, "blockers": {}, "executed_attempts": {}, "unexecuted_requirements": {} }, "required": ["blockers", "executed_attempts", "unexecuted_requirements"] },
+    { "properties": { "verdict": { "enum": ["pass", "fail"] }, "environments": {}, "phase_chain": {}, "release_verification": {}, "owner_snapshot_digests": {}, "snapshot_agreement": {} }, "required": ["environments", "phase_chain", "release_verification", "owner_snapshot_digests", "snapshot_agreement"] }
+  ],
   "$defs": {
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "blocker": { "type": "object", "additionalProperties": false, "required": ["code", "detail", "observedAt", "executed"], "properties": { "code": { "type": "string", "minLength": 1 }, "detail": { "type": "string", "minLength": 1 }, "observedAt": { "type": "string", "format": "date-time" }, "executed": { "type": "boolean" } } },
     "safePath": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+" },
     "evidence": { "type": "object", "additionalProperties": false, "required": ["path", "sha256", "kind", "phase", "purpose"], "properties": { "path": { "$ref": "#/$defs/safePath" }, "sha256": { "$ref": "#/$defs/digest" }, "kind": { "enum": ["screenshot", "recording", "transcript", "logs", "command-output", "environment", "phase-state"] }, "phase": { "enum": ["prepare", "pre-reboot", "post-reboot", "finalize", "release"] }, "purpose": { "enum": ["visible_empty_state", "cleanup_preserve", "cleanup_remove", "release_verification", "operator_note"] }, "recorded_at": { "type": "string", "format": "date-time" } } },
     "phase": { "type": "object", "additionalProperties": false, "required": ["phase", "recorded_at", "previous_digest", "state_digest", "evidence_paths"], "properties": { "phase": { "enum": ["prepare", "pre-reboot", "post-reboot", "finalize"] }, "recorded_at": { "type": "string", "format": "date-time" }, "previous_digest": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }, "state_digest": { "$ref": "#/$defs/digest" }, "evidence_paths": { "type": "array", "items": { "$ref": "#/$defs/safePath" } } } },

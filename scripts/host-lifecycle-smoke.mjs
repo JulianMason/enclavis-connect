@@ -30,7 +30,8 @@ try {
   const launchAgent = join(home, "Library/LaunchAgents/com.enclavis.connect.connectd.plist");
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
-  if (!plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock"))) throw new Error("LaunchAgent does not bind the packaged sidecar and exact data/socket paths");
+  const stableSidecar = join(data, "connectd-macos-arm64");
+  if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock"))) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar and exact data/socket paths");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;
   run(["install"]);
@@ -40,9 +41,14 @@ try {
   chmodSync(alternateSidecar, 0o755);
   const changedEnv = { ...env, ENCLAVIS_CONNECT_SIDECAR: alternateSidecar };
   run(["install"], changedEnv);
-  if (!readFileSync(launchAgent, "utf8").includes(alternateSidecar)) throw new Error("changed sidecar install did not replace the loaded LaunchAgent");
+  if (!readFileSync(launchAgent, "utf8").includes(stableSidecar) || readFileSync(launchAgent, "utf8").includes(alternateSidecar) || !readFileSync(stableSidecar).equals(readFileSync(alternateSidecar))) throw new Error("changed sidecar install did not atomically replace the stable installed sidecar");
   env.ENCLAVIS_CONNECT_SIDECAR = alternateSidecar;
   run(["start"]);
+  rmSync(alternateSidecar);
+  const sourceRemovedStatus = JSON.parse(run(["status"]));
+  if (sourceRemovedStatus.database?.owner !== "connectd") throw new Error("removing npm source sidecar stranded the stable installed daemon");
+  copyFileSync(stableSidecar, alternateSidecar);
+  chmodSync(alternateSidecar, 0o755);
   let status;
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline && !status) {

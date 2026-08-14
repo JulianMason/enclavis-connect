@@ -30,16 +30,19 @@ const recordCommand = (file, args, evidenceRoot, name, required = true, cwd = pr
   return { ...result, command: result.command, output_path: path, output_sha256: fileSha(path) };
 };
 const capture = (file, args) => { try { return execFileSync(file, args, { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 }).trim(); } catch { return "unavailable"; } };
-const machineId = () => capture("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]).match(/IOPlatformUUID" = "([^\"]+)/)?.[1] ?? "unknown";
+const machineId = () => sha(capture("ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]).match(/IOPlatformUUID" = "([^\"]+)/)?.[1] ?? "unknown");
 const bootId = () => capture("sysctl", ["-n", "kern.boottime"]);
 const dataPath = () => process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect");
 const launchAgent = () => join(homedir(), "Library", "LaunchAgents/com.enclavis.connect.connectd.plist");
 const processIdentities = (signedSidecarSha256) => {
-  let pids = []; try { pids = capture("pgrep", ["-f", "connectd"]).split(/\s+/).filter(Boolean); } catch {}
-  return pids.map((pid) => {
+  const launch = capture("launchctl", ["print", `gui/${capture("id", ["-u"])}/com.enclavis.connect.connectd`]);
+  const pid = launch.match(/\bpid = (\d+);/)?.[1];
+  if (!pid) return [];
+  return [pid].map((pid) => {
     const executablePath = capture("lsof", ["-p", pid, "-a", "-d", "txt", "-Fn"]).split("\n").find((line) => line.startsWith("n/"))?.slice(1) ?? "";
     if (!executablePath) throw new Error(`cannot locate executable bytes for connectd pid ${pid}`);
-    return { name: "connectd", pid: Number(pid), executable_path: executablePath, executable_sha256: fileSha(executablePath), signed_sidecar_sha256: signedSidecarSha256 };
+    if (!executablePath.endsWith("/connectd") || capture("ps", ["-p", pid, "-o", "comm="]).trim() !== executablePath) throw new Error(`LaunchAgent PID ${pid} is not the exact connectd executable`);
+    return { name: "connectd", pid: Number(pid), executable_path: "<redacted-connectd>", executable_sha256: fileSha(executablePath), signed_sidecar_sha256: signedSidecarSha256 };
   });
 };
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
@@ -67,6 +70,7 @@ const preflight = (leg, sidecar) => {
   const os = capture("sw_vers", ["-productVersion"]); const arch = capture("uname", ["-m"]); const sourceCheckout = existsSync(join(process.cwd(), "pnpm-workspace.yaml")) || existsSync(join(process.cwd(), ".git"));
   if (arch !== "arm64" || !/^1[4-9]|^[2-9][0-9]/.test(os)) throw new Error(`C0 requires arm64 macOS 14+: ${arch} ${os}`);
   if (sourceCheckout) throw new Error("live collector cannot run from a source checkout");
+  if (!existsSync(join(process.cwd(), "collector-kit.json"))) throw new Error("CLI collector must run from an exported immutable collector kit");
   if (existsSync(dataPath()) || existsSync(launchAgent())) throw new Error("live collector found pre-existing Connect state or LaunchAgent");
   const node = leg === "desktop" ? (capture("command", ["-v", "node"]) === "unavailable" ? "absent" : "present") : (capture(process.execPath, ["--version"]));
   if (leg === "desktop" && node !== "absent") throw new Error("Desktop acceptance leg must not have Node");
@@ -107,6 +111,9 @@ if (phase === "aggregate") {
     const environmentPreflight = preflight("cli", sidecar);
     const installRoot = resolve(join(tmpdir(), `enclavis-connect-live-cli-${process.pid}`));
     mkdirSync(installRoot, { recursive: true });
+    const desktopZip = sidecar.zip;
+    const desktopInstall = recordCommand("ditto", ["-x", "-k", join(artifactRoot, desktopZip.relative_path), installRoot], roleDir, "desktop-zip-install.txt");
+    const desktopOpen = recordCommand("open", ["-a", join(installRoot, "Enclavis Connect.app")], roleDir, "desktop-launchservices-open.txt");
     const npmInstall = recordCommand("npm", ["install", "--prefix", installRoot, join(artifactRoot, sidecar.npm.relative_path)], roleDir, "npm-install.txt");
     const installedBin = join(installRoot, "node_modules/.bin/connect");
     if (!existsSync(installedBin)) throw new Error("real npm install did not produce installed .bin/connect");
@@ -123,7 +130,7 @@ if (phase === "aggregate") {
       cli_projection: sha(JSON.stringify(projection)),
     };
     const environment = { role: "cli", machine_id: machineId(), user_id: capture("id", ["-u"]), os: environmentPreflight.os, cpu_architecture: environmentPreflight.arch, fresh: true, preflight: { node: "supported", source_checkout: "absent", prior_connect_state: "absent", npm_install: "exact_tarball", installed_bin: installedBin, state_directory: stateDir.split("/").at(-1), observed_at: environmentPreflight.observed_at }, boot_identity_before: bootId(), boot_identity_after: "pending", reboot_verified: false, process_identities: process, recovery: { termination: "not_executed", termination_evidence: `${role}/evidence/commands/connect-status.txt`, restart_ms: null, restart_bound_ms: 5000, process_count_before: process.length, process_count_after: process.length, executable_sha256: process[0]?.executable_sha256 ?? "0".repeat(64), sqlite_owner_count: statusValue.database?.owner === "connectd" && process.length === 1 ? 1 : 0, evidence_paths: [`${role}/evidence/commands/connect-status.txt`] }, cleanup: { preserve: { service: "not_executed", state: "not_executed", evidence_paths: [] }, remove: { service: "not_executed", state: "not_executed", evidence_paths: [] } }, snapshot_agreement_digest: ownerSnapshots.cli_projection, public_action_evidence_paths: [`${role}/evidence/commands/connect-status.txt`] };
-    appendPhase({ schema: "C0LiveCollectorPhaseV3", artifact_set_sha256: artifactSet, phase: "prepare", recorded_at: now(), previous_digest: null, evidence_paths: [`${role}/evidence/commands/npm-install.txt`, `${role}/evidence/commands/connect-start.txt`, `${role}/evidence/commands/connect-status.txt`], environment, evidence_files: [{ path: `${role}/evidence/commands/npm-install.txt`, sha256: npmInstall.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/connect-start.txt`, sha256: start.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/connect-status.txt`, sha256: status.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }], owner_snapshot_digests: ownerSnapshots, snapshot_agreement_digest: ownerSnapshots.cli_projection, started_at: now() });
+    appendPhase({ schema: "C0LiveCollectorPhaseV4", artifact_set_sha256: artifactSet, phase: "prepare", recorded_at: now(), previous_digest: null, evidence_paths: [`${role}/evidence/commands/desktop-zip-install.txt`, `${role}/evidence/commands/desktop-launchservices-open.txt`, `${role}/evidence/commands/npm-install.txt`, `${role}/evidence/commands/connect-start.txt`, `${role}/evidence/commands/connect-status.txt`], environment, evidence_files: [{ path: `${role}/evidence/commands/desktop-zip-install.txt`, sha256: desktopInstall.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/desktop-launchservices-open.txt`, sha256: desktopOpen.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/npm-install.txt`, sha256: npmInstall.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/connect-start.txt`, sha256: start.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }, { path: `${role}/evidence/commands/connect-status.txt`, sha256: status.output_sha256, kind: "command-output", phase: "prepare", purpose: "visible_empty_state", recorded_at: now() }], owner_snapshot_digests: ownerSnapshots, snapshot_agreement_digest: ownerSnapshots.cli_projection, started_at: now() });
   } else if (phase === "pre-reboot") {
     const pid = prior.environment.process_identities[0]?.pid;
     if (!pid) throw new Error("pre-reboot requires one observed connectd process");

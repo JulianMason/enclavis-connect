@@ -2,7 +2,7 @@ export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "HostComposition";
 export type DeliveryTaskV1 = "C1" | "C2" | "C3" | "C4" | "C5" | "post-beta-unsupported";
-export type LiveProofGateV1 = "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE" | "post-beta-unsupported";
+export type LiveProofGateV1 = "C0-LIVE" | "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE" | "post-beta-unsupported";
 
 export interface ResourceAddressV1 {
   readonly schema: "ResourceAddressV1";
@@ -33,6 +33,7 @@ export interface OwnerConfirmationV1 {
   readonly planId: string;
   readonly planDigest: string;
   readonly decision: OwnerDecisionV1;
+  readonly confirmationContext: string;
   readonly decisionDigest: string;
   readonly confirmedAt: string;
 }
@@ -246,7 +247,12 @@ export interface LiveEnvironmentV1 { readonly role: "desktop" | "cli"; readonly 
 export interface LivePhaseV1 { readonly phase: "prepare" | "pre-reboot" | "post-reboot" | "finalize"; readonly recorded_at: string; readonly previous_digest: string | null; readonly state_digest: string; readonly evidence_paths: readonly string[] }
 export interface ReleaseVerificationCommandV1 { readonly command: string; readonly output_path: string; readonly output_sha256: string; readonly status: "pass" | "fail" }
 export interface ReleaseVerificationV1 { readonly identity: string; readonly commands: readonly ReleaseVerificationCommandV1[]; readonly outcomes: { readonly codesign: "pass" | "fail" | "not_run"; readonly hardened_runtime: "pass" | "fail" | "not_run"; readonly timestamp: "pass" | "fail" | "not_run"; readonly notarization: "pass" | "fail" | "not_run"; readonly stapler: "pass" | "fail" | "not_run"; readonly gatekeeper: "pass" | "fail" | "not_run" }; readonly sidecar_sha256: string; readonly zip_sha256: string; readonly npm_sha256: string }
-export interface LiveProofV1 { readonly schema: "LiveProofV1"; readonly milestone: "C0-LIVE"; readonly commit_sha: string; readonly artifact_set_sha256: string; readonly expires_at: string; readonly environments: readonly [LiveEnvironmentV1, LiveEnvironmentV1]; readonly phase_chain: readonly LivePhaseV1[]; readonly evidence_files: readonly LiveEvidenceFileV1[]; readonly release_verification: ReleaseVerificationV1; readonly owner_snapshot_digests: { readonly connections: string; readonly catalogue: string; readonly agent_access: string; readonly desktop_projection: string; readonly cli_projection: string }; readonly snapshot_agreement: { readonly desktop_cli: boolean; readonly owners: boolean }; readonly operator: string; readonly started_at: string; readonly finished_at: string; readonly verdict: "pass" | "fail" | "blocked" }
+export type LiveProofVerdictV1 = "pass" | "fail" | "blocked";
+export interface LiveProofBlockerV1 { readonly code: string; readonly detail: string; readonly observedAt: string; readonly executed: boolean }
+export interface LiveProofBaseV1 { readonly schema: "LiveProofV1"; readonly milestone: LiveProofGateV1; readonly commit_sha: string; readonly artifact_set_sha256: string; readonly expires_at: string; readonly operator: string; readonly started_at: string; readonly finished_at: string; readonly verdict: LiveProofVerdictV1 }
+export interface LiveProofObservedV1 extends LiveProofBaseV1 { readonly verdict: "pass" | "fail"; readonly environments: readonly LiveEnvironmentV1[]; readonly phase_chain: readonly LivePhaseV1[]; readonly evidence_files: readonly LiveEvidenceFileV1[]; readonly release_verification: ReleaseVerificationV1; readonly owner_snapshot_digests: { readonly connections: string; readonly catalogue: string; readonly agent_access: string; readonly desktop_projection: string; readonly cli_projection: string }; readonly snapshot_agreement: { readonly desktop_cli: boolean; readonly owners: boolean } }
+export interface LiveProofBlockedV1 extends LiveProofBaseV1 { readonly verdict: "blocked"; readonly blockers: readonly LiveProofBlockerV1[]; readonly executed_attempts: readonly string[]; readonly unexecuted_requirements: readonly string[]; readonly evidence_files: readonly LiveEvidenceFileV1[] }
+export type LiveProofV1 = LiveProofObservedV1 | LiveProofBlockedV1;
 
 export type ExecutorDispositionV1 = "equivalent" | "ported_with_attribution" | "blocking_gap";
 export interface ExecutorCapabilityEntryV1 { readonly capability_id: string; readonly category: string; readonly source_locators: readonly string[]; readonly shipped_reachable: boolean; readonly disposition: ExecutorDispositionV1; readonly connect_owner: ConnectOwnerV1; readonly delivery_task: DeliveryTaskV1; readonly live_proof: LiveProofGateV1; readonly license_status: "clear" | "review_required" | "not_shipped"; readonly evidence_refs: readonly string[] }

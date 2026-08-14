@@ -21,12 +21,12 @@ if (readFileSync(join(app, "Contents/Resources/LICENSE"), "utf8") !== readFileSy
 const runtimePin = JSON.parse(readFileSync(join(root, "sources/runtime-pins.json"), "utf8")).node;
 if (createHash("sha256").update(readFileSync(join(app, "Contents/Resources/NODE_RUNTIME_LICENSE"))).digest("hex") !== runtimePin.license_sha256) throw new Error("Desktop Node runtime LICENSE does not match the verified runtime pin");
 const rustInventory = JSON.parse(readFileSync(join(root, "docs/source/tauri-rust-license-inventory.json"), "utf8"));
-if (rustInventory.schema !== "TauriRustLicenseInventoryV3" || !rustInventory.packages.length) throw new Error("Rust/Tauri license inventory is missing or stale");
+if (rustInventory.schema !== "TauriRustLicenseInventoryV4" || !rustInventory.packages.length) throw new Error("Rust/Tauri license inventory is missing or stale");
 for (const entry of rustInventory.packages) {
   const licensePath = join(app, "Contents/Resources", entry.bundled_text);
   if (!existsSync(licensePath)) throw new Error(`Desktop distribution is missing bundled terms for ${entry.name}@${entry.version}`);
   const text = readFileSync(licensePath, "utf8");
-  if (/^SPDX expression:/m.test(text) || !text.includes("Declared SPDX expression:")) throw new Error(`Desktop distribution contains placeholder licence text for ${entry.name}@${entry.version}`);
+  if (/^SPDX expression:/m.test(text) || !text.includes(`Package: ${entry.name}@${entry.version}`) || !text.includes(`Declared SPDX expression: ${entry.license}`) || text.length < 300) throw new Error(`Desktop distribution contains placeholder licence text for ${entry.name}@${entry.version}`);
   if (createHash("sha256").update(text).digest("hex") !== entry.text_sha256) throw new Error(`Desktop licence text digest mismatch for ${entry.name}@${entry.version}`);
 }
 if (readdirSync(join(app, "Contents/Resources/resources/licenses")).length !== rustInventory.packages.length) throw new Error("Desktop Rust/Tauri license text count differs from lockfile inventory");
@@ -35,4 +35,5 @@ const sidecarHash = hashPath(sidecar);
 if (daemonHash !== sidecarHash) throw new Error(`Desktop sidecar hash ${sidecarHash} differs from daemon ${daemonHash}`);
 const signatureProbe = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
 const appSignature = `${signatureProbe.stdout ?? ""}${signatureProbe.stderr ?? ""}`;
-console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, app_sha256: hashPath(app), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, signature: /adhoc/.test(appSignature) ? "ad-hoc" : "other" }));
+const signature = signatureProbe.status !== 0 ? "invalid" : /Authority=Developer ID Application:/.test(appSignature) ? "Developer ID" : /adhoc/i.test(appSignature) ? "ad-hoc" : "unsigned";
+console.log(JSON.stringify({ status: "desktop-artifact-inspection-pass", app, app_sha256: hashPath(app), daemon_sha256: daemonHash, sidecar_sha256: sidecarHash, signature }));

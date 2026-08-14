@@ -1,6 +1,7 @@
 import { isSea } from "node:sea";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -20,6 +21,7 @@ const sidecarPath = (): string => {
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const lockPath = () => join(dataDirectory(), "connectd.owner.lock");
 const markerPath = () => join(dataDirectory(), ownershipMarkerName);
+const installedSidecarPath = () => join(dataDirectory(), "connectd-macos-arm64");
 const ownedStatePaths = (): readonly string[] => [
   markerPath(),
   join(dataDirectory(), "connect.sqlite"),
@@ -27,6 +29,7 @@ const ownedStatePaths = (): readonly string[] => [
   join(dataDirectory(), "connect.sqlite-shm"),
   socketPath(),
   lockPath(),
+  installedSidecarPath(),
   join(dataDirectory(), "connectd.log"),
   join(dataDirectory(), "connectd.error.log"),
 ];
@@ -72,12 +75,13 @@ const ownerLockIsLive = (): boolean => {
 
 const launchAgentPlist = (): string => {
   const data = dataDirectory();
+  const installed = installedSidecarPath();
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
-<key>ProgramArguments</key><array><string>${xml(sidecarPath())}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(sidecarPath())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
+<key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><true/>
 <key>ProcessType</key><string>Background</string>
@@ -85,6 +89,19 @@ const launchAgentPlist = (): string => {
 <key>StandardErrorPath</key><string>${xml(join(data, "connectd.error.log"))}</string>
 </dict></plist>
 `;
+};
+
+const fileSha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+const installStableSidecar = (source: string): boolean => {
+  const destination = installedSidecarPath();
+  if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) return false;
+  const temporary = `${destination}.tmp-${process.pid}`;
+  copyFileSync(source, temporary);
+  // The signed source is never chmod'ed. A newly copied stable executable is
+  // created with the executable mode before launchd can observe it.
+  execFileSync("chmod", ["755", temporary]);
+  renameSync(temporary, destination);
+  return true;
 };
 
 const writeValidatedPlist = (path: string, content: string): void => {
@@ -139,10 +156,11 @@ const install = async (): Promise<void> => {
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
+  const sidecarChanged = installStableSidecar(sidecar);
   mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
-  const changed = current !== desired;
+  const changed = sidecarChanged || current !== desired;
   if (!changed) {
     if (!loaded()) {
       launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
@@ -181,15 +199,16 @@ const start = async (): Promise<void> => {
   await waitForSocket();
 };
 
-const stop = (): void => {
+const stop = async (): Promise<void> => {
   if (loaded()) {
     launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
     launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   }
+  await waitForSettlement(15_000, false);
 };
 
 const uninstall = async (removeState: boolean): Promise<void> => {
-  stop();
+  await stop();
   // Remove the desired KeepAlive registration before waiting; otherwise
   // launchd may immediately re-adopt the process while it is settling.
   if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
@@ -224,7 +243,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   const command = args[1] ?? "status";
   if (command === "install") await install();
   else if (command === "start") await start();
-  else if (command === "stop") stop();
+  else if (command === "stop") await stop();
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");

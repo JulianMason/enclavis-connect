@@ -29,6 +29,10 @@ export type {
   InvocationOutcomeV1,
   LiveProofGateV1,
   LiveProofV1,
+  LiveProofBaseV1,
+  LiveProofBlockedV1,
+  LiveProofObservedV1,
+  LiveProofVerdictV1,
   LiveEnvironmentV1,
   LivePhaseV1,
   OwnerConfirmationV1,
@@ -47,6 +51,7 @@ export type {
   AuthorizationResumeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
+export { createOwnerConfirmation, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
 export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";

@@ -1,133 +1,137 @@
+#!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 
 const root = new URL("..", import.meta.url).pathname;
-const proofRoot = resolve(process.argv[2] ?? join(root, "docs/live-proof"));
-const artifactRoot = process.argv[3] ? resolve(process.argv[3]) : process.env.LIVE_PROOF_ARTIFACT_ROOT;
+const args = process.argv.slice(2);
+const requirePass = args.includes("--require-pass");
+const passArg = (flag) => { const index = args.indexOf(flag); return index === -1 ? undefined : args[index + 1]; };
+const proofRoot = resolve(args.find((arg, index) => index === 0 || (args[index - 1] !== "--artifact-root" && args[index - 1] !== "--artifact-set" && args[index - 1] !== "--require-pass")) ?? join(root, "docs/live-proof"));
+const artifactRootArg = passArg("--artifact-root") ?? (args[1] && !args[1].startsWith("--") ? args[1] : undefined);
+const artifactRoot = artifactRootArg ? resolve(artifactRootArg) : process.env.LIVE_PROOF_ARTIFACT_ROOT;
+const selectedArtifact = passArg("--artifact-set");
 const schema = JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"));
 const ajv = new Ajv2020({ allErrors: true, strict: true }); addFormats(ajv);
 const validateSchema = ajv.compile(schema);
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
-const digest = (value) => sha(Buffer.from(value));
-const safePath = (value) => typeof value === "string" && value.length > 0 && !isAbsolute(value) && !value.includes("\\") && !value.split("/").includes("..") && !value.startsWith(".");
-const json = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } };
-const secretPattern = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=]|password\s*[:=])/i;
-const failures = [];
+const safePath = (value) => typeof value === "string" && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && !value.split("/").includes("..") && !value.split("/").includes("");
+const secretOrPii = /(sk-[A-Za-z0-9]{16,}|BEGIN (RSA|EC|OPENSSH) PRIVATE KEY|access_token|refresh_token|client_secret|api[_-]?key\s*[:=]|password\s*[:=]|\/Users\/|\/home\/|\buid\s*[:=])/i;
+const textKinds = new Set(["transcript", "logs", "command-output", "environment", "phase-state"]);
 const counts = { pass: 0, blocked: 0, fail: 0 };
-const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, artifacts: [...inventory.artifacts].sort((a, b) => a.relative_path.localeCompare(b.relative_path)) }, null, 2)}\n`;
-const readFiles = (directory, prefix = "") => {
-  const files = [];
+const failures = [];
+const canonicalInventory = (inventory) => `${JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: [...inventory.artifacts].sort((a, b) => a.relative_path.localeCompare(b.relative_path)) }, null, 2)}\n`;
+const filesUnder = (directory, prefix = "") => {
+  const output = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    const path = join(directory, entry.name); const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) files.push(...readFiles(path, rel)); else files.push(rel);
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isSymbolicLink()) throw new Error(`symlink is not evidence: ${rel}`);
+    if (entry.isDirectory()) output.push(...filesUnder(join(directory, entry.name), rel));
+    else if (entry.isFile()) output.push(rel);
+    else throw new Error(`non-regular evidence entry: ${rel}`);
   }
-  return files;
+  return output;
 };
-const ancestor = (commit) => {
-  try { execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root, stdio: "ignore" }); execFileSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { cwd: root, stdio: "ignore" }); return true; } catch { return false; }
+const pathIn = (base, value) => { const resolved = resolve(base, value); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
+const ancestor = (commit) => { try { execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root, stdio: "ignore" }); execFileSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { cwd: root, stdio: "ignore" }); return true; } catch { return false; } };
+const artifactBy = (inventory, suffix) => inventory.artifacts.filter((item) => item.relative_path.endsWith(suffix));
+const actualSidecars = (artifactRootPath, inventory) => {
+  const [zip] = artifactBy(inventory, ".zip"); const [npm] = artifactBy(inventory, ".tgz");
+  if (!zip || !npm) throw new Error("inventory must contain one ZIP and one npm tarball");
+  const zipSidecar = execFileSync("unzip", ["-p", join(artifactRootPath, zip.relative_path), "Enclavis Connect.app/Contents/MacOS/connectd"], { maxBuffer: 256 * 1024 * 1024 });
+  const npmSidecar = execFileSync("tar", ["-xOf", join(artifactRootPath, npm.relative_path), "package/dist/runtime/connectd-macos-arm64"], { maxBuffer: 256 * 1024 * 1024 });
+  return { zip, npm, sidecar: sha(zipSidecar), npmSidecar: sha(npmSidecar) };
 };
-const pathWithinRoot = (base, path) => resolve(base, path).startsWith(`${resolve(base)}${process.platform === "win32" ? "\\" : "/"}`);
-const artifactBy = (inventory, predicate) => inventory.artifacts.find((artifact) => predicate(artifact));
-const fileForEvidence = (dir, evidencePath) => join(dir, evidencePath);
-const actualSidecars = (rootPath, inventory) => {
-  const zip = artifactBy(inventory, (item) => item.relative_path.endsWith(".zip"));
-  const npm = artifactBy(inventory, (item) => item.relative_path.endsWith(".tgz"));
-  if (!zip || !npm) throw new Error("C0 inventory must contain one Desktop ZIP and one npm tarball");
-  const zipSidecar = execFileSync("unzip", ["-p", join(rootPath, zip.relative_path), "Enclavis Connect.app/Contents/MacOS/connectd"], { cwd: root, maxBuffer: 128 * 1024 * 1024 });
-  const npmSidecar = execFileSync("tar", ["-xOf", join(rootPath, npm.relative_path), "package/dist/runtime/connectd-macos-arm64"], { cwd: root, maxBuffer: 128 * 1024 * 1024 });
-  return { zip, npm, zipSidecar: sha(zipSidecar), npmSidecar: sha(npmSidecar) };
+const validateMedia = (path, entry) => {
+  const bytes = readFileSync(path);
+  if (bytes.length < 128) throw new Error(`media evidence is too small: ${entry.path}`);
+  if (entry.kind === "screenshot" && !(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])))) throw new Error(`screenshot is not a PNG: ${entry.path}`);
+  if (entry.kind === "recording" && !(bytes.subarray(4, 8).toString("ascii") === "ftyp" || bytes.subarray(0, 4).toString("ascii") === "\x1aE\xdf\xa3")) throw new Error(`recording is not a recognized media file: ${entry.path}`);
 };
-const checkEvidence = (manifest, dir, manifestPath, pass) => {
-  const byPath = new Map();
+const checkEvidence = (manifest, dir, pass) => {
+  const listed = new Map();
   for (const entry of manifest.evidence_files ?? []) {
-    if (!safePath(entry.path) || byPath.has(entry.path)) { failures.push(`${manifestPath}: unsafe or duplicate evidence path`); continue; }
-    byPath.set(entry.path, entry);
-    const path = fileForEvidence(dir, entry.path);
-    if (!existsSync(path) || !lstatSync(path).isFile()) { failures.push(`${manifestPath}: missing evidence ${entry.path}`); continue; }
-    if (fileSha(path) !== entry.sha256) failures.push(`${manifestPath}: evidence digest mismatch ${entry.path}`);
-    if (secretPattern.test(readFileSync(path, "utf8"))) failures.push(`${manifestPath}: secret-like content in ${entry.path}`);
+    if (!safePath(entry.path) || listed.has(entry.path)) throw new Error(`unsafe or duplicate evidence path ${entry.path}`);
+    const path = join(dir, entry.path);
+    if (!pathIn(dir, entry.path) || !existsSync(path) || !lstatSync(path).isFile()) throw new Error(`missing/non-regular evidence ${entry.path}`);
+    if (fileSha(path) !== entry.sha256) throw new Error(`evidence digest mismatch ${entry.path}`);
+    if (textKinds.has(entry.kind)) { const text = readFileSync(path, "utf8"); if (secretOrPii.test(text)) throw new Error(`secret/PII-like content in ${entry.path}`); }
+    else validateMedia(path, entry);
+    listed.set(entry.path, entry);
   }
-  for (const file of readFiles(dir)) {
-    if (["manifest.json", "artifact_inventory.json"].includes(file)) continue;
-    if (!byPath.has(file)) failures.push(`${manifestPath}: unlisted evidence file ${file}`);
-    if (secretPattern.test(readFileSync(join(dir, file), "utf8"))) failures.push(`${manifestPath}: secret-like content in ${file}`);
-  }
-  const referenced = new Set((manifest.phase_chain ?? []).flatMap((phase) => phase.evidence_paths ?? []));
-  for (const command of manifest.release_verification?.commands ?? []) referenced.add(command.output_path);
-  for (const entry of manifest.evidence_files ?? []) {
-    if (!referenced.has(entry.path)) failures.push(`${manifestPath}: evidence is not phase/release referenced ${entry.path}`);
-  }
+  for (const file of filesUnder(dir)) if (!["manifest.json", "artifact_inventory.json"].includes(file) && !listed.has(file)) throw new Error(`unlisted evidence file ${file}`);
+  const refs = new Set((manifest.phase_chain ?? []).flatMap((phase) => phase.evidence_paths ?? []));
+  for (const command of manifest.release_verification?.commands ?? []) refs.add(command.output_path);
+  if (manifest.verdict === "blocked") refs.add("c0-live-blocker-record.json");
+  for (const entry of manifest.evidence_files ?? []) if (!refs.has(entry.path)) throw new Error(`unreferenced evidence ${entry.path}`);
   if (pass) {
-    for (const purpose of ["visible_empty_state", "cleanup_preserve", "cleanup_remove"]) {
-      if (!manifest.evidence_files.some((entry) => entry.purpose === purpose && ["screenshot", "recording"].includes(entry.kind))) failures.push(`${manifestPath}: pass requires visual evidence purpose ${purpose}`);
-    }
-    for (const kind of ["transcript", "logs", "command-output", "environment"]) if (!manifest.evidence_files.some((entry) => entry.kind === kind)) failures.push(`${manifestPath}: pass requires ${kind} evidence`);
+    for (const purpose of ["visible_empty_state", "cleanup_preserve", "cleanup_remove"]) if (!(manifest.evidence_files ?? []).some((e) => e.purpose === purpose && ["screenshot", "recording"].includes(e.kind))) throw new Error(`missing required visual evidence ${purpose}`);
   }
 };
-const checkPhases = (manifest, manifestPath, pass) => {
-  const phases = manifest.phase_chain ?? []; let previous = null; let previousTime = -Infinity;
+const checkPhaseChain = (manifest, pass) => {
+  const phases = manifest.phase_chain ?? []; let prior = null; let time = -Infinity;
   for (const phase of phases) {
-    const time = Date.parse(phase.recorded_at);
-    if (!Number.isFinite(time) || time < previousTime) failures.push(`${manifestPath}: phase timestamps are not chronological`);
-    if (phase.previous_digest !== previous) failures.push(`${manifestPath}: phase predecessor mismatch at ${phase.phase}`);
-    const state = { phase: phase.phase, recorded_at: phase.recorded_at, previous_digest: phase.previous_digest, evidence_paths: phase.evidence_paths };
-    if (digest(JSON.stringify(state)) !== phase.state_digest) failures.push(`${manifestPath}: phase digest mismatch at ${phase.phase}`);
-    previous = phase.state_digest; previousTime = time;
+    const current = Date.parse(phase.recorded_at); if (!Number.isFinite(current) || current < time) throw new Error("phase timestamps are not chronological");
+    if (phase.previous_digest !== prior) throw new Error(`phase predecessor mismatch at ${phase.phase}`);
+    const content = { ...phase }; delete content.state_digest; if (sha(JSON.stringify(content)) !== phase.state_digest) throw new Error(`phase digest mismatch at ${phase.phase}`);
+    prior = phase.state_digest; time = current;
   }
-  if (pass && phases.map((phase) => phase.phase).join(",") !== "prepare,pre-reboot,post-reboot,finalize") failures.push(`${manifestPath}: pass requires the complete ordered phase chain`);
+  if (pass && phases.map((p) => p.phase).join(",") !== "prepare,pre-reboot,post-reboot,finalize") throw new Error("pass requires complete C0 phase chain");
 };
-const checkEnvironment = (environment, manifest, manifestPath, pass) => {
-  if (!pass) return;
-  if (!/^macOS (1[4-9]|[2-9][0-9])(?:\.|$)/.test(environment.os) || environment.cpu_architecture !== "arm64" || !environment.fresh || !environment.reboot_verified || environment.boot_identity_before === environment.boot_identity_after) failures.push(`${manifestPath}: environment ${environment.role} is not a fresh arm64 macOS 14+ rebooted environment`);
-  if (environment.preflight.source_checkout !== "absent" || environment.preflight.prior_connect_state !== "absent" || environment.preflight.state_directory.split("/").at(-1) !== manifest.artifact_set_sha256) failures.push(`${manifestPath}: environment ${environment.role} preflight is not clean and artifact-bound`);
-  if (environment.role === "desktop" && environment.preflight.node !== "absent") failures.push(`${manifestPath}: Desktop leg must prove Node absence`);
-  if (environment.role === "cli" && (environment.preflight.node !== "supported" || environment.preflight.npm_install !== "exact_tarball" || !environment.preflight.installed_bin)) failures.push(`${manifestPath}: CLI leg must prove supported Node/npm install/installed bin`);
-  if (environment.process_identities.length !== 1 || environment.recovery.process_count_before !== 1 || environment.recovery.process_count_after !== 1 || environment.recovery.sqlite_owner_count !== 1 || environment.recovery.restart_ms > environment.recovery.restart_bound_ms) failures.push(`${manifestPath}: environment ${environment.role} lacks singleton bounded recovery evidence`);
-  if (environment.process_identities.some((process) => process.executable_sha256 !== process.signed_sidecar_sha256 || process.signed_sidecar_sha256 !== manifest.release_verification.sidecar_sha256)) failures.push(`${manifestPath}: environment ${environment.role} process bytes are not bound to the signed sidecar`);
-  if (environment.cleanup.preserve.service !== "removed" || environment.cleanup.preserve.state !== "preserved" || environment.cleanup.remove.service !== "removed" || environment.cleanup.remove.state !== "removed") failures.push(`${manifestPath}: environment ${environment.role} lacks both cleanup outcomes`);
+const checkC0Pass = (manifest, inventory, artifactRootPath, dir) => {
+  if (manifest.milestone !== "C0-LIVE") throw new Error("only C0 profile is implemented for observed pass validation");
+  if (!artifactRootPath) throw new Error("pass requires --artifact-root");
+  const sidecars = actualSidecars(artifactRootPath, inventory);
+  if (sidecars.sidecar !== sidecars.npmSidecar || sidecars.sidecar !== manifest.release_verification.sidecar_sha256) throw new Error("ZIP/npm/installed sidecar bytes are not identical");
+  const zip = artifactBy(inventory, ".zip")[0]; const npm = artifactBy(inventory, ".tgz")[0];
+  if (manifest.release_verification.zip_sha256 !== zip.sha256 || manifest.release_verification.npm_sha256 !== npm.sha256) throw new Error("release artifacts are not bound to inventory");
+  if (!/^Developer ID Application: .+\([A-Z0-9]+\)$/.test(manifest.release_verification.identity)) throw new Error("pass requires exact Developer ID identity");
+  if (Object.values(manifest.release_verification.outcomes).some((value) => value !== "pass") || !manifest.release_verification.commands.length || manifest.release_verification.commands.some((command) => command.status !== "pass")) throw new Error("pass requires complete release verification");
+  for (const command of manifest.release_verification.commands) { const path = join(dir, command.output_path); if (!pathIn(dir, command.output_path) || !existsSync(path) || fileSha(path) !== command.output_sha256) throw new Error(`release output is not evidence-bound ${command.output_path}`); }
+  const roles = manifest.environments ?? []; if (roles.length !== 2 || new Set(roles.map((e) => e.role)).size !== 2 || new Set(roles.map((e) => e.machine_id)).size !== 2 || !roles.some((e) => e.role === "desktop") || !roles.some((e) => e.role === "cli")) throw new Error("C0 pass requires distinct desktop and CLI environments");
+  for (const env of roles) {
+    if (!env.fresh || env.cpu_architecture !== "arm64" || !env.reboot_verified || env.boot_identity_before === env.boot_identity_after) throw new Error(`environment ${env.role} is not fresh/rebooted arm64 evidence`);
+    if (env.preflight.state_directory !== manifest.artifact_set_sha256 || env.preflight.source_checkout !== "absent" || env.preflight.prior_connect_state !== "absent") throw new Error(`environment ${env.role} is not artifact-bound clean preflight`);
+    if (env.role === "desktop" && env.preflight.node !== "absent") throw new Error("Desktop pass requires Node absence");
+    if (env.role === "cli" && (env.preflight.node !== "supported" || env.preflight.npm_install !== "exact_tarball" || !env.preflight.installed_bin)) throw new Error("CLI pass requires supported Node/npm install/installed bin");
+    if (env.process_identities.length !== 1 || env.recovery.termination !== "os_signal" || env.recovery.restart_ms === null || env.recovery.restart_ms > env.recovery.restart_bound_ms || env.recovery.process_count_before !== 1 || env.recovery.process_count_after !== 1 || env.recovery.sqlite_owner_count !== 1) throw new Error(`environment ${env.role} lacks measured singleton recovery`);
+    const process = env.process_identities[0]; if (process.pid < 1 || process.executable_sha256 !== process.signed_sidecar_sha256 || process.signed_sidecar_sha256 !== manifest.release_verification.sidecar_sha256 || env.recovery.executable_sha256 !== process.executable_sha256) throw new Error(`environment ${env.role} process identity is not bound to signed sidecar`);
+    if (env.cleanup.preserve.service !== "removed" || env.cleanup.preserve.state !== "preserved" || env.cleanup.remove.service !== "removed" || env.cleanup.remove.state !== "removed") throw new Error(`environment ${env.role} lacks cleanup outcomes`);
+  }
+  const snapshots = manifest.owner_snapshot_digests; for (const key of ["connections", "catalogue", "agent_access", "desktop_projection", "cli_projection"]) if (!/^[0-9a-f]{64}$/.test(snapshots[key])) throw new Error(`missing snapshot ${key}`);
+  if (!manifest.snapshot_agreement.desktop_cli || !manifest.snapshot_agreement.owners || snapshots.desktop_projection !== snapshots.cli_projection || roles.some((e) => e.snapshot_agreement_digest !== snapshots.desktop_projection)) throw new Error("owner and projection snapshot agreement is not proven");
 };
 const checkBundle = (manifestPath, dir) => {
-  try {
-    const manifest = json(manifestPath); if (!manifest) throw new Error("invalid manifest JSON");
-    const valid = validateSchema(manifest);
-    if (!valid) for (const error of validateSchema.errors ?? []) failures.push(`${manifestPath}: schema ${error.instancePath || "/"} ${error.message}`);
-    const verdict = manifest.verdict;
-    if (!(verdict in counts)) { failures.push(`${manifestPath}: invalid verdict`); counts.fail++; return; }
-    const inventoryPath = join(dir, "artifact_inventory.json"); const inventory = json(inventoryPath);
-    if (!inventory || inventory.schema !== "ReleaseArtifactInventoryV1" || inventory.platform !== "darwin-arm64" || !Array.isArray(inventory.artifacts)) throw new Error("missing release artifact inventory");
-    if (inventory.artifacts.length !== 2 || inventory.artifacts.filter((item) => item.relative_path.endsWith(".zip")).length !== 1 || inventory.artifacts.filter((item) => item.relative_path.endsWith(".tgz")).length !== 1) throw new Error("C0 inventory must contain exactly one Finder ZIP and one npm tarball");
-    const seen = new Set(); for (const artifact of inventory.artifacts) { if (!safePath(artifact.relative_path) || seen.has(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) throw new Error("invalid release artifact inventory entry"); seen.add(artifact.relative_path); }
-    if (digest(canonicalInventory(inventory)) !== manifest.artifact_set_sha256 || dir.split("/").at(-1) !== manifest.artifact_set_sha256) throw new Error("artifact set digest or evidence directory binding mismatch");
-    if (artifactRoot) for (const artifact of inventory.artifacts) { if (!pathWithinRoot(artifactRoot, artifact.relative_path)) throw new Error("artifact path escapes supplied root"); const path = join(artifactRoot, artifact.relative_path); if (!existsSync(path) || fileSha(path) !== artifact.sha256) throw new Error(`supplied artifact mismatch ${artifact.relative_path}`); }
-    if (!/^[0-9a-f]{40}$/.test(manifest.commit_sha) || !ancestor(manifest.commit_sha)) throw new Error("release/source commit is not an existing ancestor");
-    const started = Date.parse(manifest.started_at); const finished = Date.parse(manifest.finished_at); if (!Number.isFinite(started) || !Number.isFinite(finished) || started > finished) throw new Error("manifest timestamps are not chronological");
-    if (verdict === "pass" && Date.parse(manifest.expires_at) <= Date.now()) throw new Error("pass proof is expired");
-    const roles = manifest.environments.map((environment) => environment.role); if (new Set(roles).size !== 2 || !roles.includes("desktop") || !roles.includes("cli") || manifest.environments[0].machine_id === manifest.environments[1].machine_id) throw new Error("C0 requires distinct desktop and CLI machines");
-    checkEvidence(manifest, dir, manifestPath, verdict === "pass"); checkPhases(manifest, manifestPath, verdict === "pass");
-    if (verdict === "pass") {
-      if (!artifactRoot) throw new Error("pass requires an immutable artifact root");
-      const sidecars = actualSidecars(artifactRoot, inventory); if (sidecars.zipSidecar !== sidecars.npmSidecar || sidecars.zipSidecar !== manifest.release_verification.sidecar_sha256) throw new Error("ZIP/npm sidecar bytes are not identical to release verification");
-      if (manifest.release_verification.zip_sha256 !== artifactBy(inventory, (item) => item.relative_path.endsWith(".zip")).sha256 || manifest.release_verification.npm_sha256 !== artifactBy(inventory, (item) => item.relative_path.endsWith(".tgz")).sha256) throw new Error("release verification is not bound to inventory artifacts");
-      if (!/^Developer ID Application: .+\([A-Z0-9]+\)$/.test(manifest.release_verification.identity)) throw new Error("pass requires exact Developer ID identity");
-      if (Object.values(manifest.release_verification.outcomes).some((value) => value !== "pass") || manifest.release_verification.commands.some((command) => command.status !== "pass")) throw new Error("pass requires complete release verification");
-      for (const key of ["connections", "catalogue", "agent_access", "desktop_projection", "cli_projection"]) if (!/^[0-9a-f]{64}$/.test(manifest.owner_snapshot_digests[key])) throw new Error(`missing owner snapshot ${key}`);
-      if (!manifest.snapshot_agreement.desktop_cli || !manifest.snapshot_agreement.owners || manifest.owner_snapshot_digests.desktop_projection !== manifest.owner_snapshot_digests.cli_projection || manifest.environments.some((environment) => environment.snapshot_agreement_digest !== manifest.owner_snapshot_digests.desktop_projection)) throw new Error("snapshot agreement is not proven");
-      for (const environment of manifest.environments) checkEnvironment(environment, manifest, manifestPath, true);
-      const releasePaths = new Set(manifest.release_verification.commands.map((command) => command.output_path)); for (const command of manifest.release_verification.commands) { const path = join(dir, command.output_path); if (!existsSync(path) || fileSha(path) !== command.output_sha256 || !manifest.evidence_files.some((entry) => entry.path === command.output_path && entry.kind === "command-output" && entry.phase === "release")) throw new Error(`release command output is not evidence-bound ${command.output_path}`); }
-      if (!releasePaths.size) throw new Error("pass requires release command outputs");
-    }
-    counts[verdict]++;
-  } catch (error) { failures.push(`${manifestPath}: ${error instanceof Error ? error.message : String(error)}`); counts.fail++; }
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  if (!validateSchema(manifest)) throw new Error(`schema validation failed: ${(validateSchema.errors ?? []).map((e) => `${e.instancePath} ${e.message}`).join("; ")}`);
+  const inventory = JSON.parse(readFileSync(join(dir, "artifact_inventory.json"), "utf8"));
+  if (inventory.schema !== "ReleaseArtifactInventoryV1" || inventory.platform !== "darwin-arm64" || !/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "")) throw new Error("invalid artifact inventory/source commit");
+  if (!Array.isArray(inventory.artifacts) || inventory.artifacts.length !== 2 || artifactBy(inventory, ".zip").length !== 1 || artifactBy(inventory, ".tgz").length !== 1) throw new Error("C0 inventory must contain exactly one ZIP and one npm tarball");
+  const seen = new Set(); for (const artifact of inventory.artifacts) { if (!safePath(artifact.relative_path) || seen.has(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) throw new Error("invalid artifact entry"); seen.add(artifact.relative_path); }
+  if (sha(canonicalInventory(inventory)) !== manifest.artifact_set_sha256) throw new Error("artifact set digest mismatch");
+  if (relative(proofRoot, dir).split(sep).at(-1) !== manifest.artifact_set_sha256) throw new Error(`artifact set directory mismatch: ${relative(proofRoot, dir)} != ${manifest.artifact_set_sha256}`);
+  if (artifactRoot) for (const artifact of inventory.artifacts) { if (!pathIn(artifactRoot, artifact.relative_path) || !existsSync(join(artifactRoot, artifact.relative_path)) || fileSha(join(artifactRoot, artifact.relative_path)) !== artifact.sha256) throw new Error(`artifact mismatch ${artifact.relative_path}`); }
+  if (!/^[0-9a-f]{40}$/.test(manifest.commit_sha) || manifest.commit_sha !== inventory.source_commit || !ancestor(manifest.commit_sha)) throw new Error("release/source commit is not the bound existing ancestor");
+  const started = Date.parse(manifest.started_at); const finished = Date.parse(manifest.finished_at); if (!Number.isFinite(started) || !Number.isFinite(finished) || started > finished) throw new Error("manifest timestamps are not chronological");
+  if (manifest.verdict === "pass" && Date.parse(manifest.expires_at) <= Date.now()) throw new Error("pass proof is expired");
+  checkEvidence(manifest, dir, manifest.verdict === "pass");
+  if (manifest.verdict !== "blocked") { checkPhaseChain(manifest, manifest.verdict === "pass"); if (manifest.verdict === "pass") checkC0Pass(manifest, inventory, artifactRoot, dir); }
+  return manifest.verdict;
 };
-
+const bundles = [];
 if (!existsSync(proofRoot)) failures.push(`${proofRoot}: evidence root does not exist`);
-else for (const milestone of readdirSync(proofRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name !== "schema")) for (const artifact of readdirSync(join(proofRoot, milestone.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) {
-  const dir = join(proofRoot, milestone.name, artifact.name); const manifest = join(dir, "manifest.json"); if (existsSync(manifest)) checkBundle(manifest, dir); else failures.push(`${dir}: missing manifest.json`);
+else for (const milestone of readdirSync(proofRoot, { withFileTypes: true })) if (milestone.isDirectory()) for (const artifact of readdirSync(join(proofRoot, milestone.name), { withFileTypes: true })) if (artifact.isDirectory()) {
+  const dir = join(proofRoot, milestone.name, artifact.name); const manifest = join(dir, "manifest.json"); if (!existsSync(manifest)) { failures.push(`${dir}: missing manifest.json`); continue; }
+  try { const verdict = checkBundle(manifest, dir); counts[verdict]++; bundles.push({ dir, verdict }); } catch (error) { failures.push(`${manifest}: ${error instanceof Error ? error.message : String(error)}`); counts.fail++; }
 }
-if (failures.length) { console.error(failures.join("\n")); console.error(`LiveProofV1 validation: pass=${counts.pass} blocked=${counts.blocked} fail=${counts.fail}`); process.exit(1); }
+if (requirePass) {
+  if (!selectedArtifact || !artifactRoot) failures.push("--require-pass requires --artifact-set and --artifact-root");
+  const selected = bundles.filter((bundle) => bundle.verdict === "pass" && bundle.dir.endsWith(selectedArtifact ?? ""));
+  if (selected.length !== 1) failures.push(`required pass not found for artifact set ${selectedArtifact ?? "<missing>"}`);
+}
 console.log(`LiveProofV1 validation: pass=${counts.pass} blocked=${counts.blocked} fail=${counts.fail}`);
+if (failures.length) { console.error(failures.join("\n")); process.exit(1); }

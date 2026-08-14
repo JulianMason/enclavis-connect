@@ -39,7 +39,8 @@ export const isConnectDatabase = (path: string): boolean => {
     const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
     const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
     db.close();
-    return version === 1 && actualApplicationId === applicationId && userTables.length === 0;
+    const planned = new Set<string>(plannedTableNames);
+    return version >= 1 && actualApplicationId === applicationId && userTables.every((table) => planned.has(String(table.name)));
   } catch {
     return false;
   }

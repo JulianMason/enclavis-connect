@@ -9,7 +9,7 @@ Reference and conformance sources reviewed; their source code is not copied or b
 Bundled runtime code:
 - Node.js bundled SEA runtime: https://github.com/nodejs/node; https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz; distribution sha256=8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d; node-v24.19.0-darwin-arm64/LICENSE sha256=148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5.
 
-Tauri/Rust dependency licence inventory and bundled texts: docs/source/tauri-rust-license-inventory.json sha256=09d43a3f6c63bfeb42116d4e6b93ed233ce8021aa55edbe050b4b393baf56f54; distribution path resources/licenses/.
+Tauri/Rust dependency licence inventory and bundled texts: docs/source/tauri-rust-license-inventory.json sha256=254abae6201ef69b04f491d98cc0c74b187c6342445fb04deb1c157847e95ccf; distribution path resources/licenses/.
 Each SEA distribution also includes the exact verified Node runtime LICENSE as NODE_RUNTIME_LICENSE. The Enclavis MIT license is shipped as LICENSE.
 
 Apache-2.0 sources remain metadata/conformance references in C0 and are not included as dependencies.

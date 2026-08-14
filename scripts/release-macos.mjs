@@ -18,33 +18,39 @@ const hashBytes = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const hashFile = (path) => hashBytes(readFileSync(path));
 const identity = process.env.DEVELOPER_ID_APPLICATION;
 const notaryProfile = process.env.NOTARYTOOL_PROFILE;
+const sourceCommit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const requireFile = (path, description) => { if (!existsSync(path) || !lstatSync(path).isFile()) throw new Error(`${description} is missing: ${path}`); };
 const failIf = (condition, message) => { if (condition) throw new Error(message); };
+const redact = (value) => String(value).replaceAll(root, "<repo>").replaceAll(notaryProfile ?? "", "<keychain-profile>");
 const verificationOutputs = [];
 const recordTool = (file, args, label) => {
   const result = capture(file, args);
-  const text = `$ ${file} ${args.join(" ")}\n${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const text = `$ ${redact(file)} ${redact(args.join(" "))}\n${redact(result.stdout ?? "")}\n${redact(result.stderr ?? "")}`;
   const outputPath = join(root, `artifacts/release-verification/${label}.txt`);
   mkdirSync(join(root, "artifacts/release-verification"), { recursive: true }); writeFileSync(outputPath, text);
-  verificationOutputs.push({ command: `${file} ${args.join(" ")}`, output_path: `artifacts/release-verification/${label}.txt`, output_sha256: hashBytes(text), status: result.status === 0 ? "pass" : "fail" });
+  verificationOutputs.push({ command: `${redact(file)} ${redact(args.join(" "))}`, output_path: `artifacts/release-verification/${label}.txt`, output_sha256: hashBytes(text), status: result.status === 0 ? "pass" : "fail" });
   failIf(result.status !== 0, `${file} ${args.join(" ")} failed`);
   return result;
 };
 const verifySignature = (path, label, requireRuntime = false) => {
   const result = capture("codesign", ["-d", "--verbose=4", "--entitlements", "-", path]);
-  const text = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
+  const text = `${redact(result.stdout ?? "")}\n${redact(result.stderr ?? "")}`;
   failIf(result.status !== 0 || !text.includes(`Authority=${identity}`) || !/Timestamp=/.test(text) || (requireRuntime && !/flags=0x10000\(runtime\)/.test(text)) || /com\.apple\.security\.get-task-allow\s*=\s*true/i.test(text), `${label} is not signed by the exact Developer ID identity with a secure timestamp, required runtime flag, and safe entitlements`);
-  const outputPath = join(root, `artifacts/release-verification/${label.replaceAll(/[^A-Za-z0-9._-]/g, "-")}.txt`); mkdirSync(join(root, "artifacts/release-verification"), { recursive: true }); const output = `$ codesign -d --verbose=4 --entitlements - ${path}\n${text}`; writeFileSync(outputPath, output); verificationOutputs.push({ command: `codesign -d --verbose=4 --entitlements - ${path}`, output_path: `artifacts/release-verification/${outputPath.split("/").at(-1)}`, output_sha256: hashBytes(output), status: "pass" });
+  const outputPath = join(root, `artifacts/release-verification/${label.replaceAll(/[^A-Za-z0-9._-]/g, "-")}.txt`); mkdirSync(join(root, "artifacts/release-verification"), { recursive: true }); const output = `$ codesign -d --verbose=4 --entitlements - ${redact(path)}\n${text}`; writeFileSync(outputPath, output); verificationOutputs.push({ command: `codesign -d --verbose=4 --entitlements - ${redact(path)}`, output_path: `artifacts/release-verification/${outputPath.split("/").at(-1)}`, output_sha256: hashBytes(output), status: "pass" });
 };
 
-rmSync(join(root, "artifacts/release-verification"), { recursive: true, force: true });
-for (const stale of [sidecar, npm, zip, join(root, "artifacts/release-inventory.json"), join(root, "artifacts/notarytool-result.json"), join(root, "artifacts/notarytool-log.json"), join(root, "artifacts/live-proof-release-verification.json")]) rmSync(stale, { force: true });
 if (!identity || !/^Developer ID Application: .+\([A-Z0-9]+\)$/.test(identity)) throw new Error("C0 production release blocked: DEVELOPER_ID_APPLICATION must be an exact Developer ID Application identity");
 if (!notaryProfile) throw new Error("C0 production release blocked: NOTARYTOOL_PROFILE keychain profile is required");
+failIf(!/^[0-9a-f]{40}$/.test(sourceCommit), "release source commit is unavailable");
+failIf(spawnSync("git", ["status", "--porcelain"], { cwd: root, encoding: "utf8" }).stdout.trim() !== "", "release requires a clean source checkout");
+for (const target of [sidecar, npm, zip, join(root, "artifacts/release-inventory.json"), join(root, "artifacts/notarytool-result.json"), join(root, "artifacts/notarytool-log.json"), join(root, "artifacts/live-proof-release-verification.json")]) if (existsSync(target) && !lstatSync(target).isFile()) throw new Error(`release output target is not a regular file: ${target}`);
 requireFile(entitlements, "release entitlements");
 run("plutil", ["-lint", entitlements]);
 const entitlementValue = capture("plutil", ["-extract", "com.apple.security.get-task-allow", "raw", "-o", "-", entitlements]);
 failIf(entitlementValue.status === 0 && /^true$/i.test((entitlementValue.stdout ?? "").trim()), "release entitlements must not enable get-task-allow");
+
+rmSync(join(root, "artifacts/release-verification"), { recursive: true, force: true });
+for (const stale of [sidecar, npm, zip, join(root, "artifacts/release-inventory.json"), join(root, "artifacts/notarytool-result.json"), join(root, "artifacts/notarytool-log.json"), join(root, "artifacts/live-proof-release-verification.json")]) rmSync(stale, { force: true });
 
 run("pnpm", ["run", "package:daemon"]);
 requireFile(sidecar, "canonical SEA sidecar");
@@ -75,16 +81,20 @@ try {
   const args = ["notarytool", "submit", notaryZip, "--wait", "--output-format", "json", "--keychain-profile", notaryProfile];
   const result = capture("xcrun", args);
   const output = `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
-  writeFileSync(join(root, "artifacts/notarytool-result.json"), output);
-  verificationOutputs.push({ command: `xcrun ${args.join(" ")}`, output_path: "artifacts/notarytool-result.json", output_sha256: hashBytes(output), status: result.status === 0 ? "pass" : "fail" });
-  failIf(result.status !== 0 || !/"status"\s*:\s*"Accepted"/i.test(output), "Apple notarization did not return an explicit Accepted result");
+  writeFileSync(join(root, "artifacts/notarytool-result.json"), redact(output));
+  verificationOutputs.push({ command: redact(`xcrun ${args.join(" ")}`), output_path: "artifacts/notarytool-result.json", output_sha256: hashBytes(redact(output)), status: result.status === 0 ? "pass" : "fail" });
+  failIf(result.status !== 0, "Apple notarization command failed");
   let submission;
   try { submission = JSON.parse(result.stdout ?? ""); } catch { throw new Error("notarytool Accepted result was not valid JSON"); }
+  failIf(submission.status !== "Accepted", "Apple notarization did not return an explicit Accepted result");
   const submissionId = submission.id ?? submission.submissionId;
   failIf(typeof submissionId !== "string" || submissionId.length < 8, "notarytool Accepted result did not include a submission id");
   const logArgs = ["notarytool", "log", submissionId, "--output-format", "json", "--keychain-profile", notaryProfile];
-  const logResult = capture("xcrun", logArgs); const logOutput = `${logResult.stdout ?? ""}\n${logResult.stderr ?? ""}`; writeFileSync(join(root, "artifacts/notarytool-log.json"), logOutput); verificationOutputs.push({ command: `xcrun ${logArgs.join(" ")}`, output_path: "artifacts/notarytool-log.json", output_sha256: hashBytes(logOutput), status: logResult.status === 0 ? "pass" : "fail" });
+  const logResult = capture("xcrun", logArgs); const logOutput = `${logResult.stdout ?? ""}\n${logResult.stderr ?? ""}`; writeFileSync(join(root, "artifacts/notarytool-log.json"), redact(logOutput)); verificationOutputs.push({ command: redact(`xcrun ${logArgs.join(" ")}`), output_path: "artifacts/notarytool-log.json", output_sha256: hashBytes(redact(logOutput)), status: logResult.status === 0 ? "pass" : "fail" });
   failIf(logResult.status !== 0, "notarytool log retrieval failed");
+  let notaryLog; try { notaryLog = JSON.parse(logResult.stdout ?? ""); } catch { throw new Error("notarytool log was not valid JSON"); }
+  const issues = Array.isArray(notaryLog.issues) ? notaryLog.issues : [];
+  failIf(issues.some((issue) => String(issue.severity ?? "").toLowerCase() === "error"), "notarytool log contains error-severity issues");
   recordTool("xcrun", ["stapler", "staple", app], "stapler-staple");
   recordTool("xcrun", ["stapler", "validate", app], "stapler-validate");
   recordTool("spctl", ["--assess", "--type", "execute", "--verbose", app], "gatekeeper-app");
@@ -108,8 +118,8 @@ const artifacts = [
   { name: "Enclavis Connect macOS arm64 ZIP", relative_path: "artifacts/Enclavis-Connect-0.1.0-c0.0-macos-arm64.zip", sha256: hashFile(zip) },
   { name: "enclavis-connect-0.1.0-c0.0.tgz", relative_path: `artifacts/${npm.split("/").at(-1)}`, sha256: hashFile(npm) },
 ];
-const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", artifacts };
+const inventory = { schema: "ReleaseArtifactInventoryV1", platform: "darwin-arm64", source_commit: sourceCommit, artifacts };
 writeFileSync(join(root, "artifacts/release-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-const releaseVerification = { schema: "ReleaseVerificationV1", identity, commands: verificationOutputs, outcomes: { codesign: "pass", hardened_runtime: "pass", timestamp: "pass", notarization: "pass", stapler: "pass", gatekeeper: "pass" }, sidecar_sha256: hashFile(sidecar), zip_sha256: hashFile(zip), npm_sha256: hashFile(npm) };
+const releaseVerification = { schema: "ReleaseVerificationV1", identity, source_commit: sourceCommit, commands: verificationOutputs, outcomes: { codesign: "pass", hardened_runtime: "pass", timestamp: "pass", notarization: "pass", stapler: "pass", gatekeeper: "pass" }, sidecar_sha256: hashFile(sidecar), zip_sha256: hashFile(zip), npm_sha256: hashFile(npm) };
 writeFileSync(join(root, "artifacts/live-proof-release-verification.json"), `${JSON.stringify(releaseVerification, null, 2)}\n`);
 console.log(JSON.stringify({ schema: "MacOSProductionReleaseV1", artifacts }, null, 2));
