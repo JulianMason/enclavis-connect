@@ -62,6 +62,7 @@ const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (pid) 
 const hideTauri = (visible) => execFileSync("osascript", ["-e", `tell application "System Events" to tell process "Enclavis Connect" to set visible to ${visible ? "true" : "false"}`], { stdio: "ignore" });
 const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const temporaryScreenshot = join(acceptance, name);
+  execFileSync("open", ["-a", installedApp], { env, stdio: "ignore" });
   const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle });
   const evidencePath = recordFile(name, temporaryScreenshot);
   return { ...observed, evidence_path: evidencePath, sha256: fileSha(temporaryScreenshot) };
