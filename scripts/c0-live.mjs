@@ -4,7 +4,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request as httpRequest } from "node:http";
-import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden, wait as browserWait } from "./observe-public-ui.mjs";
+import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
 import { clickTauriButton, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 
@@ -165,14 +165,16 @@ try {
 
   run(cliPath, ["install"]);
   const browserPreserve = await openObservedBrowser();
-  await clickUi(browserPreserve.observer, "uninstall-preserve"); await browserWait(1_000); const browserPreserveUi = await observeUi(browserPreserve.observer).catch(() => ({ text: "browser closed after completed uninstall-preserve" }));
+  await clickUi(browserPreserve.observer, "uninstall-preserve"); const browserPreserveUi = await waitFor(async () => { const value = await observeUi(browserPreserve.observer).catch(() => undefined); return value?.text.includes("Lifecycle action completed") ? value : undefined; }, 20_000).catch(() => ({ text: "browser closed after completed uninstall-preserve" }));
   await browserPreserve.observer.close(); browser = undefined;
+  await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000);
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: true, ui_outcome: browserPreserveUi.text });
   run(cliPath, ["install"]);
   const browserRemove = await openObservedBrowser();
-  await clickUi(browserRemove.observer, "uninstall-remove"); await browserWait(1_000); const browserRemoveUi = await observeUi(browserRemove.observer).catch(() => ({ text: "browser closed after completed uninstall-remove" }));
+  await clickUi(browserRemove.observer, "uninstall-remove"); const browserRemoveUi = await observeUi(browserRemove.observer).catch(() => ({ text: "browser closed after completed uninstall-remove" }));
   await browserRemove.observer.close();
+  await waitFor(() => !getPid() && !existsSync(data), 20_000);
   if (existsSync(data)) throw new Error("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: true, ui_outcome: browserRemoveUi.text });
 
@@ -180,13 +182,13 @@ try {
   execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriPreserve = await observeInstalledTauri("tauri-preserve.png");
   evidence.push(tauriPreserve.evidence_path);
-  clickTauriButton("Remove app, preserve state"); await wait(1_000); await stopTauri(tauriBinary); tauriPid = undefined;
+  clickTauriButton("Remove app, preserve state"); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("Tauri uninstall-preserve did not preserve state");
   run(cliPath, ["install"]);
   execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" }); tauriPid = await waitFor(() => getTauriPid(tauriBinary));
   const tauriRemove = await observeInstalledTauri("tauri-remove.png");
   evidence.push(tauriRemove.evidence_path);
-  clickTauriButton("Remove app and state"); await wait(1_000); await stopTauri(tauriBinary); tauriPid = undefined;
+  clickTauriButton("Remove app and state"); await waitFor(() => !getPid() && !existsSync(data), 20_000); await stopTauri(tauriBinary); tauriPid = undefined;
   if (existsSync(data)) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { browser_preserve: true, browser_remove: true, tauri_preserve: true, tauri_remove: true, state_preserved_then_removed: true, public_ui_actions_completed: true }));
 
