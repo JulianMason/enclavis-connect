@@ -51,7 +51,7 @@ const checkBundle = (dir) => {
   if (JSON.stringify(manifest.artifact_sizes) !== JSON.stringify(inventory.sizes)) fail("manifest artifact sizes are not inventory-bound");
   const measurement = manifest.resource_measurement;
   const budgets = resourceProfile.budgets;
-  if (!measurement?.budget_pass || measurement.window_ms !== resourceProfile.idle_window_ms || measurement.process_count > budgets.max_process_count || measurement.total_rss_bytes > budgets.max_total_rss_bytes || measurement.cpu_percent_sum_sample > budgets.max_cpu_percent_sum || measurement.network?.count !== 0 || (measurement.file_activity?.available && measurement.file_activity.count !== 0)) fail("idle resource measurement is missing or violates the C0 budget");
+  if (!measurement?.budget_pass || measurement.window_ms !== resourceProfile.idle_window_ms || measurement.process_count > budgets.max_process_count || measurement.total_rss_bytes > budgets.max_total_rss_bytes || measurement.cpu_percent_sum_sample > budgets.max_cpu_percent_sum || (measurement.footprint?.available && measurement.footprint.total_phys_footprint_bytes > budgets.max_total_footprint_bytes) || measurement.network?.count !== 0 || (measurement.file_activity?.available && measurement.file_activity.count !== 0)) fail("idle resource measurement is missing or violates the C0 budget");
   if (manifest.idle_behavior?.status !== "pass" || manifest.idle_behavior.hidden_periodic_calls !== 0 || manifest.idle_behavior.overlap_calls !== 1) fail("shared UI hidden/foreground idle behavior proof is missing");
   return "pass";
 };

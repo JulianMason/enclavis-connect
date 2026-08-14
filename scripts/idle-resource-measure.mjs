@@ -41,7 +41,9 @@ const footprint = (pids) => {
   const tool = command("sh", ["-lc", "command -v footprint"]);
   if (!tool.trim() || !pids.length) return { available: false, reason: "footprint command unavailable" };
   const values = pids.map((pid) => ({ pid, output: command("footprint", ["-p", String(pid)], { timeout: 3000 }).slice(0, 4000) })).filter((entry) => entry.output);
-  return { available: values.length > 0, values };
+  const bytes = (value, unit) => Number(value) * ({ KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 }[unit] ?? 1);
+  const parsed = values.map((entry) => ({ ...entry, phys_footprint_bytes: bytes(entry.output.match(/phys_footprint:\s+([\d.]+)\s+(KB|MB|GB)/)?.[1] ?? 0, entry.output.match(/phys_footprint:\s+[\d.]+\s+(KB|MB|GB)/)?.[1]) }));
+  return { available: parsed.length > 0, total_phys_footprint_bytes: parsed.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0), values: parsed };
 };
 
 export const loadResourceProfile = () => profile;
@@ -53,8 +55,10 @@ export const measureIdleResources = async ({ appPid, daemonPid = daemonPidFromLa
   const after = psSnapshot(processIds(appPid, daemonPid, webkitPids));
   const totalRss = after.reduce((sum, entry) => sum + entry.rss_bytes, 0);
   const cpuSum = after.reduce((sum, entry) => sum + entry.cpu_percent, 0);
-  const network = networkConnections(processIds(appPid, daemonPid));
-  const files = fileActivity(durationMs, processIds(appPid, daemonPid));
+  const measuredPids = processIds(appPid, daemonPid, webkitPids);
+  const footprintReport = footprint(measuredPids);
+  const network = networkConnections(measuredPids);
+  const files = fileActivity(durationMs, measuredPids);
   const report = {
     schema: "C0IdleResourceMeasurementV1",
     window_ms: durationMs,
@@ -66,11 +70,11 @@ export const measureIdleResources = async ({ appPid, daemonPid = daemonPidFromLa
     total_rss_bytes: totalRss,
     cpu_percent_sum_sample: cpuSum,
     cpu_samples: after.map(({ pid, command, cpu_percent }) => ({ pid, command, cpu_percent })),
-    footprint: footprint(processIds(appPid, daemonPid, webkitPids)),
+    footprint: footprintReport,
     network,
     file_activity: files,
     budgets: profile.budgets,
-    budget_pass: after.length <= profile.budgets.max_process_count && totalRss <= profile.budgets.max_total_rss_bytes && cpuSum <= profile.budgets.max_cpu_percent_sum && network.count <= profile.budgets.max_network_connections && (!files.available || files.count <= profile.budgets.max_file_activity_events),
+    budget_pass: after.length <= profile.budgets.max_process_count && totalRss <= profile.budgets.max_total_rss_bytes && cpuSum <= profile.budgets.max_cpu_percent_sum && (!footprintReport.available || footprintReport.total_phys_footprint_bytes <= profile.budgets.max_total_footprint_bytes) && network.count <= profile.budgets.max_network_connections && (!files.available || files.count <= profile.budgets.max_file_activity_events),
     wakeups: { available: false, reason: "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey" },
   };
   if (!report.budget_pass) throw new Error(`idle resource budget exceeded: ${JSON.stringify({ process_count: report.process_count, total_rss_bytes: report.total_rss_bytes, cpu_percent_sum_sample: report.cpu_percent_sum_sample, network_connections: network.count, file_activity_events: files.count })}`);

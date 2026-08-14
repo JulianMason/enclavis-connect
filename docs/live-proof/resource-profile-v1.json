@@ -10,7 +10,8 @@
   "daemon_sidecar_bytes": 150000000,
   "shared_ui_bytes": 65536,
     "max_process_count": 12,
-    "max_total_rss_bytes": 629145600,
+  "max_total_rss_bytes": 629145600,
+  "max_total_footprint_bytes": 838860800,
     "max_cpu_percent_sum": 25,
     "max_network_connections": 0,
     "max_file_activity_events": 0
