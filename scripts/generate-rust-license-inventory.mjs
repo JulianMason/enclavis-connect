@@ -62,9 +62,7 @@ const packages = orderedPackages.map((pkg) => {
 });
 const inventory = { schema: "TauriRustLicenseInventoryV4", generated_from: "apps/desktop/src-tauri/Cargo.lock", packages };
 writeFileSync(join(root, "docs/source/tauri-rust-license-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-if (process.env.ENCLAVIS_DEBUG_LICENSE_DIGESTS === "1") {
-  const groups = [];
-  for (let index = 0; index < packages.length; index += 25) groups.push(digest(Buffer.from(packages.slice(index, index + 25).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("\n"))));
-  console.log(`license record groups=${groups.join(",")}`);
-}
+const groups = [];
+for (let index = 0; index < packages.length; index += 25) groups.push(digest(Buffer.from(packages.slice(index, index + 25).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("\n"))));
+console.log(`license record groups=${groups.join(",")}`);
 console.log(`generated Rust/Tauri license inventory with package-local terms for ${packages.length} locked packages`);
