@@ -1493,11 +1493,11 @@
       "license": "MIT",
       "source": "workspace",
       "bundled_text": "resources/licenses/enclavis-connect-desktop-0.1.0.LICENSE.txt",
-      "text_sha256": "763ec4a55ac38e7cedc12a46e1a11e9c87758d09571ea9f876574e430f83e2fd",
+      "text_sha256": "6b450cfccb184e727012501fce9f2dc27d702a446ac06cf4f3054bc15a12a988",
       "covers": [
         {
           "spdx": "MIT",
-          "source_path": "enclavis-connect-desktop@0.1.0/LICENSE",
+          "source_path": "LICENSE",
           "source_sha256": "59ac59f4dbd321195ad70df9210e20dfafdc85b48f8bade806fae100f2539cf9"
         }
       ]

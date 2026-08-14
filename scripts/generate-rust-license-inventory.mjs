@@ -35,6 +35,7 @@ const marker = {
   "LLVM-exception": /llvm exception/i,
 };
 const localText = (pkg, id) => {
+  if (!pkg.source && id === "MIT" && existsSync(join(root, "LICENSE"))) return { path: "LICENSE", bytes: stableBytes(readFileSync(join(root, "LICENSE"))) };
   const directory = dirname(pkg.manifest_path);
   const candidates = filesFor(directory);
   if (pkg.license_file) {
@@ -62,8 +63,4 @@ const packages = orderedPackages.map((pkg) => {
 });
 const inventory = { schema: "TauriRustLicenseInventoryV4", generated_from: "apps/desktop/src-tauri/Cargo.lock", packages };
 writeFileSync(join(root, "docs/source/tauri-rust-license-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-const groups = [];
-for (let index = 0; index < packages.length; index += 25) groups.push(digest(Buffer.from(packages.slice(index, index + 25).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("\n"))));
-console.log(`license record groups=${groups.join(",")}`);
-console.log(`license group4 records=${packages.slice(75, 100).map((pkg) => `${pkg.name}@${pkg.version}:${pkg.text_sha256}:${pkg.covers.map((cover) => `${cover.spdx}:${cover.source_sha256}`).join(",")}`).join("|")}`);
 console.log(`generated Rust/Tauri license inventory with package-local terms for ${packages.length} locked packages`);
