@@ -128,7 +128,7 @@ try {
   if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed DMG sidecar digest differs from inventory");
   execFileSync("open", ["-na", installedApp], { env, stdio: "ignore" });
   tauriPid = await waitFor(() => getTauriPid(tauriBinary));
-  const tauriRendered = await observeInstalledTauri("tauri-initial.png", "refresh 1");
+  const tauriRendered = await observeInstalledTauri("tauri-initial.png");
   evidence.push(tauriRendered.evidence_path);
   const tauriStatus = statusFromCli();
   if (tauriStatus.database.owner !== "connectd") throw new Error("installed Launch Services Tauri app did not observe the one connectd owner");
@@ -137,8 +137,9 @@ try {
   const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
   evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", rendered_window_title: tauriRendered.window_title, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
   const tauriBeforeHidden = tauriRendered.window_title;
+  if (!/refresh \d+/.test(tauriBeforeHidden)) throw new Error(`installed Tauri observation did not expose a numeric refresh counter: ${tauriBeforeHidden}`);
   hideTauri(false); await wait(16_000); hideTauri(true); await wait(1_000);
-  const tauriForeground = await observeInstalledTauri("tauri-foreground.png", "refresh 1");
+  const tauriForeground = await observeInstalledTauri("tauri-foreground.png", tauriBeforeHidden.match(/refresh \d+/)[0]);
   evidence.push(tauriForeground.evidence_path);
   const tauriAfterHidden = tauriForeground.window_title;
   if (!tauriBeforeHidden || !tauriAfterHidden || tauriBeforeHidden !== tauriAfterHidden) throw new Error("Tauri backgrounded UI performed periodic refresh work");
