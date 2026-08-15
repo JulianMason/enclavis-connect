@@ -29,7 +29,7 @@ try {
   const rendered = await navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]);
   const status = JSON.parse(await run(cli, ["status"]));
   if (status.database?.owner !== "connectd") throw new Error("real npx browser open did not leave the one connectd owner healthy");
-  process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV1", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_opened: true, loopback_url_returned: true, browser_observer: observer.browser, rendered_projection: rendered.projection, rendered_text: rendered.text, owner: status.database.owner })}\n`);
+  process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV1", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: process.env.ENCLAVIS_CONNECT_NO_BROWSER === "1", loopback_url_returned: true, browser_observer: observer.browser, rendered_projection: rendered.projection, rendered_text: rendered.text, owner: status.database.owner })}\n`);
 } finally {
   if (observer) await observer.close().catch(() => undefined);
   if (existsSync(cli)) { try { await run(cli, ["uninstall", "--remove"]); } catch {} }

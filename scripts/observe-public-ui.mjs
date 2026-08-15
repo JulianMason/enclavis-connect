@@ -1,5 +1,5 @@
 import { existsSync, mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 
@@ -103,7 +103,7 @@ export const launchChromeObserver = async () => {
   const executable = chromeCandidates.find((candidate) => existsSync(candidate));
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
-  const child = spawnOwnedChild(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], label: "Chrome observer" });
+  const child = spawnOwnedChild(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
   let stderr = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { stderr += chunk; });

@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { CdpConnection } from "../../scripts/observe-public-ui.mjs";
+import { CdpConnection, launchChromeObserver } from "../../scripts/observe-public-ui.mjs";
 import { assertOwnedDirectory, removeOwnedDirectory, requestJson, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
 
 class FakeWebSocket extends EventTarget {
@@ -36,6 +36,12 @@ const connectFakeCdp = async (requestTimeoutMs = 100) => {
   FakeWebSocket.instances.length = 0;
   return new CdpConnection("ws://fake.test/devtools/page/test", { WebSocketClass: FakeWebSocket, requestTimeoutMs, connectTimeoutMs: 100 });
 };
+
+const chromeCandidates = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+];
+const chromeAvailable = chromeCandidates.some((candidate) => existsSync(candidate));
 
 let servers: Server[] = [];
 afterEach(async () => {
@@ -129,4 +135,27 @@ describe("bounded observer and owned-process I/O", () => {
       removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
     }
   });
+
+  it.skipIf(!chromeAvailable)("navigates quickly with an overridden HOME", async () => {
+    const home = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-observer-home-")), "enclavis-connect-observer-home-");
+    const server = createServer((_request, response) => { response.end("<!doctype html><title>observer</title>"); });
+    servers.push(server);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("test HTTP server did not bind to a TCP port");
+    const url = `http://127.0.0.1:${address.port}/`;
+    const previousHome = process.env.HOME;
+    let observer: Awaited<ReturnType<typeof launchChromeObserver>> | undefined;
+    try {
+      process.env.HOME = home;
+      observer = await launchChromeObserver();
+      const started = Date.now();
+      await observer.cdp.send("Page.navigate", { url }, 5_000);
+      expect(Date.now() - started).toBeLessThan(1_000);
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+      if (observer) await observer.close().catch(() => undefined);
+      removeOwnedDirectory(home, "enclavis-connect-observer-home-");
+    }
+  }, 20_000);
 });
