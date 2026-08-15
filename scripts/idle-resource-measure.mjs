@@ -56,7 +56,7 @@ const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.
   return [pid, role];
 }));
 const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
-const daemonPidFromLaunchd = async () => Number((await output("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${launchLabel()}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
+const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
 const networkConnections = async (pids) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
   const result = await command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
@@ -139,8 +139,8 @@ const budgetViolations = ({ processCount, totalRss, footprint, cpuSum, network, 
   file_activity_events: !files.available || files.count > profile.budgets.max_file_activity_events,
 });
 const hasViolations = (violations) => Object.values(violations).some(Boolean);
-export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 15_000, settlePollMs = 100, quiescenceMs = 5_000, adapters = {} }) => {
-  daemonPid ??= await daemonPidFromLaunchd();
+export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabel, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 15_000, settlePollMs = 100, quiescenceMs = 5_000, adapters = {} }) => {
+  daemonPid ??= await daemonPidFromLaunchd(daemonLaunchLabel);
   const listOwnedWebkitPids = async () => (await (adapters.listWebkitPids ?? allWebkitPids)()).filter((pid) => !webkitBaselinePids.includes(pid));
   const ids = adapters.processIds ?? processIds;
   const helper = adapters.helper ?? await rusageHelper();
