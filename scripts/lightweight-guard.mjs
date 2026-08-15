@@ -1,10 +1,62 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { dirname, join, relative } from "node:path";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = process.argv[2] ?? new URL("..", import.meta.url).pathname;
 const failures = [];
 const read = (path) => readFileSync(join(root, path), "utf8");
 const fail = (message) => failures.push(message);
+
+const asyncExports = new Map();
+const exportedAsyncNames = (path) => {
+  if (asyncExports.has(path)) return asyncExports.get(path);
+  const content = readFileSync(path, "utf8");
+  const names = new Set([...content.matchAll(/export\s+(?:const|let)\s+(\w+)\s*=\s*async\b|export\s+async\s+function\s+(\w+)\s*\(/g)].map((match) => match[1] ?? match[2]));
+  asyncExports.set(path, names);
+  return names;
+};
+
+const importedAsyncNames = (path, content) => {
+  const names = new Set();
+  for (const match of content.matchAll(/import\s*\{([^}]+)\}\s*from\s*["'](\.[^"']+)["']/g)) {
+    const importedPath = join(dirname(path), match[2]);
+    if (!existsSync(importedPath)) continue;
+    const asyncNames = exportedAsyncNames(importedPath);
+    for (const specifier of match[1].split(",")) {
+      const [imported, local = imported] = specifier.trim().split(/\s+as\s+/);
+      if (asyncNames.has(imported)) names.add(local);
+    }
+  }
+  return names;
+};
+
+const scriptFiles = [];
+const walkScripts = (directory) => {
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) walkScripts(path);
+    else if (entry.name.endsWith(".mjs") && path !== new URL(import.meta.url).pathname) scriptFiles.push(path);
+  }
+};
+walkScripts(join(root, "scripts"));
+for (const path of scriptFiles) {
+  const content = readFileSync(path, "utf8");
+  const asyncNames = new Set([
+    ...[...content.matchAll(/(?:const|let)\s+(\w+)\s*=\s*async\s*(?:\([^)]*\)|\w+)\s*=>|async\s+function\s+(\w+)\s*\(/g)].map((match) => match[1] ?? match[2]),
+    ...importedAsyncNames(path, content),
+  ]);
+  for (const name of asyncNames) {
+    for (const [index, line] of content.split("\n").entries()) {
+      const call = new RegExp(`\\b${name}\\s*\\(`);
+      const match = call.exec(line);
+      if (!match || new RegExp(`(?<!\\.)[.?]\\s*${name}\\s*\\(`).test(line) || new RegExp(`(?:const|let)\\s+${name}\\s*=\\s*async|async\\s+function\\s+${name}\\s*\\(`).test(line) || new RegExp(`^\\s*(?:async\\s+)?${name}\\s*\\(`).test(line) || new RegExp(`=>\\s*${name}\\s*\\(`).test(line)) continue;
+      if (path.endsWith("/bounded-io.mjs") && /termination\s*\?\?=\s*terminateOwnedChild\s*\(/.test(line)) continue;
+      const beforeCall = line.slice(0, match.index);
+      if (!/\bawait\s*$/.test(beforeCall) && !/\breturn\s*$/.test(beforeCall)) {
+        fail(`${relative(root, path)}:${index + 1}: async ${name} call must be awaited`);
+      }
+    }
+  }
+}
 
 const cargo = read("apps/desktop/src-tauri/Cargo.toml");
 for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {

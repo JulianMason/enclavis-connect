@@ -37,7 +37,7 @@ const status = () => new Promise((resolve, reject) => {
   req.on("error", reject);
   req.end();
 });
-const webkitBaselinePids = listWebkitPids();
+const webkitBaselinePids = await listWebkitPids();
 const appProcess = spawn(binary, [], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 try {
   let observed;

@@ -35,13 +35,13 @@ const childPids = async (pid) => {
   return (await Promise.all(children.map(async (child) => [child, ...(await childPids(child))]))).flat();
 };
 const allWebkitPids = async () => (await output("ps", ["-axo", "pid=,comm="])).trim().split("\n").map((line) => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).filter(([, , commandName]) => /WebKit\.(WebContent|Networking|GPU)/.test(commandName)).map(([, pid]) => Number(pid));
-export const listWebkitPids = () => allWebkitPids();
+export const listWebkitPids = async () => await allWebkitPids();
 export const validateRequiredCoverage = ({ appPid, daemonPid, webkitPids, observedPids }) => {
   if (!webkitPids.length) throw new Error("idle resource measurement blocked: newly owned WebKit process set is empty");
   const missing = [["tauri", appPid], ...webkitPids.map((pid) => ["webkit", pid]), ["connectd", daemonPid]].filter(([, pid]) => !Number.isInteger(pid) || pid <= 0 || !observedPids.includes(pid)).map(([role, pid]) => `${role}:${pid ?? "missing"}`);
   if (missing.length) throw new Error(`idle resource measurement blocked: required process coverage missing (${missing.join(", ")})`);
 };
-const processIds = (appPid, daemonPid, webkitPids = []) => [...new Set([appPid, ...childPids(appPid), daemonPid, ...webkitPids].filter((pid) => Number.isInteger(pid) && pid > 0))];
+export const processIds = async (appPid, daemonPid, webkitPids = [], childPidLookup = childPids) => [...new Set([appPid, ...(await childPidLookup(appPid)), daemonPid, ...webkitPids].filter((pid) => Number.isInteger(pid) && pid > 0))];
 const psSnapshot = async (pids) => {
   if (!pids.length) return [];
   return (await output("ps", ["-o", "pid=,ppid=,rss=,%cpu=,comm=", "-p", pids.join(",")])).trim().split("\n").filter(Boolean).map((line) => {
@@ -98,13 +98,13 @@ export const loadResourceProfile = () => profile;
 export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000 }) => {
   daemonPid ??= await daemonPidFromLaunchd();
   const webkitPids = (await allWebkitPids()).filter((pid) => !webkitBaselinePids.includes(pid));
-  const pids = processIds(appPid, daemonPid, webkitPids);
+  const pids = await processIds(appPid, daemonPid, webkitPids);
   validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: pids });
   const before = await psSnapshot(pids);
   const helper = await rusageHelper();
   const rusageBefore = await rusageSnapshot(pids, helper);
   await new Promise((resolve) => setTimeout(resolve, durationMs));
-  const measuredPids = processIds(appPid, daemonPid, webkitPids);
+  const measuredPids = await processIds(appPid, daemonPid, webkitPids);
   const after = await psSnapshot(measuredPids);
   const rusageAfter = await rusageSnapshot(measuredPids, helper);
   try { validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: after.map((sample) => sample.pid) }); } catch (error) { throw new Error(`${error.message}; sampler=${JSON.stringify({ before_rusage: rusageBefore.error ?? null, after_rusage: rusageAfter.error ?? null })}`); }
@@ -119,7 +119,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
      window_ms: durationMs,
      app_pid: appPid,
      daemon_pid: daemonPid,
-     pids: processIds(appPid, daemonPid, webkitPids),
+     pids: await processIds(appPid, daemonPid, webkitPids),
     webkit_child_pids: webkitPids,
     process_count: after.length,
      before,
