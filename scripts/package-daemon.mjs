@@ -16,13 +16,15 @@ if (!existsSync(runtimeLicense)) throw new Error(`verified Node runtime LICENSE 
 copyFileSync(join(root, "LICENSE"), join(root, "packages/connect/LICENSE"));
 copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE"));
 mkdirSync(artifacts, { recursive: true });
-const bundle = join(artifacts, "connectd-sea-entry.cjs");
+const bundleRelative = join("artifacts", "connectd-sea-entry.cjs");
+const bundle = join(root, bundleRelative);
 await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
-const blob = join(artifacts, "connectd-sea-prep.blob");
+const blobRelative = join("artifacts", "connectd-sea-prep.blob");
+const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-writeFileSync(config, JSON.stringify({ main: bundle, mainFormat: "commonjs", output: blob, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--jitless"] }, null, 2));
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--jitless"] }, null, 2));
 execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
@@ -32,7 +34,9 @@ execFileSync(process.execPath, [join(root, "node_modules/postject/dist/cli.js"),
 // ENCLAVIS_CONNECT_SKIP_ADHOC and lets the Tauri bundle apply its ad-hoc
 // signature to the final app resource exactly once.
 if (process.env.ENCLAVIS_CONNECT_SKIP_ADHOC !== "1") execFileSync("codesign", ["--sign", "-", "--force", "--timestamp=none", executable], { cwd: root, stdio: "inherit" });
-const digest = createHash("sha256").update(readFileSync(executable)).digest("hex");
+const executableBytes = readFileSync(executable);
+if (executableBytes.includes(Buffer.from(root, "utf8"))) throw new Error("packaged daemon contains absolute repository-path bytes");
+const digest = createHash("sha256").update(executableBytes).digest("hex");
 writeFileSync(`${executable}.sha256`, `${digest}  connectd-macos-arm64\n`);
 const packageRuntime = join(root, "packages/connect/dist/runtime");
 mkdirSync(packageRuntime, { recursive: true });
