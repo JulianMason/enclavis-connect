@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
 import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -7,8 +8,24 @@ import { composeProductionHost } from "../../packages/connect/src/internal/compo
 import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { requestStatus } from "../../packages/connect/src/internal/control/control-client.js";
 
 describe("sole C0 composition path", () => {
+  it.each(["malformed JSON", "an invalid product projection"])("rejects a 200 control status response with %s within the timeout", async (kind) => {
+    const socketPath = join(mkdtempSync(join(tmpdir(), "enclavis-control-client-test-")), "control.sock");
+    const server: Server = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(kind === "malformed JSON" ? "{" : JSON.stringify({ product: {}, browser: {} }));
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+      await expect(requestStatus(socketPath, 100)).rejects.toThrow();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      rmSync(join(socketPath, ".."), { recursive: true, force: true });
+    }
+  });
+
   it("projects identical empty snapshots through the daemon-owned owners", async () => {
     const dataDirectory = `/tmp/enclavis-connect-test-${process.pid}`;
     process.env.ENCLAVIS_CONNECT_DATA_DIR = dataDirectory;

@@ -7,7 +7,7 @@ import { activateTauriUi, backgroundTauriUi, observeTauriUi } from "./observe-ta
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
-import { finalizeBlockedProof } from "./c0-live-blocked.mjs";
+import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "./c0-live-blocked.mjs";
 import { waitFor, waitForNewPid, waitForStoppedWithState } from "./live-async-observations.mjs";
 
 export const tauriLaunchArguments = ({ installedApp, instrumented = true, observationPath, screenshotPath, dataDir, socket, args = [] }) => [
@@ -33,8 +33,9 @@ const productionLaunchLabel = `gui/${process.getuid?.() ?? ""}/com.enclavis.conn
 const inventoryPath = join(root, "artifacts/release-inventory.json");
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 const proofRoot = join(root, "docs/live-proof/C0", inventory.artifact_set_sha256);
-if (existsSync(proofRoot)) throw new Error(`immutable C0-LIVE proof already exists for artifact set ${inventory.artifact_set_sha256}`);
+if (existsSync(proofRoot)) throw failedLiveError(`immutable C0-LIVE proof already exists for artifact set ${inventory.artifact_set_sha256}`);
 const stagingRoot = join(root, "docs/live-proof/C0", `.staging-${process.pid}-${Date.now()}`);
+const attemptRoot = join(root, "docs/live-proof/C0/attempts", inventory.artifact_set_sha256, `${Date.now()}-${process.pid}`);
 let activeProofRoot = stagingRoot;
 let published = false;
 const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
@@ -64,22 +65,25 @@ const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: roo
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
 const getPid = async () => { try { const text = await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
-const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw new Error("refusing to signal a reused or foreign LaunchAgent PID"); await runOwnedCommand("launchctl", ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); };
-const processTable = async () => { try { return await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw new Error("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
+const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand("launchctl", ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
+const processTable = async () => { try { return await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
 const getTauriLease = async (binary) => { let realBinary = binary; try { realBinary = realpathSync(binary); } catch {} return findTauriLease(await processTable(), binary, realBinary); };
 const getTauriPid = async (binary) => (await getTauriLease(binary))?.pid;
 const record = (name, value) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
 const recordFile = (name, source) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); copyFileSync(source, path); return `evidence/${name}`; };
 const browserUrl = (output) => output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
+const productFailure = (message, options) => { throw failedLiveError(message, options); };
 const transcript = [];
 const event = (surface, action, outcome) => transcript.push({ surface, action, outcome });
 let tauriForcedQuit = false;
 const statusFromCli = async () => JSON.parse(await run(cliPath, ["status"]));
 const openObservedBrowser = async () => {
-  const output = await run(cliPath, ["open"]);
+  let output;
+  try { output = await run(cliPath, ["open"]); } catch (error) { throw failedLiveError("public installed CLI failed to open", { cause: error }); }
   const url = browserUrl(output);
-  if (!url) throw new Error("public installed CLI did not return a capability URL");
-  const observer = await launchChromeObserver();
+  if (!url) productFailure("public installed CLI did not return a capability URL");
+  let observer;
+  try { observer = await launchChromeObserver(); } catch (error) { throw blockedLiveError("Chrome or the CDP endpoint was unavailable", { cause: error }); }
   const rendered = await navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]);
   return { observer, url, rendered, output };
 };
@@ -87,16 +91,20 @@ const stopTauri = async (binary) => { const lease = await getTauriLease(binary);
 const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
 const tauriScreenshot = (name) => join(acceptance, name);
 let tauriScreenshotName = "tauri-initial.png";
- const launchTauri = ({ instrumented = true, args = [] } = {}) => runOwnedCommand("open", tauriLaunchArguments({ installedApp, instrumented, observationPath: tauriObservationPath, screenshotPath: join(acceptance, tauriScreenshotName), dataDir: data, socket, args }), { cwd: root, env, stdio: "ignore", timeoutMs: 15_000, label: `C0 Tauri ${instrumented ? "evidence" : "measurement"} launch` });
+  const launchTauri = async ({ instrumented = true, args = [] } = {}) => { try { return await runOwnedCommand("open", tauriLaunchArguments({ installedApp, instrumented, observationPath: tauriObservationPath, screenshotPath: join(acceptance, tauriScreenshotName), dataDir: data, socket, args }), { cwd: root, env, stdio: "ignore", timeoutMs: 15_000, label: `C0 Tauri ${instrumented ? "evidence" : "measurement"} launch` }); } catch (error) { throw blockedLiveError("installed Tauri app could not launch through Launch Services", { cause: error }); } };
 const waitForOwnedWebkitToDisappear = async (baselinePids) => await waitFor(async () => (await listWebkitPids()).every((pid) => baselinePids.includes(pid)), 5_000, "owned WebKit process termination");
 const observeInstalledTauri = async (name, expectedWindowTitle, options = {}) => {
    const temporaryScreenshot = tauriScreenshot(name);
-   const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, ...options });
+   let observed;
+   try { observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, ...options }); } catch (error) {
+     if (/frontmost|Launch Services process|loginwindow/i.test(error instanceof Error ? error.message : String(error))) throw blockedLiveError("installed Tauri app was not frontmost during observation", { cause: error });
+     throw failedLiveError("installed Tauri app observation failed", { cause: error });
+   }
   const evidencePath = recordFile(name, temporaryScreenshot);
   return { ...observed, evidence_path: evidencePath, sha256: fileSha(temporaryScreenshot) };
 };
-const writeProof = (manifest, evidence) => { mkdirSync(activeProofRoot, { recursive: true }); copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json")); const evidenceFiles = evidence.map((path) => { const evidencePath = join(activeProofRoot, path); if (!existsSync(evidencePath)) throw new Error(`C0-LIVE evidence file is missing: ${path}`); try { return { path, sha256: fileSha(evidencePath) }; } catch (error) { throw new Error(`C0-LIVE evidence file is missing or unreadable: ${path}`, { cause: error }); } }); writeFileSync(join(activeProofRoot, "manifest.json"), `${JSON.stringify(sanitize({ ...manifest, evidence_files: evidenceFiles, finished_at: now() }), null, 2)}\n`); };
-const publish = () => { if (published) throw new Error("C0-LIVE proof was already published"); renameSync(activeProofRoot, proofRoot); published = true; };
+const writeProof = (manifest, evidence) => { mkdirSync(activeProofRoot, { recursive: true }); copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json")); const evidenceFiles = evidence.map((path) => { const evidencePath = join(activeProofRoot, path); if (!existsSync(evidencePath)) throw failedLiveError(`C0-LIVE evidence file is missing: ${path}`); try { return { path, sha256: fileSha(evidencePath) }; } catch (error) { throw failedLiveError(`C0-LIVE evidence file is missing or unreadable: ${path}`, { cause: error }); } }); writeFileSync(join(activeProofRoot, "manifest.json"), `${JSON.stringify(sanitize({ ...manifest, evidence_files: evidenceFiles, finished_at: now() }), null, 2)}\n`); };
+const publish = () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); renameSync(activeProofRoot, proofRoot); published = true; };
 let browser;
 let tauriBinary;
 let tauriPid;
@@ -104,16 +112,18 @@ let installedApp;
 let mount;
 let journeyCompleted = false;
 let evidence = [];
+let productionLabelPreflight;
 try {
-  if (inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run") throw new Error("release inventory is not the C0 ad-hoc preview inventory");
-  await run("npm", ["install", "--ignore-scripts", "--prefix", install, npmArtifact], { stdio: "pipe" });
-  if (!existsSync(cliPath) || !lstatSync(cliPath).isSymbolicLink()) throw new Error("exact npm tarball did not install the public CLI");
+   if (inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run") productFailure("release inventory is not the C0 ad-hoc preview inventory");
+  productionLabelPreflight = await getPid();
+   try { await run("npm", ["install", "--ignore-scripts", "--prefix", install, npmArtifact], { stdio: "pipe" }); } catch (error) { throw blockedLiveError("exact npm tarball was unavailable for installation", { cause: error }); }
+   if (!existsSync(cliPath) || !lstatSync(cliPath).isSymbolicLink()) productFailure("exact npm tarball did not install the public CLI");
   const packageRoot = realpathSync(join(install, "node_modules/enclavis-connect"));
-  if (fileSha(join(packageRoot, "dist/runtime/connectd-macos-arm64")) !== inventory.daemon_sidecar_sha256) throw new Error("installed npm sidecar digest differs from inventory");
+   if (fileSha(join(packageRoot, "dist/runtime/connectd-macos-arm64")) !== inventory.daemon_sidecar_sha256) productFailure("installed npm sidecar digest differs from inventory");
   await run(cliPath, ["install"]);
   const beforePid = await waitFor(() => getPid(), 10_000, "initial connectd owner");
   browser = await openObservedBrowser();
-   if (browser.rendered.statusRequests !== 1 || browser.observer.requestTrace.status !== 1 || !browser.rendered.projection?.daemon || !browser.rendered.projection?.connections || !browser.rendered.projection?.catalogue || !browser.rendered.projection?.agents) throw new Error("real browser did not render its initial authenticated status projection");
+    if (browser.rendered.statusRequests !== 1 || browser.observer.requestTrace.status !== 1 || !browser.rendered.projection?.daemon || !browser.rendered.projection?.connections || !browser.rendered.projection?.catalogue || !browser.rendered.projection?.agents) productFailure("real browser did not render its initial authenticated status projection");
    const browserStatus = await readPublicStatus(browser.observer);
    const initialStatusRequests = browser.rendered.statusRequests;
    const visibleCadenceBaselineStatusRequests = (await observeUi(browser.observer)).statusRequests;
@@ -125,49 +135,50 @@ try {
   const wrongOrigin = await publicHttp(`${origin}/v1/ui/status`, { method: "POST", headers: { Host: host, Origin: "http://localhost", Authorization: `Bearer ${session}` } });
   const getRejected = await publicHttp(`${origin}/v1/ui/status`, { method: "GET", headers: { Host: host, Origin: origin, Authorization: `Bearer ${session}` } });
   const replay = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: host, Origin: origin, Authorization: `Bearer ${new URL(browser.url).hash.slice("#ticket=".length)}` } });
-  if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || getRejected.status !== 405 || replay.status !== 401) throw new Error("browser security-negative result did not fail closed");
+   if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || getRejected.status !== 405 || replay.status !== 401) productFailure("browser security-negative result did not fail closed");
   const expiredUrl = browserUrl(await run(cliPath, ["open"]));
-  if (!expiredUrl) throw new Error("expired-ticket setup did not return a capability");
+   if (!expiredUrl) productFailure("expired-ticket setup did not return a capability");
    await wait(60_500);
    const beforeHidden = await waitFor(async () => { const value = await observeUi(browser.observer); return value.statusRequests > visibleCadenceBaselineStatusRequests ? value : undefined; }, 5_000, "browser visible cadence refresh");
   const expiredOrigin = new URL(expiredUrl).origin;
   const expired = await publicHttp(`${expiredOrigin}/v1/ui/session`, { method: "POST", headers: { Host: new URL(expiredOrigin).host, Origin: expiredOrigin, Authorization: `Bearer ${new URL(expiredUrl).hash.slice("#ticket=".length)}` } });
-  if (expired.status !== 401) throw new Error(`expired production ticket was accepted: ${expired.status}`);
+   if (expired.status !== 401) productFailure(`expired production ticket was accepted: ${expired.status}`);
    const hiddenState = await setHidden(browser.observer);
    await wait(16_000);
    const hiddenStatusRequests = (await observeUi(browser.observer)).statusRequests;
   const hiddenEvents = [...browser.observer.lifecycleEvents];
   const activeState = await setActive(browser.observer);
    const afterForeground = await waitFor(async () => { const value = await observeUi(browser.observer); return value.statusRequests >= hiddenStatusRequests + 1 ? value : undefined; }, 5_000, "browser foreground refresh");
-   if (hiddenStatusRequests !== beforeHidden.statusRequests || afterForeground.statusRequests !== hiddenStatusRequests + 1 || browser.observer.requestTrace.maxInFlight > 1) throw new Error("real browser visible/hidden/foreground cadence violated its one-refresh/no-overlap contract");
+    if (hiddenStatusRequests !== beforeHidden.statusRequests || afterForeground.statusRequests !== hiddenStatusRequests + 1 || browser.observer.requestTrace.maxInFlight > 1) productFailure("real browser visible/hidden/foreground cadence violated its one-refresh/no-overlap contract");
   const browserRendered = browser.rendered;
   const browserRequestTrace = { ...browser.observer.requestTrace };
   event("browser", "render empty projection and authenticated status", "pass");
-  event("browser", "hidden for one bounded cadence then foregrounded", { before: { visibility: beforeHidden.visibility, active: beforeHidden.active, status_requests: beforeHidden.statusRequests }, during: { visibility: hiddenState.visibility, active: hiddenState.active, status_requests: (await observeUi(browser.observer)).statusRequests }, after: { visibility: activeState.visibility, active: activeState.active, status_requests: afterForeground.statusRequests }, hidden_events: hiddenEvents.map((entry) => entry.name), max_in_flight: browser.observer.requestTrace.maxInFlight });
+   event("browser", "hidden for one bounded cadence then foregrounded", { before: { visibility: beforeHidden.visibility, active: beforeHidden.active, status_requests: beforeHidden.statusRequests }, during: { visibility: hiddenState.visibility, active: hiddenState.active, status_requests: hiddenStatusRequests }, after: { visibility: activeState.visibility, active: activeState.active, status_requests: afterForeground.statusRequests }, hidden_events: hiddenEvents.map((entry) => entry.name), max_in_flight: browser.observer.requestTrace.maxInFlight });
   const browserSnapshot = { ...browserStatus, digest: sha(JSON.stringify(browserStatus)) };
   await browser.observer.close(); browser = undefined;
   const afterBrowserQuitPid = await waitFor(() => getPid(), 10_000, "connectd survival after browser quit");
-  if (afterBrowserQuitPid !== beforePid) throw new Error("fully quitting the browser control panel changed the connectd owner");
+  if (afterBrowserQuitPid !== beforePid) productFailure("fully quitting the browser control panel changed the connectd owner");
    evidence.push(record("public-browser.json", { host: "browser", status: "pass", observer: "Chrome CDP", rendered_projection: browserRendered.projection, rendered_text: browserRendered.text, browser_status_snapshot_digest: browserSnapshot.digest, browser_status_owner: browserStatus.database.owner, browser_request_trace: browserRequestTrace, initial_status_requests: initialStatusRequests, visible_cadence_baseline_status_requests: visibleCadenceBaselineStatusRequests, before_hidden_status_requests: beforeHidden.statusRequests, hidden_status_requests: hiddenStatusRequests, after_foreground_status_requests: afterForeground.statusRequests, exact_ui_build_sha256: uiSha, capability_url: "http://127.0.0.1:<port>/#ticket=<redacted>" }));
   evidence.push(record("browser-security.json", { missing_capability: missing.status, wrong_host: wrongHost.status, wrong_origin: wrongOrigin.status, get_status_rejected: getRejected.status, replayed_ticket: replay.status, expired_ticket: expired.status, all_rejected: true }));
 
-  const attachOutput = await runOwnedCommand("hdiutil", ["attach", "-nobrowse", "-readonly", dmgArtifact], { encoding: "utf8", timeoutMs: 60_000, label: "C0 attach DMG" });
+   let attachOutput;
+   try { attachOutput = await runOwnedCommand("hdiutil", ["attach", "-nobrowse", "-readonly", dmgArtifact], { encoding: "utf8", timeoutMs: 60_000, label: "C0 attach DMG" }); } catch (error) { throw blockedLiveError("DMG prerequisite could not attach", { cause: error }); }
   mount = attachOutput.split("\n").map((line) => line.match(/\t(\/Volumes\/.*)$/)?.[1]).find(Boolean);
-  if (!mount || !existsSync(join(mount, "Enclavis Connect.app"))) throw new Error("exact DMG did not mount");
-  await runOwnedCommand("open", [mount], { stdio: "ignore", timeoutMs: 15_000, label: "C0 open mounted DMG" });
+   if (!mount || !existsSync(join(mount, "Enclavis Connect.app"))) throw blockedLiveError("exact DMG did not mount");
+   try { await runOwnedCommand("open", [mount], { stdio: "ignore", timeoutMs: 15_000, label: "C0 open mounted DMG" }); } catch (error) { throw blockedLiveError("mounted DMG could not be opened", { cause: error }); }
   const mountedApp = join(mount, "Enclavis Connect.app");
   installedApp = join(installedApps, "Enclavis Connect.app");
   await runOwnedCommand("ditto", [mountedApp, installedApp], { stdio: "ignore", timeoutMs: 120_000, label: "C0 copy mounted application" });
   tauriBinary = join(installedApp, "Contents/MacOS/enclavis-connect-desktop");
   const installedSidecar = join(installedApp, "Contents/MacOS/connectd");
-  if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed DMG sidecar digest differs from inventory");
+   if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) productFailure("installed DMG sidecar digest differs from inventory");
     const webkitBaselinePids = await listWebkitPids();
     tauriScreenshotName = "tauri-refresh-proof.png"; await launchTauri();
   tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "initial installed Tauri process");
   const tauriRendered = await observeInstalledTauri(tauriScreenshotName);
   evidence.push(tauriRendered.evidence_path);
    const tauriStatus = await statusFromCli();
-   if (tauriStatus.database.owner !== "connectd") throw new Error("installed Launch Services Tauri app did not observe the one connectd owner");
+    if (tauriStatus.database.owner !== "connectd") productFailure("installed Launch Services Tauri app did not observe the one connectd owner");
    await stopTauri(tauriBinary); tauriPid = undefined;
    await waitForOwnedWebkitToDisappear(webkitBaselinePids);
    const measurementWebkitBaselinePids = await listWebkitPids();
@@ -194,12 +205,12 @@ try {
     const refreshProcessId = tauriCadenceBaseline.process_id;
     const tauriBackground = await backgroundTauriUi(installedApp, acceptance); await wait(16_000);
    const tauriHidden = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, activate: false, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden });
-   if (tauriHidden.process_id !== refreshProcessId || tauriHidden.refresh_count !== tauriBeforeHidden) throw new Error("Tauri background refresh changed the bound process or count");
+    if (tauriHidden.process_id !== refreshProcessId || tauriHidden.refresh_count !== tauriBeforeHidden) productFailure("Tauri background refresh changed the bound process or count");
    const activated = await activateTauriUi(installedApp, acceptance);
-   if (activated.target_pid !== refreshProcessId) throw new Error(`Tauri activation reused the wrong process: expected ${refreshProcessId}, observed ${activated.target_pid ?? "unknown"}`);
+    if (activated.target_pid !== refreshProcessId) productFailure(`Tauri activation reused the wrong process: expected ${refreshProcessId}, observed ${activated.target_pid ?? "unknown"}`);
    const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1 });
    const foregroundTauriRefresh = tauriForeground.refresh_count;
-   if (tauriForeground.process_id !== refreshProcessId || foregroundTauriRefresh !== tauriBeforeHidden + 1) throw new Error(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${foregroundTauriRefresh}`);
+    if (tauriForeground.process_id !== refreshProcessId || foregroundTauriRefresh !== tauriBeforeHidden + 1) productFailure(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${foregroundTauriRefresh}`);
    evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", rendered_window_title: tauriRendered.window_title, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
   event("tauri", "Launch Services launch and rendered projection", "pass");
    event("tauri", "backgrounded for one bounded cadence then foregrounded", { background_frontmost: tauriBackground.frontmost_name, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, no_periodic_refresh_observable: true });
@@ -212,10 +223,10 @@ try {
   const recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
   evidence.push(recoveredTauri.evidence_path);
   const recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
-  if (recoveredBrowserStatus.database.owner !== "connectd" || !recoveredTauri.rendered) throw new Error("kill/recovery did not restore both public host projections");
+   if (recoveredBrowserStatus.database.owner !== "connectd" || !recoveredTauri.rendered) productFailure("kill/recovery did not restore both public host projections");
   await recoveredBrowser.observer.close();
   const afterTauriQuitPid = await stopTauri(tauriBinary).then(() => getPid());
-  if (afterTauriQuitPid !== recoveredPid) throw new Error("fully quitting the Tauri control panel changed the connectd owner");
+   if (afterTauriQuitPid !== recoveredPid) productFailure("fully quitting the Tauri control panel changed the connectd owner");
   evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd" }));
 
   await run(cliPath, ["install"]);
@@ -223,14 +234,14 @@ try {
    await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve completion"); const browserPreserveState = !(await getPid()) && existsSync(join(data, "connect.sqlite"));
   await browserPreserve.observer.close(); browser = undefined;
    await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve terminal state");
-  if (!existsSync(join(data, "connect.sqlite"))) throw new Error("browser uninstall-preserve did not preserve state");
+   if (!existsSync(join(data, "connect.sqlite"))) productFailure("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: browserPreserveState });
   await run(cliPath, ["install"]);
   const browserRemove = await openObservedBrowser();
    await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove completion"); const browserRemoveState = !(await getPid()) && !ownedStatePresent();
   await browserRemove.observer.close();
    await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove terminal state");
-  if (ownedStatePresent()) throw new Error("browser uninstall-remove did not remove Connect-owned state");
+   if (ownedStatePresent()) productFailure("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: browserRemoveState });
 
   await run(cliPath, ["install"]);
@@ -239,21 +250,21 @@ try {
   evidence.push(tauriPreserve.evidence_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
   const tauriPreserveState = existsSync(join(data, "connect.sqlite"));
-  if (!tauriPreserveState) throw new Error("Tauri uninstall-preserve did not preserve state");
+   if (!tauriPreserveState) productFailure("Tauri uninstall-preserve did not preserve state");
   await run(cliPath, ["install"]);
    tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "Tauri uninstall-remove completion");
   const tauriRemove = await observeInstalledTauri(tauriScreenshotName);
   evidence.push(tauriRemove.evidence_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
   const tauriRemoveState = !ownedStatePresent();
-  if (!tauriRemoveState) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
+   if (!tauriRemoveState) productFailure("Tauri uninstall-remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { browser_preserve: browserPreserveState, browser_remove: browserRemoveState, tauri_preserve: tauriPreserveState, tauri_remove: tauriRemoveState, state_preserved_then_removed: browserPreserveState && browserRemoveState, public_ui_actions_completed: browserPreserveState && browserRemoveState && tauriPreserveState && tauriRemoveState }));
 
   const npxProof = JSON.parse(await runOwnedCommand(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 60_000, gracefulMs: 2_000, hardMs: 2_000, label: "C0 npx real-browser smoke stage" }));
   evidence.push(record("npx-real-browser-open.json", npxProof));
    if (!resourceMeasurementRecorded) evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
   evidence.push(record("owner-snapshots.json", { browser: { digest: browserStatus.database.owner === "connectd" ? sha(JSON.stringify(browserStatus)) : "" }, tauri: { digest: tauriSnapshot.digest }, recovery: { digest: sha(JSON.stringify(recoveredBrowserStatus)) } }));
-  evidence.push(record("public-transcript.json", { schema: "C0PublicTranscriptV1", started_at: startedAt, events: transcript, command_forms: ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"], all_paths_redacted: true }));
+   evidence.push(record("public-transcript.json", { schema: "C0PublicTranscriptV2", started_at: startedAt, events: transcript, command_forms: ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"], all_paths_redacted: true }));
   evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }));
   const idleBehavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: browserRequestTrace.maxInFlight };
   journeyCompleted = true;
@@ -263,15 +274,18 @@ try {
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
   } catch (error) {
     if (published) throw error;
-    const detail = error instanceof Error ? error.message : String(error);
-    await finalizeBlockedProof({
-      detail,
-      evidence,
-      recordFailure: () => record("failure.json", { error: detail, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: "absent-or-unavailable", executed_at: now() }),
-      writeProof: (blockedEvidence) => writeProof({ schema: "LiveProofV2", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "blocked", blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: blockedEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, blockedEvidence),
-      validate: () => runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: "C0 validate staged blocked proof" }),
-      publish,
-    });
+     const detail = error instanceof Error ? error.message : String(error);
+      const classifiedError = error?.verdict ? error : failedLiveError(detail, { cause: error });
+      const verdict = classifiedError.verdict === "blocked" ? "blocked" : "fail";
+     await finalizeBlockedProof({
+       detail,
+       verdict,
+       evidence,
+       recordFailure: () => record("failure.json", { error: detail, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: { observed: productionLabelPreflight ?? null, label: productionLaunchLabel }, executed_at: now() }),
+       writeProof: (attemptEvidence) => writeProof({ schema: "LiveProofV2", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict, blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: attemptEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, attemptEvidence),
+       validate: () => runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: `C0 validate staged ${verdict} proof` }),
+        publish: () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); if (verdict !== "pass") { mkdirSync(join(root, "docs/live-proof/C0/attempts", inventory.artifact_set_sha256), { recursive: true }); renameSync(activeProofRoot, attemptRoot); } else renameSync(activeProofRoot, proofRoot); published = true; },
+     });
   } finally {
   if (!published) rmSync(activeProofRoot, { recursive: true, force: true });
   if (browser) await browser.observer.close().catch(() => undefined);

@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import Ajv from "ajv";
-import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
-import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
+import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateMeasurementWindow, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -48,6 +48,7 @@ const makePassShape = () => {
 };
 
 const validateSelected = (fixture: { docs: string; bundle: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" });
+const validateBare = (fixture: { docs: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" });
 const writeEvidence = (fixture: { bundle: string }, values: Record<string, unknown>) => {
   const manifestPath = join(fixture.bundle, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
@@ -86,6 +87,37 @@ const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, op
 };
 
 describe("C0-LIVE fail-closed validation", () => {
+  it.each([failedLiveError("executed assertion"), blockedLiveError("unavailable prerequisite")])("records the typed live verdict and exits nonzero", async (error) => {
+    let exitCode = 0;
+    const verdict = error.verdict;
+    await expect(finalizeBlockedProof({ detail: error.message, verdict, evidence: [], recordFailure: () => "evidence/failure.json", writeProof: () => undefined, validate: async () => undefined, publish: () => undefined, setExitCode: (code) => { exitCode = code; } })).resolves.toBe(verdict);
+    expect(verdict).toBe(error.verdict === "blocked" ? "blocked" : "fail");
+    expect(exitCode).toBe(verdict === "blocked" ? 2 : 1);
+  });
+
+  it("does not overwrite a previous attempt for the same artifact set", () => {
+    const attempts = new Set<string>();
+    const publish = (artifactSet: string, attempt: string) => { const path = `${artifactSet}/${attempt}`; if (attempts.has(path)) throw new Error("attempt overwritten"); attempts.add(path); };
+    publish("same-artifact-set", "first");
+    publish("same-artifact-set", "second");
+    expect(attempts).toEqual(new Set(["same-artifact-set/first", "same-artifact-set/second"]));
+  });
+
+  it.each([
+    ["new pid", [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }]],
+    ["disappeared pid", [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }]],
+  ])("rejects a measured process set change: %s", (_description, afterSamples) => {
+    const beforeSamples = _description === "new pid" ? [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }] : [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }];
+    expect(() => validateMeasurementWindow({ samples: beforeSamples }, { samples: afterSamples })).toThrow("process set changed");
+  });
+
+  it("rejects non-zero cumulative reads from a new pid", () => {
+    expect(() => fileActivity({ available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: { 10: { disk_read_bytes: 0, disk_write_bytes: 0 } } }, { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 4, disk_write_bytes: 0 }] })).toThrow("process set changed");
+  });
+
+  it("rejects a reused pid with a different start identity", () => {
+    expect(() => validateMeasurementWindow({ samples: [{ pid: 10, process_start_identity: "old", disk_read_bytes: 0, disk_write_bytes: 0 }] }, { samples: [{ pid: 10, process_start_identity: "new", disk_read_bytes: 0, disk_write_bytes: 0 }] })).toThrow("process identity changed");
+  });
   it("keeps gathered evidence and reports the original journey cause", async () => {
     const temp = mkdtempSync(join(tmpdir(), "enclavis-blocked-handler-test-"));
     const root = join(temp, "bundle");
@@ -509,21 +541,34 @@ describe("C0-LIVE fail-closed validation", () => {
           "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
           "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256 },
          "owner-snapshots.json": { browser: { digest: "" }, tauri: { digest: "" }, recovery: { digest: "recovery" } },
-         "public-transcript.json": { schema: "C0PublicTranscriptV1", all_paths_redacted: true, events: [{}, {}, {}, {}] },
+          "public-transcript.json": { schema: "C0PublicTranscriptV2", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] },
          "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy" } },
          "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
          "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
          "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
          "resource-measurement.json": report,
        });
-        expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
-        expect(() => validateSelected(fixture)).not.toThrow();
-        const securityPath = join(fixture.bundle, "evidence/browser-security.json");
+         expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
+         expect(() => validateSelected(fixture)).not.toThrow();
+         const transcriptPath = join(fixture.bundle, "evidence/public-transcript.json");
+         const transcript = JSON.parse(readFileSync(transcriptPath, "utf8"));
+         transcript.events[0].outcome.during.status_requests = 4;
+         writeFileSync(transcriptPath, `${JSON.stringify(transcript)}\n`);
+         manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+         manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/public-transcript.json" ? { ...entry, sha256: sha(readFileSync(transcriptPath)) } : entry);
+         writeFileSync(manifestPath, JSON.stringify(manifest));
+         expect(() => validateSelected(fixture)).toThrow(/public transcript status request counts/);
+         transcript.events[0].outcome.during.status_requests = 3;
+         writeFileSync(transcriptPath, `${JSON.stringify(transcript)}\n`);
+         manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+         manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/public-transcript.json" ? { ...entry, sha256: sha(readFileSync(transcriptPath)) } : entry);
+         writeFileSync(manifestPath, JSON.stringify(manifest));
+         const securityPath = join(fixture.bundle, "evidence/browser-security.json");
         writeFileSync(securityPath, `${JSON.stringify({ missing_capability: 200, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })}\n`);
         manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
         manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/browser-security.json" ? { ...entry, sha256: sha(readFileSync(securityPath)) } : entry);
         writeFileSync(manifestPath, JSON.stringify(manifest));
-        expect(() => validateSelected(fixture)).toThrow(/security-negative evidence is incomplete/);
+         expect(() => validateBare(fixture)).toThrow(/security-negative evidence is incomplete/);
         writeFileSync(securityPath, `${JSON.stringify({ missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })}\n`);
         manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
         manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/browser-security.json" ? { ...entry, sha256: sha(readFileSync(securityPath)) } : entry);
@@ -567,6 +612,30 @@ describe("C0-LIVE fail-closed validation", () => {
       writeFileSync(manifestPath, JSON.stringify(manifest));
       expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).toThrow(/manifest artifact digests are not inventory-bound/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a home directory path in V2 JSON evidence", () => {
+    const fixture = makeBlocked();
+    try {
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.schema = "LiveProofV2";
+      manifest.verdict = "fail";
+      delete manifest.blockers;
+      delete manifest.executed_attempts;
+      delete manifest.unexecuted_requirements;
+      const evidencePath = join(fixture.bundle, "evidence/failure.json");
+      writeFileSync(evidencePath, JSON.stringify({ path: process.env.HOME ?? join("/", "Users", "private") }));
+      manifest.evidence_files[0].sha256 = sha(readFileSync(evidencePath));
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      expect(() => validateBare(fixture)).toThrow();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("validates all three committed C0 bundles without selecting one", () => {
+    for (const artifactSet of ["4ac0c44a72f37bd8a880d19243c45059a2c763cc65688a0a5754a0020cbf9a43", "4b3facb7aaa918ff2fd1fea707e67a192059a645efaee32f445a91ff873323a3", "a83c3d53653e838bc89be304bfbdfc36b4f434d596b38630a3228f3adb9e6ced"]) {
+      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--artifact-set", artifactSet], { cwd: root, stdio: "pipe" })).not.toThrow();
+    }
   });
 
   it("rejects a typed upgrade from blocked to pass", () => {

@@ -23,9 +23,9 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 2_00
           return;
         }
         try {
-          settled = true;
           const value: unknown = JSON.parse(body);
           if (!value || typeof value !== "object" || !("product" in value) || !("browser" in value) || !validateProductProjection(value.product)) { fail(new Error("connectd returned invalid product projection")); return; }
+          settled = true;
           resolve(value as ControlStatusV1);
         } catch {
           fail(new Error("connectd returned invalid status JSON"));

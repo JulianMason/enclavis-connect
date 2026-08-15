@@ -34,7 +34,7 @@
     "smoke:desktop": "node scripts/desktop-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
-    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && pnpm run validate:live-proof && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
+    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

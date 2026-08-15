@@ -67,9 +67,19 @@ const networkConnections = async (pids) => {
 };
 export const fileActivity = (before, after) => {
   if (!before.available || !after.available) return { available: false, count: 0, reason: "proc_pid_rusage unavailable", before: before.error ?? null, after: after.error ?? null };
-  const diskReadBytes = after.samples.reduce((sum, sample) => sum + Math.max(0, sample.disk_read_bytes - (before.by_pid[sample.pid]?.disk_read_bytes ?? sample.disk_read_bytes)), 0);
-  const diskWriteBytes = after.samples.reduce((sum, sample) => sum + Math.max(0, sample.disk_write_bytes - (before.by_pid[sample.pid]?.disk_write_bytes ?? sample.disk_write_bytes)), 0);
+  validateMeasurementWindow(before, after);
+  const diskReadBytes = after.samples.reduce((sum, sample) => sum + Math.max(0, sample.disk_read_bytes - before.by_pid[sample.pid].disk_read_bytes), 0);
+  const diskWriteBytes = after.samples.reduce((sum, sample) => sum + Math.max(0, sample.disk_write_bytes - before.by_pid[sample.pid].disk_write_bytes), 0);
   return { available: true, count: diskReadBytes + diskWriteBytes > 0 ? 1 : 0, disk_read_bytes: diskReadBytes, disk_write_bytes: diskWriteBytes, samples: after.samples.map(({ pid, disk_read_bytes, disk_write_bytes }) => ({ pid, disk_read_bytes, disk_write_bytes })) };
+};
+export const validateMeasurementWindow = (before, after) => {
+  const beforePids = new Set(before.samples.map((sample) => sample.pid));
+  const afterPids = new Set(after.samples.map((sample) => sample.pid));
+  if (beforePids.size !== afterPids.size || [...beforePids].some((pid) => !afterPids.has(pid))) throw new Error("idle resource measurement process set changed during the measured window");
+  for (const sample of after.samples) {
+    const prior = before.samples.find((entry) => entry.pid === sample.pid) ?? before.by_pid?.[sample.pid];
+    if (!prior || prior.process_start_identity !== sample.process_start_identity) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
+  }
 };
 export const resourceDeltas = (before, after) => {
   const byPid = Object.fromEntries(before.samples.map((sample) => [sample.pid, sample]));
@@ -209,6 +219,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
   const rusageAfter = measured.rusage;
   try { validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: after.map((entry) => entry.pid) }); } catch (error) { throw new Error(`${error.message}; sampler=${JSON.stringify({ before_rusage: rusageBefore.error ?? null, after_rusage: rusageAfter.error ?? null })}`); }
   if (!rusageBefore.available || !rusageAfter.available) throw new Error(`idle resource measurement blocked: proc_pid_rusage unavailable; before=${JSON.stringify(rusageBefore.error ?? null)} after=${JSON.stringify(rusageAfter.error ?? null)}`);
+  validateMeasurementWindow(rusageBefore, rusageAfter);
   const totalRss = after.reduce((sum, entry) => sum + entry.rss_bytes, 0);
   const cpuSum = after.reduce((sum, entry) => sum + entry.cpu_percent, 0);
   const footprintReport = { available: true, total_phys_footprint_bytes: rusageAfter.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0), samples: rusageAfter.samples.map(({ pid, phys_footprint_bytes }) => ({ pid, phys_footprint_bytes })) };

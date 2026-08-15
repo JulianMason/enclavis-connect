@@ -7,6 +7,7 @@ import { observeTauriUi, validateAppOwnedPng } from "../../scripts/observe-tauri
 const observerSource = readFileSync(new URL("../../scripts/observe-tauri-ui.mjs", import.meta.url), "utf8");
 const liveSource = readFileSync(new URL("../../scripts/c0-live.mjs", import.meta.url), "utf8");
 const appSource = readFileSync(new URL("../../apps/desktop/src/app.js", import.meta.url), "utf8");
+const tauriSource = readFileSync(new URL("../../apps/desktop/src-tauri/src/lib.rs", import.meta.url), "utf8");
 
 describe("fail-closed UI observation", () => {
   it("rejects a valid-looking image that is not the app-owned returned image", () => {
@@ -61,6 +62,8 @@ describe("fail-closed UI observation", () => {
 
   it("requires a contemporaneous frontmost recheck and never uses screen capture", () => {
     expect(observerSource).not.toContain("screencapture");
+    expect(tauriSource).toContain("WKSnapshotConfiguration");
+    expect(tauriSource).toContain("window.with_webview");
     expect(observerSource).not.toMatch(/rendered:\s*true/);
     expect(observerSource).toContain('nativeObserver(installedApp, temporaryRoot, "inspect")');
     expect(observerSource).toContain("lost frontmost focus");

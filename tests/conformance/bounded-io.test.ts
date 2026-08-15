@@ -1,5 +1,5 @@
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -105,6 +105,7 @@ describe("bounded observer and owned-process I/O", () => {
     if (!address || typeof address === "string") throw new Error("test HTTP server did not bind to a TCP port");
     await expect(requestJson({ port: address.port, path: "/json/hangs", timeoutMs: 25 })).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "CDP HTTP GET /json/hangs" });
   });
+
 
   it("shuts down an owned Chrome observer child with SIGTERM then SIGKILL", async () => {
     const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", label: "Chrome observer test child" });
