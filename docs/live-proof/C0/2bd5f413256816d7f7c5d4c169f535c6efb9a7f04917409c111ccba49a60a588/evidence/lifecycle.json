@@ -1,0 +1,13 @@
+{
+  "owner_before_pid": 71063,
+  "owner_after_browser_quit_pid": 71063,
+  "recovered_pid": 76947,
+  "owner_after_tauri_quit_pid": 76947,
+  "daemon_kill_recovery": true,
+  "browser_and_tauri_reopened_after_recovery": true,
+  "browser_quit_survives": true,
+  "tauri_quit_survives": true,
+  "tauri_forced_quit_after_grace": false,
+  "preserved_projection": true,
+  "database_owner": "connectd"
+}

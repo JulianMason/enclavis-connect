@@ -1,0 +1,9 @@
+{
+  "missing_capability": 401,
+  "wrong_host": 400,
+  "wrong_origin": 403,
+  "get_status_rejected": 405,
+  "replayed_ticket": 401,
+  "expired_ticket": 401,
+  "all_rejected": true
+}
