@@ -1,0 +1,2453 @@
+{
+  "schema": "C0IdleResourceMeasurementV1",
+  "window_ms": 5000,
+  "actual_window_ms": 5190,
+  "app_pid": 63009,
+  "daemon_pid": 60496,
+  "pids": [
+    63009,
+    60496,
+    63069,
+    63071,
+    63072
+  ],
+  "webkit_child_pids": [
+    63069,
+    63071,
+    63072
+  ],
+  "roles": {
+    "60496": "connectd",
+    "63009": "tauri",
+    "63069": "webkit-gpu",
+    "63071": "webkit-networking",
+    "63072": "webkit-webcontent"
+  },
+  "settling": {
+    "timeout_ms": 15000,
+    "poll_ms": 100,
+    "quiescence_ms": 5000,
+    "snapshots": [
+      {
+        "at": "2026-08-15T22:50:14.662Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 94748672,
+            "cpu_percent": 32.1,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 8421376,
+            "cpu_percent": 3.6,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 10174464,
+            "cpu_percent": 4.3,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 9191424,
+            "cpu_percent": 4.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63091,
+            "ppid": 63009,
+            "rss_bytes": 170737664,
+            "cpu_percent": 19.3,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": false,
+          "samples": []
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:14.888Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 21.3,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33800192,
+            "cpu_percent": 12.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 1.5,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35176448,
+            "cpu_percent": 6.7,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 300598400,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 261931608,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 7537168,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 43369096,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:15.161Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120127488,
+            "cpu_percent": 13.2,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33800192,
+            "cpu_percent": 7.4,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0.8,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35176448,
+            "cpu_percent": 4.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 300352640,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 261915224,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 7504400,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 43336328,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:15.384Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 3.2,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33800192,
+            "cpu_percent": 1.8,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35192832,
+            "cpu_percent": 1.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 300057728,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 261587544,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 7340560,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 42730120,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:15.609Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 1.6,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33800192,
+            "cpu_percent": 1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35192832,
+            "cpu_percent": 0.7,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 300008576,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 261554776,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 7340560,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 42812040,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:15.830Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0.8,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0.7,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 39552128,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 261472856,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6324752,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 42812040,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:16.051Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0.3,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38438016,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14844504,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28263048,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:16.273Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38438016,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14844504,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28263048,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:16.494Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38339712,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14828120,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28148360,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:16.715Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38339712,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14828120,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28148360,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:16.946Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35356672,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14828120,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28033672,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:17.166Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0.7,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28246664,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:17.390Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28082824,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:17.608Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0.2,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28082824,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:17.831Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:18.048Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:18.271Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:18.492Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:18.714Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:18.935Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:19.155Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:19.379Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15925248,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6160912,
+              "disk_read_bytes": 12288,
+              "disk_write_bytes": 4096,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:19.599Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 120143872,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15908864,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38274176,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6095376,
+              "disk_read_bytes": 65536,
+              "disk_write_bytes": 8192,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:19.821Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 119996416,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15908864,
+            "cpu_percent": 0.4,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38126720,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6095376,
+              "disk_read_bytes": 65536,
+              "disk_write_bytes": 8192,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:20.044Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 119996416,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15908864,
+            "cpu_percent": 0.1,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38126720,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 6095376,
+              "disk_read_bytes": 65536,
+              "disk_write_bytes": 8192,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      },
+      {
+        "at": "2026-08-15T22:50:20.264Z",
+        "processes": [
+          {
+            "pid": 60496,
+            "ppid": 1,
+            "rss_bytes": 55689216,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:48:49 2026"
+          },
+          {
+            "pid": 63009,
+            "ppid": 1,
+            "rss_bytes": 119996416,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:13 2026"
+          },
+          {
+            "pid": 63069,
+            "ppid": 1,
+            "rss_bytes": 33816576,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63071,
+            "ppid": 1,
+            "rss_bytes": 15908864,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          },
+          {
+            "pid": 63072,
+            "ppid": 1,
+            "rss_bytes": 35586048,
+            "cpu_percent": 0,
+            "process_start_identity": "Sat Aug 15 23:50:14 2026"
+          }
+        ],
+        "rusage": {
+          "available": true,
+          "samples": [
+            {
+              "pid": 63009,
+              "phys_footprint_bytes": 38126720,
+              "disk_read_bytes": 20480,
+              "disk_write_bytes": 65536,
+              "process_start_identity": "Sat Aug 15 23:50:13 2026"
+            },
+            {
+              "pid": 60496,
+              "phys_footprint_bytes": 19220544,
+              "disk_read_bytes": 57344,
+              "disk_write_bytes": 36864,
+              "process_start_identity": "Sat Aug 15 23:48:49 2026"
+            },
+            {
+              "pid": 63069,
+              "phys_footprint_bytes": 14811736,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63071,
+              "phys_footprint_bytes": 5964304,
+              "disk_read_bytes": 65536,
+              "disk_write_bytes": 8192,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            },
+            {
+              "pid": 63072,
+              "phys_footprint_bytes": 28066440,
+              "disk_read_bytes": 0,
+              "disk_write_bytes": 0,
+              "process_start_identity": "Sat Aug 15 23:50:14 2026"
+            }
+          ]
+        }
+      }
+    ],
+    "readiness": {
+      "pids": [
+        63009,
+        60496
+      ],
+      "roles": {
+        "60496": "connectd",
+        "63009": "tauri"
+      }
+    },
+    "longest_stable_streak_ms": 5102.386541999993,
+    "outcome": "quiescent"
+  },
+  "quiescence": {
+    "baseline_processes": [
+      {
+        "pid": 60496,
+        "ppid": 1,
+        "rss_bytes": 55689216,
+        "cpu_percent": 0,
+        "process_start_identity": "Sat Aug 15 23:48:49 2026"
+      },
+      {
+        "pid": 63009,
+        "ppid": 1,
+        "rss_bytes": 119996416,
+        "cpu_percent": 0,
+        "process_start_identity": "Sat Aug 15 23:50:13 2026"
+      },
+      {
+        "pid": 63069,
+        "ppid": 1,
+        "rss_bytes": 33816576,
+        "cpu_percent": 0,
+        "process_start_identity": "Sat Aug 15 23:50:14 2026"
+      },
+      {
+        "pid": 63071,
+        "ppid": 1,
+        "rss_bytes": 15908864,
+        "cpu_percent": 0,
+        "process_start_identity": "Sat Aug 15 23:50:14 2026"
+      },
+      {
+        "pid": 63072,
+        "ppid": 1,
+        "rss_bytes": 35586048,
+        "cpu_percent": 0,
+        "process_start_identity": "Sat Aug 15 23:50:14 2026"
+      }
+    ],
+    "baseline_rusage": {
+      "available": true,
+      "samples": [
+        {
+          "pid": 63009,
+          "phys_footprint_bytes": 38126720,
+          "disk_read_bytes": 20480,
+          "disk_write_bytes": 65536,
+          "process_start_identity": "Sat Aug 15 23:50:13 2026"
+        },
+        {
+          "pid": 60496,
+          "phys_footprint_bytes": 19220544,
+          "disk_read_bytes": 57344,
+          "disk_write_bytes": 36864,
+          "process_start_identity": "Sat Aug 15 23:48:49 2026"
+        },
+        {
+          "pid": 63069,
+          "phys_footprint_bytes": 14811736,
+          "disk_read_bytes": 0,
+          "disk_write_bytes": 0,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        },
+        {
+          "pid": 63071,
+          "phys_footprint_bytes": 5964304,
+          "disk_read_bytes": 65536,
+          "disk_write_bytes": 8192,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        },
+        {
+          "pid": 63072,
+          "phys_footprint_bytes": 28066440,
+          "disk_read_bytes": 0,
+          "disk_write_bytes": 0,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        }
+      ],
+      "by_pid": {
+        "60496": {
+          "pid": 60496,
+          "phys_footprint_bytes": 19220544,
+          "disk_read_bytes": 57344,
+          "disk_write_bytes": 36864,
+          "process_start_identity": "Sat Aug 15 23:48:49 2026"
+        },
+        "63009": {
+          "pid": 63009,
+          "phys_footprint_bytes": 38126720,
+          "disk_read_bytes": 20480,
+          "disk_write_bytes": 65536,
+          "process_start_identity": "Sat Aug 15 23:50:13 2026"
+        },
+        "63069": {
+          "pid": 63069,
+          "phys_footprint_bytes": 14811736,
+          "disk_read_bytes": 0,
+          "disk_write_bytes": 0,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        },
+        "63071": {
+          "pid": 63071,
+          "phys_footprint_bytes": 5964304,
+          "disk_read_bytes": 65536,
+          "disk_write_bytes": 8192,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        },
+        "63072": {
+          "pid": 63072,
+          "phys_footprint_bytes": 28066440,
+          "disk_read_bytes": 0,
+          "disk_write_bytes": 0,
+          "process_start_identity": "Sat Aug 15 23:50:14 2026"
+        }
+      }
+    },
+    "streak_ms": 5102.38725,
+    "outcome": "accepted"
+  },
+  "process_count": 5,
+  "before": [
+    {
+      "pid": 60496,
+      "ppid": 1,
+      "rss_bytes": 55689216,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:48:49 2026"
+    },
+    {
+      "pid": 63009,
+      "ppid": 1,
+      "rss_bytes": 119996416,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:13 2026"
+    },
+    {
+      "pid": 63069,
+      "ppid": 1,
+      "rss_bytes": 33816576,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    },
+    {
+      "pid": 63071,
+      "ppid": 1,
+      "rss_bytes": 15908864,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    },
+    {
+      "pid": 63072,
+      "ppid": 1,
+      "rss_bytes": 35586048,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    }
+  ],
+  "after": [
+    {
+      "pid": 60496,
+      "ppid": 1,
+      "rss_bytes": 55689216,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:48:49 2026"
+    },
+    {
+      "pid": 63009,
+      "ppid": 1,
+      "rss_bytes": 111788032,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:13 2026"
+    },
+    {
+      "pid": 63069,
+      "ppid": 1,
+      "rss_bytes": 33767424,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    },
+    {
+      "pid": 63071,
+      "ppid": 1,
+      "rss_bytes": 15859712,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    },
+    {
+      "pid": 63072,
+      "ppid": 1,
+      "rss_bytes": 35504128,
+      "cpu_percent": 0,
+      "process_start_identity": "Sat Aug 15 23:50:14 2026"
+    }
+  ],
+  "per_pid_deltas": [
+    {
+      "pid": 63009,
+      "process_start_identity_before": "Sat Aug 15 23:50:13 2026",
+      "process_start_identity_after": "Sat Aug 15 23:50:13 2026",
+      "disk_read_bytes_before": 20480,
+      "disk_read_bytes_after": 20480,
+      "disk_read_bytes_delta": 0,
+      "disk_write_bytes_before": 65536,
+      "disk_write_bytes_after": 65536,
+      "disk_write_bytes_delta": 0
+    },
+    {
+      "pid": 60496,
+      "process_start_identity_before": "Sat Aug 15 23:48:49 2026",
+      "process_start_identity_after": "Sat Aug 15 23:48:49 2026",
+      "disk_read_bytes_before": 57344,
+      "disk_read_bytes_after": 57344,
+      "disk_read_bytes_delta": 0,
+      "disk_write_bytes_before": 36864,
+      "disk_write_bytes_after": 36864,
+      "disk_write_bytes_delta": 0
+    },
+    {
+      "pid": 63069,
+      "process_start_identity_before": "Sat Aug 15 23:50:14 2026",
+      "process_start_identity_after": "Sat Aug 15 23:50:14 2026",
+      "disk_read_bytes_before": 0,
+      "disk_read_bytes_after": 0,
+      "disk_read_bytes_delta": 0,
+      "disk_write_bytes_before": 0,
+      "disk_write_bytes_after": 0,
+      "disk_write_bytes_delta": 0
+    },
+    {
+      "pid": 63071,
+      "process_start_identity_before": "Sat Aug 15 23:50:14 2026",
+      "process_start_identity_after": "Sat Aug 15 23:50:14 2026",
+      "disk_read_bytes_before": 65536,
+      "disk_read_bytes_after": 65536,
+      "disk_read_bytes_delta": 0,
+      "disk_write_bytes_before": 8192,
+      "disk_write_bytes_after": 8192,
+      "disk_write_bytes_delta": 0
+    },
+    {
+      "pid": 63072,
+      "process_start_identity_before": "Sat Aug 15 23:50:14 2026",
+      "process_start_identity_after": "Sat Aug 15 23:50:14 2026",
+      "disk_read_bytes_before": 0,
+      "disk_read_bytes_after": 0,
+      "disk_read_bytes_delta": 0,
+      "disk_write_bytes_before": 0,
+      "disk_write_bytes_after": 0,
+      "disk_write_bytes_delta": 0
+    }
+  ],
+  "total_rss_bytes": 252608512,
+  "cpu_percent_sum_sample": 0,
+  "cpu_samples": [
+    {
+      "pid": 60496,
+      "cpu_percent": 0
+    },
+    {
+      "pid": 63009,
+      "cpu_percent": 0
+    },
+    {
+      "pid": 63069,
+      "cpu_percent": 0
+    },
+    {
+      "pid": 63071,
+      "cpu_percent": 0
+    },
+    {
+      "pid": 63072,
+      "cpu_percent": 0
+    }
+  ],
+  "footprint": {
+    "available": true,
+    "total_phys_footprint_bytes": 105223088,
+    "samples": [
+      {
+        "pid": 63009,
+        "phys_footprint_bytes": 37569664
+      },
+      {
+        "pid": 60496,
+        "phys_footprint_bytes": 19220544
+      },
+      {
+        "pid": 63069,
+        "phys_footprint_bytes": 14762584
+      },
+      {
+        "pid": 63071,
+        "phys_footprint_bytes": 5915152
+      },
+      {
+        "pid": 63072,
+        "phys_footprint_bytes": 27755144
+      }
+    ]
+  },
+  "network": {
+    "available": true,
+    "count": 0,
+    "observed_count": 1,
+    "allowed_loopback_count": 1
+  },
+  "file_activity": {
+    "available": true,
+    "count": 0,
+    "disk_read_bytes": 0,
+    "disk_write_bytes": 0,
+    "samples": [
+      {
+        "pid": 63009,
+        "disk_read_bytes": 20480,
+        "disk_write_bytes": 65536
+      },
+      {
+        "pid": 60496,
+        "disk_read_bytes": 57344,
+        "disk_write_bytes": 36864
+      },
+      {
+        "pid": 63069,
+        "disk_read_bytes": 0,
+        "disk_write_bytes": 0
+      },
+      {
+        "pid": 63071,
+        "disk_read_bytes": 65536,
+        "disk_write_bytes": 8192
+      },
+      {
+        "pid": 63072,
+        "disk_read_bytes": 0,
+        "disk_write_bytes": 0
+      }
+    ]
+  },
+  "budgets": {
+    "app_bytes": 170000000,
+    "dmg_bytes": 55000000,
+    "tauri_executable_bytes": 5000000,
+    "daemon_sidecar_bytes": 150000000,
+    "shared_ui_bytes": 16384,
+    "max_process_count": 7,
+    "max_total_rss_bytes": 336000000,
+    "max_total_footprint_bytes": 128000000,
+    "max_cpu_percent_sum": 3,
+    "max_network_connections": 0,
+    "max_file_activity_events": 0
+  },
+  "budget_pass": true,
+  "wakeups": {
+    "available": false,
+    "reason": "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey"
+  }
+}
