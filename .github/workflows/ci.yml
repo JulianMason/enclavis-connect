@@ -32,8 +32,8 @@ jobs:
           rustc -vV | grep -q "host: aarch64-apple-darwin"
       - run: pnpm install --frozen-lockfile
       - run: pnpm run sources:fetch
-      - run: pnpm run ci
       - run: pnpm run release:preview
+      - run: pnpm run ci
       - run: pnpm run test:installed-package
       - run: pnpm run smoke:installed
       - run: pnpm run smoke:host-lifecycle
