@@ -1,50 +1,66 @@
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request } from "node:http";
+import { BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 
 const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 ];
 
-const getJson = (port, path) => new Promise((resolve, reject) => {
-  const req = request({ hostname: "127.0.0.1", port, path }, (response) => {
-    let body = "";
-    response.setEncoding("utf8");
-    response.on("data", (chunk) => { body += chunk; });
-    response.on("end", () => { try { resolve(JSON.parse(body)); } catch (error) { reject(error); } });
-  });
-  req.on("error", reject);
-  req.end();
-});
+const getJson = (port, path) => requestJson({ port, path, timeoutMs: 2_000 });
 
-class CdpConnection {
+export class CdpConnection {
   #socket;
   #nextId = 1;
   #pending = new Map();
   #events = new Map();
+  #closed = false;
+  #requestTimeoutMs;
+  #WebSocket;
 
-  constructor(url) { this.url = url; }
+  constructor(url, { requestTimeoutMs = 5_000, connectTimeoutMs = 5_000, WebSocketClass = globalThis.WebSocket } = {}) {
+    this.url = url;
+    this.#requestTimeoutMs = requestTimeoutMs;
+    this.#WebSocket = WebSocketClass;
+    this.connectTimeoutMs = connectTimeoutMs;
+  }
 
   async connect() {
-    const socket = new WebSocket(this.url);
+    if (!this.#WebSocket) throw new Error("Chrome DevTools Protocol requires WebSocket support");
+    const socket = new this.#WebSocket(this.url);
     this.#socket = socket;
-    await new Promise((resolve, reject) => {
+    socket.addEventListener("close", () => this.#fail(new Error("Chrome DevTools Protocol WebSocket closed")), { once: true });
+    socket.addEventListener("error", () => this.#fail(new Error("Chrome DevTools Protocol WebSocket failed")), { once: true });
+    await runBounded(`CDP WebSocket connect ${this.url}`, this.connectTimeoutMs, () => new Promise((resolve, reject) => {
       socket.addEventListener("open", resolve, { once: true });
       socket.addEventListener("error", () => reject(new Error("Chrome DevTools Protocol WebSocket failed")), { once: true });
-    });
+      socket.addEventListener("close", () => reject(new Error("Chrome DevTools Protocol WebSocket closed")), { once: true });
+    }), { onTimeout: (timeout) => this.#fail(timeout) });
     socket.addEventListener("message", (event) => {
-      const message = JSON.parse(String(event.data));
-      if (message.id) {
-        const pending = this.#pending.get(message.id);
-        if (!pending) return;
-        this.#pending.delete(message.id);
-        if (message.error) pending.reject(new Error(message.error.message)); else pending.resolve(message.result);
-      } else this.#events.get(message.method)?.forEach((listener) => listener(message.params));
+      try {
+        const message = JSON.parse(String(event.data));
+        if (message.id !== undefined) {
+          const pending = this.#pending.get(message.id);
+          if (!pending) return;
+          this.#pending.delete(message.id);
+          clearTimeout(pending.timer);
+          if (message.error) pending.reject(new Error(`CDP ${pending.method} failed: ${message.error.message}`)); else pending.resolve(message.result);
+        } else this.#events.get(message.method)?.forEach((listener) => listener(message.params));
+      } catch (error) {
+        this.#fail(new Error("Chrome DevTools Protocol message handling failed", { cause: error }));
+      }
     });
     return this;
+  }
+
+  #fail(reason) {
+    if (this.#closed) return;
+    this.#closed = true;
+    const error = reason instanceof Error ? reason : new Error(String(reason));
+    for (const pending of this.#pending.values()) { clearTimeout(pending.timer); pending.reject(error); }
+    this.#pending.clear();
+    try { this.#socket?.close(); } catch {}
   }
 
   on(method, listener) {
@@ -53,12 +69,14 @@ class CdpConnection {
     this.#events.set(method, listeners);
   }
 
-  send(method, params = {}) {
+  send(method, params = {}, timeoutMs = this.#requestTimeoutMs) {
+    if (this.#closed || !this.#socket) return Promise.reject(new Error(`CDP ${method} cannot send on a closed WebSocket`));
     const id = this.#nextId++;
-    return new Promise((resolve, reject) => {
-      this.#pending.set(id, { resolve, reject });
-      this.#socket.send(JSON.stringify({ id, method, params }));
+    const operation = new Promise((resolve, reject) => {
+      this.#pending.set(id, { method, resolve, reject });
+      try { this.#socket.send(JSON.stringify({ id, method, params })); } catch (error) { this.#pending.delete(id); reject(new Error(`CDP ${method} could not send`, { cause: error })); }
     });
+    return runBounded(`CDP method ${method}`, timeoutMs, () => operation, { onTimeout: (timeout) => this.#fail(timeout) });
   }
 
   async evaluate(expression, awaitPromise = true) {
@@ -67,17 +85,18 @@ class CdpConnection {
     return result.result?.value;
   }
 
-  close() { try { this.#socket.close(); } catch {} }
+  close() { this.#fail(new Error("Chrome DevTools Protocol observer closed")); }
 }
 
 const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
   const deadline = Date.now() + timeoutMs;
   let last;
+  let lastError;
   while (Date.now() < deadline) {
-    try { last = await predicate(); if (last) return last; } catch {}
+    try { last = await predicate(); if (last) return last; } catch (error) { lastError = error; }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  throw new Error(`Chrome observer timed out: ${String(last).slice(0, 500)}`);
+  throw new Error(`Chrome observer timed out: ${String(last).slice(0, 500)}`, { cause: lastError });
 };
 
 export const launchChromeObserver = async () => {
@@ -85,13 +104,19 @@ export const launchChromeObserver = async () => {
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
   const profile = mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-"));
   if (!profile.startsWith(join(tmpdir(), "enclavis-connect-cdp-profile-"))) throw new Error("refusing an unvalidated Chrome profile path");
-  const child = spawn(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnOwnedChild(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], label: "Chrome observer" });
   let stderr = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { stderr += chunk; });
-  const port = await waitFor(() => Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
-  const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
-  const cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
+  let cdp;
+  try {
+    const port = await waitFor(() => Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
+    const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
+    cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
+  } catch (error) {
+    try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
+    throw new Error("Chrome observer startup failed", { cause: error });
+  }
   await cdp.send("Page.enable");
   await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
   await cdp.send("Runtime.enable");
@@ -106,11 +131,8 @@ export const launchChromeObserver = async () => {
   cdp.on("Network.loadingFailed", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }); });
   const close = async () => {
-    try { child.kill("SIGTERM"); } catch {}
-    if (child.exitCode === null) { try { child.kill("SIGTERM"); } catch {} await Promise.race([new Promise((resolve) => child.once("exit", resolve)), wait(2_000)]); }
-    if (child.exitCode === null) { try { child.kill("SIGKILL"); } catch {} await Promise.race([new Promise((resolve) => child.once("exit", resolve)), wait(2_000)]); }
     cdp.close();
-    rmSync(profile, { recursive: true, force: true });
+    try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
   };
   return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, cdp, lifecycleEvents, requestTrace, close };
 };

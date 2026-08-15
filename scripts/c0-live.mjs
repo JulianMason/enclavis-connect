@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { request as httpRequest } from "node:http";
 import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
 import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
+import { removeOwnedDirectory, requestText, runOwnedCommand } from "./bounded-io.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -18,6 +18,7 @@ const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 const proofRoot = join(root, "docs/live-proof/C0", inventory.artifact_set_sha256);
 if (existsSync(proofRoot)) throw new Error(`immutable C0-LIVE proof already exists for artifact set ${inventory.artifact_set_sha256}`);
 const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
+const npxAcceptanceRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
 const ownedStatePresent = () => [".connect-owner", "connect.sqlite", "connect.sqlite-wal", "connect.sqlite-shm", "connectd-owner.sqlite", "connectd-lifecycle.sqlite", "runtime"].some((name) => existsSync(join(data, name)));
@@ -27,7 +28,7 @@ mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); m
 const npmArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).relative_path);
 const dmgArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).relative_path);
 const socket = join(acceptance, "connectd.sock");
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NO_BROWSER: "1" };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NO_BROWSER: "1", ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot };
 const cliPath = join(install, "node_modules/.bin/enclavis-connect");
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
@@ -38,9 +39,9 @@ const sanitize = (value) => {
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, sanitize(entry)]));
   return value;
 };
-const run = (file, args, options = {}) => execFileSync(file, args, { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...options });
+const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `C0 command ${file} ${args.join(" ")}`, ...options });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const publicHttp = (url, options = {}) => new Promise((resolve, reject) => { const parsed = new URL(url); const req = httpRequest({ hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {}, timeout: 5_000 }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode, body: value })); }); req.on("timeout", () => req.destroy(new Error("public browser request timed out"))); req.on("error", reject); if (options.body) req.write(options.body); req.end(); });
+const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
 const getPid = () => { try { const text = execFileSync("launchctl", ["print", productionLaunchLabel], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
 const getTauriPid = (binary) => { try { const candidates = new Set([binary]); try { candidates.add(realpathSync(binary)); } catch {} return Number(execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" }).split("\n").map((line) => line.trim()).map((line) => line.match(/^(\d+)\s+(.+)$/)).find((match) => match && [...candidates].some((candidate) => match[2] === candidate || match[2].startsWith(`${candidate} `)))?.[1] ?? 0) || undefined; } catch { return undefined; } };
 const waitFor = async (predicate, timeoutMs = 10_000, label = "live acceptance state") => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await predicate(); if (value) return value; await wait(50); } throw new Error(`timed out waiting for ${label}`); };
@@ -50,9 +51,9 @@ const browserUrl = (output) => output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticke
 const transcript = [];
 const event = (surface, action, outcome) => transcript.push({ surface, action, outcome });
 let tauriForcedQuit = false;
-const statusFromCli = () => JSON.parse(run(cliPath, ["status"]));
+const statusFromCli = async () => JSON.parse(await run(cliPath, ["status"]));
 const openObservedBrowser = async () => {
-  const output = run(cliPath, ["open"]);
+  const output = await run(cliPath, ["open"]);
   const url = browserUrl(output);
   if (!url) throw new Error("public installed CLI did not return a capability URL");
   const observer = await launchChromeObserver();
@@ -77,11 +78,11 @@ let mount;
 let evidence = [];
 try {
   if (inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run") throw new Error("release inventory is not the C0 ad-hoc preview inventory");
-  run("npm", ["install", "--ignore-scripts", "--prefix", install, npmArtifact], { stdio: "pipe" });
+  await run("npm", ["install", "--ignore-scripts", "--prefix", install, npmArtifact], { stdio: "pipe" });
   if (!existsSync(cliPath) || !lstatSync(cliPath).isSymbolicLink()) throw new Error("exact npm tarball did not install the public CLI");
   const packageRoot = realpathSync(join(install, "node_modules/enclavis-connect"));
   if (fileSha(join(packageRoot, "dist/runtime/connectd-macos-arm64")) !== inventory.daemon_sidecar_sha256) throw new Error("installed npm sidecar digest differs from inventory");
-  run(cliPath, ["install"]);
+  await run(cliPath, ["install"]);
   const beforePid = await waitFor(() => getPid(), 10_000, "initial connectd owner");
   browser = await openObservedBrowser();
   if (!browser.rendered.text.includes("refresh 1")) throw new Error("real browser did not render its initial status refresh");
@@ -95,7 +96,7 @@ try {
   const getRejected = await publicHttp(`${origin}/v1/ui/status`, { method: "GET", headers: { Host: host, Origin: origin, Authorization: `Bearer ${session}` } });
   const replay = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: host, Origin: origin, Authorization: `Bearer ${new URL(browser.url).hash.slice("#ticket=".length)}` } });
   if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || getRejected.status !== 405 || replay.status !== 401) throw new Error("browser security-negative result did not fail closed");
-  const expiredUrl = browserUrl(run(cliPath, ["open"]));
+  const expiredUrl = browserUrl(await run(cliPath, ["open"]));
   if (!expiredUrl) throw new Error("expired-ticket setup did not return a capability");
   await wait(60_500);
   const expiredOrigin = new URL(expiredUrl).origin;
@@ -133,7 +134,7 @@ try {
   tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "initial installed Tauri process");
   const tauriRendered = await observeInstalledTauri("tauri-initial.png");
   evidence.push(tauriRendered.evidence_path);
-  const tauriStatus = statusFromCli();
+  const tauriStatus = await statusFromCli();
   if (tauriStatus.database.owner !== "connectd") throw new Error("installed Launch Services Tauri app did not observe the one connectd owner");
   const webkitBaselinePids = listWebkitPids();
   const integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid, webkitBaselinePids });
@@ -165,14 +166,14 @@ try {
   if (afterTauriQuitPid !== recoveredPid) throw new Error("fully quitting the Tauri control panel changed the connectd owner");
   evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd" }));
 
-  run(cliPath, ["install"]);
+  await run(cliPath, ["install"]);
   const browserPreserve = await openObservedBrowser();
   await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve completion"); const browserPreserveUi = { text: "launchd owner absent and state preserved" };
   await browserPreserve.observer.close(); browser = undefined;
   await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve terminal state");
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: true, ui_outcome: browserPreserveUi.text });
-  run(cliPath, ["install"]);
+  await run(cliPath, ["install"]);
   const browserRemove = await openObservedBrowser();
   await clickUi(browserRemove.observer, "uninstall-remove"); await waitFor(() => !getPid() && !ownedStatePresent(), 20_000, "browser uninstall-remove completion"); const browserRemoveUi = { text: "launchd owner absent and state removed" };
   await browserRemove.observer.close();
@@ -180,13 +181,13 @@ try {
   if (ownedStatePresent()) throw new Error("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: true, ui_outcome: browserRemoveUi.text });
 
-  run(cliPath, ["install"]);
+  await run(cliPath, ["install"]);
   launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "Tauri preserve-action process");
   const tauriPreserve = await observeInstalledTauri("tauri-preserve.png");
   evidence.push(tauriPreserve.evidence_path);
   launchTauri(["--c0-lifecycle=uninstall-preserve"]); await waitFor(() => !getPid() && existsSync(join(data, "connect.sqlite")), 20_000, "Tauri uninstall-preserve completion"); await stopTauri(tauriBinary); tauriPid = undefined;
   if (!existsSync(join(data, "connect.sqlite"))) throw new Error("Tauri uninstall-preserve did not preserve state");
-  run(cliPath, ["install"]);
+  await run(cliPath, ["install"]);
   launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "Tauri remove-action process");
   const tauriRemove = await observeInstalledTauri("tauri-remove.png");
   evidence.push(tauriRemove.evidence_path);
@@ -194,7 +195,7 @@ try {
   if (ownedStatePresent()) throw new Error("Tauri uninstall-remove did not remove Connect-owned state");
   evidence.push(record("cleanup.json", { browser_preserve: true, browser_remove: true, tauri_preserve: true, tauri_remove: true, state_preserved_then_removed: true, public_ui_actions_completed: true }));
 
-  const npxProof = JSON.parse(execFileSync(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, encoding: "utf8" }));
+  const npxProof = JSON.parse(await runOwnedCommand(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 60_000, gracefulMs: 2_000, hardMs: 2_000, label: "C0 npx real-browser smoke stage" }));
   evidence.push(record("npx-real-browser-open.json", npxProof));
   evidence.push(record("integrated-resource-measurement.json", integratedResourceMeasurement));
   evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
@@ -215,6 +216,7 @@ try {
   if (browser) await browser.observer.close().catch(() => undefined);
   if (tauriBinary) await stopTauri(tauriBinary).catch(() => undefined);
   if (mount) { try { execFileSync("hdiutil", ["detach", mount], { stdio: "ignore" }); } catch {} }
-  if (existsSync(cliPath)) { try { run(cliPath, ["uninstall", "--remove"]); } catch {} }
-  rmSync(acceptance, { recursive: true, force: true });
+  if (existsSync(cliPath)) { try { await run(cliPath, ["uninstall", "--remove"]); } catch {} }
+  removeOwnedDirectory(npxAcceptanceRoot, "enclavis-connect-npx-browser-");
+  removeOwnedDirectory(acceptance, "enclavis-connect-c0-live-");
 }
