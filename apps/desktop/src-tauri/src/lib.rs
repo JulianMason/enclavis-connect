@@ -136,8 +136,10 @@ fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
         std::fs::write(path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     }
     #[cfg(target_os = "macos")]
-    if let Some(path) = C0_SCREENSHOT_PATH.get() && !C0_SCREENSHOT_CAPTURED.swap(true, Ordering::AcqRel) {
-        capture_webview(&window, path.clone(), title)?;
+    if let Some(path) = C0_SCREENSHOT_PATH.get() {
+        if !C0_SCREENSHOT_CAPTURED.swap(true, Ordering::AcqRel) {
+            capture_webview(&window, path.clone(), title)?;
+        }
     }
     Ok(())
 }
