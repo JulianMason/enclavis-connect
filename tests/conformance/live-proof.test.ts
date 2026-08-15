@@ -278,7 +278,7 @@ describe("C0-LIVE fail-closed validation", () => {
        writeFileSync(manifestPath, JSON.stringify(manifest));
        writeEvidence(fixture, {
           "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
-         "browser-security.json": { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", get_status_rejected: "rejected", replayed_ticket: "rejected", expired_ticket: "rejected", all_rejected: true },
+          "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
           "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256 },
          "owner-snapshots.json": { browser: { digest: "" }, tauri: { digest: "" }, recovery: { digest: "recovery" } },
          "public-transcript.json": { schema: "C0PublicTranscriptV1", all_paths_redacted: true, events: [{}, {}, {}, {}] },
@@ -288,10 +288,19 @@ describe("C0-LIVE fail-closed validation", () => {
          "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
          "resource-measurement.json": report,
        });
-       expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
-       expect(() => validateSelected(fixture)).not.toThrow();
-       manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-       report.footprint.total_phys_footprint_bytes = 128000001;
+        expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
+        expect(() => validateSelected(fixture)).not.toThrow();
+        const securityPath = join(fixture.bundle, "evidence/browser-security.json");
+        writeFileSync(securityPath, `${JSON.stringify({ missing_capability: 200, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })}\n`);
+        manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/browser-security.json" ? { ...entry, sha256: sha(readFileSync(securityPath)) } : entry);
+        writeFileSync(manifestPath, JSON.stringify(manifest));
+        expect(() => validateSelected(fixture)).toThrow(/security-negative evidence is incomplete/);
+        writeFileSync(securityPath, `${JSON.stringify({ missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })}\n`);
+        manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+        manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/browser-security.json" ? { ...entry, sha256: sha(readFileSync(securityPath)) } : entry);
+        writeFileSync(manifestPath, JSON.stringify(manifest));
+        report.footprint.total_phys_footprint_bytes = 128000001;
        report.footprint.samples[0].phys_footprint_bytes = 127999999;
        report.budget_pass = true;
        writeFileSync(measurement, `${JSON.stringify(report)}\n`);
