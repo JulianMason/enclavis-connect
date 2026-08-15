@@ -75,10 +75,10 @@ export const resourceDeltas = (before, after) => {
   const byPid = Object.fromEntries(before.samples.map((sample) => [sample.pid, sample]));
   return after.samples.map((sample) => ({ pid: sample.pid, process_start_identity_before: byPid[sample.pid]?.process_start_identity ?? null, process_start_identity_after: sample.process_start_identity ?? null, disk_read_bytes_before: byPid[sample.pid]?.disk_read_bytes ?? null, disk_read_bytes_after: sample.disk_read_bytes, disk_read_bytes_delta: byPid[sample.pid] ? sample.disk_read_bytes - byPid[sample.pid].disk_read_bytes : null, disk_write_bytes_before: byPid[sample.pid]?.disk_write_bytes ?? null, disk_write_bytes_after: sample.disk_write_bytes, disk_write_bytes_delta: byPid[sample.pid] ? sample.disk_write_bytes - byPid[sample.pid].disk_write_bytes : null }));
 };
-export const sameQuiescenceSnapshot = (before, after) => {
+export const nonGrowingQuiescenceSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes && prior[sample.pid].phys_footprint_bytes === sample.phys_footprint_bytes);
+  return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes && sample.phys_footprint_bytes <= prior[sample.pid].phys_footprint_bytes);
 };
 const sameProcessSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
@@ -167,7 +167,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
     validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
     const current = await sample(currentPids);
     settling.push({ at: new Date().toISOString(), processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } });
-    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && sameQuiescenceSnapshot(previous.rusage.samples, current.rusage.samples);
+    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && nonGrowingQuiescenceSnapshot(previous.rusage.samples, current.rusage.samples);
     if (stable) stableStartedAt ??= monotonicNow(); else stableStartedAt = undefined;
     if (stableStartedAt !== undefined && monotonicNow() - stableStartedAt >= quiescenceMs) { observedQuiescenceMs = monotonicNow() - stableStartedAt; baseline = current; break; }
     previous = current;

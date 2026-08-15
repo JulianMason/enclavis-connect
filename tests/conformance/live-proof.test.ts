@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import Ajv from "ajv";
-import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, resourceDeltas, sameQuiescenceSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
 import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 
@@ -164,8 +164,27 @@ describe("C0-LIVE fail-closed validation", () => {
   });
 
   it("rejects PID reuse instead of treating it as a zero delta", () => {
-    expect(sameQuiescenceSnapshot([{ pid: 10, process_start_identity: "a", disk_read_bytes: 1, disk_write_bytes: 1 }], [{ pid: 10, process_start_identity: "b", disk_read_bytes: 1, disk_write_bytes: 1 }])).toBe(false);
+    expect(nonGrowingQuiescenceSnapshot([{ pid: 10, process_start_identity: "a", disk_read_bytes: 1, disk_write_bytes: 1 }], [{ pid: 10, process_start_identity: "b", disk_read_bytes: 1, disk_write_bytes: 1 }])).toBe(false);
     expect(resourceDeltas({ samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 10, disk_write_bytes: 20 }] }, { samples: [{ pid: 10, process_start_identity: "b", disk_read_bytes: 10, disk_write_bytes: 20 }] })[0].process_start_identity_after).toBe("b");
+  });
+
+  it("accepts strictly decreasing per-process footprints", async () => {
+    const settlePollMs = 0;
+    const quiescenceMs = 500;
+    const tickMs = 100;
+    const settleTimeoutMs = 15_000;
+    const startingFootprint = Math.ceil((settleTimeoutMs + quiescenceMs + settlePollMs) / tickMs) + 1;
+    let calls = 0;
+    const adapters = syntheticAdapters(() => syntheticSample(startingFootprint - calls++), { tickMs });
+    const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs, settlePollMs, quiescenceMs, adapters });
+    expect(report.quiescence.outcome).toBe("accepted");
+  });
+
+  it("rejects one process growth even when aggregate footprint falls", () => {
+    const before = [10, 10, 10].map((phys_footprint_bytes, index) => ({ pid: index + 10, process_start_identity: "start", phys_footprint_bytes, disk_read_bytes: 0, disk_write_bytes: 0 }));
+    const after = [11, 8, 10].map((phys_footprint_bytes, index) => ({ pid: index + 10, process_start_identity: "start", phys_footprint_bytes, disk_read_bytes: 0, disk_write_bytes: 0 }));
+    expect(after.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0)).toBeLessThan(before.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0));
+    expect(nonGrowingQuiescenceSnapshot(before, after)).toBe(false);
   });
 
   it("confines startup I/O to settling and never retries a dirty measurement window", async () => {
@@ -179,6 +198,10 @@ describe("C0-LIVE fail-closed validation", () => {
 
   it("blocks when bounded quiescence cannot be established", async () => {
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: -1, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: Date.now(), disk_write_bytes: 0 }] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } });
+  });
+
+  it("resets quiescence when rusage is unavailable", async () => {
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: false, samples: [] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
   });
 
   it("waits through delayed GPU growth before accepting the first quiet baseline", async () => {
@@ -198,8 +221,10 @@ describe("C0-LIVE fail-closed validation", () => {
   });
 
   it("fails a stable over ceiling baseline without waiting for a lower plateau", async () => {
-    const adapters = syntheticAdapters(() => syntheticSample(128000001));
+    let windowSamples = 0;
+    const adapters = syntheticAdapters((phase) => { if (phase === "window") windowSamples += 1; return syntheticSample(128000001); });
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 5000, settlePollMs: 0, quiescenceMs: 500, adapters })).rejects.toMatchObject({ report: { total_phys_footprint_bytes: 128000003, violations: { total_phys_footprint_bytes: true } } });
+    expect(windowSamples).toBe(0);
   });
 
   it("takes exactly one measurement sample after settling", async () => {
