@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import Ajv from "ajv";
-import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
 import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 
@@ -183,7 +183,91 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(5000);
     expect(report.before.map(({ pid }) => pid)).toEqual([10, 11, 12]);
     expect(report.after.map(({ pid }) => pid)).toEqual([10, 11, 12]);
+    expect(report.pids).toContain(12);
+    expect(report.webkit_child_pids).toEqual([12]);
+    expect(report.footprint.samples.map(({ pid }) => pid)).toContain(12);
+    expect(report.budgets.max_network_connections).toBe(0);
+    expect(report.budgets.max_file_activity_events).toBe(0);
     expect(sleeps).toContain(5000);
+  });
+
+  it("scopes readiness quiescence to the app and daemon while measuring WebKit fully", async () => {
+    let clock = 0;
+    let calls = 0;
+    let measuring = false;
+    const oldPredicateResults: boolean[] = [];
+    const sample = () => {
+      const webkitRead = measuring ? 0 : calls;
+      const webkitFootprint = measuring ? 1 : calls + 1;
+      const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? webkitFootprint : 1, disk_read_bytes: pid === 12 ? webkitRead : 0, disk_write_bytes: 0 }));
+      if (!measuring && calls > 0) oldPredicateResults.push(nonGrowingQuiescenceSnapshot(previousSamples, samples));
+      previousSamples = samples;
+      calls += 1;
+      return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+    };
+    let previousSamples = [{ pid: 10, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }];
+    const report = await measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      adapters: {
+        listWebkitPids: async () => [12],
+        processIds: async () => [10, 11, 12],
+        helper: { available: true },
+        sample,
+        sleep: async (milliseconds: number) => { measuring ||= milliseconds === 5000; clock += milliseconds; },
+        now: () => clock,
+        networkConnections: async () => ({ available: true, count: 0 }),
+      },
+    });
+    expect(oldPredicateResults.length).toBeGreaterThan(1);
+    expect(oldPredicateResults.every((stable) => stable === false)).toBe(true);
+    expect(report.quiescence.outcome).toBe("accepted");
+    expect(report.settling.readiness).toEqual({ pids: [10, 11], roles: { "10": "tauri", "11": "connectd" } });
+    expect(report.pids).toEqual([10, 11, 12]);
+    expect(report.webkit_child_pids).toEqual([12]);
+    expect(report.footprint.samples.map(({ pid }) => pid)).toEqual([10, 11, 12]);
+  });
+
+  it.each([["app", 10], ["daemon", 11]] as const)("still resets readiness when the %s moves", async (_role, movingPid) => {
+    let clock = 0;
+    let calls = 0;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      adapters: {
+        listWebkitPids: async () => [12],
+        processIds: async () => [10, 11, 12],
+        helper: { available: true },
+        sample: async () => {
+          calls += 1;
+          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: pid === movingPid ? calls : 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+        },
+        sleep: async (milliseconds: number) => { clock += milliseconds; },
+        now: () => clock,
+      },
+    })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
+  });
+
+  it("keeps WebKit activity in the measured window budget", async () => {
+    let clock = 0;
+    let measuring = false;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      adapters: {
+        listWebkitPids: async () => [12],
+        processIds: async () => [10, 11, 12],
+        helper: { available: true },
+        sample: async () => {
+          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: pid === 12 && measuring ? 1 : 0, disk_write_bytes: 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+        },
+        sleep: async (milliseconds: number) => { measuring ||= milliseconds === 5000; clock += milliseconds; },
+        now: () => clock,
+        networkConnections: async () => ({ available: true, count: 0 }),
+      },
+    })).rejects.toMatchObject({ name: "IdleResourceBudgetError", report: { pids: [10, 11, 12], webkit_child_pids: [12], footprint: { samples: [{ pid: 10 }, { pid: 11 }, { pid: 12 }] }, file_activity: { count: 1 }, budget_pass: false } });
   });
 
   it("blocks persistent absence after consuming the immutable settling deadline", async () => {
@@ -283,19 +367,84 @@ describe("C0-LIVE fail-closed validation", () => {
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: false, samples: [] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
   });
 
-  it("waits through delayed GPU growth before accepting the first quiet baseline", async () => {
+  it("fails closed when available rusage samples contain no readiness pids", async () => {
+    let clock = 0;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      adapters: {
+        listWebkitPids: async () => [12],
+        processIds: async () => [10, 11, 12],
+        helper: { available: true },
+        sample: async () => {
+          const samples = [77, 88, 99].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+        },
+        sleep: async (milliseconds: number) => { clock += milliseconds; },
+        now: () => clock,
+      },
+    })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached", readiness: { missing_pids: [10, 11] } } } });
+  });
+
+  it("fails closed when one readiness pid is absent from available samples", async () => {
+    let clock = 0;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      adapters: {
+        listWebkitPids: async () => [12],
+        processIds: async () => [10, 11, 12],
+        helper: { available: true },
+        sample: async () => {
+          const samples = [10, 12, 77].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+        },
+        sleep: async (milliseconds: number) => { clock += milliseconds; },
+        now: () => clock,
+      },
+    })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached", readiness: { missing_pids: [11] } } } });
+  });
+
+  it("keeps empty quiescence snapshots true in isolation", () => {
+    expect(nonGrowingQuiescenceSnapshot([], [])).toBe(true);
+  });
+
+  it("requires rusage sample PID identity, not matching cardinality", async () => {
+    const temp = mkdtempSync(join(tmpdir(), "enclavis-rusage-test-"));
+    const helper = join(temp, "helper.sh");
+    writeFileSync(helper, "#!/bin/sh\nprintf '%s\\n' '{\"pid\":77,\"phys_footprint_bytes\":1}' '{\"pid\":88,\"phys_footprint_bytes\":1}' '{\"pid\":99,\"phys_footprint_bytes\":1}'\n");
+    chmodSync(helper, 0o755);
+    try {
+      await expect(rusageSnapshot([10, 11, 12], { available: true, binary: helper })).resolves.toMatchObject({ available: false, samples: [{ pid: 77 }, { pid: 88 }, { pid: 99 }] });
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
+  });
+
+  it("does not wait through WebKit growth before accepting the first quiet baseline", async () => {
     let calls = 0;
     const adapters = syntheticAdapters(() => syntheticSample(calls++ < 3 ? 1 : 2));
     const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, adapters, settleTimeoutMs: 15000, settlePollMs: 0, quiescenceMs: 500 });
     expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(500);
     expect(report.footprint.total_phys_footprint_bytes).toBe(4);
-    expect(calls).toBeGreaterThanOrEqual(8);
+    expect(calls).toBe(4);
   });
 
   it("does not reset the immutable deadline while footprint growth continues", async () => {
     let calls = 0;
-    const adapters = syntheticAdapters(() => syntheticSample(++calls));
-    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters })).rejects.toMatchObject({ report: { settling: { outcome: "quiescence_not_reached", timeout_ms: 1000 } } });
+    const adapters = syntheticAdapters(() => {
+      const current = syntheticSample(1);
+      current.rusage.samples[0].phys_footprint_bytes = ++calls;
+      return current;
+    });
+    try {
+      await measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters });
+      throw new Error("expected quiescence failure");
+    } catch (error) {
+      expect(error).toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached", timeout_ms: 1000 } } });
+      expect((error as Error).message.length).toBeLessThan(2000);
+      expect((error as IdleResourceQuiescenceError).report.settling.snapshots.length).toBeGreaterThan(1);
+    }
     expect(calls).toBeLessThan(20);
   });
 

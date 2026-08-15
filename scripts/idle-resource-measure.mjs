@@ -95,7 +95,8 @@ export class IdleResourceBudgetError extends Error {
 }
 export class IdleResourceQuiescenceError extends Error {
   constructor(report) {
-    super(`idle resource quiescence not reached: ${JSON.stringify({ settling: report.settling, quiescence: report.quiescence })}`);
+    const summary = { outcome: report.settling.outcome, timeout_ms: report.settling.timeout_ms, quiescence_ms: report.settling.quiescence_ms, poll_ms: report.settling.poll_ms, snapshot_count: report.settling.snapshots.length, longest_stable_streak_ms: report.settling.longest_stable_streak_ms, readiness: report.settling.readiness };
+    super(`idle resource quiescence not reached: ${JSON.stringify(summary)}`);
     this.name = "IdleResourceQuiescenceError";
     this.report = report;
   }
@@ -115,14 +116,15 @@ export const validateRusageSamples = (samples) => {
     }
   }
 };
-const rusageSnapshot = async (pids, helper) => {
+export const rusageSnapshot = async (pids, helper) => {
   if (!helper.available || !pids.length) return { available: false, samples: [], by_pid: {}, error: helper.error ?? "no process ids" };
   const result = await command(helper.binary, pids.map(String));
   if (!result.ok) return { available: false, samples: [], by_pid: {}, error: diagnostic(result) };
   try {
     const samples = result.stdout.trim().split("\n").filter(Boolean).map(JSON.parse);
     validateRusageSamples(samples);
-    return { available: samples.length === pids.length, samples, by_pid: Object.fromEntries(samples.map((sample) => [sample.pid, sample])) };
+    const samplePids = new Set(samples.map((sample) => sample.pid));
+    return { available: samplePids.size === pids.length && samplePids.size === samples.length && pids.every((pid) => samplePids.has(pid)), samples, by_pid: Object.fromEntries(samples.map((sample) => [sample.pid, sample])) };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("idle resource measurement blocked: implausible phys_footprint_bytes")) throw error;
     return { available: false, samples: [], by_pid: {}, error: { parse: error.message, stdout: result.stdout.slice(0, 2000) } };
@@ -159,8 +161,12 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
   let baseline;
   let stableStartedAt;
   let observedQuiescenceMs;
+  let longestStableStreakMs = 0;
   let currentPids = [];
   let webkitPids = [];
+  const readinessPids = new Set([appPid, daemonPid]);
+  const readinessSamples = (snapshot) => snapshot.rusage.samples.filter(({ pid }) => readinessPids.has(pid));
+  const readiness = { pids: [...readinessPids], roles: { [appPid]: "tauri", [daemonPid]: "connectd" } };
   while (monotonicNow() - settleStartedAt < settleTimeoutMs) {
     webkitPids = await listOwnedWebkitPids();
     if (!webkitPids.length) {
@@ -173,8 +179,11 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
     const current = await sample(currentPids);
     settling.push({ at: new Date().toISOString(), processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } });
-    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && nonGrowingQuiescenceSnapshot(previous.rusage.samples, current.rusage.samples);
-    if (stable) stableStartedAt ??= monotonicNow(); else stableStartedAt = undefined;
+    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && [...readinessPids].every((pid) => previous.rusage.samples.some((sample) => sample.pid === pid) && current.rusage.samples.some((sample) => sample.pid === pid)) && nonGrowingQuiescenceSnapshot(readinessSamples(previous), readinessSamples(current));
+    if (stable) {
+      stableStartedAt ??= monotonicNow();
+      longestStableStreakMs = Math.max(longestStableStreakMs, monotonicNow() - stableStartedAt);
+    } else stableStartedAt = undefined;
     if (stableStartedAt !== undefined && monotonicNow() - stableStartedAt >= quiescenceMs) { observedQuiescenceMs = monotonicNow() - stableStartedAt; baseline = current; break; }
     previous = current;
     await sleep(settlePollMs);
@@ -183,13 +192,14 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     webkitPids = await listOwnedWebkitPids();
     currentPids = await ids(appPid, daemonPid, webkitPids);
     validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
-    throw new IdleResourceQuiescenceError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_ids: currentPids, roles: roleMap(currentPids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
+    readiness.missing_pids = [...readinessPids].filter((pid) => !previous?.rusage?.samples.some((sample) => sample.pid === pid));
+    throw new IdleResourceQuiescenceError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_ids: currentPids, roles: roleMap(currentPids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, readiness, longest_stable_streak_ms: longestStableStreakMs, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
   }
   const before = baseline.processes;
   const rusageBefore = baseline.rusage;
   const baselineFootprint = rusageBefore.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0);
   const baselineViolations = budgetViolations({ processCount: before.length, totalRss: before.reduce((sum, entry) => sum + entry.rss_bytes, 0), footprint: baselineFootprint, cpuSum: before.reduce((sum, entry) => sum + entry.cpu_percent, 0), network: { available: true, count: 0 }, files: { available: true, count: 0 } });
-  if (baselineViolations.total_phys_footprint_bytes) throw new IdleResourceBudgetError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_count: before.length, total_phys_footprint_bytes: baselineFootprint, max_total_footprint_bytes: profile.budgets.max_total_footprint_bytes, settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescent" }, quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" }, budget_pass: false, violations: baselineViolations });
+  if (baselineViolations.total_phys_footprint_bytes) throw new IdleResourceBudgetError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_count: before.length, total_phys_footprint_bytes: baselineFootprint, max_total_footprint_bytes: profile.budgets.max_total_footprint_bytes, settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, readiness, longest_stable_streak_ms: longestStableStreakMs, outcome: "quiescent" }, quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" }, budget_pass: false, violations: baselineViolations });
   const windowStartedAt = Date.now();
   await sleep(durationMs);
   webkitPids = await listOwnedWebkitPids();
@@ -213,7 +223,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
       pids: measuredPids,
       webkit_child_pids: webkitPids,
       roles: roleMap(measuredPids, before, appPid, daemonPid),
-       settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescent" },
+        settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, readiness, longest_stable_streak_ms: longestStableStreakMs, outcome: "quiescent" },
         quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" },
       process_count: after.length,
       before: publicProcesses(before),

@@ -386,6 +386,40 @@
             "snapshots": {
               "type": "array"
             },
+            "readiness": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "pids",
+                "roles"
+              ],
+              "properties": {
+                "pids": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "roles": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "missing_pids": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            },
+            "longest_stable_streak_ms": {
+              "type": "number",
+              "minimum": 0
+            },
             "outcome": {
               "const": "quiescent"
             }
