@@ -1,0 +1,83 @@
+{
+  "schema": "C0PublicTranscriptV1",
+  "started_at": "2026-08-15T20:46:55.004Z",
+  "events": [
+    {
+      "surface": "browser",
+      "action": "render empty projection and authenticated status",
+      "outcome": "pass"
+    },
+    {
+      "surface": "browser",
+      "action": "hidden for one bounded cadence then foregrounded",
+      "outcome": {
+        "before": {
+          "visibility": "visible",
+          "active": true,
+          "status_requests": 6
+        },
+        "during": {
+          "visibility": "hidden",
+          "active": false,
+          "status_requests": 7
+        },
+        "after": {
+          "visibility": "visible",
+          "active": true,
+          "status_requests": 7
+        },
+        "hidden_events": [
+          "init",
+          "DOMContentLoaded",
+          "load",
+          "firstMeaningfulPaintCandidate",
+          "firstContentfulPaint",
+          "firstPaint",
+          "networkAlmostIdle",
+          "firstMeaningfulPaint",
+          "networkIdle",
+          "InteractiveTime"
+        ],
+        "max_in_flight": 1
+      }
+    },
+    {
+      "surface": "tauri",
+      "action": "Launch Services launch and rendered projection",
+      "outcome": "pass"
+    },
+    {
+      "surface": "tauri",
+      "action": "backgrounded for one bounded cadence then foregrounded",
+      "outcome": {
+        "background_frontmost": "Finder",
+        "refresh_process_id": 70110,
+        "refresh_count_before_background": 1,
+        "refresh_count_after_hidden": 1,
+        "refresh_count_after_foreground": 2,
+        "no_periodic_refresh_observable": true
+      }
+    },
+    {
+      "surface": "browser",
+      "action": "uninstall-preserve via rendered UI",
+      "outcome": {
+        "state_preserved": true
+      }
+    },
+    {
+      "surface": "browser",
+      "action": "uninstall-remove via rendered UI",
+      "outcome": {
+        "state_removed": true
+      }
+    }
+  ],
+  "command_forms": [
+    "npm install <exact-tgz>",
+    "installed enclavis-connect open",
+    "npx --yes --package <exact-tgz> -- enclavis-connect open",
+    "open -na <installed-app>"
+  ],
+  "all_paths_redacted": true
+}

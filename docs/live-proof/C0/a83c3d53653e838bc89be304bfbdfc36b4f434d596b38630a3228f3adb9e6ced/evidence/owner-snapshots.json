@@ -1,0 +1,11 @@
+{
+  "browser": {
+    "digest": "f2a0c07a134e9287e870dcd10e9e4a541a5e4fbf95f4c3978ee7a3cc7505ea0c"
+  },
+  "tauri": {
+    "digest": "f2a0c07a134e9287e870dcd10e9e4a541a5e4fbf95f4c3978ee7a3cc7505ea0c"
+  },
+  "recovery": {
+    "digest": "6c155460dc3a4911e862fde0faa92af2df3d612739df01dea6fe5e90a0b934d6"
+  }
+}
