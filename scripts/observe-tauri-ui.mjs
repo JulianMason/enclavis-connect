@@ -60,7 +60,7 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
 };
 
 export const backgroundTauriUi = (installedApp, temporaryRoot) => {
-  execFileSync("open", ["-a", "/System/Library/CoreServices/Finder.app"], { stdio: "ignore" });
+  execFileSync("open", ["-a", "/System/Library/CoreServices/Finder.app"], { stdio: "ignore", timeout: 15_000, killSignal: "SIGKILL" });
   const observed = native(installedApp, temporaryRoot, "inspect");
   if (observed.is_target_frontmost) throw new Error("installed Tauri app remained frontmost after public Launch Services background action");
   return observed;

@@ -11,8 +11,9 @@ import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mj
 const root = new URL("..", import.meta.url).pathname;
 const now = () => new Date().toISOString();
 const startedAt = now();
+const bounded = (timeout) => ({ timeout, killSignal: "SIGKILL" });
 const productionLaunchLabel = `gui/${process.getuid?.() ?? ""}/com.enclavis.connect.connectd`;
-try { execFileSync("launchctl", ["print", productionLaunchLabel], { stdio: "ignore" }); throw new Error("C0-LIVE refuses to mutate an already-loaded production Connect LaunchAgent"); } catch (error) { if (error instanceof Error && error.message.startsWith("C0-LIVE refuses")) throw error; }
+try { execFileSync("launchctl", ["print", productionLaunchLabel], { stdio: "ignore", ...bounded(5_000) }); throw new Error("C0-LIVE refuses to mutate an already-loaded production Connect LaunchAgent"); } catch (error) { if (error instanceof Error && error.message.startsWith("C0-LIVE refuses")) throw error; }
 const inventoryPath = join(root, "artifacts/release-inventory.json");
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 const proofRoot = join(root, "docs/live-proof/C0", inventory.artifact_set_sha256);
@@ -42,8 +43,9 @@ const sanitize = (value) => {
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `C0 command ${file} ${args.join(" ")}`, ...options });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
-const getPid = () => { try { const text = execFileSync("launchctl", ["print", productionLaunchLabel], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
-const getTauriPid = (binary) => { try { const candidates = new Set([binary]); try { candidates.add(realpathSync(binary)); } catch {} return Number(execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8" }).split("\n").map((line) => line.trim()).map((line) => line.match(/^(\d+)\s+(.+)$/)).find((match) => match && [...candidates].some((candidate) => match[2] === candidate || match[2].startsWith(`${candidate} `)))?.[1] ?? 0) || undefined; } catch { return undefined; } };
+const getPid = () => { try { const text = execFileSync("launchctl", ["print", productionLaunchLabel], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], ...bounded(5_000) }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
+const processTable = () => { try { return execFileSync("ps", ["-axo", "pid=,command="], { encoding: "utf8", maxBuffer: 32 * 1024 * 1024, ...bounded(5_000) }); } catch (error) { throw new Error("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
+const getTauriPid = (binary) => { const candidates = new Set([binary]); try { candidates.add(realpathSync(binary)); } catch {} return Number(processTable().split("\n").map((line) => line.trim()).map((line) => line.match(/^(\d+)\s+(.+)$/)).find((match) => match && [...candidates].some((candidate) => match[2] === candidate || match[2].startsWith(`${candidate} `)))?.[1] ?? 0) || undefined; };
 const waitFor = async (predicate, timeoutMs = 10_000, label = "live acceptance state") => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await predicate(); if (value) return value; await wait(50); } throw new Error(`timed out waiting for ${label}`); };
 const record = (name, value) => { const path = join(proofRoot, "evidence", name); mkdirSync(join(proofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
 const recordFile = (name, source) => { const path = join(proofRoot, "evidence", name); mkdirSync(join(proofRoot, "evidence"), { recursive: true }); copyFileSync(source, path); return `evidence/${name}`; };
@@ -62,7 +64,7 @@ const openObservedBrowser = async () => {
 };
 const stopTauri = async (binary) => { const pid = getTauriPid(binary); if (!pid) return; process.kill(pid, "SIGTERM"); try { await waitFor(() => !getTauriPid(binary), 2_000, "installed Tauri graceful termination"); } catch { const remaining = getTauriPid(binary); if (!remaining) return; tauriForcedQuit = true; process.kill(remaining, "SIGKILL"); await waitFor(() => !getTauriPid(binary), 3_000, "installed Tauri forced termination"); } };
 const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
-const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, `--c0-data-dir=${data}`, `--c0-socket=${socket}`, ...args], { env, stdio: "ignore" });
+const launchTauri = (args = []) => execFileSync("open", ["-na", installedApp, "--args", `--c0-observation-path=${tauriObservationPath}`, `--c0-data-dir=${data}`, `--c0-socket=${socket}`, ...args], { env, stdio: "ignore", ...bounded(15_000) });
 const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const temporaryScreenshot = join(acceptance, name);
   const observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath });
@@ -120,13 +122,13 @@ try {
   evidence.push(record("public-browser.json", { host: "browser", status: "pass", observer: "Chrome CDP", rendered_projection: browserRendered.projection, rendered_text: browserRendered.text, browser_status_snapshot_digest: browserSnapshot.digest, browser_status_owner: browserStatus.database.owner, browser_request_trace: browserRequestTrace, exact_ui_build_sha256: uiSha, capability_url: "http://127.0.0.1:<port>/#ticket=<redacted>" }));
   evidence.push(record("browser-security.json", { missing_capability: missing.status, wrong_host: wrongHost.status, wrong_origin: wrongOrigin.status, get_status_rejected: getRejected.status, replayed_ticket: replay.status, expired_ticket: expired.status, all_rejected: true }));
 
-  const attachOutput = execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", dmgArtifact], { encoding: "utf8" });
+  const attachOutput = execFileSync("hdiutil", ["attach", "-nobrowse", "-readonly", dmgArtifact], { encoding: "utf8", ...bounded(60_000) });
   mount = attachOutput.split("\n").map((line) => line.match(/\t(\/Volumes\/.*)$/)?.[1]).find(Boolean);
   if (!mount || !existsSync(join(mount, "Enclavis Connect.app"))) throw new Error("exact DMG did not mount");
-  execFileSync("open", [mount], { stdio: "ignore" });
+  execFileSync("open", [mount], { stdio: "ignore", ...bounded(15_000) });
   const mountedApp = join(mount, "Enclavis Connect.app");
   installedApp = join(installedApps, "Enclavis Connect.app");
-  execFileSync("ditto", [mountedApp, installedApp], { stdio: "ignore" });
+  execFileSync("ditto", [mountedApp, installedApp], { stdio: "ignore", ...bounded(120_000) });
   tauriBinary = join(installedApp, "Contents/MacOS/enclavis-connect-desktop");
   const installedSidecar = join(installedApp, "Contents/MacOS/connectd");
   if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) throw new Error("installed DMG sidecar digest differs from inventory");
@@ -204,7 +206,7 @@ try {
   evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }));
   const idleBehavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: browserRequestTrace.maxInFlight, browser_active_refreshes: browserRequestTrace.status, tauri_background_refreshes: 0 };
   writeProof({ schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }, artifact_sizes: inventory.sizes, resource_measurement: integratedResourceMeasurement, idle_behavior: idleBehavior, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: uiSha, rendered_projection: true, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: uiSha, rendered_projection: true, launch_services: true } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, state_preserved: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true, daemon_survived_browser_quit: true, daemon_survived_tauri_quit: true, browser_hidden_no_periodic: true, tauri_background_no_periodic: true } }, evidence);
-  execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--require-pass", "C0-LIVE", "--artifact-set", inventory.artifact_set_sha256, "--artifact-root", root], { cwd: root, stdio: "inherit" });
+  execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--require-pass", "C0-LIVE", "--artifact-set", inventory.artifact_set_sha256, "--artifact-root", root], { cwd: root, stdio: "inherit", ...bounded(120_000) });
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
 } catch (error) {
   const detail = error instanceof Error ? error.message : String(error);
@@ -215,7 +217,7 @@ try {
 } finally {
   if (browser) await browser.observer.close().catch(() => undefined);
   if (tauriBinary) await stopTauri(tauriBinary).catch(() => undefined);
-  if (mount) { try { execFileSync("hdiutil", ["detach", mount], { stdio: "ignore" }); } catch {} }
+  if (mount) { try { execFileSync("hdiutil", ["detach", mount], { stdio: "ignore", ...bounded(60_000) }); } catch {} }
   if (existsSync(cliPath)) { try { await run(cliPath, ["uninstall", "--remove"]); } catch {} }
   removeOwnedDirectory(npxAcceptanceRoot, "enclavis-connect-npx-browser-");
   removeOwnedDirectory(acceptance, "enclavis-connect-c0-live-");

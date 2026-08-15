@@ -5,7 +5,7 @@ const profilePath = new URL("../docs/live-proof/resource-profile-v1.json", impor
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 
 const command = (file, args, options = {}) => {
-  try { return execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...options }); }
+  try { return execFileSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 10_000, killSignal: "SIGKILL", ...options }); }
   catch { return ""; }
 };
 

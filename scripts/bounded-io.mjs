@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { realpathSync, rmSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 const ownedChild = Symbol("enclavis-connect-owned-child");
 
@@ -18,9 +18,9 @@ export class BoundedOperationError extends Error {
 
 const asError = (value) => value instanceof Error ? value : new Error(String(value));
 
-export const runBounded = (label, timeoutMs, operation, { onTimeout } = {}) => {
+export const runBounded = (label, timeoutMs, operation, { onTimeout, cleanupMs = 2_000 } = {}) => {
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError(`${label} requires a positive timeout`);
-  return new Promise((resolve, reject) => {
+  return new Promise((settle, fail) => {
     let settled = false;
     let timedOut = false;
     let timer;
@@ -33,19 +33,16 @@ export const runBounded = (label, timeoutMs, operation, { onTimeout } = {}) => {
     timer = setTimeout(() => {
       timedOut = true;
       const timeout = new BoundedOperationError(label, timeoutMs);
-      Promise.resolve()
-        .then(() => onTimeout?.(timeout))
+      let cleanupTimer;
+      const cleanup = Promise.resolve().then(() => onTimeout?.(timeout));
+      const cleanupDeadline = new Promise((_, expire) => { cleanupTimer = setTimeout(() => expire(new Error(`${label} timeout cleanup exceeded ${cleanupMs}ms`)), cleanupMs); });
+      Promise.race([cleanup, cleanupDeadline])
         .catch((cleanupError) => { timeout.cleanupError = asError(cleanupError); })
-        .then(() => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          reject(timeout);
-        });
+        .finally(() => { clearTimeout(cleanupTimer); fail(timeout); });
     }, timeoutMs);
     Promise.resolve()
       .then(operation)
-      .then((value) => finish(resolve, value), (error) => finish(reject, error));
+      .then((value) => finish(settle, value), (error) => finish(fail, error));
   });
 };
 
@@ -129,15 +126,17 @@ export const runOwnedCommand = (file, args = [], options = {}) => {
     ...spawnOptions
   } = options;
   let child;
+  let termination;
   let output = "";
   let errorOutput = "";
+  const terminateOnce = () => termination ??= terminateOwnedChild(child, { label, gracefulMs, hardMs });
   const operation = new Promise((resolve, reject) => {
     child = spawnOwnedChild(file, args, { ...spawnOptions, label });
     let outcomeStarted = false;
     const rejectAfterCleanup = (error) => {
       if (outcomeStarted) return;
       outcomeStarted = true;
-      void terminateOwnedChild(child, { label, gracefulMs, hardMs })
+      void terminateOnce()
         .catch((cleanupError) => { error.cleanupError = asError(cleanupError); })
         .finally(() => reject(error));
     };
@@ -159,7 +158,8 @@ export const runOwnedCommand = (file, args = [], options = {}) => {
     });
   });
   return runBounded(label, timeoutMs, () => operation, {
-    onTimeout: () => terminateOwnedChild(child, { label, gracefulMs, hardMs }),
+    onTimeout: () => terminateOnce(),
+    cleanupMs: gracefulMs + 2 * hardMs + 500,
   });
 };
 
@@ -190,10 +190,18 @@ export const requestJson = async ({ host = "127.0.0.1", port, path, timeoutMs = 
   try { return JSON.parse(response.body); } catch (error) { throw new Error(`${label} returned invalid JSON`, { cause: error }); }
 };
 
-export const removeOwnedDirectory = (path, prefix) => {
-  const expectedPrefix = join(tmpdir(), prefix);
-  if (!path.startsWith(expectedPrefix) || path === tmpdir()) throw new Error(`refusing to remove an unvalidated owned temporary path: ${path}`);
-  rmSync(path, { recursive: true, force: true });
+const ownedTempRoots = () => {
+  const base = resolve(tmpdir());
+  try { return [base, realpathSync(base)]; } catch { return [base]; }
 };
+
+export const assertOwnedDirectory = (path, prefix) => {
+  const resolved = typeof path === "string" ? resolve(path) : "";
+  const name = basename(resolved);
+  if (!resolved || !ownedTempRoots().includes(dirname(resolved)) || !name.startsWith(prefix) || name === prefix) throw new Error(`refusing an unvalidated owned temporary path: ${path}`);
+  return resolved;
+};
+
+export const removeOwnedDirectory = (path, prefix) => { rmSync(assertOwnedDirectory(path, prefix), { recursive: true, force: true }); };
 
 export { requestText };

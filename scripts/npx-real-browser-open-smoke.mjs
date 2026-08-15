@@ -1,14 +1,14 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { removeOwnedDirectory, runOwnedCommand } from "./bounded-io.mjs";
+import { assertOwnedDirectory, removeOwnedDirectory, runOwnedCommand } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const artifact = realpathSync(process.argv[2]);
 const configuredAcceptance = process.env.ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT;
-const acceptance = configuredAcceptance ?? mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
-if (!acceptance.startsWith(join(tmpdir(), "enclavis-connect-npx-browser-"))) throw new Error("refusing an unvalidated npx smoke acceptance root");
+const ownsAcceptance = !configuredAcceptance;
+const acceptance = assertOwnedDirectory(configuredAcceptance ?? mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-")), "enclavis-connect-npx-browser-");
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
 const install = join(acceptance, "npm-install");
@@ -33,5 +33,5 @@ try {
 } finally {
   if (observer) await observer.close().catch(() => undefined);
   if (existsSync(cli)) { try { await run(cli, ["uninstall", "--remove"]); } catch {} }
-  removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
+  if (ownsAcceptance) removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
 }

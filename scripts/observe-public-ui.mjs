@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 
 const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -102,8 +102,7 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
 export const launchChromeObserver = async () => {
   const executable = chromeCandidates.find((candidate) => existsSync(candidate));
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
-  const profile = mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-"));
-  if (!profile.startsWith(join(tmpdir(), "enclavis-connect-cdp-profile-"))) throw new Error("refusing an unvalidated Chrome profile path");
+  const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
   const child = spawnOwnedChild(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], label: "Chrome observer" });
   let stderr = "";
   child.stderr.setEncoding("utf8");
@@ -113,15 +112,16 @@ export const launchChromeObserver = async () => {
     const port = await waitFor(() => Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
     const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
+    await cdp.send("Page.enable");
+    await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
+    await cdp.send("Runtime.enable");
+    await cdp.send("Network.enable");
+    await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   } catch (error) {
+    cdp?.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
     throw new Error("Chrome observer startup failed", { cause: error });
   }
-  await cdp.send("Page.enable");
-  await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
-  await cdp.send("Runtime.enable");
-  await cdp.send("Network.enable");
-  await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   const lifecycleEvents = [];
   const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0 };
   const statusRequestIds = new Set();
@@ -129,7 +129,7 @@ export const launchChromeObserver = async () => {
   cdp.on("Network.requestWillBeSent", (event) => { if (event.request.url.endsWith("/v1/ui/status")) { statusRequestIds.add(event.requestId); requestTrace.status += 1; requestTrace.inFlight += 1; requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight); } });
   cdp.on("Network.loadingFinished", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
   cdp.on("Network.loadingFailed", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
-  cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }); });
+  cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {
     cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }

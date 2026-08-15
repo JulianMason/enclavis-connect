@@ -1,10 +1,10 @@
 import { createServer, type Server } from "node:http";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CdpConnection } from "../../scripts/observe-public-ui.mjs";
-import { removeOwnedDirectory, requestJson, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
+import { assertOwnedDirectory, removeOwnedDirectory, requestJson, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
 
 class FakeWebSocket extends EventTarget {
   static instances: FakeWebSocket[] = [];
@@ -89,5 +89,44 @@ describe("bounded observer and owned-process I/O", () => {
       removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
     }
     expect(existsSync(acceptance)).toBe(false);
+  });
+
+  it("refuses to remove a temporary path this harness does not own", () => {
+    const owned = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
+    try {
+      expect(() => removeOwnedDirectory(join(owned, "..", ".."), "enclavis-connect-npx-browser-")).toThrow("unvalidated owned temporary path");
+      expect(() => removeOwnedDirectory(tmpdir(), "enclavis-connect-npx-browser-")).toThrow("unvalidated owned temporary path");
+      expect(() => removeOwnedDirectory(join(tmpdir(), "enclavis-connect-npx-browser-"), "enclavis-connect-npx-browser-")).toThrow("unvalidated owned temporary path");
+      expect(() => removeOwnedDirectory(join(owned, "home"), "enclavis-connect-npx-browser-")).toThrow("unvalidated owned temporary path");
+      expect(() => removeOwnedDirectory("/Users", "enclavis-connect-npx-browser-")).toThrow("unvalidated owned temporary path");
+      expect(assertOwnedDirectory(owned, "enclavis-connect-npx-browser-")).toBe(resolve(owned));
+      expect(existsSync(owned)).toBe(true);
+    } finally {
+      removeOwnedDirectory(owned, "enclavis-connect-npx-browser-");
+    }
+  });
+
+  it("bounds its own timeout cleanup instead of hanging on it", async () => {
+    const started = Date.now();
+    const error = await runBounded("stuck cleanup", 10, () => new Promise(() => undefined), { onTimeout: () => new Promise(() => undefined), cleanupMs: 60 }).catch((value) => value);
+    expect(error.code).toBe("ERR_BOUNDED_TIMEOUT");
+    expect(error.cleanupError.message).toBe("stuck cleanup timeout cleanup exceeded 60ms");
+    expect(Date.now() - started).toBeLessThan(2_000);
+  });
+
+  it("terminates the owned process group exactly once when the deadline and the child outcome race", async () => {
+    const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
+    const marker = join(acceptance, "pid.txt");
+    const childCode = "require('node:fs').writeFileSync(process.argv[1], String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)";
+    try {
+      const error = await runOwnedCommand(process.execPath, ["-e", childCode, marker], { label: "racing child", timeoutMs: 300, gracefulMs: 20, hardMs: 100, stdio: "ignore" }).catch((value) => value);
+      expect(error.code).toBe("ERR_BOUNDED_TIMEOUT");
+      expect(error.cleanupError).toBeUndefined();
+      const pid = Number(readFileSync(marker, "utf8"));
+      expect(pid).toBeGreaterThan(0);
+      expect(() => process.kill(-pid, 0)).toThrow();
+    } finally {
+      removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
+    }
   });
 });
