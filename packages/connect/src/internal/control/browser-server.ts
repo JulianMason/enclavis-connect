@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
@@ -8,6 +7,7 @@ import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
 import { lifecycleCommand } from "../host/lifecycle-actions.js";
+import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -93,8 +93,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
         // Uninstall/stop can terminate this daemon. A detached short-lived
         // child must finish the same lifecycle mapping after its parent exits;
         // it is not a durable owner and carries no alternate product state.
-        const child = spawn(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar } });
-        child.unref();
+         void runOwnedCommand(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${String(action)}` }).catch((error: unknown) => console.error(error));
         send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" })); return;
       }
       send(response, 404, JSON.stringify({ error: "not_found" }));

@@ -736,8 +736,15 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 name = "enclavis-connect-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
 ]

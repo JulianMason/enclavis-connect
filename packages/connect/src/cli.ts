@@ -8,7 +8,7 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
   process.exitCode = 2;
 } else if (command === "open") {
   try {
-    const url = invokePackagedLifecycle(["open"]).trim();
+    const url = (await invokePackagedLifecycle(["open"])).trim();
     process.stdout.write(`Enclavis Connect opened ${url}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Connect browser open failed");
@@ -16,7 +16,7 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
   }
 } else if (command === "install" || command === "start") {
   try {
-    invokePackagedLifecycle([command]);
+    await invokePackagedLifecycle([command]);
     process.stdout.write("connectd launch agent installed and started\n");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd start failed");
@@ -24,7 +24,7 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
   }
 } else if (command === "stop") {
   try {
-    invokePackagedLifecycle(["stop"]);
+    await invokePackagedLifecycle(["stop"]);
     process.stdout.write("connectd stopped\n");
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd stop failed");
@@ -38,7 +38,7 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
     process.exitCode = 2;
   } else {
     try {
-      invokePackagedLifecycle(["uninstall", removeState ? "--remove" : "--preserve"]);
+      await invokePackagedLifecycle(["uninstall", removeState ? "--remove" : "--preserve"]);
       process.stdout.write(`connectd uninstalled; state ${removeState ? "removed" : "preserved"}\n`);
     } catch (error) {
       console.error(error instanceof Error ? error.message : "connectd uninstall failed");

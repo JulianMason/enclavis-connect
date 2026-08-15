@@ -102,6 +102,14 @@ export const spawnOwnedChild = (file, args = [], options = {}) => {
   return child;
 };
 
+export const signalLeasedProcess = async (lease, signal, validate) => {
+  if (!lease || !Number.isInteger(lease.pid) || lease.pid <= 0 || typeof lease.executable !== "string" || typeof lease.startGeneration !== "string" || typeof lease.serviceIdentity !== "string") throw new Error(`refusing to signal without a complete ownership lease: ${lease?.reason ?? "missing lease"}`);
+  if (!(await validate(lease))) throw new Error(`refusing to signal ${lease.serviceIdentity}: ownership lease no longer matches`);
+  try { process.kill(lease.pid, signal); } catch (error) {
+    if (error?.code !== "ESRCH") throw new Error(`${lease.serviceIdentity} could not receive ${signal}`, { cause: error });
+  }
+};
+
 export const terminateOwnedChild = async (child, { label = child[ownedChild]?.label ?? "owned child", gracefulMs = 1_000, hardMs = 1_000 } = {}) => {
   if (!child[ownedChild]) throw new Error(`refusing to terminate an unowned child for ${label}`);
   if (child.exitCode === null && child.signalCode === null) signalOwnedChild(child, "SIGTERM");
@@ -151,10 +159,17 @@ export const runOwnedCommand = (file, args = [], options = {}) => {
     child.stdout?.on("data", (chunk) => { output = append(output, chunk); });
     child.stderr?.on("data", (chunk) => { errorOutput = append(errorOutput, chunk); });
     child.once("error", (error) => rejectAfterCleanup(new Error(`${label} could not start`, { cause: error })));
-    child.once("close", (code, signal) => {
-      if (outcomeStarted) return;
-      if (code === 0) { outcomeStarted = true; resolve(output); }
-      else rejectAfterCleanup(new Error(`${label} exited with ${signal ?? `code ${code ?? "unknown"}`}${errorOutput.trim() ? `: ${errorOutput.trim().slice(0, 500)}` : ""}`));
+     child.once("close", (code, signal) => {
+       if (outcomeStarted) return;
+       if (code === 0) { outcomeStarted = true; resolve(output); }
+       else {
+         const error = new Error(`${label} exited with ${signal ?? `code ${code ?? "unknown"}`}${errorOutput.trim() ? `: ${errorOutput.trim().slice(0, 500)}` : ""}`);
+         error.status = code;
+         error.signal = signal;
+         error.stdout = output;
+         error.stderr = errorOutput;
+         rejectAfterCleanup(error);
+       }
     });
   });
   return runBounded(label, timeoutMs, () => operation, {

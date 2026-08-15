@@ -99,11 +99,11 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
   throw new Error(`Chrome observer timed out: ${String(last).slice(0, 500)}`, { cause: lastError });
 };
 
-export const launchChromeObserver = async () => {
+export const launchChromeObserver = async ({ headless = true } = {}) => {
   const executable = chromeCandidates.find((candidate) => existsSync(candidate));
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
-  const child = spawnOwnedChild(executable, ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
+  const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
   let stderr = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { stderr += chunk; });
@@ -146,8 +146,18 @@ export const navigateAndObserve = async (observer, url, expectedText = []) => {
 export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);
 export const readPublicStatus = async (observer) => observer.cdp.evaluate(`fetch("/v1/ui/status", {method:"POST", headers:{Authorization:"Bearer "+sessionStorage.getItem("enclavis-connect-session")}}).then((response)=>response.json())`);
 export const observeUi = async (observer) => observer.cdp.evaluate(`JSON.stringify({url:location.href,visibility:document.visibilityState,active:document.hasFocus(),text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length})`).then((value) => JSON.parse(value));
-export const setHidden = async (observer) => observer.cdp.send("Page.setWebLifecycleState", { state: "frozen" });
-export const setActive = async (observer) => observer.cdp.send("Page.setWebLifecycleState", { state: "active" });
+export const setHidden = async (observer) => {
+  await observer.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  await observer.cdp.evaluate("window.__c0HiddenWindow = window.open('about:blank', '__enclavis_connect_c0_background__'); void 0");
+  const popup = await waitFor(async () => (await observer.cdp.send("Target.getTargets")).targetInfos.find((target) => target.type === "page" && target.url === "about:blank"), 5_000);
+  await observer.cdp.send("Target.activateTarget", { targetId: popup.targetId });
+  return waitFor(async () => { const state = await observeUi(observer); return state.visibility === "hidden" && state.active === false ? state : undefined; }, 5_000);
+};
+export const setActive = async (observer) => {
+  await observer.cdp.evaluate("window.__c0HiddenWindow?.close(); window.focus()");
+  await observer.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  return waitFor(async () => { const state = await observeUi(observer); return state.visibility === "visible" && state.active === true ? state : undefined; }, 5_000);
+};
 export const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {

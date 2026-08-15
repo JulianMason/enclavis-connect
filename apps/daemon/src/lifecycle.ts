@@ -1,6 +1,5 @@
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -8,6 +7,7 @@ import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { requestBrowserTicket, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
+import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
 const launchAgentLabel = (() => {
@@ -80,11 +80,11 @@ const ensureOwnedDataDirectory = (): void => {
   renameSync(temporary, marker);
 };
 
-const launchctl = (args: readonly string[], allowFailure = false): string => {
-  try { return execFileSync("launchctl", [...args], { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL", stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"] }); }
+const launchctl = async (args: readonly string[], allowFailure = false): Promise<string> => {
+  try { return await runOwnedCommand("launchctl", [...args], { encoding: "utf8", timeoutMs: 5_000, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
-const loaded = (): boolean => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true).length > 0;
+const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
 const launchAgentPlist = (): string => {
   const data = dataDirectory();
   const installed = installedSidecarPath();
@@ -105,7 +105,7 @@ const launchAgentPlist = (): string => {
 };
 
 const fileSha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
-const installStableSidecar = (source: string): boolean => {
+const installStableSidecar = async (source: string): Promise<boolean> => {
   const destination = installedSidecarPath();
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
   if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) {
@@ -115,17 +115,17 @@ const installStableSidecar = (source: string): boolean => {
   const temporary = `${destination}.tmp-${process.pid}`;
   // Preserve the signed source mode byte-for-byte; never chmod a signed
   // resource during lifecycle installation.
-  execFileSync("cp", ["-p", source, temporary]);
+  await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
   renameSync(temporary, destination);
   writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
   return true;
 };
 
-const writeValidatedPlist = (path: string, content: string): void => {
+const writeValidatedPlist = async (path: string, content: string): Promise<void> => {
   const temporary = `${path}.tmp-${process.pid}`;
   writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
   try {
-    execFileSync("plutil", ["-lint", temporary], { stdio: "ignore" });
+    await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
     renameSync(temporary, path);
   } catch (error) {
     try { unlinkSync(temporary); } catch {}
@@ -136,19 +136,19 @@ const writeValidatedPlist = (path: string, content: string): void => {
 const waitForSettlement = async (timeout = 5_000, requireUnloaded = true): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
+    if ((!requireUnloaded || !(await loaded())) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
-  if ((!requireUnloaded || !loaded()) && existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) {
+  if ((!requireUnloaded || !(await loaded())) && existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) {
     try { unlinkSync(socketPath()); } catch {}
   }
-  if ((!requireUnloaded || !loaded()) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
+  if ((!requireUnloaded || !(await loaded())) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
   throw new Error("timed out waiting for connectd launch, socket and owner lock settlement");
 };
 const waitForLoaded = async (timeout = 5_000): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if (loaded()) return;
+    if (await loaded()) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("timed out waiting for connectd LaunchAgent bootstrap");
@@ -183,31 +183,31 @@ const install = async (): Promise<void> => {
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
-  const sidecarChanged = installStableSidecar(sidecar);
+  const sidecarChanged = await installStableSidecar(sidecar);
   mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
   const changed = sidecarChanged || current !== desired;
   if (!changed) {
-    if (!loaded()) {
-      launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+    if (!(await loaded())) {
+      await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
       await waitForLoaded();
     }
     await waitForSocket();
     return;
   }
-  if (changed && loaded()) {
+  if (changed && await loaded()) {
     // Remove KeepAlive's desired registration before unloading the old
     // sidecar. Otherwise launchd can re-adopt the old executable between
     // bootout and bootstrap of the replacement plist.
     if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
-    launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
-    launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+    await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+    await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
     await waitForSettlement(15_000);
   }
-  writeValidatedPlist(launchAgentPath(), desired);
-  if (!loaded()) {
-    launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+  await writeValidatedPlist(launchAgentPath(), desired);
+  if (!(await loaded())) {
+    await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
     await waitForLoaded();
   }
   await waitForSocket();
@@ -216,12 +216,12 @@ const install = async (): Promise<void> => {
 const start = async (): Promise<void> => {
   await install();
   if (existsSync(socketPath())) return;
-  if (loaded()) {
-    launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
+  if (await loaded()) {
+    await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
     await waitForSocket();
     return;
   }
-  launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
+  await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
   await waitForLoaded();
   await waitForSocket();
 };
@@ -230,14 +230,14 @@ const openBrowser = async (): Promise<void> => {
   await install();
   const { origin, ticket } = await requestBrowserTicket(controlSocketPath());
   const url = `${origin}/#ticket=${ticket}`;
-  if (process.env.ENCLAVIS_CONNECT_NO_BROWSER !== "1") execFileSync("open", [url], { stdio: "ignore" });
+  if (process.env.ENCLAVIS_CONNECT_NO_BROWSER !== "1") await runOwnedCommand("open", [url], { timeoutMs: 15_000, label: "daemon lifecycle open browser", stdio: "ignore" });
   process.stdout.write(`${url}\n`);
 };
 
 const stop = async (): Promise<void> => {
-  if (loaded()) {
-    launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
-    launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
+  if (await loaded()) {
+    await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+    await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   }
   await waitForSettlement(15_000, true);
 };
@@ -292,7 +292,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     }
     if (remove && existsSync(dataDirectory()) && readdirSync(dataDirectory()).length === 0) rmdirSync(dataDirectory());
   } else if (command === "status") {
-    process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
+    process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
   } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
   return true;
 };

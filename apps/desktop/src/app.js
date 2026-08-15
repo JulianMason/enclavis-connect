@@ -50,6 +50,7 @@ const refresh = async () => {
   } catch (error) {
     status.textContent = error instanceof Error ? error.message : "connectd is unavailable";
     transport.textContent = "Waiting for the one local owner";
+    if (invoke) void invoke("set_window_title", { title: document.title || "Enclavis Connect · unavailable" });
     return false;
   }
 };

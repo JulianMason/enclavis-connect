@@ -1,7 +1,8 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runOwnedCommand } from "./bounded-io.mjs";
 
 const sourcePath = new URL("./tauri-native-observer.swift", import.meta.url).pathname;
 let helperPath;
@@ -13,17 +14,27 @@ const validateScreenshotPath = (path, allowedRoot) => {
   return path;
 };
 
-const ensureHelper = (temporaryRoot) => {
+const ensureHelper = async (temporaryRoot) => {
   if (helperPath && existsSync(helperPath)) return helperPath;
   if (typeof temporaryRoot !== "string" || !temporaryRoot.startsWith(`${tmpdir()}/enclavis-connect-c0-live-`)) throw new Error("refusing an unvalidated AppKit observer root");
   helperPath = join(temporaryRoot, "tauri-native-observer");
-  execFileSync("swiftc", ["-O", "-framework", "AppKit", sourcePath, "-o", helperPath], { timeout: 30_000, stdio: "ignore" });
+  await runOwnedCommand("swiftc", ["-O", "-framework", "AppKit", sourcePath, "-o", helperPath], { timeoutMs: 30_000, stdio: "ignore", label: "Tauri observer compilation" });
   return helperPath;
 };
 
-const native = (installedApp, temporaryRoot, mode) => {
+export const validateAppOwnedPng = ({ observation, expectedPath, bytes }) => {
+  if (!observation || observation.schema !== "C0RenderedWindowV1") throw new Error("missing app-owned window observation");
+  if (observation.screenshot_path !== expectedPath) throw new Error("app-owned window observation path mismatch");
+  if (bytes.length < 256 || !bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex"))) throw new Error("app-owned window observation is not a valid PNG");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  if (observation.screenshot_bytes !== bytes.length || observation.screenshot_sha256 !== digest) throw new Error("app-owned window image metadata does not match the PNG");
+  if (observation.content_non_blank !== true) throw new Error("app-owned window observation does not prove non-blank content");
+  return { bytes: bytes.length, sha256: digest, contentNonBlank: observation.content_non_blank };
+};
+
+const native = async (installedApp, temporaryRoot, mode) => {
   if (typeof installedApp !== "string" || !installedApp.endsWith(".app") || installedApp.includes("..")) throw new Error("refusing an unvalidated installed Tauri app path");
-  const output = execFileSync(ensureHelper(temporaryRoot), [installedApp, mode], { encoding: "utf8", timeout: 5_000 });
+  const output = await runOwnedCommand(await ensureHelper(temporaryRoot), [installedApp, mode], { encoding: "utf8", timeoutMs: 5_000, label: `Tauri native observation ${mode}` });
   return JSON.parse(output);
 };
 
@@ -31,37 +42,44 @@ const native = (installedApp, temporaryRoot, mode) => {
  * The release WebKit remains deliberately non-inspectable: Safari settings and
  * Accessibility automation are not product acceptance dependencies. This
  * observer uses Launch Services/AppKit to activate the installed app, checks
- * the actual frontmost NSRunningApplication, then captures its rendered pixels.
+ * the actual frontmost NSRunningApplication, then consumes the app-owned WKWebView snapshot.
  */
-export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWindowTitle, installedApp, temporaryRoot = allowedRoot, observationPath, timeoutMs = 5_000 } = {}) => {
+export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWindowTitle, installedApp, temporaryRoot = allowedRoot, observationPath, timeoutMs = 5_000, nativeObserver = native } = {}) => {
   const path = validateScreenshotPath(screenshotPath, allowedRoot);
   const deadline = Date.now() + timeoutMs;
   let observed;
   while (Date.now() < deadline) {
-    observed = native(installedApp, temporaryRoot, "activate");
+    observed = await nativeObserver(installedApp, temporaryRoot, "activate");
     if (observed.is_target_frontmost === true) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (!observed?.is_target_frontmost) throw new Error(`installed Tauri app is not the frontmost Launch Services process: ${observed?.frontmost_name ?? "unknown"}`);
-  let renderedTitle = "";
+  let observation;
   if (observationPath) {
-    const titleDeadline = Date.now() + timeoutMs;
-    while (Date.now() < titleDeadline) {
-      try { renderedTitle = JSON.parse(readFileSync(observationPath, "utf8")).title ?? ""; } catch {}
-      if (renderedTitle) break;
+    const observationDeadline = Date.now() + timeoutMs;
+    while (Date.now() < observationDeadline) {
+      try {
+        const candidate = JSON.parse(readFileSync(observationPath, "utf8"));
+        if ((candidate.schema === "C0RenderedWindowV1" || candidate.schema === "C0RenderedWindowErrorV1") && candidate.screenshot_path === path) observation = candidate;
+      } catch {}
+      if (observation) break;
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  if (expectedWindowTitle && !renderedTitle.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${renderedTitle || "unknown"}`);
-  execFileSync("screencapture", ["-x", "-t", "png", path], { timeout: 5_000, stdio: "ignore" });
-  const size = statSync(path).size;
-  if (!existsSync(path) || size < 256) throw new Error("installed Tauri screenshot was not captured");
-  return { application: observed.frontmost_name, frontmost: observed.frontmost_name, window_title: renderedTitle, screenshot_path: path, screenshot_bytes: size, rendered: true, observer: "Launch Services + AppKit NSRunningApplication + screencapture", inspectability: "not enabled", native_observation: observed };
+  if (!observation) throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
+  if (observation.schema === "C0RenderedWindowErrorV1") throw new Error(`installed Tauri app snapshot failed: ${observation.error || "unknown snapshot error"}`);
+  if (expectedWindowTitle && !observation.title.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${observation.title || "unknown"}`);
+  if (observation.screenshot_path !== path) throw new Error("installed Tauri app reported a screenshot at an unexpected path");
+  const bytes = readFileSync(path);
+  const image = validateAppOwnedPng({ observation, expectedPath: path, bytes });
+  const contemporaneous = await nativeObserver(installedApp, temporaryRoot, "inspect");
+  if (!contemporaneous.is_target_frontmost) throw new Error(`installed Tauri app lost frontmost focus before its app-owned capture was observed: ${contemporaneous.frontmost_name ?? "unknown"}`);
+  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, window_title: observation.title, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
 };
 
-export const backgroundTauriUi = (installedApp, temporaryRoot) => {
-  execFileSync("open", ["-a", "/System/Library/CoreServices/Finder.app"], { stdio: "ignore", timeout: 15_000, killSignal: "SIGKILL" });
-  const observed = native(installedApp, temporaryRoot, "inspect");
+export const backgroundTauriUi = async (installedApp, temporaryRoot) => {
+  await runOwnedCommand("open", ["-a", "/System/Library/CoreServices/Finder.app"], { stdio: "ignore", timeoutMs: 15_000, label: "Tauri observer background action" });
+  const observed = await native(installedApp, temporaryRoot, "inspect");
   if (observed.is_target_frontmost) throw new Error("installed Tauri app remained frontmost after public Launch Services background action");
   return observed;
 };

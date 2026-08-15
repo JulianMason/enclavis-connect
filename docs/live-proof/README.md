@@ -13,13 +13,13 @@ pnpm run release:preview
 pnpm run live:c0
 ```
 
-To independently validate the retained bundle against the exact artifact root:
+To independently validate the explicitly selected bundle against the exact artifact root:
 
 ```sh
 pnpm run validate:live-proof -- docs/live-proof --require-pass C0-LIVE --artifact-set <artifact_set_sha256> --artifact-root <repository-root>
 ```
 
-The validator rejects ZIP inventories, two-machine claims, stale or manually edited evidence, fixture/source-tree substitutions, missing security negatives, duplicate UI/idle regressions, artifact size/resource mismatches and any C0 manifest that claims C5 release eligibility.
+The validator rejects ZIP inventories, two-machine claims, stale or manually edited evidence, fixture/source-tree substitutions, missing security negatives, duplicate UI/idle regressions, artifact size/resource mismatches and any C0 manifest that claims C5 release eligibility. An unselected directory is retained as historical data. It is not acceptance validated.
 
 Expected layout:
 

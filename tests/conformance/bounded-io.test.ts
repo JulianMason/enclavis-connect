@@ -1,10 +1,11 @@
 import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { CdpConnection, launchChromeObserver } from "../../scripts/observe-public-ui.mjs";
-import { assertOwnedDirectory, removeOwnedDirectory, requestJson, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
+import { assertOwnedDirectory, removeOwnedDirectory, requestJson, runBounded, runOwnedCommand, signalLeasedProcess, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
+import { findTauriLease, matchesTauriLease, parseProcessTable } from "../../scripts/tauri-lease.mjs";
 
 class FakeWebSocket extends EventTarget {
   static instances: FakeWebSocket[] = [];
@@ -50,6 +51,37 @@ afterEach(async () => {
 });
 
 describe("bounded observer and owned-process I/O", () => {
+  it("returns a truthful blocked result for a hanging command stage", async () => {
+    const error = await runOwnedCommand(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { label: "command stage hang", timeoutMs: 50, gracefulMs: 10, hardMs: 50, stdio: "ignore" }).catch((value) => value);
+    expect(error).toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "command stage hang" });
+    expect(error.cleanupError).toBeUndefined();
+  });
+
+  it("parses and validates a lease for a real running process", async () => {
+    const child = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", label: "Tauri lease test child" });
+    await new Promise<void>((resolve) => child.once("spawn", () => resolve()));
+    let lease;
+    try {
+      const binary = realpathSync(process.execPath);
+      const text = await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], label: "Tauri lease test process table" });
+      lease = findTauriLease(text, process.execPath, binary, child.pid);
+      expect(lease).toMatchObject({ pid: child.pid, executable: binary });
+      expect(lease?.startGeneration).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/);
+      expect(matchesTauriLease(lease, lease)).toBe(true);
+      expect(parseProcessTable(text).find((entry) => entry.pid === child.pid)?.executable).toBe(binary);
+    } finally {
+      await terminateOwnedChild(child, { label: "Tauri lease test child", gracefulMs: 100, hardMs: 100 });
+    }
+    expect(matchesTauriLease(lease, undefined)).toBe(false);
+  });
+
+  it("refuses an incomplete or revalidated foreign process lease", async () => {
+    await expect(signalLeasedProcess({ pid: process.pid, reason: "foreign" }, "SIGTERM", () => true)).rejects.toThrow("complete ownership lease");
+    const lease = { pid: process.pid, executable: process.execPath, startGeneration: "old", serviceIdentity: "foreign-service" };
+    expect(matchesTauriLease(lease, { ...lease, startGeneration: "new" })).toBe(false);
+    await expect(signalLeasedProcess(lease, "SIGTERM", async (candidate) => matchesTauriLease(candidate, { ...candidate, startGeneration: "new" }))).rejects.toThrow("lease no longer matches");
+  });
+
   it("rejects a CDP request at its deadline and names the offending method", async () => {
     const cdp = await (await connectFakeCdp(25)).connect();
     await expect(cdp.send("Runtime.neverResponds")).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "CDP method Runtime.neverResponds" });
