@@ -151,6 +151,85 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(() => validateRequiredCoverage({ appPid: 10, daemonPid: 12, webkitPids: [11], observedPids: [10, 11] })).toThrow(/connectd:12/);
   });
 
+  it("settles successfully when WebKit coverage arrives after empty polls", async () => {
+    let clock = 0;
+    let listCalls = 0;
+    let samples = 0;
+    const sleeps: number[] = [];
+    const sample = async (pids: number[]) => {
+      samples += 1;
+      expect(pids).toEqual([10, 11, 12]);
+      return syntheticSample(1);
+    };
+    const report = await measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      webkitBaselinePids: [90],
+      durationMs: 5000,
+      settlePollMs: 100,
+      quiescenceMs: 5000,
+      adapters: {
+        listWebkitPids: async () => [[90], [90], [90, 12]][listCalls++] ?? [90, 12],
+        processIds: async (_appPid: number, _daemonPid: number, webkitPids: number[]) => [10, 11, ...webkitPids],
+        helper: { available: true },
+        sample,
+        sleep: async (milliseconds: number) => { sleeps.push(milliseconds); clock += milliseconds; },
+        now: () => clock,
+        networkConnections: async () => ({ available: true, count: 0 }),
+      },
+    });
+    expect(sleeps.slice(0, 2)).toEqual([100, 100]);
+    expect(samples).toBeGreaterThan(2);
+    expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(5000);
+    expect(report.before.map(({ pid }) => pid)).toEqual([10, 11, 12]);
+    expect(report.after.map(({ pid }) => pid)).toEqual([10, 11, 12]);
+    expect(sleeps).toContain(5000);
+  });
+
+  it("blocks persistent absence after consuming the immutable settling deadline", async () => {
+    let clock = 0;
+    let samples = 0;
+    let settledSleep = 0;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      webkitBaselinePids: [90],
+      settleTimeoutMs: 15000,
+      settlePollMs: 100,
+      adapters: {
+        listWebkitPids: async () => [90],
+        processIds: async () => [10, 11],
+        helper: { available: true },
+        sample: async () => { samples += 1; return syntheticSample(1); },
+        sleep: async (milliseconds: number) => { settledSleep += milliseconds; clock += milliseconds; },
+        now: () => clock,
+      },
+    })).rejects.toThrow("idle resource measurement blocked: newly owned WebKit process set is empty");
+    expect(settledSleep).toBe(15000);
+    expect(samples).toBe(0);
+  });
+
+  it("blocks when WebKit coverage disappears after settling", async () => {
+    let clock = 0;
+    let measuring = false;
+    await expect(measureIdleResources({
+      appPid: 10,
+      daemonPid: 11,
+      durationMs: 5000,
+      settlePollMs: 100,
+      quiescenceMs: 100,
+      adapters: {
+        listWebkitPids: async () => measuring ? [] : [12],
+        processIds: async (_appPid: number, _daemonPid: number, webkitPids: number[]) => [10, 11, ...webkitPids],
+        helper: { available: true },
+        sample: async () => syntheticSample(1),
+        sleep: async (milliseconds: number) => { measuring ||= milliseconds === 5000; clock += milliseconds; },
+        now: () => clock,
+        networkConnections: async () => ({ available: true, count: 0 }),
+      },
+    })).rejects.toThrow("idle resource measurement blocked: newly owned WebKit process set is empty");
+  });
+
   it("blocks non-positive and implausibly large physical footprints", () => {
     expect(() => validateRusageSamples([{ pid: 1413, phys_footprint_bytes: 0 }])).toThrow(/pid 1413: 0/);
     expect(() => validateRusageSamples([{ pid: 4314, phys_footprint_bytes: 2 ** 40 + 1 }])).toThrow(/pid 4314: 1099511627777/);

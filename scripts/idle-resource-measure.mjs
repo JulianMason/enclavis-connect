@@ -163,6 +163,12 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
   let webkitPids = [];
   while (monotonicNow() - settleStartedAt < settleTimeoutMs) {
     webkitPids = await listOwnedWebkitPids();
+    if (!webkitPids.length) {
+      previous = undefined;
+      stableStartedAt = undefined;
+      await sleep(settlePollMs);
+      continue;
+    }
     currentPids = await ids(appPid, daemonPid, webkitPids);
     validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
     const current = await sample(currentPids);
@@ -174,6 +180,9 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
     await sleep(settlePollMs);
   }
   if (!baseline) {
+    webkitPids = await listOwnedWebkitPids();
+    currentPids = await ids(appPid, daemonPid, webkitPids);
+    validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
     throw new IdleResourceQuiescenceError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_ids: currentPids, roles: roleMap(currentPids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
   }
   const before = baseline.processes;
