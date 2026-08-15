@@ -13,3 +13,9 @@ packages/connect/NODE_RUNTIME_LICENSE
 apps/desktop/src-tauri/gen/
 .DS_Store
 *.log
+.env
+.env.*
+*.pem
+*.key
+*.p12
+id_rsa*

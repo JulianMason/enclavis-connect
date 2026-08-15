@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
 import { observeTauriUi, validateAppOwnedPng } from "../../scripts/observe-tauri-ui.mjs";
 
@@ -9,7 +11,7 @@ const appSource = readFileSync(new URL("../../apps/desktop/src/app.js", import.m
 describe("fail-closed UI observation", () => {
   it("rejects a valid-looking image that is not the app-owned returned image", () => {
     const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(256)]);
-    expect(() => validateAppOwnedPng({ observation: { schema: "C0RenderedWindowV1", screenshot_path: "/tmp/app.png", screenshot_bytes: bytes.length, screenshot_sha256: "foreign" }, expectedPath: "/tmp/app.png", bytes })).toThrow();
+    expect(() => validateAppOwnedPng({ observation: { schema: "C0RenderedWindowV2", process_id: 123, screenshot_path: "/tmp/app.png", screenshot_bytes: bytes.length, screenshot_sha256: "foreign" }, expectedPath: "/tmp/app.png", bytes })).toThrow();
   });
 
   it("fails when the recovered Tauri window observation is absent", async () => {
@@ -22,6 +24,39 @@ describe("fail-closed UI observation", () => {
       timeoutMs: 1,
       nativeObserver: () => ({ is_target_frontmost: true, frontmost_name: "Recovered" }),
     })).rejects.toThrow("did not report an app-owned WKWebView snapshot");
+  });
+
+  it("does not accept a pre-capture rendered observation", async () => {
+    const temporaryRoot = mkdtempSync(join(tmpdir(), "enclavis-tauri-observation-test-"));
+    const screenshotPath = join(temporaryRoot, "capture.png");
+    const observationPath = join(temporaryRoot, "observation.json");
+    const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(256)]);
+    writeFileSync(screenshotPath, bytes);
+    writeFileSync(observationPath, JSON.stringify({
+      schema: "C0RenderedWindowV2",
+      process_id: 123,
+      title: "Enclavis Connect",
+      refresh_count: 1,
+      screenshot_captured_at_refresh_count: null,
+      screenshot_path: screenshotPath,
+      screenshot_bytes: null,
+      screenshot_sha256: null,
+      content_non_blank: null,
+    }));
+    try {
+      await expect(observeTauriUi({
+        screenshotPath,
+        allowedRoot: temporaryRoot,
+        installedApp: "/tmp/Recovered.app",
+        temporaryRoot,
+        observationPath,
+        expectedProcessId: 123,
+        timeoutMs: 20,
+        nativeObserver: () => ({ target_pid: 123, is_target_frontmost: true, frontmost_name: "Recovered" }),
+      })).rejects.toThrow("did not report an app-owned WKWebView snapshot");
+    } finally {
+      rmSync(temporaryRoot, { recursive: true, force: true });
+    }
   });
 
   it("requires a contemporaneous frontmost recheck and never uses screen capture", () => {
@@ -45,5 +80,10 @@ describe("fail-closed UI observation", () => {
   it("requires both application visibility and focus guards", () => {
     expect(appSource).toContain('document.visibilityState === "visible"');
     expect(appSource).toContain("document.hasFocus()");
+    expect(appSource).toContain('if (node.textContent !== text) node.textContent = text;');
+    expect(appSource).toContain('set_window_title", { title: "Enclavis Connect", refreshCount }');
+    expect(appSource).not.toContain("refresh ${refreshCount}");
+    expect(observerSource).toContain("C0RenderedWindowV2");
+    expect(observerSource).toContain("expectedRefreshCount");
   });
 });

@@ -32,25 +32,33 @@ const status = document.querySelector("#daemon-status");
 const transport = document.querySelector("#transport");
 let refreshCount = 0;
 const render = (value) => {
-  status.textContent = value.product.daemon.status === "healthy" ? "connectd is healthy" : "connectd is unavailable";
-  transport.textContent = `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`;
-  document.querySelector("#connections").textContent = `${value.product.connections.models.length} models · ${value.product.connections.toolSources.length} tool sources`;
-  document.querySelector("#catalogue").textContent = `${value.product.catalogue.models.length} models · ${value.product.catalogue.tools.length} tools`;
-  document.querySelector("#agents").textContent = `${value.product.agentAccess.agents.length} attached agents`;
+  const projection = {
+    status: value.product.daemon.status === "healthy" ? "connectd is healthy" : "connectd is unavailable",
+    transport: `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,
+    connections: `${value.product.connections.models.length} models · ${value.product.connections.toolSources.length} tool sources`,
+    catalogue: `${value.product.catalogue.models.length} models · ${value.product.catalogue.tools.length} tools`,
+    agents: `${value.product.agentAccess.agents.length} attached agents`,
+  };
+  for (const [selector, text] of Object.entries({ "#daemon-status": projection.status, "#transport": projection.transport, "#connections": projection.connections, "#catalogue": projection.catalogue, "#agents": projection.agents })) {
+    const node = document.querySelector(selector);
+    if (node.textContent !== text) node.textContent = text;
+  }
 };
 const refresh = async () => {
   try {
     render(await host.status());
     refreshCount += 1;
-    const title = `Enclavis Connect · refresh ${refreshCount}`;
-    transport.textContent += ` · refresh ${refreshCount}`;
-    document.title = title;
-    if (invoke) void invoke("set_window_title", { title });
+    if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
+    if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount });
     return true;
   } catch (error) {
-    status.textContent = error instanceof Error ? error.message : "connectd is unavailable";
-    transport.textContent = "Waiting for the one local owner";
-    if (invoke) void invoke("set_window_title", { title: document.title || "Enclavis Connect · unavailable" });
+    const failedProjection = { status: error instanceof Error ? error.message : "connectd is unavailable", transport: "Waiting for the one local owner" };
+    for (const [selector, text] of Object.entries({ "#daemon-status": failedProjection.status, "#transport": failedProjection.transport })) {
+      const node = document.querySelector(selector);
+      if (node.textContent !== text) node.textContent = text;
+    }
+    if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
+    if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount });
     return false;
   }
 };

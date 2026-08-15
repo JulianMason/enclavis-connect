@@ -5,13 +5,11 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
-#[cfg(target_os = "macos")]
 #[cfg(target_os = "macos")]
 use objc2::{AnyThread, MainThreadMarker};
 #[cfg(target_os = "macos")]
@@ -27,10 +25,53 @@ include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
 
 static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_SCREENSHOT_PATH: OnceLock<PathBuf> = OnceLock::new();
-static C0_SCREENSHOT_CAPTURED: AtomicBool = AtomicBool::new(false);
 static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
 static C0_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
+static C0_OBSERVATION_STATE: OnceLock<Mutex<C0ObservationState>> = OnceLock::new();
+
+#[derive(Default)]
+struct C0ObservationState {
+    title: String,
+    refresh_count: u64,
+    screenshot_started: bool,
+    screenshot_captured_at_refresh_count: Option<u64>,
+    screenshot_bytes: Option<usize>,
+    screenshot_sha256: Option<String>,
+    content_non_blank: Option<bool>,
+    screenshot_error: Option<String>,
+}
+
+fn c0_observation_state() -> &'static Mutex<C0ObservationState> {
+    C0_OBSERVATION_STATE.get_or_init(|| Mutex::new(C0ObservationState::default()))
+}
+
+fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBuf>) -> serde_json::Value {
+    let state = c0_observation_state().lock().expect("C0 observation state mutex poisoned");
+    let error = error.or_else(|| state.screenshot_error.clone());
+    let fields = serde_json::json!({
+        "process_id": std::process::id(),
+        "title": state.title,
+        "refresh_count": state.refresh_count,
+        "screenshot_captured_at_refresh_count": state.screenshot_captured_at_refresh_count,
+        "screenshot_path": screenshot_path.map(|path| path.to_string_lossy().to_string()),
+        "screenshot_bytes": state.screenshot_bytes,
+        "screenshot_sha256": state.screenshot_sha256,
+        "content_non_blank": state.content_non_blank,
+    });
+    if let Some(error) = error {
+        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
+    } else {
+        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
+    }
+}
+
+fn write_c0_observation(error: Option<String>, screenshot_path: Option<&PathBuf>) {
+    if let Some(path) = C0_OBSERVATION_PATH.get() {
+        let payload = c0_observation_payload(error, screenshot_path);
+        let _ = std::fs::write(path, serde_json::to_vec(&payload).unwrap_or_default());
+    }
+}
 
 fn c0_argument(prefix: &str) -> Option<String> {
     std::env::args().find_map(|argument| argument.strip_prefix(prefix).map(String::from))
@@ -127,34 +168,51 @@ fn connect_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
-    if title.len() > 128 || !title.starts_with("Enclavis Connect") { return Err("invalid Connect window title".to_string()); }
+fn set_window_title(app: AppHandle, title: String, refresh_count: u64) -> Result<(), String> {
+    if title != "Enclavis Connect" { return Err("invalid Connect window title".to_string()); }
     let window = app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?;
-    window.set_title(&title).map_err(|error| error.to_string())?;
-    if let Some(path) = C0_OBSERVATION_PATH.get() {
-        let payload = serde_json::json!({ "schema": "C0RenderedTitleV1", "title": title.clone() });
-        std::fs::write(path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    {
+        let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
+        if refresh_count < state.refresh_count { return Err("refresh count must be non decreasing".to_string()); }
+        state.title = title.clone();
+        state.refresh_count = refresh_count;
     }
+    if window.title().map_err(|error| error.to_string())? != title { window.set_title(&title).map_err(|error| error.to_string())?; }
+    write_c0_observation(None, C0_SCREENSHOT_PATH.get());
     #[cfg(target_os = "macos")]
     if let Some(path) = C0_SCREENSHOT_PATH.get() {
-        if !C0_SCREENSHOT_CAPTURED.swap(true, Ordering::AcqRel) {
-            capture_webview(&window, path.clone(), title)?;
+        let capture = {
+            let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
+            if state.screenshot_started { false } else { state.screenshot_started = true; true }
+        };
+        if capture {
+            if let Err(error) = capture_webview(&window, path.clone(), title, refresh_count) {
+                {
+                    let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
+                    state.screenshot_error = Some(error.clone());
+                }
+                write_c0_observation(Some(error), Some(path));
+            }
         }
     }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String) -> Result<(), String> {
+fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, refresh_count: u64) -> Result<(), String> {
     let observation_path = C0_OBSERVATION_PATH.get().cloned();
     window.with_webview(move |platform| {
         let webview: &WKWebView = unsafe { &*(platform.inner() as *const WKWebView) };
         let configuration = match MainThreadMarker::new() {
             Some(marker) => unsafe { WKSnapshotConfiguration::new(marker) },
             None => {
-                if let Some(path) = C0_OBSERVATION_PATH.get() {
-                    let payload = serde_json::json!({ "schema": "C0RenderedWindowErrorV1", "title": title.clone(), "screenshot_path": path.to_string_lossy(), "error": "WKWebView snapshot callback was not on the main thread" });
-                    let _ = std::fs::write(path, serde_json::to_vec(&payload).unwrap_or_default());
+                if observation_path.is_some() {
+                    if let Ok(mut state) = c0_observation_state().lock() {
+                        state.title = title.clone();
+                        state.refresh_count = refresh_count;
+                        state.screenshot_error = Some("WKWebView snapshot callback was not on the main thread".to_string());
+                    }
+                    write_c0_observation(Some("WKWebView snapshot callback was not on the main thread".to_string()), Some(&path));
                 }
                 return;
             }
@@ -189,8 +247,19 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String) 
             })();
             if let Some(observation_path) = observation_path.as_ref() {
                 let payload = match result {
-                    Ok((bytes, digest)) => serde_json::json!({ "schema": "C0RenderedWindowV1", "title": title, "screenshot_path": path, "screenshot_bytes": bytes, "screenshot_sha256": digest, "content_non_blank": true }),
-                    Err(error) => serde_json::json!({ "schema": "C0RenderedWindowErrorV1", "title": title, "screenshot_path": path, "error": error }),
+                    Ok((bytes, digest)) => {
+                        if let Ok(mut state) = c0_observation_state().lock() {
+                            state.screenshot_captured_at_refresh_count = Some(refresh_count);
+                            state.screenshot_bytes = Some(bytes);
+                            state.screenshot_sha256 = Some(digest.clone());
+                            state.content_non_blank = Some(true);
+                        }
+                        c0_observation_payload(None, Some(&path))
+                    }
+                    Err(error) => {
+                        if let Ok(mut state) = c0_observation_state().lock() { state.screenshot_error = Some(error.clone()); }
+                        c0_observation_payload(Some(error), Some(&path))
+                    }
                 };
                 let _ = std::fs::write(observation_path, serde_json::to_vec(&payload).unwrap_or_default());
             }

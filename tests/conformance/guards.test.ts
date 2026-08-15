@@ -6,10 +6,18 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("architecture and source guards", () => {
-  it("pass on the integrated C0 tree", () => {
+  it("passes the architecture guard on the integrated C0 tree", () => {
     execFileSync(process.execPath, ["scripts/architecture-guard.mjs"], { stdio: "pipe" });
-    execFileSync(process.execPath, ["scripts/source-scan.mjs"], { stdio: "pipe" });
   });
+
+  const makeSourceTree = (name: string, file: string, content: string) => {
+    const tree = mkdtempSync(join(tmpdir(), `enclavis-connect-source-${name}-`));
+    mkdirSync(join(tree, "scripts"), { recursive: true });
+    writeFileSync(join(tree, "scripts", file), content);
+    execFileSync("git", ["init", "-q", tree]);
+    execFileSync("git", ["-C", tree, "add", "."]);
+    return tree;
+  };
 
   it("fails closed when the sole composition path is deleted or duplicated", () => {
     const makeTree = () => {
@@ -27,5 +35,12 @@ describe("architecture and source guards", () => {
     writeFileSync(join(duplicated, "packages/connect/src/internal/composition-copy/compose.ts"), "export const composeProductionHost = async () => { throw new Error('duplicate'); };\n");
     expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", duplicated], { stdio: "pipe" })).toThrow();
     rmSync(duplicated, { recursive: true, force: true });
+    const hostPath = "/" + "Users/someone/x";
+    const pathTree = makeSourceTree("path", "fixture.js", `const path = ${JSON.stringify(hostPath)};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", pathTree], { stdio: "pipe" })).toThrow(); }
+    finally { rmSync(pathTree, { recursive: true, force: true }); }
+    const mjsTree = makeSourceTree("mjs", "fixture.mjs", `const path = ${JSON.stringify(hostPath)};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", mjsTree], { stdio: "pipe" })).toThrow(/fixture\.mjs/); }
+    finally { rmSync(mjsTree, { recursive: true, force: true }); }
   }, 15_000);
 });

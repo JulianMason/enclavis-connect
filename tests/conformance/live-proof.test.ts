@@ -277,9 +277,9 @@ describe("C0-LIVE fail-closed validation", () => {
        manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
        writeFileSync(manifestPath, JSON.stringify(manifest));
        writeEvidence(fixture, {
-         "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_text: "0 attached agents", exact_ui_build_sha256: inventory.ui_build_sha256 },
+          "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
          "browser-security.json": { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", get_status_rejected: "rejected", replayed_ticket: "rejected", expired_ticket: "rejected", all_rejected: true },
-         "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "refresh 1", ui_build_sha256: inventory.ui_build_sha256 },
+          "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256 },
          "owner-snapshots.json": { browser: { digest: "" }, tauri: { digest: "" }, recovery: { digest: "recovery" } },
          "public-transcript.json": { schema: "C0PublicTranscriptV1", all_paths_redacted: true, events: [{}, {}, {}, {}] },
          "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy" } },
@@ -304,8 +304,14 @@ describe("C0-LIVE fail-closed validation", () => {
 
   it("uses one-shot C0 capture per launch", () => {
     const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
-    expect(source).toContain("C0_SCREENSHOT_CAPTURED");
-    expect(source).toContain("Ordering::AcqRel");
+    expect(source).toContain("screenshot_started");
+    expect(source).toContain("Mutex<C0ObservationState>");
+  });
+
+  it("keeps a recorded C0 screenshot error in later observations", () => {
+    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
+    expect(source).toContain("screenshot_error: Option<String>");
+    expect(source).toContain("error.or_else(|| state.screenshot_error.clone())");
   });
 
   it("accepts only an honestly blocked structural bundle", () => {
