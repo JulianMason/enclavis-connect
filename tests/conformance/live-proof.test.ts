@@ -4,8 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { IdleResourceBudgetError, command, fileActivity, measureIdleResources, resourceDeltas, sameQuiescenceSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import Ajv from "ajv";
+import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, resourceDeltas, sameQuiescenceSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
 import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
+import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -46,6 +48,42 @@ const makePassShape = () => {
 };
 
 const validateSelected = (fixture: { docs: string; bundle: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" });
+const writeEvidence = (fixture: { bundle: string }, values: Record<string, unknown>) => {
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+  for (const [name, value] of Object.entries(values)) writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
+  const screenshot = "evidence/tauri.png";
+  const screenshotBytes = Buffer.alloc(1024);
+  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(screenshotBytes);
+  screenshotBytes.writeUInt32BE(200, 16);
+  screenshotBytes.writeUInt32BE(100, 20);
+  writeFileSync(join(fixture.bundle, screenshot), screenshotBytes);
+  const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
+  const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
+  const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
+  tauri.screenshot_evidence = screenshot;
+  tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, screenshot)));
+  tauri.tauri_status_snapshot_digest = sha(JSON.stringify(tauri));
+  browser.browser_status_snapshot_digest = sha(JSON.stringify(browser));
+  owner.browser.digest = browser.browser_status_snapshot_digest;
+  owner.tauri.digest = tauri.tauri_status_snapshot_digest;
+  writeFileSync(join(fixture.bundle, "evidence/public-browser.json"), `${JSON.stringify(browser)}\n`);
+  writeFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), `${JSON.stringify(tauri)}\n`);
+  writeFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), `${JSON.stringify(owner)}\n`);
+  manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => entry.path !== screenshot).map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
+  manifest.evidence_files.push({ path: screenshot, sha256: sha(readFileSync(join(fixture.bundle, screenshot))) });
+  manifest.resource_measurement = values["resource-measurement.json"];
+  manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+};
+const syntheticSample = (footprint: number, diskRead = 0) => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? footprint : 1, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 })), by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 }])) } });
+const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, options: { timeout?: number; quiescence?: number; tickMs?: number } = {}) => {
+  let clock = 0;
+  let phase: "settling" | "window" = "settling";
+  const tickMs = options.tickMs ?? 100;
+  return { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => sample(phase), sleep: async (milliseconds: number) => { if (milliseconds === 5 || milliseconds === 5000) phase = "window"; clock += tickMs; }, now: () => (clock += tickMs), networkConnections: async () => ({ available: true, count: 0 }), timeout: options.timeout, quiescence: options.quiescence };
+};
 
 describe("C0-LIVE fail-closed validation", () => {
   it("keeps gathered evidence and reports the original journey cause", async () => {
@@ -132,13 +170,111 @@ describe("C0-LIVE fail-closed validation", () => {
 
   it("confines startup I/O to settling and never retries a dirty measurement window", async () => {
     const sample = (read: number) => ({ processes: [{ pid: 10, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "tauri" }, { pid: 11, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "connectd" }, { pid: 12, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "webkit" }], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: read, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? read : 0, disk_write_bytes: 0 }])) } });
-    let calls = 0;
-    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { calls += 1; return sample(calls <= 2 ? 1 : 100); }, sleep: async () => undefined, networkConnections: async () => ({ available: true, count: 0 }) } })).rejects.toBeInstanceOf(IdleResourceBudgetError);
-    expect(calls).toBe(3);
+     let calls = 0;
+     let clock = 0;
+     let measuring = false;
+     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { calls += 1; return sample(measuring ? 100 : 1); }, sleep: async (milliseconds) => { measuring ||= milliseconds === 5; clock += 100; }, now: () => (clock += 100), networkConnections: async () => ({ available: true, count: 0 }) } })).rejects.toBeInstanceOf(IdleResourceBudgetError);
+     expect(calls).toBeGreaterThan(3);
   });
 
   it("blocks when bounded quiescence cannot be established", async () => {
-    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: -1, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: Date.now(), disk_write_bytes: 0 }] } }), sleep: async () => undefined } })).rejects.toMatchObject({ report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } });
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: -1, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: Date.now(), disk_write_bytes: 0 }] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } });
+  });
+
+  it("waits through delayed GPU growth before accepting the first quiet baseline", async () => {
+    let calls = 0;
+    const adapters = syntheticAdapters(() => syntheticSample(calls++ < 3 ? 1 : 2));
+    const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, adapters, settleTimeoutMs: 15000, settlePollMs: 0, quiescenceMs: 500 });
+    expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(500);
+    expect(report.footprint.total_phys_footprint_bytes).toBe(4);
+    expect(calls).toBeGreaterThanOrEqual(8);
+  });
+
+  it("does not reset the immutable deadline while footprint growth continues", async () => {
+    let calls = 0;
+    const adapters = syntheticAdapters(() => syntheticSample(++calls));
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters })).rejects.toMatchObject({ report: { settling: { outcome: "quiescence_not_reached", timeout_ms: 1000 } } });
+    expect(calls).toBeLessThan(20);
+  });
+
+  it("fails a stable over ceiling baseline without waiting for a lower plateau", async () => {
+    const adapters = syntheticAdapters(() => syntheticSample(128000001));
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 5000, settlePollMs: 0, quiescenceMs: 500, adapters })).rejects.toMatchObject({ report: { total_phys_footprint_bytes: 128000003, violations: { total_phys_footprint_bytes: true } } });
+  });
+
+  it("takes exactly one measurement sample after settling", async () => {
+    let windowSamples = 0;
+    const adapters = syntheticAdapters((phase) => { if (phase === "window") windowSamples += 1; return syntheticSample(1); });
+    await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs: 5000, settlePollMs: 0, quiescenceMs: 500, adapters });
+    expect(windowSamples).toBe(1);
+  });
+
+  it("keeps the evidence and measurement Tauri launch argument sets separate", () => {
+    const common = { installedApp: "/tmp/Enclavis Connect.app", observationPath: "/tmp/observation.json", screenshotPath: "/tmp/tauri.png", dataDir: "/tmp/data", socket: "/tmp/connectd.sock" };
+    const evidence = tauriLaunchArguments({ ...common, instrumented: true });
+    const measurement = tauriLaunchArguments({ ...common, instrumented: false });
+    expect(evidence).not.toEqual(measurement);
+    expect(evidence).toContain("--c0-observation-path=/tmp/observation.json");
+    expect(evidence).toContain("--c0-screenshot-path=/tmp/tauri.png");
+    expect(measurement).not.toContain("--c0-observation-path=/tmp/observation.json");
+    expect(measurement).not.toContain("--c0-screenshot-path=/tmp/tauri.png");
+  });
+
+  it("accepts the producer resource shape in the strict V2 schema", async () => {
+    const schema = JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"));
+    const adapters = syntheticAdapters(() => syntheticSample(1), { tickMs: 100.1 });
+    const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs: 15000, settlePollMs: 0, quiescenceMs: 5000, adapters });
+    expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
+    expect(Number.isInteger(report.quiescence.streak_ms)).toBe(false);
+    expect(new Ajv({ strict: false }).compile(schema.$defs.resourceMeasurementStrict)(report)).toBe(true);
+  });
+
+  it("rejects a forged passing budget flag through the validator", async () => {
+    const fixture = makePassShape();
+    try {
+       const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5000, adapters: syntheticAdapters(() => syntheticSample(1), { tickMs: 100.1 }), settlePollMs: 0, quiescenceMs: 5000 });
+       const measurement = join(fixture.bundle, "evidence/resource-measurement.json");
+       report.actual_window_ms = 5000;
+       writeFileSync(measurement, `${JSON.stringify(report)}\n`);
+      const manifestPath = join(fixture.bundle, "manifest.json");
+       let manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      manifest.schema = "LiveProofV2";
+      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+      manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
+      manifest.artifact_sizes = inventory.sizes;
+      manifest.resource_measurement = report;
+      const releasePath = join(fixture.bundle, "evidence/release.json");
+      writeFileSync(releasePath, `${JSON.stringify({ release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 })}\n`);
+      manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
+      manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
+       manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
+       manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
+       writeFileSync(manifestPath, JSON.stringify(manifest));
+       writeEvidence(fixture, {
+         "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_text: "0 attached agents", exact_ui_build_sha256: inventory.ui_build_sha256 },
+         "browser-security.json": { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", get_status_rejected: "rejected", replayed_ticket: "rejected", expired_ticket: "rejected", all_rejected: true },
+         "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "refresh 1", ui_build_sha256: inventory.ui_build_sha256 },
+         "owner-snapshots.json": { browser: { digest: "" }, tauri: { digest: "" }, recovery: { digest: "recovery" } },
+         "public-transcript.json": { schema: "C0PublicTranscriptV1", all_paths_redacted: true, events: [{}, {}, {}, {}] },
+         "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy" } },
+         "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
+         "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
+         "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
+         "resource-measurement.json": report,
+       });
+       expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
+       expect(() => validateSelected(fixture)).not.toThrow();
+       manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+       report.footprint.total_phys_footprint_bytes = 128000001;
+       report.footprint.samples[0].phys_footprint_bytes = 127999999;
+       report.budget_pass = true;
+       writeFileSync(measurement, `${JSON.stringify(report)}\n`);
+       manifest.resource_measurement = report;
+       manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/resource-measurement.json" ? { ...entry, sha256: sha(readFileSync(measurement)) } : entry);
+       writeFileSync(manifestPath, JSON.stringify(manifest));
+       expect(() => validateSelected(fixture)).toThrow(/physical footprint is over budget/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
   it("uses one-shot C0 capture per launch", () => {

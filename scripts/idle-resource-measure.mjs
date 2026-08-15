@@ -78,12 +78,25 @@ export const resourceDeltas = (before, after) => {
 export const sameQuiescenceSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes);
+  return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes && prior[sample.pid].phys_footprint_bytes === sample.phys_footprint_bytes);
+};
+const sameProcessSnapshot = (before, after) => {
+  if (before.length !== after.length) return false;
+  const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
+  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity);
 };
 export class IdleResourceBudgetError extends Error {
   constructor(report) {
-    super(`idle resource budget exceeded: ${JSON.stringify({ process_count: report.process_count ?? 0, total_rss_bytes: report.total_rss_bytes ?? 0, cpu_percent_sum_sample: report.cpu_percent_sum_sample ?? 0, network_connections: report.network?.count ?? 0, file_activity_events: report.file_activity?.count ?? 0 })}`);
+    const violations = report.violations ?? {};
+    super(`idle resource budget exceeded: ${JSON.stringify({ process_count: report.process_count ?? 0, total_rss_bytes: report.total_rss_bytes ?? 0, total_phys_footprint_bytes: report.footprint?.total_phys_footprint_bytes ?? report.total_phys_footprint_bytes ?? 0, max_total_footprint_bytes: profile.budgets.max_total_footprint_bytes, cpu_percent_sum_sample: report.cpu_percent_sum_sample ?? 0, network_connections: report.network?.count ?? 0, file_activity_events: report.file_activity?.count ?? 0, violations })}`);
     this.name = "IdleResourceBudgetError";
+    this.report = report;
+  }
+}
+export class IdleResourceQuiescenceError extends Error {
+  constructor(report) {
+    super(`idle resource quiescence not reached: ${JSON.stringify({ settling: report.settling, quiescence: report.quiescence })}`);
+    this.name = "IdleResourceQuiescenceError";
     this.report = report;
   }
 }
@@ -117,12 +130,19 @@ const rusageSnapshot = async (pids, helper) => {
 };
 
 export const loadResourceProfile = () => profile;
-export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 2_000, settlePollMs = 100, adapters = {} }) => {
+const budgetViolations = ({ processCount, totalRss, footprint, cpuSum, network, files }) => ({
+  process_count: processCount > profile.budgets.max_process_count,
+  total_rss_bytes: totalRss > profile.budgets.max_total_rss_bytes,
+  total_phys_footprint_bytes: footprint > profile.budgets.max_total_footprint_bytes,
+  cpu_percent_sum_sample: cpuSum > profile.budgets.max_cpu_percent_sum,
+  network_connections: !network.available || network.count > profile.budgets.max_network_connections,
+  file_activity_events: !files.available || files.count > profile.budgets.max_file_activity_events,
+});
+const hasViolations = (violations) => Object.values(violations).some(Boolean);
+export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 15_000, settlePollMs = 100, quiescenceMs = 5_000, adapters = {} }) => {
   daemonPid ??= await daemonPidFromLaunchd();
-  const webkitPids = (await (adapters.listWebkitPids ?? allWebkitPids)()).filter((pid) => !webkitBaselinePids.includes(pid));
+  const listOwnedWebkitPids = async () => (await (adapters.listWebkitPids ?? allWebkitPids)()).filter((pid) => !webkitBaselinePids.includes(pid));
   const ids = adapters.processIds ?? processIds;
-  const pids = await ids(appPid, daemonPid, webkitPids);
-  validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: pids });
   const helper = adapters.helper ?? await rusageHelper();
   const sample = adapters.sample ?? (async (samplePids) => {
     const processes = await psSnapshot(samplePids);
@@ -132,24 +152,38 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
     return { processes, rusage: { ...rusage, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
   });
   const sleep = adapters.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
+  const monotonicNow = adapters.now ?? (() => performance.now());
   const settling = [];
-  const settleStartedAt = Date.now();
+  const settleStartedAt = monotonicNow();
   let previous;
   let baseline;
-  while (Date.now() - settleStartedAt <= settleTimeoutMs) {
-    const current = await sample(pids);
+  let stableStartedAt;
+  let observedQuiescenceMs;
+  let currentPids = [];
+  let webkitPids = [];
+  while (monotonicNow() - settleStartedAt < settleTimeoutMs) {
+    webkitPids = await listOwnedWebkitPids();
+    currentPids = await ids(appPid, daemonPid, webkitPids);
+    validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
+    const current = await sample(currentPids);
     settling.push({ at: new Date().toISOString(), processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } });
-    if (current.rusage.available && previous?.rusage?.available && sameQuiescenceSnapshot(previous.rusage.samples, current.rusage.samples)) { baseline = current; break; }
+    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && sameQuiescenceSnapshot(previous.rusage.samples, current.rusage.samples);
+    if (stable) stableStartedAt ??= monotonicNow(); else stableStartedAt = undefined;
+    if (stableStartedAt !== undefined && monotonicNow() - stableStartedAt >= quiescenceMs) { observedQuiescenceMs = monotonicNow() - stableStartedAt; baseline = current; break; }
     previous = current;
     await sleep(settlePollMs);
   }
   if (!baseline) {
-    throw new IdleResourceBudgetError({ schema: "C0IdleResourceMeasurementV1", configured_window_ms: durationMs, actual_window_ms: 0, process_ids: pids, roles: roleMap(pids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, snapshots: settling, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
+    throw new IdleResourceQuiescenceError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_ids: currentPids, roles: roleMap(currentPids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
   }
   const before = baseline.processes;
   const rusageBefore = baseline.rusage;
+  const baselineFootprint = rusageBefore.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0);
+  const baselineViolations = budgetViolations({ processCount: before.length, totalRss: before.reduce((sum, entry) => sum + entry.rss_bytes, 0), footprint: baselineFootprint, cpuSum: before.reduce((sum, entry) => sum + entry.cpu_percent, 0), network: { available: true, count: 0 }, files: { available: true, count: 0 } });
+  if (baselineViolations.total_phys_footprint_bytes) throw new IdleResourceBudgetError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_count: before.length, total_phys_footprint_bytes: baselineFootprint, max_total_footprint_bytes: profile.budgets.max_total_footprint_bytes, settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescent" }, quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" }, budget_pass: false, violations: baselineViolations });
   const windowStartedAt = Date.now();
   await sleep(durationMs);
+  webkitPids = await listOwnedWebkitPids();
   const measuredPids = await ids(appPid, daemonPid, webkitPids);
   const measured = await sample(measuredPids);
   const after = measured.processes;
@@ -163,15 +197,15 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
   const files = fileActivity(rusageBefore, rusageAfter);
   const report = {
      schema: "C0IdleResourceMeasurementV1",
-      configured_window_ms: durationMs,
+       window_ms: durationMs,
       actual_window_ms: Date.now() - windowStartedAt,
       app_pid: appPid,
       daemon_pid: daemonPid,
-      pids: await ids(appPid, daemonPid, webkitPids),
+      pids: measuredPids,
       webkit_child_pids: webkitPids,
-      roles: roleMap(pids, before, appPid, daemonPid),
-      settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, snapshots: settling, outcome: "quiescent" },
-      quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, outcome: "accepted" },
+      roles: roleMap(measuredPids, before, appPid, daemonPid),
+       settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, outcome: "quiescent" },
+        quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" },
       process_count: after.length,
       before: publicProcesses(before),
       after: publicProcesses(after),
@@ -183,10 +217,10 @@ export const measureIdleResources = async ({ appPid, daemonPid, webkitBaselinePi
       network: { available: network.available, count: network.count, observed_count: network.observed_count, allowed_loopback_count: network.allowed_loopback_count },
     file_activity: files,
     budgets: profile.budgets,
-     budget_pass: after.length <= profile.budgets.max_process_count && totalRss <= profile.budgets.max_total_rss_bytes && cpuSum <= profile.budgets.max_cpu_percent_sum && footprintReport.available && footprintReport.total_phys_footprint_bytes <= profile.budgets.max_total_footprint_bytes && network.available && network.count <= profile.budgets.max_network_connections && files.available && files.count <= profile.budgets.max_file_activity_events,
+      budget_pass: !hasViolations(budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files })),
      wakeups: { available: false, reason: "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey" },
   };
-   if (!report.budget_pass) throw new IdleResourceBudgetError(report);
+    if (!report.budget_pass) throw new IdleResourceBudgetError({ ...report, violations: budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files }) });
   return report;
 };
 

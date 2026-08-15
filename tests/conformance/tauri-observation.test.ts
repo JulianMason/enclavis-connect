@@ -32,9 +32,9 @@ describe("fail-closed UI observation", () => {
   });
 
   it("does not file lifecycle images before their actions", () => {
-    const preserveAction = liveSource.indexOf('launchTauri(["--c0-lifecycle=uninstall-preserve"])');
+    const preserveAction = liveSource.indexOf('launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] })');
     const preserveImage = liveSource.indexOf("observeInstalledTauri(tauriScreenshotName)", preserveAction);
-    const removeAction = liveSource.indexOf('launchTauri(["--c0-lifecycle=uninstall-remove"])');
+    const removeAction = liveSource.indexOf('launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] })');
     const removeImage = liveSource.indexOf("observeInstalledTauri(tauriScreenshotName)", removeAction);
     expect(preserveAction).toBeGreaterThan(-1);
     expect(removeAction).toBeGreaterThan(-1);
