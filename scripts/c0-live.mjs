@@ -153,7 +153,17 @@ try {
   evidence.push(tauriRendered.evidence_path);
   const tauriStatus = await statusFromCli();
   if (tauriStatus.database.owner !== "connectd") throw new Error("installed Launch Services Tauri app did not observe the one connectd owner");
-   const integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid, webkitBaselinePids });
+   let integratedResourceMeasurement;
+   let resourceMeasurementRecorded = false;
+   try {
+     integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid, webkitBaselinePids });
+   } catch (error) {
+     if (error?.report) {
+       evidence.push(record("resource-measurement.json", error.report));
+       resourceMeasurementRecorded = true;
+     }
+     throw error;
+   }
   const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
   evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: "screenshot captured from installed Launch Services app", rendered_window_title: tauriRendered.window_title, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), ui_build_sha256: uiSha, tauri_status_snapshot_digest: tauriSnapshot.digest }));
   const tauriBeforeHidden = tauriRendered.window_title;
@@ -215,7 +225,7 @@ try {
 
   const npxProof = JSON.parse(await runOwnedCommand(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 60_000, gracefulMs: 2_000, hardMs: 2_000, label: "C0 npx real-browser smoke stage" }));
   evidence.push(record("npx-real-browser-open.json", npxProof));
-   evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
+   if (!resourceMeasurementRecorded) evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
   evidence.push(record("owner-snapshots.json", { browser: { digest: browserStatus.database.owner === "connectd" ? sha(JSON.stringify(browserStatus)) : "" }, tauri: { digest: tauriSnapshot.digest }, recovery: { digest: sha(JSON.stringify(recoveredBrowserStatus)) } }));
   evidence.push(record("public-transcript.json", { schema: "C0PublicTranscriptV1", started_at: startedAt, events: transcript, command_forms: ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"], all_paths_redacted: true }));
   evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }));

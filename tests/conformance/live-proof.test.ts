@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { command, fileActivity, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { IdleResourceBudgetError, command, fileActivity, measureIdleResources, resourceDeltas, sameQuiescenceSnapshot, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
 import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -116,6 +116,35 @@ describe("C0-LIVE fail-closed validation", () => {
   it("blocks non-positive and implausibly large physical footprints", () => {
     expect(() => validateRusageSamples([{ pid: 1413, phys_footprint_bytes: 0 }])).toThrow(/pid 1413: 0/);
     expect(() => validateRusageSamples([{ pid: 4314, phys_footprint_bytes: 2 ** 40 + 1 }])).toThrow(/pid 4314: 1099511627777/);
+  });
+
+  it("calculates exact per-process and aggregate physical I/O deltas", () => {
+    const before = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 100, disk_write_bytes: 200 }] };
+    const after = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 113, disk_write_bytes: 205 }] };
+    expect(resourceDeltas(before, after)[0]).toMatchObject({ disk_read_bytes_delta: 13, disk_write_bytes_delta: 5 });
+    expect(fileActivity({ ...before, available: true, by_pid: { 10: before.samples[0] } }, { ...after, available: true })).toMatchObject({ disk_read_bytes: 13, disk_write_bytes: 5 });
+  });
+
+  it("rejects PID reuse instead of treating it as a zero delta", () => {
+    expect(sameQuiescenceSnapshot([{ pid: 10, process_start_identity: "a", disk_read_bytes: 1, disk_write_bytes: 1 }], [{ pid: 10, process_start_identity: "b", disk_read_bytes: 1, disk_write_bytes: 1 }])).toBe(false);
+    expect(resourceDeltas({ samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 10, disk_write_bytes: 20 }] }, { samples: [{ pid: 10, process_start_identity: "b", disk_read_bytes: 10, disk_write_bytes: 20 }] })[0].process_start_identity_after).toBe("b");
+  });
+
+  it("confines startup I/O to settling and never retries a dirty measurement window", async () => {
+    const sample = (read: number) => ({ processes: [{ pid: 10, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "tauri" }, { pid: 11, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "connectd" }, { pid: 12, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "webkit" }], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: read, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? read : 0, disk_write_bytes: 0 }])) } });
+    let calls = 0;
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { calls += 1; return sample(calls <= 2 ? 1 : 100); }, sleep: async () => undefined, networkConnections: async () => ({ available: true, count: 0 }) } })).rejects.toBeInstanceOf(IdleResourceBudgetError);
+    expect(calls).toBe(3);
+  });
+
+  it("blocks when bounded quiescence cannot be established", async () => {
+    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: -1, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: Date.now(), disk_write_bytes: 0 }] } }), sleep: async () => undefined } })).rejects.toMatchObject({ report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } });
+  });
+
+  it("uses one-shot C0 capture per launch", () => {
+    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
+    expect(source).toContain("C0_SCREENSHOT_CAPTURED");
+    expect(source).toContain("Ordering::AcqRel");
   });
 
   it("accepts only an honestly blocked structural bundle", () => {

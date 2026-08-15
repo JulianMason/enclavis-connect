@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use tauri::{AppHandle, Manager};
 
@@ -26,6 +27,7 @@ include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
 
 static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_SCREENSHOT_PATH: OnceLock<PathBuf> = OnceLock::new();
+static C0_SCREENSHOT_CAPTURED: AtomicBool = AtomicBool::new(false);
 static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
 static C0_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
@@ -134,7 +136,7 @@ fn set_window_title(app: AppHandle, title: String) -> Result<(), String> {
         std::fs::write(path, serde_json::to_vec(&payload).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
     }
     #[cfg(target_os = "macos")]
-    if let Some(path) = C0_SCREENSHOT_PATH.get() {
+    if let Some(path) = C0_SCREENSHOT_PATH.get() && !C0_SCREENSHOT_CAPTURED.swap(true, Ordering::AcqRel) {
         capture_webview(&window, path.clone(), title)?;
     }
     Ok(())
