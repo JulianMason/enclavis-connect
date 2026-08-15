@@ -1,0 +1,17 @@
+{
+  "host": "tauri",
+  "status": "pass",
+  "launch_services": "open -na <installed-app>",
+  "rendered_projection": "screenshot captured from installed Launch Services app",
+  "rendered_window_title": "Enclavis Connect",
+  "refresh_process_id": 29224,
+  "refresh_count_before_background": 1,
+  "refresh_count_after_hidden": 1,
+  "refresh_count_after_foreground": 2,
+  "screenshot_evidence": "evidence/tauri-refresh-proof.png",
+  "screenshot_sha256": "41393e68dc550767033c827f96004f309451d159b1f28c159b414f3d3c9e98c4",
+  "exact_app_executable_sha256": "c7de42815521130d3808199dbed997636a2e896b0c3254e8b5d77cbf29936ab2",
+  "exact_sidecar_sha256": "fdbf9413631b748c1d117190065ad0f4d633fe3e627183805b0249e00c2df023",
+  "ui_build_sha256": "caa2f6702747c9ac02973683f72a561e62e76285db2960b0678e0b5fa454695f",
+  "tauri_status_snapshot_digest": "88ff95f7fbda77ee2c1d7625a93fa841ec195dab6306dce6121c5b8306a27ce1"
+}

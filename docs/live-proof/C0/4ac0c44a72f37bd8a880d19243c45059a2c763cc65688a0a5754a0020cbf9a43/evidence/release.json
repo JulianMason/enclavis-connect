@@ -1,0 +1,24 @@
+{
+  "release_status": "Developer Preview — not notarized",
+  "signing": "ad-hoc",
+  "notarization": "not_run",
+  "c5_claim_eligible": false,
+  "artifact_sizes": {
+    "app_bytes": 127876794,
+    "dmg_bytes": 39652759,
+    "tauri_executable_bytes": 3210816,
+    "daemon_sidecar_bytes": 120434304,
+    "shared_ui_bytes": 9553,
+    "ui_file_bytes": {
+      "index.html": 1598,
+      "app.js": 4898,
+      "styles.css": 1680,
+      "refresh-controller.js": 1377
+    }
+  },
+  "dmg_sha256": "89fc408a52ca1bb718692085712499f7ffb387d324abc81fe059be841d3ab129",
+  "npm_sha256": "1b5e0271ceec506a7ec829db2b9d9735d4d11795da19d8a9f91de02a9b6a6d5f",
+  "daemon_sidecar_sha256": "fdbf9413631b748c1d117190065ad0f4d633fe3e627183805b0249e00c2df023",
+  "ui_build_sha256": "caa2f6702747c9ac02973683f72a561e62e76285db2960b0678e0b5fa454695f",
+  "resource_profile_sha256": "7732908d1bc80927beb1dbd521edc6e2ad9db260e3ba8c27534ba0a4ef03b380"
+}
