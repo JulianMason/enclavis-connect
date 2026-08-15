@@ -7,6 +7,7 @@ import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
+import { finalizeBlockedProof } from "./c0-live-blocked.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const now = () => new Date().toISOString();
@@ -77,7 +78,7 @@ const observeInstalledTauri = async (name, expectedWindowTitle) => {
   const evidencePath = recordFile(name, temporaryScreenshot);
   return { ...observed, evidence_path: evidencePath, sha256: fileSha(temporaryScreenshot) };
 };
-const writeProof = (manifest, evidence) => { mkdirSync(activeProofRoot, { recursive: true }); copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json")); const evidenceFiles = evidence.map((path) => ({ path, sha256: fileSha(join(activeProofRoot, path)) })); writeFileSync(join(activeProofRoot, "manifest.json"), `${JSON.stringify({ ...manifest, evidence_files: evidenceFiles, finished_at: now() }, null, 2)}\n`); };
+const writeProof = (manifest, evidence) => { mkdirSync(activeProofRoot, { recursive: true }); copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json")); const evidenceFiles = evidence.map((path) => { const evidencePath = join(activeProofRoot, path); if (!existsSync(evidencePath)) throw new Error(`C0-LIVE evidence file is missing: ${path}`); try { return { path, sha256: fileSha(evidencePath) }; } catch (error) { throw new Error(`C0-LIVE evidence file is missing or unreadable: ${path}`, { cause: error }); } }); writeFileSync(join(activeProofRoot, "manifest.json"), `${JSON.stringify({ ...manifest, evidence_files: evidenceFiles, finished_at: now() }, null, 2)}\n`); };
 const publish = () => { if (published) throw new Error("C0-LIVE proof was already published"); renameSync(activeProofRoot, proofRoot); published = true; };
 let browser;
 let tauriBinary;
@@ -219,18 +220,18 @@ try {
    await runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--require-pass", "--bundle-root", activeProofRoot, "--artifact-root", root], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: "C0 validate staged live proof" });
    publish();
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
- } catch (error) {
-   if (published) throw error;
-   const detail = error instanceof Error ? error.message : String(error);
-   rmSync(activeProofRoot, { recursive: true, force: true });
-   activeProofRoot = stagingRoot;
-   evidence.push(record("failure.json", { error: detail, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: "absent-or-unavailable", executed_at: now() }));
-   writeProof({ schema: "LiveProofV2", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "blocked", blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: evidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, evidence);
-   await runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: "C0 validate staged blocked proof" });
-   publish();
-  console.error(`C0-LIVE blocked: ${detail}`);
-  process.exitCode = 2;
- } finally {
+  } catch (error) {
+    if (published) throw error;
+    const detail = error instanceof Error ? error.message : String(error);
+    await finalizeBlockedProof({
+      detail,
+      evidence,
+      recordFailure: () => record("failure.json", { error: detail, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: "absent-or-unavailable", executed_at: now() }),
+      writeProof: (blockedEvidence) => writeProof({ schema: "LiveProofV2", milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "blocked", blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: blockedEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, blockedEvidence),
+      validate: () => runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: "C0 validate staged blocked proof" }),
+      publish,
+    });
+  } finally {
   if (!published) rmSync(activeProofRoot, { recursive: true, force: true });
   if (browser) await browser.observer.close().catch(() => undefined);
   if (tauriBinary) await stopTauri(tauriBinary).catch(() => undefined);

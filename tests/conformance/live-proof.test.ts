@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { command, fileActivity, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -47,6 +48,51 @@ const makePassShape = () => {
 const validateSelected = (fixture: { docs: string; bundle: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" });
 
 describe("C0-LIVE fail-closed validation", () => {
+  it("keeps gathered evidence and reports the original journey cause", async () => {
+    const temp = mkdtempSync(join(tmpdir(), "enclavis-blocked-handler-test-"));
+    const root = join(temp, "bundle");
+    mkdirSync(join(root, "evidence"), { recursive: true });
+    const evidence: string[] = [];
+    const reports: string[] = [];
+    const writeProof = (paths: string[]) => {
+      const evidenceFiles = paths.map((path) => ({ path, sha256: sha(readFileSync(join(root, path))) }));
+      writeFileSync(join(root, "manifest.json"), JSON.stringify({ verdict: "blocked", executed_attempts: paths, evidence_files: evidenceFiles }));
+    };
+    try {
+      for (const path of ["public-browser.json", "browser-security.json"]) { const evidencePath = `evidence/${path}`; writeFileSync(join(root, evidencePath), `${evidencePath}\n`); evidence.push(evidencePath); }
+      let result: string | undefined;
+      try { throw new Error("real journey cause"); } catch (error) {
+        result = await finalizeBlockedProof({
+          detail: error instanceof Error ? error.message : String(error),
+          evidence,
+          recordFailure: () => { const path = "evidence/failure.json"; writeFileSync(join(root, path), JSON.stringify({ error: "real journey cause" })); return path; },
+          writeProof,
+          validate: async () => undefined,
+          publish: () => undefined,
+          report: (message) => reports.push(message),
+          setExitCode: () => undefined,
+        });
+      }
+      expect(result).toBe("blocked");
+      expect(existsSync(root)).toBe(true);
+      expect(existsSync(join(root, "manifest.json"))).toBe(true);
+      const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8"));
+      expect(manifest.executed_attempts).toEqual(["evidence/public-browser.json", "evidence/browser-security.json", "evidence/failure.json"]);
+      for (const entry of manifest.evidence_files) expect(entry.sha256).toBe(sha(readFileSync(join(root, entry.path))));
+      expect(JSON.parse(readFileSync(join(root, "evidence/failure.json"), "utf8")).error).toBe("real journey cause");
+      expect(reports[0]).toBe("C0-LIVE blocked: real journey cause");
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it("reports the original cause when blocked proof writing fails", async () => {
+    const reports: string[] = [];
+    let exitCode = 0;
+    const result = await finalizeBlockedProof({ detail: "original journey cause", evidence: [], recordFailure: () => "evidence/failure.json", writeProof: () => { throw new Error("proof write cause"); }, validate: async () => undefined, publish: () => undefined, report: (message) => reports.push(message), setExitCode: (code) => { exitCode = code; } });
+    expect(result).toBe("internal-error");
+    expect(exitCode).toBe(1);
+    expect(reports).toEqual(["C0-LIVE blocked: original journey cause", "C0-LIVE blocked handler internal error: proof write cause"]);
+  });
+
   it("preserves timeout and non-zero sampler failures instead of producing zero", async () => {
     const timeout = await command(process.execPath, ["-e", "setTimeout(() => {}, 1000)"], { timeout: 10, killSignal: "SIGKILL" });
     const nonZero = await command(process.execPath, ["-e", "process.stderr.write('probe failed'); process.exit(7)"]);
