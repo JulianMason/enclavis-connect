@@ -135,7 +135,7 @@
       "if": {
         "properties": {
           "verdict": {
-            "const": "blocked"
+            "enum": ["blocked", "fail"]
           }
         }
       },
@@ -673,6 +673,7 @@
       "required": [
         "status",
         "database_owner",
+        "ui_build_sha256",
         "rendered_projection"
       ],
       "properties": {

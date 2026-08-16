@@ -2,12 +2,13 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { runOwnedCommand } from "./bounded-io.mjs";
+import { redactHostPaths } from "./host-path.mjs";
 
 const profilePath = new URL("../docs/live-proof/resource-profile-v1.json", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 const maxPlausibleFootprintBytes = 1 * 1024 ** 4;
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
-const redactText = (value) => privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), value).replaceAll(/(?:^|[\s"'])\/(?:Users|private\/var|var\/folders|tmp)\S*/g, " <absolute-path-redacted>");
+const redactText = (value) => redactHostPaths(privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), value));
 
 export const command = async (file, args, options = {}) => {
   try {

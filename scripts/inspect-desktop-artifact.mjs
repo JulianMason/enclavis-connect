@@ -11,7 +11,9 @@ if (!existsSync(app) || !existsSync(daemon) || !existsSync(inventoryPath)) throw
 const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
 if (inventory.schema !== "ReleaseArtifactInventoryV3") throw new Error("desktop inspection requires ReleaseArtifactInventoryV3");
 const dmg = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"))?.relative_path ?? "");
+const npm = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz"))?.relative_path ?? "");
 if (!existsSync(dmg)) throw new Error("preview inventory DMG is missing");
+if (!existsSync(npm)) throw new Error("preview inventory npm tarball is missing");
 const hashPath = (path) => {
   const stat = lstatSync(path);
   if (stat.isFile()) return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -43,8 +45,8 @@ if (createHash("sha256").update(readFileSync(dmg)).digest("hex") !== inventory.a
 const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 const uiDigest = createHash("sha256").update(uiFiles.map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")).digest("hex");
 if (inventory.ui_build_sha256 !== uiDigest) throw new Error("preview inventory UI digest differs from the shared UI source");
-const measuredSizes = { app_bytes: sizePath(app), dmg_bytes: sizePath(dmg), tauri_executable_bytes: sizePath(join(app, "Contents/MacOS/enclavis-connect-desktop")), daemon_sidecar_bytes: sizePath(sidecar), shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0), ui_file_bytes: Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(root, "apps/desktop/src", name)).byteLength])) };
-if (JSON.stringify(measuredSizes) !== JSON.stringify(inventory.sizes)) throw new Error("release inventory sizes do not match the exact app, DMG, sidecar and shared UI bytes");
+const measuredSizes = { app_bytes: sizePath(app), dmg_bytes: sizePath(dmg), npm_bytes: sizePath(npm), tauri_executable_bytes: sizePath(join(app, "Contents/MacOS/enclavis-connect-desktop")), daemon_sidecar_bytes: sizePath(sidecar), shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0), ui_file_bytes: Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(root, "apps/desktop/src", name)).byteLength])) };
+ if (JSON.stringify(measuredSizes) !== JSON.stringify(inventory.sizes)) throw new Error("release inventory sizes do not match the exact app, DMG, npm tarball, sidecar and shared UI bytes");
 const signatureProbe = spawnSync("codesign", ["-dv", app], { encoding: "utf8" });
 const appSignature = `${signatureProbe.stdout ?? ""}${signatureProbe.stderr ?? ""}`;
 const signature = signatureProbe.status !== 0 ? "invalid" : /Authority=Developer ID Application:/.test(appSignature) ? "Developer ID" : /adhoc/i.test(appSignature) ? "ad-hoc" : "unsigned";

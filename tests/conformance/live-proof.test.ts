@@ -51,7 +51,7 @@ const makePassShape = () => {
   manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
   manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
   manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
-  manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: "c".repeat(64), rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: "b".repeat(64), rendered_projection: true } };
+   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return fixture;
 };
@@ -62,6 +62,8 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
   const measurement = values["resource-measurement.json"];
+  const browserValue = values["public-browser.json"] as Record<string, any>; if (browserValue) Object.assign(browserValue, { initial_status_requests: 1, visible_cadence_baseline_status_requests: 1, before_hidden_status_requests: 2, hidden_status_requests: 2, after_foreground_status_requests: 3 });
+  const transcriptValue = values["public-transcript.json"] as Record<string, any>; const cadenceValue = transcriptValue?.events?.find((entry: any) => entry.action === "hidden for one bounded cadence then foregrounded")?.outcome; if (cadenceValue) Object.assign(cadenceValue, { before: { status_requests: 2 }, during: { status_requests: 2 }, after: { status_requests: 3 } });
   if (measurement && typeof measurement === "object") {
     const value = measurement as Record<string, any>;
     const pids = [10, 11, 12];
@@ -98,7 +100,7 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
   const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
-   Object.assign(tauri, { exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, unavailable_rendered_projection: { text: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" } }); browser.exact_ui_build_sha256 = inventory.ui_build_sha256;
+    Object.assign(tauri, { exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, unavailable_rendered_projection: { text: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" } }); browser.exact_ui_build_sha256 = inventory.ui_build_sha256;
   if (browser.unavailable_rendered_projection) Object.assign(browser.unavailable_rendered_projection, { connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped" });
    browser.browser_status_snapshot = { product: { daemon: { status: "healthy" } }, database: { owner: "connectd" } };
    tauri.status_snapshot = { product: { daemon: { status: "healthy" } }, database: { owner: "connectd" } };
@@ -106,16 +108,24 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, screenshot)));
    tauri.tauri_status_snapshot_digest = sha(JSON.stringify(tauri.status_snapshot));
    browser.browser_status_snapshot_digest = sha(JSON.stringify(browser.browser_status_snapshot));
-  owner.browser.digest = browser.browser_status_snapshot_digest;
-  owner.tauri.digest = tauri.tauri_status_snapshot_digest;
+   owner.browser.digest = browser.browser_status_snapshot_digest;
+   owner.tauri.digest = tauri.tauri_status_snapshot_digest;
+    const lifecycle = values["lifecycle.json"] as Record<string, any>; if (lifecycle) { Object.assign(lifecycle, { owner_before_pid: 10, owner_after_browser_quit_pid: 10, recovered_pid: 11, owner_after_tauri_quit_pid: 11, recovery: { browser_status_snapshot: browser.browser_status_snapshot, browser_rendered_projection: browser.rendered_projection, tauri_status_snapshot: tauri.status_snapshot, tauri_rendered_projection: { indicator: tauri.indicator_state, indicator_color: "rgb(136, 213, 167)", text: "Enclavis Connect connectd is healthy" } } }); owner.recovery.digest = sha(JSON.stringify(lifecycle.recovery)); }
+    const cleanup = values["cleanup.json"] as Record<string, any>; if (cleanup) { const preserved = { launch_agent_loaded: false, launch_agent_plist_exists: false, configured_socket_exists: false, data_directory_exists: true, connect_database_exists: true, connect_database_valid: true }; const removed = { launch_agent_loaded: false, launch_agent_plist_exists: false, configured_socket_exists: false, data_directory_exists: false, connect_database_exists: false, connect_database_valid: false }; Object.assign(cleanup, { browser_preserve_facts: preserved, browser_remove_facts: removed, tauri_preserve_facts: preserved, tauri_remove_facts: removed, terminal_facts: removed }); }
+   const release = values["release.json"] as Record<string, any>;
+   if (release) Object.assign(release, { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256 });
   writeFileSync(join(fixture.bundle, "evidence/public-browser.json"), `${JSON.stringify(browser)}\n`);
   writeFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), `${JSON.stringify(tauri)}\n`);
-  writeFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), `${JSON.stringify(owner)}\n`);
+   writeFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), `${JSON.stringify(owner)}\n`);
+   if (lifecycle) writeFileSync(join(fixture.bundle, "evidence/lifecycle.json"), `${JSON.stringify(lifecycle)}\n`);
+   if (cleanup) writeFileSync(join(fixture.bundle, "evidence/cleanup.json"), `${JSON.stringify(cleanup)}\n`);
+   if (release) writeFileSync(join(fixture.bundle, "evidence/release.json"), `${JSON.stringify(release)}\n`);
+   manifest.evidence_files = manifest.evidence_files.map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
   manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => entry.path !== screenshot).map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
    manifest.evidence_files.push({ path: screenshot, sha256: sha(readFileSync(join(fixture.bundle, screenshot))) });
    manifest.evidence_files.push({ path: projectionPath, sha256: sha(readFileSync(join(fixture.bundle, projectionPath))) });
    manifest.resource_measurement = values["resource-measurement.json"] ?? measurement ?? manifest.resource_measurement;
-   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", rendered_projection: true } };
+    manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
 };
 const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
@@ -458,7 +468,6 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
    it("keeps empty quiescence snapshots true in isolation", () => {
     expect(nonGrowingQuiescenceSnapshot([], [])).toBe(true);
   });
-
   it("requires rusage sample PID identity, not matching cardinality", async () => {
     const temp = mkdtempSync(join(tmpdir(), "enclavis-rusage-test-"));
     const helper = join(temp, "helper.sh");
@@ -470,7 +479,6 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       rmSync(temp, { recursive: true, force: true });
     }
   });
-
   it("does not wait through WebKit growth before accepting the first quiet baseline", async () => {
     let calls = 0;
     const adapters = syntheticAdapters(() => syntheticSample(calls++ < 3 ? 1 : 2));
@@ -479,7 +487,6 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     expect(report.footprint.total_phys_footprint_bytes).toBe(4);
     expect(calls).toBe(4);
   });
-
   it("does not reset the immutable deadline while footprint growth continues", async () => {
     let calls = 0;
     const adapters = syntheticAdapters(() => {
@@ -497,21 +504,18 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     }
     expect(calls).toBeLessThan(20);
   });
-
   it("fails a stable over ceiling baseline without waiting for a lower plateau", async () => {
     let windowSamples = 0;
     const adapters = syntheticAdapters((phase) => { if (phase === "window") windowSamples += 1; return syntheticSample(128000001); });
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 5000, settlePollMs: 0, quiescenceMs: 500, adapters })).rejects.toMatchObject({ report: { total_phys_footprint_bytes: 128000003, violations: { total_phys_footprint_bytes: true } } });
     expect(windowSamples).toBe(0);
   });
-
   it("takes exactly one measurement sample after settling", async () => {
     let windowSamples = 0;
     const adapters = syntheticAdapters((phase) => { if (phase === "window") windowSamples += 1; return syntheticSample(1); });
     await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs: 5000, settlePollMs: 0, quiescenceMs: 500, adapters });
     expect(windowSamples).toBe(1);
   });
-
   it("keeps the evidence and measurement Tauri launch argument sets separate", () => {
     const common = { installedApp: "/tmp/Enclavis Connect.app", observationPath: "/tmp/observation.json", screenshotPath: "/tmp/tauri.png", dataDir: "/tmp/data", socket: "/tmp/connectd.sock" };
     const evidence = tauriLaunchArguments({ ...common, instrumented: true });
@@ -522,7 +526,6 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     expect(measurement).not.toContain("--c0-observation-path=/tmp/observation.json");
     expect(measurement).not.toContain("--c0-screenshot-path=/tmp/tauri.png");
   });
-
   it("accepts the producer resource shape in the strict V2 schema", async () => {
     const schema = JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"));
     const adapters = syntheticAdapters(() => syntheticSample(1), { tickMs: 100.1 });
@@ -789,11 +792,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     const fixture = makePassShape();
     try {
       const manifestPath = join(fixture.bundle, "manifest.json");
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => entry.path !== `evidence/${name}`);
-      rmSync(join(fixture.bundle, `evidence/${name}`));
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      expect(() => validateSelected(fixture)).toThrow(/required evidence/);
-    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
-  });
-}); export { makeBlocked, makePassShape, refreshEvidenceHash, validateBare, validateSelected, png, writeEvidence };
+       const manifest = JSON.parse(readFileSync(manifestPath, "utf8")); manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => entry.path !== `evidence/${name}`);
+       rmSync(join(fixture.bundle, `evidence/${name}`)); writeFileSync(manifestPath, JSON.stringify(manifest));
+       expect(() => validateSelected(fixture)).toThrow(/required evidence/); } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+   });
+ }); export { makeBlocked, makePassShape, refreshEvidenceHash, validateBare, validateSelected, png, writeEvidence };

@@ -46,7 +46,7 @@ const refresh = async () => {
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
   }
   if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
-  if (invoke) void invoke("report_rendered_frame", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText, indicatorColor: projection.indicator_color, status: frameStatus });
+  if (invoke) await invoke("report_rendered_frame", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText, indicatorColor: projection.indicator_color, status: frameStatus });
   return frameStatus.kind === "healthy";
 };
 const action = async (name, message, confirmation) => {

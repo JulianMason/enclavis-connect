@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use std::os::unix::process::CommandExt;
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
+use sha2::Digest;
 
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
@@ -44,10 +45,11 @@ struct C0ObservationState {
     screenshot_sha256: Option<String>,
     content_non_blank: Option<bool>,
     screenshot_error: Option<String>,
+    ui_build_sha256: Option<String>,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RenderedFrameStatus {
     Healthy { status_snapshot: serde_json::Value },
     Unavailable { reason: String },
@@ -73,11 +75,12 @@ fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBu
         "screenshot_bytes": state.screenshot_bytes,
         "screenshot_sha256": state.screenshot_sha256,
         "content_non_blank": state.content_non_blank,
+        "ui_build_sha256": state.ui_build_sha256,
     });
     if let Some(error) = error {
-        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
+         serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "error": error })
     } else {
-        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
+         serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"] })
     }
 }
 
@@ -288,11 +291,25 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, 
     }).map_err(|error| error.to_string())
 }
 
+fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, String> {
+    let names = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
+    let mut digest = sha2::Sha256::new();
+    for (index, name) in names.iter().enumerate() {
+        let asset = app.asset_resolver().get((*name).to_string()).ok_or_else(|| format!("Tauri asset resolver could not resolve {name}"))?;
+        if index > 0 { digest.update([0]); }
+        digest.update(name.as_bytes());
+        digest.update([0]);
+        digest.update(asset.bytes());
+    }
+    Ok(format!("{:x}", digest.finalize()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_c0_arguments();
     tauri::Builder::default()
         .setup(|app| {
+            c0_observation_state().lock().map_err(|_| std::io::Error::other("C0 observation state mutex poisoned"))?.ui_build_sha256 = Some(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?);
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 invoke_sidecar(&app.handle(), &["install"]).map_err(std::io::Error::other)?;
             }
@@ -312,11 +329,11 @@ mod tests {
     use super::RenderedFrameStatus;
 
     #[test]
-    fn rendered_frame_status_serializes_both_variants() {
-        let healthy = serde_json::to_value(RenderedFrameStatus::Healthy { status_snapshot: serde_json::json!({"database":{"owner":"connectd"}}) }).unwrap();
-        let unavailable = serde_json::to_value(RenderedFrameStatus::Unavailable { reason: "connectd stopped".to_string() }).unwrap();
-        assert_eq!(healthy["kind"], "healthy");
-        assert_eq!(unavailable["kind"], "unavailable");
+    fn rendered_frame_status_deserializes_javascript_payloads() {
+        let healthy = serde_json::from_value::<RenderedFrameStatus>(serde_json::json!({"kind":"healthy","statusSnapshot":{"database":{"owner":"connectd"}}}));
+        let unavailable = serde_json::from_value::<RenderedFrameStatus>(serde_json::json!({"kind":"unavailable","reason":"connectd stopped"}));
+        assert!(matches!(healthy, Ok(RenderedFrameStatus::Healthy { .. })));
+        assert!(matches!(unavailable, Ok(RenderedFrameStatus::Unavailable { .. })));
     }
 
     #[test]

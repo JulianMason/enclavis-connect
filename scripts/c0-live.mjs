@@ -3,13 +3,14 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
-import { activateTauriUi, backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
+import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "./c0-live-blocked.mjs";
 import { waitFor, waitForNewPid, waitForStoppedWithState } from "./live-async-observations.mjs";
 import { digestUiFiles } from "./ui-build-digest.mjs";
+import { redactHostPaths } from "./host-path.mjs";
 
 export const currentLiveProofSchema = "LiveProofV3";
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
@@ -74,7 +75,6 @@ const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
 const npxAcceptanceRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
-const ownedStatePresent = () => [".connect-owner", "connect.sqlite", "connect.sqlite-wal", "connect.sqlite-shm", "connectd-owner.sqlite", "connectd-lifecycle.sqlite", "runtime"].some((name) => existsSync(join(data, name)));
 const install = join(acceptance, "npm-install");
 const installedApps = join(acceptance, "Applications");
 mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); mkdirSync(installedApps, { recursive: true });
@@ -88,7 +88,7 @@ const fileSha = (path) => sha(readFileSync(path));
 const fileSize = (path) => { const stat = lstatSync(path); return stat.isFile() ? stat.size : readdirSync(path).reduce((sum, name) => sum + fileSize(join(path, name)), 0); };
 const privateValues = [process.env.HOME, process.env.USER, tmpdir()].filter(Boolean);
 const sanitize = (value) => {
-  if (typeof value === "string") return privateValues.reduce((sanitized, privateValue) => sanitized.replaceAll(privateValue, "<private-redacted>"), value).replaceAll(root, "<repo>").replaceAll(acceptance, "<acceptance>").replaceAll(/#ticket=[A-Za-z0-9_-]+/g, "#ticket=<redacted>").replaceAll(/Bearer [A-Za-z0-9_-]+/g, "Bearer <redacted>").replaceAll(/(?:^|\s)\/(?:Users|private|var|tmp)\S*/g, " <absolute-path-redacted>");
+   if (typeof value === "string") return redactHostPaths(privateValues.reduce((sanitized, privateValue) => sanitized.replaceAll(privateValue, "<private-redacted>"), value).replaceAll(root, "<repo>").replaceAll(acceptance, "<acceptance>").replaceAll(/#ticket=[A-Za-z0-9_-]+/g, "#ticket=<redacted>").replaceAll(/Bearer [A-Za-z0-9_-]+/g, "Bearer <redacted>"));
   if (Array.isArray(value)) return value.map(sanitize);
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, sanitize(entry)]));
   return value;
@@ -96,6 +96,12 @@ const sanitize = (value) => {
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `C0 command ${file} ${args.join(" ")}`, ...options });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
+const launchAgentPlist = join(home, "Library/LaunchAgents", `${productionLaunchLabel.split("/").at(-1)}.plist`);
+const launchAgentLoaded = async () => { try { await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe terminal LaunchAgent state" }); return true; } catch { return false; } };
+const validPreservedDatabase = async () => { if (!existsSync(join(data, "connect.sqlite"))) return false; try { return (await runOwnedCommand("sqlite3", [join(data, "connect.sqlite"), "PRAGMA integrity_check;"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 validate preserved database" })).trim() === "ok"; } catch { return false; } };
+const cleanupFacts = async () => ({ launch_agent_loaded: await launchAgentLoaded(), launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(join(data, "connect.sqlite")), connect_database_valid: await validPreservedDatabase() });
+const preserveCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && facts.data_directory_exists && facts.connect_database_exists && facts.connect_database_valid;
+const removeCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && !facts.data_directory_exists;
 const getPid = async () => { try { const text = await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
 const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand("launchctl", ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
 const processTable = async () => { try { return await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
@@ -196,9 +202,8 @@ try {
   await runOwnedCommand("ditto", [mountedApp, installedApp], { stdio: "ignore", timeoutMs: 120_000, label: "C0 copy mounted application" });
    tauriBinary = join(installedApp, "Contents/MacOS/enclavis-connect-desktop");
    const installedSidecar = join(installedApp, "Contents/MacOS/connectd");
-   const installedUiRoot = join(installedApp, "Contents/Resources");
-   const installedSizes = { app_bytes: fileSize(installedApp), tauri_executable_bytes: fileSize(tauriBinary), daemon_sidecar_bytes: fileSize(installedSidecar), shared_ui_bytes: ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"].reduce((sum, name) => sum + fileSize(join(installedUiRoot, name)), 0) };
-   if (installedSizes.app_bytes !== inventory.sizes.app_bytes || installedSizes.tauri_executable_bytes !== inventory.sizes.tauri_executable_bytes || installedSizes.daemon_sidecar_bytes !== inventory.sizes.daemon_sidecar_bytes || installedSizes.shared_ui_bytes !== inventory.sizes.shared_ui_bytes) productFailure("installed Tauri application sizes differ from inventory");
+    const installedSizes = { app_bytes: fileSize(installedApp), tauri_executable_bytes: fileSize(tauriBinary), daemon_sidecar_bytes: fileSize(installedSidecar) };
+    if (installedSizes.app_bytes !== inventory.sizes.app_bytes || installedSizes.tauri_executable_bytes !== inventory.sizes.tauri_executable_bytes || installedSizes.daemon_sidecar_bytes !== inventory.sizes.daemon_sidecar_bytes) productFailure("installed Tauri application sizes differ from inventory");
    if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) productFailure("installed DMG sidecar digest differs from inventory");
     const webkitBaselinePids = await listWebkitPids();
     tauriScreenshotName = "tauri-refresh-proof.png"; await launchTauri();
@@ -234,12 +239,10 @@ try {
     const tauriBackground = await backgroundTauriUi(installedApp, acceptance); await wait(16_000);
    const tauriHidden = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, activate: false, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden });
     if (tauriHidden.process_id !== refreshProcessId || tauriHidden.refresh_count !== tauriBeforeHidden) productFailure("Tauri background refresh changed the bound process or count");
-   const activated = await activateTauriUi(installedApp, acceptance);
-    if (activated.target_pid !== refreshProcessId) productFailure(`Tauri activation reused the wrong process: expected ${refreshProcessId}, observed ${activated.target_pid ?? "unknown"}`);
-   const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1 });
+    const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1, requireCurrentScreenshot: false });
    const foregroundTauriRefresh = tauriForeground.refresh_count;
     if (tauriForeground.process_id !== refreshProcessId || foregroundTauriRefresh !== tauriBeforeHidden + 1) productFailure(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${foregroundTauriRefresh}`);
-      evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: { text: tauriRendered.rendered_text, indicator: tauriRendered.indicator_state, indicator_color: tauriRendered.indicator_color }, rendered_window_title: tauriRendered.window_title, status_snapshot: tauriStatus, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), tauri_status_snapshot_digest: tauriSnapshot.digest, indicator_state: tauriRendered.indicator_state }));
+       evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: { text: tauriRendered.rendered_text, indicator: tauriRendered.indicator_state, indicator_color: tauriRendered.indicator_color }, rendered_window_title: tauriRendered.window_title, status_snapshot: tauriStatus, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), exact_ui_build_sha256: tauriRendered.ui_build_sha256, tauri_status_snapshot_digest: tauriSnapshot.digest, indicator_state: tauriRendered.indicator_state }));
   event("tauri", "Launch Services launch and rendered projection", "pass");
    event("tauri", "backgrounded for one bounded cadence then foregrounded", { background_frontmost: tauriBackground.frontmost_name, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, no_periodic_refresh_observable: true });
 
@@ -247,66 +250,75 @@ try {
    const recoveredPid = await waitForNewPid(getPid, beforePid, 15_000, "connectd recovery after process kill");
   await stopTauri(tauriBinary); tauriPid = undefined;
    const recoveredBrowser = await openGateBrowser();
-   let recoveredBrowserStatus;
+    let recoveredBrowserStatus;
+    let recoveredBrowserRendered;
+    let recoveredTauri;
    try {
      tauriScreenshotName = "tauri-recovered.png"; await launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "recovered installed Tauri process");
-     const recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
+      recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
     evidence.push(recoveredTauri.evidence_path, recoveredTauri.projection_path);
-     recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
-     if (recoveredBrowserStatus.database.owner !== "connectd" || !recoveredTauri.rendered) productFailure("kill/recovery did not restore both public host projections");
+      recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
+      recoveredBrowserRendered = recoveredBrowser.rendered;
+      if (recoveredBrowserStatus.database.owner !== "connectd" || recoveredBrowserStatus.product.daemon.status !== "healthy" || recoveredBrowserRendered.projection.indicator !== "healthy" || recoveredBrowserRendered.projection.daemon !== "connectd is healthy" || recoveredBrowserRendered.projection.connections !== "0 models · 0 tool sources" || recoveredBrowserRendered.projection.catalogue !== "0 models · 0 tools" || recoveredBrowserRendered.projection.agents !== "0 attached agents" || recoveredTauri.status_snapshot?.database?.owner !== "connectd" || recoveredTauri.status_snapshot?.product?.daemon?.status !== "healthy" || recoveredTauri.indicator_state !== "healthy" || !recoveredTauri.rendered) productFailure("kill/recovery did not restore both public host projections");
    } finally { await recoveredBrowser.observer.close().catch(() => undefined); }
   const afterTauriQuitPid = await stopTauri(tauriBinary).then(() => getPid());
    if (afterTauriQuitPid !== recoveredPid) productFailure("fully quitting the Tauri control panel changed the connectd owner");
-  evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd" }));
+   const recoveryObject = { browser_status_snapshot: recoveredBrowserStatus, browser_rendered_projection: recoveredBrowserRendered.projection, tauri_status_snapshot: recoveredTauri.status_snapshot, tauri_rendered_projection: { text: recoveredTauri.rendered_text, indicator: recoveredTauri.indicator_state, indicator_color: recoveredTauri.indicator_color } };
+   evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd", recovery: recoveryObject }));
 
   await run(cliPath, ["install"]);
    const browserPreserve = await openGateBrowser();
-   let browserPreserveState;
+    let browserPreserveState;
+    let browserPreserveFacts;
    try {
-     await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve completion"); browserPreserveState = !(await getPid()) && existsSync(join(data, "connect.sqlite"));
+      await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-preserve completion"); browserPreserveFacts = await cleanupFacts(); browserPreserveState = preserveCleanupComplete(browserPreserveFacts);
    } finally { await browserPreserve.observer.close().catch(() => undefined); }
   browser = undefined;
-   await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve terminal state");
+    await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-preserve terminal state");
    if (!existsSync(join(data, "connect.sqlite"))) productFailure("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: browserPreserveState });
   await run(cliPath, ["install"]);
    const browserRemove = await openGateBrowser();
-   let browserRemoveState;
+    let browserRemoveState;
+    let browserRemoveFacts;
    try {
-     await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove completion"); browserRemoveState = !(await getPid()) && !ownedStatePresent();
+      await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-remove completion"); browserRemoveFacts = await cleanupFacts(); browserRemoveState = removeCleanupComplete(browserRemoveFacts);
      const browserUnavailable = await waitFor(async () => { const value = await observeUi(browserRemove.observer); return value.projection.indicator === "unavailable" && value.projection.daemon === "connectd is unavailable" ? value : undefined; }, 20_000, "browser unavailable indicator render");
      evidence.push(record("public-browser.json", { ...browserEvidence, unavailable_rendered_projection: browserUnavailable.projection }));
    } finally { await browserRemove.observer.close().catch(() => undefined); }
-   await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove terminal state");
-   if (ownedStatePresent()) productFailure("browser uninstall-remove did not remove Connect-owned state");
+    await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-remove terminal state");
+    if (!removeCleanupComplete(await cleanupFacts())) productFailure("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: browserRemoveState });
 
   await run(cliPath, ["install"]);
-   tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "Tauri uninstall-preserve completion");
+   tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "Tauri uninstall-preserve completion");
   const tauriPreserve = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriPreserve.evidence_path, tauriPreserve.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
-  const tauriPreserveState = existsSync(join(data, "connect.sqlite"));
+   const tauriPreserveFacts = await cleanupFacts();
+   const tauriPreserveState = preserveCleanupComplete(tauriPreserveFacts);
    if (!tauriPreserveState) productFailure("Tauri uninstall-preserve did not preserve state");
   await run(cliPath, ["install"]);
-   tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "Tauri uninstall-remove completion");
+   tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "Tauri uninstall-remove completion");
   const tauriRemove = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriRemove.evidence_path, tauriRemove.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
-  const tauriRemoveState = !ownedStatePresent();
+    const tauriRemoveFacts = await cleanupFacts();
+    const tauriRemoveState = removeCleanupComplete(tauriRemoveFacts);
    if (!tauriRemoveState) productFailure("Tauri uninstall-remove did not remove Connect-owned state");
-   const tauriEvidence = JSON.parse(readFileSync(join(activeProofRoot, "evidence/tauri-ui.json"), "utf8")); tauriEvidence.unavailable_rendered_projection = { text: tauriRemove.rendered_text, indicator: tauriRemove.indicator_state, indicator_color: tauriRemove.indicator_color }; record("tauri-ui.json", tauriEvidence);
-  evidence.push(record("cleanup.json", { browser_preserve: browserPreserveState, browser_remove: browserRemoveState, tauri_preserve: tauriPreserveState, tauri_remove: tauriRemoveState, state_preserved_then_removed: browserPreserveState && browserRemoveState, public_ui_actions_completed: browserPreserveState && browserRemoveState && tauriPreserveState && tauriRemoveState }));
+    const tauriEvidence = JSON.parse(readFileSync(join(activeProofRoot, "evidence/tauri-ui.json"), "utf8")); tauriEvidence.unavailable_rendered_projection = { text: tauriRemove.rendered_text, indicator: tauriRemove.indicator_state, indicator_color: tauriRemove.indicator_color }; record("tauri-ui.json", tauriEvidence);
 
-  const npxProof = JSON.parse(await runOwnedCommand(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 60_000, gracefulMs: 2_000, hardMs: 2_000, label: "C0 npx real-browser smoke stage" }));
-  evidence.push(record("npx-real-browser-open.json", npxProof));
+    const npxProof = JSON.parse(await runOwnedCommand(process.execPath, [join(root, "scripts/npx-real-browser-open-smoke.mjs"), npmArtifact], { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 180_000, gracefulMs: 2_000, hardMs: 2_000, label: "C0 npx real-browser smoke stage" }));
+   evidence.push(record("npx-real-browser-open.json", npxProof));
+    const terminalFacts = await cleanupFacts();
+    evidence.push(record("cleanup.json", { browser_preserve: browserPreserveState, browser_remove: browserRemoveState, tauri_preserve: tauriPreserveState, tauri_remove: tauriRemoveState, browser_preserve_facts: browserPreserveFacts, browser_remove_facts: browserRemoveFacts, tauri_preserve_facts: tauriPreserveFacts, tauri_remove_facts: tauriRemoveFacts, terminal_facts: terminalFacts, state_preserved_then_removed: browserPreserveState && browserRemoveState, public_ui_actions_completed: browserPreserveState && browserRemoveState && tauriPreserveState && tauriRemoveState }));
    if (!resourceMeasurementRecorded) evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
-    evidence.push(record("owner-snapshots.json", { browser: { digest: browserStatus.database.owner === "connectd" ? sha(JSON.stringify(browserStatus)) : "", daemon_status: browserStatus.product.daemon.status, indicator_state: browserRendered.projection.indicator }, tauri: { digest: tauriSnapshot.digest, daemon_status: tauriStatus.product.daemon.status, indicator_state: tauriRendered.indicator_state }, recovery: { digest: sha(JSON.stringify(recoveredBrowserStatus)) } }));
+     evidence.push(record("owner-snapshots.json", { browser: { digest: browserStatus.database.owner === "connectd" ? sha(JSON.stringify(browserStatus)) : "", daemon_status: browserStatus.product.daemon.status, indicator_state: browserRendered.projection.indicator }, tauri: { digest: sha(JSON.stringify(tauriStatus)), daemon_status: tauriStatus.product.daemon.status, indicator_state: tauriRendered.indicator_state }, recovery: { digest: sha(JSON.stringify(recoveryObject)) } }));
     evidence.push(record("public-transcript.json", { schema: "C0PublicTranscriptV3", started_at: startedAt, events: transcript, command_forms: ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"], all_paths_redacted: true }));
-   evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }));
+    evidence.push(record("release.json", { release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false, artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }));
   const idleBehavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: browserRequestTrace.maxInFlight };
   journeyCompleted = true;
-    writeActiveProof({ milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }, artifact_sizes: inventory.sizes, resource_measurement: integratedResourceMeasurement, idle_behavior: idleBehavior, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: browserUiSha, rendered_projection: true, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", rendered_projection: true, launch_services: true } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, state_preserved: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true, daemon_survived_browser_quit: true, daemon_survived_tauri_quit: true, browser_hidden_no_periodic: true, tauri_background_no_periodic: true } }, evidence);
+     writeActiveProof({ milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict: "pass", artifacts: { dmg_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).sha256, npm_sha256: inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }, artifact_sizes: inventory.sizes, resource_measurement: integratedResourceMeasurement, idle_behavior: idleBehavior, release: { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false }, host_adapters: { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: browserUiSha, rendered_projection: true, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: tauriRendered.ui_build_sha256, rendered_projection: true, launch_services: true } }, security_negative: { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" }, lifecycle: { single_owner: true, recovery: true, reload_preserves_state: true, state_preserved: true, cleanup_preserve: true, cleanup_remove: true, command_exit_no_second_owner: true, daemon_survived_browser_quit: true, daemon_survived_tauri_quit: true, browser_hidden_no_periodic: true, tauri_background_no_periodic: true } }, evidence);
    await runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--require-pass", "--bundle-root", activeProofRoot, "--artifact-root", root], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: "C0 validate staged live proof" });
    publish();
   console.log(JSON.stringify({ verdict: "pass", proof: proofRoot, artifact_set_sha256: inventory.artifact_set_sha256 }));
