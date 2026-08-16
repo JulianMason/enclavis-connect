@@ -108,7 +108,7 @@ const processTable = async () => { try { return await runOwnedCommand("ps", ["-a
 const getTauriLease = async (binary) => { let realBinary = binary; try { realBinary = realpathSync(binary); } catch {} return findTauriLease(await processTable(), binary, realBinary); };
 const getTauriPid = async (binary) => (await getTauriLease(binary))?.pid;
 const record = (name, value) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
-const recordFile = (name, source) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); copyFileSync(source, path); return `evidence/${name}`; };
+const recordBytes = (name, bytes) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, bytes); return `evidence/${name}`; };
 const browserUrl = (output) => output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
 const productFailure = (message, options) => { throw failedLiveError(message, options); };
 const transcript = [];
@@ -129,9 +129,9 @@ const observeInstalledTauri = async (name, expectedWindowTitle, options = {}) =>
      if (/frontmost|Launch Services process|loginwindow/i.test(error instanceof Error ? error.message : String(error))) throw blockedLiveError("installed Tauri app was not frontmost during observation", { cause: error });
      throw failedLiveError("installed Tauri app observation failed", { cause: error });
    }
-   const evidencePath = recordFile(name, temporaryScreenshot);
+   const evidencePath = recordBytes(name, observed.evidence_bytes);
    const projectionPath = record(`${name.replace(/\.png$/, "")}.json`, { rendered_text: observed.rendered_text, indicator_state: observed.indicator_state, indicator_color: observed.indicator_color, screenshot_path: evidencePath });
-   return { ...observed, evidence_path: evidencePath, projection_path: projectionPath, sha256: fileSha(temporaryScreenshot) };
+   return { ...observed, evidence_path: evidencePath, projection_path: projectionPath, sha256: observed.screenshot_sha256 };
 };
  const writeActiveProof = (manifest, paths) => writeProof({ activeProofRoot, inventoryPath, evidence: paths, manifest, sanitize, now, fileSha });
  const publish = () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); renameSync(activeProofRoot, proofRoot); published = true; };
@@ -239,7 +239,7 @@ try {
     const tauriBackground = await backgroundTauriUi(installedApp, acceptance); await wait(16_000);
     const tauriHidden = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, activate: false, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden });
     if (tauriHidden.process_id !== refreshProcessId || tauriHidden.refresh_count !== tauriBeforeHidden) productFailure("Tauri background refresh changed the bound process or count");
-     const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1, requireCurrentScreenshot: false });
+    const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1 });
    const foregroundTauriRefresh = tauriForeground.refresh_count;
     if (tauriForeground.process_id !== refreshProcessId || foregroundTauriRefresh !== tauriBeforeHidden + 1) productFailure(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${foregroundTauriRefresh}`);
        evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: { text: tauriRendered.rendered_text, indicator: tauriRendered.indicator_state, indicator_color: tauriRendered.indicator_color }, rendered_window_title: tauriRendered.window_title, status_snapshot: tauriStatus, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), exact_ui_build_sha256: tauriRendered.ui_build_sha256, tauri_status_snapshot_digest: tauriSnapshot.digest, indicator_state: tauriRendered.indicator_state }));

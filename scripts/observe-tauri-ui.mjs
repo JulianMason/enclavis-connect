@@ -33,6 +33,44 @@ export const validateAppOwnedPng = ({ observation, expectedPath, bytes }) => {
   return { bytes: bytes.length, sha256: digest, contentNonBlank: observation.content_non_blank };
 };
 
+const readObservation = (observationPath) => {
+  try { return JSON.parse(readFileSync(observationPath, "utf8")); } catch { return undefined; }
+};
+
+const hasCompleteProjection = (candidate) => typeof candidate?.title === "string"
+  && typeof candidate?.indicator_state === "string"
+  && typeof candidate?.rendered_text === "string"
+  && typeof candidate?.indicator_color === "string"
+  && Object.prototype.hasOwnProperty.call(candidate, "status_snapshot")
+  && Number.isInteger(candidate?.refresh_count)
+  && candidate.refresh_count > 0
+  && typeof candidate?.ui_build_sha256 === "string"
+  && /^[0-9a-f]{64}$/.test(candidate.ui_build_sha256);
+
+const hasCompleteObservation = (candidate, path, processId) => {
+  if (!candidate || !["C0RenderedWindowV2", "C0RenderedWindowErrorV2"].includes(candidate.schema)) return false;
+  if (!Number.isInteger(candidate.process_id) || candidate.process_id !== processId || candidate.screenshot_path !== path || !hasCompleteProjection(candidate)) return false;
+  if (candidate.schema === "C0RenderedWindowErrorV2") return typeof candidate.error === "string" && candidate.error.length > 0
+    && candidate.screenshot_captured_at_refresh_count === null
+    && candidate.screenshot_bytes === null
+    && candidate.screenshot_sha256 === null
+    && candidate.content_non_blank === null;
+  return Number.isInteger(candidate.screenshot_captured_at_refresh_count)
+    && Number.isInteger(candidate.screenshot_bytes)
+    && candidate.screenshot_bytes > 0
+    && typeof candidate.screenshot_sha256 === "string"
+    && /^[0-9a-f]{64}$/.test(candidate.screenshot_sha256)
+    && candidate.content_non_blank === true;
+};
+
+const sameObservation = (left, right) => left !== undefined && right !== undefined
+  && left.process_id === right.process_id
+  && left.refresh_count === right.refresh_count
+  && left.screenshot_path === right.screenshot_path
+  && left.screenshot_bytes === right.screenshot_bytes
+  && left.screenshot_sha256 === right.screenshot_sha256
+  && JSON.stringify(left) === JSON.stringify(right);
+
 const native = async (installedApp, temporaryRoot, mode) => {
   if (typeof installedApp !== "string" || !installedApp.endsWith(".app") || installedApp.includes("..")) throw new Error("refusing an unvalidated installed Tauri app path");
   const output = await runOwnedCommand(await ensureHelper(temporaryRoot), [installedApp, mode], { encoding: "utf8", timeoutMs: 5_000, label: `Tauri native observation ${mode}` });
@@ -59,38 +97,87 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
   if (expectedProcessId !== undefined && observed.target_pid !== expectedProcessId) throw new Error(`installed Tauri app process changed: expected ${expectedProcessId}, observed ${observed.target_pid ?? "unknown"}`);
   let observation;
   let latestError;
+  let acceptedBytes;
+  let contemporaneous;
   if (observationPath) {
     const observationDeadline = Date.now() + observationTimeoutMs;
     while (Date.now() < observationDeadline) {
-      let candidate;
-      try {
-        candidate = JSON.parse(readFileSync(observationPath, "utf8"));
-      } catch {}
-      const completeCapture = Number.isInteger(candidate?.screenshot_captured_at_refresh_count) && Number.isInteger(candidate?.screenshot_bytes) && candidate.screenshot_bytes > 0 && typeof candidate?.screenshot_sha256 === "string" && candidate.screenshot_sha256.length > 0 && candidate?.content_non_blank === true;
-      if (candidate && (candidate.schema === "C0RenderedWindowV2" || candidate.schema === "C0RenderedWindowErrorV2") && candidate.screenshot_path === path && candidate.process_id === (expectedProcessId ?? observed.target_pid)) {
-        if (candidate.schema === "C0RenderedWindowErrorV2") latestError = candidate;
-        if (expectedRefreshCount !== undefined && candidate.refresh_count > expectedRefreshCount) throw new Error(`installed Tauri app refresh count overshot expected ${expectedRefreshCount}: ${candidate.refresh_count}`);
-        if (candidate.schema === "C0RenderedWindowV2" && completeCapture && (expectedRefreshCount === undefined || candidate.refresh_count >= expectedRefreshCount)) observation = candidate;
+      const processId = expectedProcessId ?? observed.target_pid;
+      const candidate = readObservation(observationPath);
+      if (!hasCompleteObservation(candidate, path, processId)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
       }
-      if (observation) break;
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (candidate.schema === "C0RenderedWindowErrorV2") {
+        latestError = candidate;
+        if (expectedRefreshCount !== undefined && candidate.refresh_count > expectedRefreshCount) throw new Error(`installed Tauri app refresh count overshot expected ${expectedRefreshCount}: ${candidate.refresh_count}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      if (expectedRefreshCount !== undefined && candidate.refresh_count > expectedRefreshCount) throw new Error(`installed Tauri app refresh count overshot expected ${expectedRefreshCount}: ${candidate.refresh_count}`);
+      if (expectedRefreshCount !== undefined && candidate.refresh_count !== expectedRefreshCount) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      if (requireCurrentScreenshot && candidate.screenshot_captured_at_refresh_count !== candidate.refresh_count) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      let bytes;
+      try { bytes = readFileSync(path); } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      let image;
+      try { image = validateAppOwnedPng({ observation: candidate, expectedPath: path, bytes }); } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      const reread = readObservation(observationPath);
+      if (!sameObservation(candidate, reread)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      let rereadBytes;
+      try { rereadBytes = readFileSync(path); } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      if (!rereadBytes.equals(bytes)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      const inspected = await nativeObserver(installedApp, temporaryRoot, "inspect");
+      if (activate && !inspected.is_target_frontmost) throw new Error(`installed Tauri app lost frontmost focus before its app-owned capture was observed: ${inspected.frontmost_name ?? "unknown"}`);
+      if (expectedProcessId !== undefined && inspected.target_pid !== expectedProcessId) throw new Error(`installed Tauri app process changed: expected ${expectedProcessId}, observed ${inspected.target_pid ?? "unknown"}`);
+      const afterInspection = readObservation(observationPath);
+      let afterInspectionBytes;
+      try { afterInspectionBytes = readFileSync(path); } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      if (!sameObservation(candidate, afterInspection) || !afterInspectionBytes.equals(bytes)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        continue;
+      }
+      observation = candidate;
+      acceptedBytes = bytes;
+      contemporaneous = inspected;
+      break;
     }
   }
-   if (!observation) {
+  if (!observation) {
      if (latestError) throw new Error(`installed Tauri app snapshot failed: ${latestError.error || "unknown snapshot error"}`);
      throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
-   }
+  }
   if (expectedWindowTitle && !observation.title.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${observation.title || "unknown"}`);
     if (observation.screenshot_path !== path || typeof observation.rendered_text !== "string" || typeof observation.indicator_color !== "string" || !/^[0-9a-f]{64}$/.test(observation.ui_build_sha256 ?? "")) throw new Error("installed Tauri app did not report its complete rendered projection and UI build digest");
    if (observation.indicator_state === "healthy" && (!observation.status_snapshot || observation.status_snapshot.product?.daemon?.status !== "healthy")) throw new Error("healthy Tauri observation has no healthy status snapshot");
    if (observation.indicator_state === "unavailable" && (observation.status_snapshot !== null || !observation.rendered_text.includes("Unavailable while connectd is stopped"))) throw new Error("unavailable Tauri observation has an invalid status snapshot or projection");
    if (!(["healthy", "unavailable"].includes(observation.indicator_state))) throw new Error("Tauri observation has an invalid indicator state");
    if (requireCurrentScreenshot && observation.screenshot_captured_at_refresh_count !== observation.refresh_count) throw new Error("installed Tauri screenshot generation does not match its rendered frame");
-  const bytes = readFileSync(path);
-  const image = validateAppOwnedPng({ observation, expectedPath: path, bytes });
-  const contemporaneous = await nativeObserver(installedApp, temporaryRoot, "inspect");
-  if (activate && !contemporaneous.is_target_frontmost) throw new Error(`installed Tauri app lost frontmost focus before its app-owned capture was observed: ${contemporaneous.frontmost_name ?? "unknown"}`);
-   return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, indicator_state: observation.indicator_state, rendered_text: observation.rendered_text, indicator_color: observation.indicator_color, status_snapshot: observation.status_snapshot, ui_build_sha256: observation.ui_build_sha256, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
+  const image = validateAppOwnedPng({ observation, expectedPath: path, bytes: acceptedBytes });
+  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, indicator_state: observation.indicator_state, rendered_text: observation.rendered_text, indicator_color: observation.indicator_color, status_snapshot: observation.status_snapshot, ui_build_sha256: observation.ui_build_sha256, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, evidence_bytes: acceptedBytes, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
 };
 
 export const activateTauriUi = (installedApp, temporaryRoot) => native(installedApp, temporaryRoot, "activate");

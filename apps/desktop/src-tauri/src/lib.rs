@@ -5,6 +5,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
+use std::fs::{self, OpenOptions};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 use sha2::Digest;
@@ -18,7 +19,7 @@ use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
 use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
 #[cfg(target_os = "macos")]
-use objc2_foundation::{NSData, NSError, NSString};
+use objc2_foundation::{NSData, NSError};
 #[cfg(target_os = "macos")]
 use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
@@ -29,25 +30,26 @@ static C0_SCREENSHOT_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
 static C0_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
-static C0_OBSERVATION_STATE: OnceLock<Mutex<C0ObservationState>> = OnceLock::new();
+static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
+static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
+static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 const UI_ASSET_NAMES: [&str; 5] = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 
-#[derive(Default)]
-struct C0ObservationState {
+struct RenderedFrame {
     title: String,
-    indicator_state: Option<String>,
+    indicator_state: String,
     rendered_text: String,
-    indicator_color: Option<String>,
+    indicator_color: String,
     status_snapshot: Option<serde_json::Value>,
+    status_reason: Option<String>,
     refresh_count: u64,
-    screenshot_in_flight: bool,
-    screenshot_complete: bool,
-    screenshot_captured_at_refresh_count: Option<u64>,
-    screenshot_bytes: Option<usize>,
-    screenshot_sha256: Option<String>,
-    content_non_blank: Option<bool>,
-    screenshot_error: Option<String>,
-    ui_build_sha256: Option<String>,
+    ui_build_sha256: String,
+}
+
+struct CaptureEvidence {
+    bytes: Vec<u8>,
+    sha256: String,
+    content_non_blank: bool,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -57,39 +59,88 @@ enum RenderedFrameStatus {
     Unavailable { reason: String },
 }
 
-fn c0_observation_state() -> &'static Mutex<C0ObservationState> {
-    C0_OBSERVATION_STATE.get_or_init(|| Mutex::new(C0ObservationState::default()))
+fn c0_last_reported_generation() -> &'static Mutex<u64> {
+    C0_LAST_REPORTED_GENERATION.get_or_init(|| Mutex::new(0))
 }
 
-fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBuf>) -> serde_json::Value {
-    let state = c0_observation_state().lock().expect("C0 observation state mutex poisoned");
-    let error = error.or_else(|| state.screenshot_error.clone());
+fn c0_frame_transaction() -> &'static tauri::async_runtime::Mutex<()> {
+    C0_FRAME_TRANSACTION.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+fn c0_observation_payload(frame: &RenderedFrame, screenshot_path: &PathBuf, capture: Option<&CaptureEvidence>, error: Option<&str>) -> serde_json::Value {
     let fields = serde_json::json!({
         "process_id": std::process::id(),
-        "title": state.title,
-        "indicator_state": state.indicator_state,
-        "rendered_text": state.rendered_text,
-        "indicator_color": state.indicator_color,
-        "status_snapshot": state.status_snapshot,
-        "refresh_count": state.refresh_count,
-        "screenshot_captured_at_refresh_count": state.screenshot_captured_at_refresh_count,
-        "screenshot_path": screenshot_path.map(|path| path.to_string_lossy().to_string()),
-        "screenshot_bytes": state.screenshot_bytes,
-        "screenshot_sha256": state.screenshot_sha256,
-        "content_non_blank": state.content_non_blank,
-        "ui_build_sha256": state.ui_build_sha256,
+        "title": frame.title,
+        "indicator_state": frame.indicator_state,
+        "rendered_text": frame.rendered_text,
+        "indicator_color": frame.indicator_color,
+        "status_snapshot": frame.status_snapshot,
+        "status_reason": frame.status_reason,
+        "refresh_count": frame.refresh_count,
+        "screenshot_captured_at_refresh_count": capture.map(|_| frame.refresh_count),
+        "screenshot_path": screenshot_path.to_string_lossy().to_string(),
+        "screenshot_bytes": capture.map(|evidence| evidence.bytes.len()),
+        "screenshot_sha256": capture.map(|evidence| evidence.sha256.as_str()),
+        "content_non_blank": capture.map(|evidence| evidence.content_non_blank),
+        "ui_build_sha256": frame.ui_build_sha256,
     });
     if let Some(error) = error {
-         serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "error": error })
+         serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "error": error })
     } else {
-         serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"] })
+         serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"] })
     }
 }
 
-fn write_c0_observation(error: Option<String>, screenshot_path: Option<&PathBuf>) {
-    if let Some(path) = C0_OBSERVATION_PATH.get() {
-        let payload = c0_observation_payload(error, screenshot_path);
-        let _ = std::fs::write(path, serde_json::to_vec(&payload).unwrap_or_default());
+fn atomic_write(path: &PathBuf, bytes: &[u8], label: &str) -> Result<(), String> {
+    let file_name = path.file_name().and_then(|name| name.to_str()).ok_or_else(|| format!("C0 {label} path has no valid file name"))?;
+    let temporary = path.with_file_name(format!(".{file_name}.tmp-{}-{label}", std::process::id()));
+    let result = (|| -> Result<(), String> {
+        let mut file = OpenOptions::new().create_new(true).write(true).open(&temporary).map_err(|error| format!("C0 {label} temporary file could not be created: {error}"))?;
+        file.write_all(bytes).map_err(|error| format!("C0 {label} temporary file could not be written: {error}"))?;
+        file.sync_all().map_err(|error| format!("C0 {label} temporary file could not be synced: {error}"))?;
+        drop(file);
+        fs::rename(&temporary, path).map_err(|error| format!("C0 {label} could not be atomically replaced: {error}"))
+    })();
+    if result.is_err() { let _ = fs::remove_file(&temporary); }
+    result
+}
+
+fn publish_observation(frame: &RenderedFrame, screenshot_path: &PathBuf, capture: Option<&CaptureEvidence>, error: Option<&str>) -> Result<(), String> {
+    let path = C0_OBSERVATION_PATH.get().ok_or_else(|| "C0 observation path is unavailable".to_string())?;
+    let payload = c0_observation_payload(frame, screenshot_path, capture, error);
+    let bytes = serde_json::to_vec(&payload).map_err(|error| format!("C0 observation could not be encoded: {error}"))?;
+    atomic_write(path, &bytes, "observation")
+}
+
+fn accept_reported_generation(last_reported_generation: &mut u64, refresh_count: u64) -> Result<(), String> {
+    if refresh_count <= *last_reported_generation { return Err("refresh count must be greater than the last accepted generation".to_string()); }
+    *last_reported_generation = refresh_count;
+    Ok(())
+}
+
+fn report_capture_error(frame: &RenderedFrame, screenshot_path: &PathBuf, error: String) {
+    let _ = publish_observation(frame, screenshot_path, None, Some(&error));
+}
+
+async fn finish_rendered_frame(frame: &RenderedFrame, window: &tauri::WebviewWindow, screenshot_path: PathBuf) {
+    if let Err(error) = publish_observation(frame, &screenshot_path, None, None) {
+        report_capture_error(frame, &screenshot_path, error);
+        return;
+    }
+    let capture = capture_webview(window).await;
+    let evidence = match capture {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            report_capture_error(frame, &screenshot_path, error);
+            return;
+        }
+    };
+    if let Err(error) = atomic_write(&screenshot_path, &evidence.bytes, "screenshot") {
+        report_capture_error(frame, &screenshot_path, error);
+        return;
+    }
+    if let Err(error) = publish_observation(frame, &screenshot_path, Some(&evidence), None) {
+        report_capture_error(frame, &screenshot_path, error);
     }
 }
 
@@ -188,65 +239,37 @@ fn connect_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status: RenderedFrameStatus) -> Result<(), String> {
+async fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status: RenderedFrameStatus) -> Result<(), String> {
     if title != "Enclavis Connect" { return Err("invalid Connect window title".to_string()); }
     if indicator_state != "healthy" && indicator_state != "unavailable" { return Err("invalid Connect indicator state".to_string()); }
     let window = app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?;
-    {
-        let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
-        if refresh_count < state.refresh_count { return Err("refresh count must be non decreasing".to_string()); }
-        state.title = title.clone();
-        state.indicator_state = Some(indicator_state);
-        state.rendered_text = rendered_text;
-        state.indicator_color = Some(indicator_color);
-        state.status_snapshot = match status { RenderedFrameStatus::Healthy { status_snapshot } => Some(status_snapshot), RenderedFrameStatus::Unavailable { reason: _ } => None };
-        state.refresh_count = refresh_count;
-    }
+    let _transaction = c0_frame_transaction().lock().await;
+    c0_last_reported_generation().lock().map_err(|_| "C0 generation mutex poisoned".to_string()).and_then(|mut last| accept_reported_generation(&mut last, refresh_count))?;
     if window.title().map_err(|error| error.to_string())? != title { window.set_title(&title).map_err(|error| error.to_string())?; }
-    write_c0_observation(None, C0_SCREENSHOT_PATH.get());
-    #[cfg(target_os = "macos")]
-    if let Some(path) = C0_SCREENSHOT_PATH.get() {
-        let capture = {
-            let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
-            if state.screenshot_in_flight || state.screenshot_complete { false } else { state.screenshot_in_flight = true; true }
-        };
-        if capture {
-            if let Err(error) = capture_webview(&window, path.clone(), title, refresh_count) {
-                {
-                    let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
-                    state.screenshot_in_flight = false;
-                    state.screenshot_error = Some(error.clone());
-                }
-                write_c0_observation(Some(error), Some(path));
-            }
-        }
-    }
+    let (status_snapshot, status_reason) = match status {
+        RenderedFrameStatus::Healthy { status_snapshot } => (Some(status_snapshot), None),
+        RenderedFrameStatus::Unavailable { reason } => (None, Some(reason)),
+    };
+    let frame = RenderedFrame { title, indicator_state, rendered_text, indicator_color, status_snapshot, status_reason, refresh_count, ui_build_sha256: C0_UI_BUILD_SHA256.get().cloned().unwrap_or_default() };
+    if let Some(path) = C0_SCREENSHOT_PATH.get().cloned() { finish_rendered_frame(&frame, &window, path).await; }
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, refresh_count: u64) -> Result<(), String> {
-    let observation_path = C0_OBSERVATION_PATH.get().cloned();
+async fn capture_webview(window: &tauri::WebviewWindow) -> Result<CaptureEvidence, String> {
+    let (sender, mut receiver) = tauri::async_runtime::channel(1);
     window.with_webview(move |platform| {
         let webview: &WKWebView = unsafe { &*(platform.inner() as *const WKWebView) };
         let configuration = match MainThreadMarker::new() {
             Some(marker) => unsafe { WKSnapshotConfiguration::new(marker) },
             None => {
-                if observation_path.is_some() {
-                    if let Ok(mut state) = c0_observation_state().lock() {
-                        state.screenshot_in_flight = false;
-                        state.title = title.clone();
-                        state.refresh_count = refresh_count;
-                        state.screenshot_error = Some("WKWebView snapshot callback was not on the main thread".to_string());
-                    }
-                    write_c0_observation(Some("WKWebView snapshot callback was not on the main thread".to_string()), Some(&path));
-                }
+                let _ = sender.try_send(Err("WKWebView snapshot callback was not on the main thread".to_string()));
                 return;
             }
         };
         unsafe { configuration.setAfterScreenUpdates(true); }
         let block = RcBlock::new(move |image: *mut NSImage, error: *mut NSError| {
-            let result = (|| -> Result<(usize, String), String> {
+            let result = (|| -> Result<CaptureEvidence, String> {
                 if !error.is_null() { return Err("WKWebView snapshot failed".to_string()); }
                 if image.is_null() { return Err("WKWebView snapshot returned no image".to_string()); }
                 let image = unsafe { &*image };
@@ -265,41 +288,22 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, 
                 }
                 let properties = objc2_foundation::NSDictionary::new();
                 let png = unsafe { bitmap.representationUsingType_properties(NSBitmapImageFileType::PNG, &properties) }.ok_or_else(|| "WKWebView snapshot could not be encoded as PNG".to_string())?;
-                if !png.writeToFile_atomically(&NSString::from_str(&path.to_string_lossy()), true) { return Err("WKWebView PNG could not be written".to_string()); }
-                let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+                let bytes = png.to_vec();
                 if bytes.len() < 256 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") { return Err("WKWebView PNG failed image validation".to_string()); }
                 use sha2::Digest;
                 let digest = format!("{:x}", sha2::Sha256::digest(&bytes));
-                Ok((bytes.len(), digest))
+                Ok(CaptureEvidence { bytes, sha256: digest, content_non_blank: true })
             })();
-            match &result {
-                Ok((bytes, digest)) => {
-                    if let Ok(mut state) = c0_observation_state().lock() {
-                        state.screenshot_in_flight = false;
-                        state.screenshot_complete = true;
-                        state.screenshot_error = None;
-                        state.screenshot_captured_at_refresh_count = Some(refresh_count);
-                        state.screenshot_bytes = Some(*bytes);
-                        state.screenshot_sha256 = Some(digest.clone());
-                        state.content_non_blank = Some(true);
-                    }
-                }
-                Err(error) => {
-                    if let Ok(mut state) = c0_observation_state().lock() { state.screenshot_in_flight = false; state.screenshot_error = Some(error.clone()); }
-                }
-            }
-            if let Some(observation_path) = observation_path.as_ref() {
-                let payload = match result {
-                    Ok(_) => c0_observation_payload(None, Some(&path)),
-                    Err(error) => {
-                        c0_observation_payload(Some(error), Some(&path))
-                    }
-                };
-                let _ = std::fs::write(observation_path, serde_json::to_vec(&payload).unwrap_or_default());
-            }
+            let _ = sender.try_send(result);
         });
         unsafe { webview.takeSnapshotWithConfiguration_completionHandler(Some(&configuration), &block); }
-    }).map_err(|error| error.to_string())
+    }).map_err(|error| error.to_string())?;
+    receiver.recv().await.ok_or_else(|| "WKWebView snapshot completion handler did not respond".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn capture_webview(_window: &tauri::WebviewWindow) -> Result<CaptureEvidence, String> {
+    Err("WKWebView snapshots are only available on macOS".to_string())
 }
 
 fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, String> {
@@ -323,7 +327,7 @@ pub fn run() {
     configure_c0_arguments();
     tauri::Builder::default()
         .setup(|app| {
-            c0_observation_state().lock().map_err(|_| std::io::Error::other("C0 observation state mutex poisoned"))?.ui_build_sha256 = Some(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?);
+            C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 invoke_sidecar(&app.handle(), &["install"]).map_err(std::io::Error::other)?;
             }
@@ -342,6 +346,7 @@ pub fn run() {
 mod tests {
     use std::path::PathBuf;
 
+    use super::accept_reported_generation;
     use super::RenderedFrameStatus;
     use super::{app_context, UI_ASSET_NAMES};
     use tauri::utils::assets::AssetKey;
@@ -359,6 +364,16 @@ mod tests {
     fn healthy_frame_requires_a_snapshot() {
         let result = serde_json::from_value::<RenderedFrameStatus>(serde_json::json!({"kind":"healthy"}));
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn rejected_generation_does_not_wedge_strictly_greater_sequence() {
+        let mut last = 0;
+        assert!(accept_reported_generation(&mut last, 1).is_ok());
+        assert!(accept_reported_generation(&mut last, 1).is_err());
+        assert_eq!(last, 1);
+        assert!(accept_reported_generation(&mut last, 3).is_ok());
+        assert_eq!(last, 3);
     }
 
     #[test]
