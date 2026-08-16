@@ -2,7 +2,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const tarball = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
@@ -31,10 +31,7 @@ const launchdLoaded = () => {
 const ownerLeaseHeld = () => {
   const lock = join(data, "connectd-owner.sqlite");
   if (!existsSync(lock)) return false;
-  let db;
-  try { db = new DatabaseSync(lock); db.exec("PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; ROLLBACK;"); return false; }
-  catch (error) { if (/SQLITE_BUSY|database is locked/i.test(String(error))) return true; throw error; }
-  finally { db?.close(); }
+  return probeSqliteOwner(lock) === "contended";
 };
 const mustFail = (args, commandEnv) => {
   try { run(args, commandEnv); throw new Error(`expected lifecycle command to fail: ${args.join(" ")}`); } catch (error) {

@@ -16,7 +16,7 @@ const runDue = async () => {
 let calls = 0;
 let resolveCall;
 const refresh = () => { calls += 1; return new Promise((resolve) => { resolveCall = resolve; }); };
-const controller = createVisibleRefreshController({ refresh, isVisible: () => visible, setTimeoutFn, clearTimeoutFn });
+const controller = createVisibleRefreshController({ refresh, isActive: () => visible, setTimeoutFn, clearTimeoutFn });
 controller.start();
 assert.equal(calls, 0, "hidden UI must not refresh at startup");
 visible = true;

@@ -4,7 +4,6 @@ const DEFAULT_MAX_BACKOFF_MS = 60_000;
 export const createVisibleRefreshController = ({
   refresh,
   isActive,
-  isVisible,
   setTimeoutFn = globalThis.setTimeout,
   clearTimeoutFn = globalThis.clearTimeout,
   visibleIntervalMs = DEFAULT_VISIBLE_INTERVAL_MS,
@@ -12,7 +11,7 @@ export const createVisibleRefreshController = ({
   settlementIntervalMs = 1_000,
   settlementAttempts = 15,
 }) => {
-  const active = isActive ?? isVisible;
+  const active = isActive;
   let timer;
   let inFlight = false;
   let failures = 0;

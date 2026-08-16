@@ -20,7 +20,7 @@ export const removeStaleControlSocket = (socketPath: string): void => {
   }
 };
 
-const statusFor = async (projection: ProductProjection, database: OwnerDatabase, browser: BrowserServer): Promise<ControlStatusV1> => {
+export const createControlStatus = async (projection: ProductProjection, database: OwnerDatabase, browser: Pick<BrowserServer, "origin">): Promise<ControlStatusV1> => {
   const product = await projection.snapshot();
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
   return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" } };
@@ -34,7 +34,7 @@ export const startControlServer = async (
 ): Promise<ControlServer> => {
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
-      void statusFor(projection, database, browser).then((status) => {
+      void createControlStatus(projection, database, browser).then((status) => {
         const body = `${JSON.stringify(status)}\n`;
         res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
         res.end(body);

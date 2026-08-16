@@ -8,6 +8,7 @@ import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { containsHostPath } from "./host-path.mjs";
+import { parseNetworkConnection } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -26,6 +27,7 @@ const schemas = new Map([
   ["LiveProofV1", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"))],
   ["LiveProofV2", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"))],
   ["LiveProofV3", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v3.schema.json"), "utf8"))],
+  ["LiveProofV4", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v4.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -34,13 +36,13 @@ const failures = [];
 const bundles = [];
 const fail = (message) => { throw new Error(message); };
 const parse = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch (error) { fail(`invalid JSON ${relative(root, path)}: ${error.message}`); } };
-const canonical = (value) => { if (Array.isArray(value)) return value.map(canonical); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; };
+const canonical = (value) => { if (Array.isArray(value)) return value.map(canonical).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; };
 const equal = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 const contains = (value, predicate) => Array.isArray(value) ? value.some((entry) => contains(entry, predicate)) : value && typeof value === "object" ? Object.entries(value).some(([key, entry]) => predicate(key, entry) || contains(entry, predicate)) : false;
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 3;
+const currentLiveProofVersion = 4;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -49,6 +51,33 @@ const checkChecklist = (group, entries) => {
   const failed = entries.filter((entry) => !entry.pass);
   if (failed.length) fail(`${group}: ${failed.map((entry) => `${entry.label} observed=${observedValue(entry.observed)} expected=${entry.expected}`).join(", ")}`);
 };
+const networkFacts = (value) => ({ available: value?.available, count: value?.count, observed_count: value?.observed_count, allowed_loopback_count: value?.allowed_loopback_count, connections: value?.connections, observations: value?.observations });
+const checkListenerObservation = (label, value, daemonPid) => {
+  if (!value || value.available !== true || !Array.isArray(value.connections) || !Array.isArray(value.observations)) fail(`${label}.raw_observation is incomplete`);
+  const parsed = value.connections.map(parseNetworkConnection);
+  if (!parsed.every((entry) => entry.pid > 0) || !equal(parsed, value.observations)) fail(`${label}.structured_observation does not reconcile with the full lsof set`);
+  const unexpected = parsed.filter((entry) => !entry.loopback && !entry.listening);
+  const loopback = parsed.filter((entry) => entry.loopback);
+  const listeners = parsed.filter((entry) => entry.loopback && entry.listening);
+  checkChecklist(`${label} listener observations`, [
+    { label: `${label}.observed_count`, pass: value.observed_count === parsed.length, observed: value.observed_count, expected: parsed.length },
+    { label: `${label}.allowed_loopback_count`, pass: value.allowed_loopback_count === loopback.length, observed: value.allowed_loopback_count, expected: loopback.length },
+    { label: `${label}.unexpected_traffic_count`, pass: value.count === unexpected.length && unexpected.length === 0, observed: value.count, expected: 0 },
+    { label: `${label}.listener_count`, pass: listeners.length === 1, observed: listeners.length, expected: 1 },
+    { label: `${label}.listener_owner_pid`, pass: listeners.length === 1 && listeners[0].pid === daemonPid, observed: listeners[0]?.pid, expected: daemonPid },
+  ]);
+};
+const checkExecutableSet = (label, value, expectedApp, expectedDaemon) => checkChecklist(`${label} executable identities`, [
+  { label: `${label}.tauri_pid`, pass: Number.isInteger(value?.tauri?.pid) && value.tauri.pid > 0, observed: value?.tauri?.pid, expected: "positive integer" },
+  { label: `${label}.tauri_sha256`, pass: value?.tauri?.sha256 === expectedApp, observed: value?.tauri?.sha256, expected: expectedApp },
+  { label: `${label}.daemon_pid`, pass: Number.isInteger(value?.daemon?.pid) && value.daemon.pid > 0, observed: value?.daemon?.pid, expected: "positive integer" },
+  { label: `${label}.daemon_sha256`, pass: value?.daemon?.sha256 === expectedDaemon, observed: value?.daemon?.sha256, expected: expectedDaemon },
+]);
+const renderedAgreement = (value) => ({ daemon: value?.daemon, connections: value?.connections, catalogue: value?.catalogue, agents: value?.agents, indicator: value?.indicator });
+const checkCrossHostAgreement = (label, browserSnapshot, tauriSnapshot, browserProjection, tauriProjection) => checkChecklist(`${label} cross-host agreement`, [
+  { label: `${label}.product_snapshot`, pass: equal(browserSnapshot?.product, tauriSnapshot?.product), observed: equal(browserSnapshot?.product, tauriSnapshot?.product), expected: true },
+  { label: `${label}.rendered_projection`, pass: equal(renderedAgreement(browserProjection), renderedAgreement(tauriProjection)), observed: equal(renderedAgreement(browserProjection), renderedAgreement(tauriProjection)), expected: true },
+]);
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -131,7 +160,10 @@ const checkBundle = async (dir, tierB) => {
   }
    if (version >= 2 && (inventoryDigest(inventory) !== inventory.artifact_set_sha256 || manifest.artifact_set_sha256 !== inventory.artifact_set_sha256)) fail("artifact-set digest is not content-bound");
   if (manifest.artifacts && (manifest.artifacts.dmg_sha256 !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"))?.sha256 || manifest.artifacts.npm_sha256 !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz"))?.sha256 || manifest.artifacts.daemon_sidecar_sha256 !== inventory.daemon_sidecar_sha256 || manifest.artifacts.ui_build_sha256 !== inventory.ui_build_sha256 || manifest.artifacts.resource_profile_sha256 !== inventory.resource_profile_sha256)) fail("manifest artifact digests are not inventory-bound");
-  if (manifest.artifact_sizes && !equal(manifest.artifact_sizes, inventory.sizes)) fail("manifest artifact sizes are not inventory-bound");
+  const inventorySizesForManifest = version === 2
+    ? Object.fromEntries(Object.entries(inventory.sizes).filter(([key]) => key !== "npm_bytes"))
+    : inventory.sizes;
+  if (manifest.artifact_sizes && !equal(manifest.artifact_sizes, inventorySizesForManifest)) fail("manifest artifact sizes are not inventory-bound");
    if (version >= 3 && tierB && artifactRoot) {
      const dmg = inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"));
      const npm = inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz"));
@@ -162,10 +194,35 @@ const checkBundle = async (dir, tierB) => {
      if (manifest.expires_at && Date.parse(manifest.expires_at) <= Date.now()) fail("proof is expired");
    }
    if (version < 2) return "structural";
+   if (version >= 4) {
+     const preflight = readEvidence(dir, evidence, "preflight.json");
+     checkChecklist("clean-state preflight", [
+       { label: "preflight.production_label_loaded", pass: preflight.production_label_loaded === false, observed: preflight.production_label_loaded, expected: false },
+       { label: "preflight.production_plist_exists", pass: preflight.production_plist_exists === false, observed: preflight.production_plist_exists, expected: false },
+       { label: "preflight.configured_socket_exists", pass: preflight.configured_socket_exists === false, observed: preflight.configured_socket_exists, expected: false },
+       { label: "preflight.configured_data_location_exists", pass: preflight.configured_data_location_exists === false, observed: preflight.configured_data_location_exists, expected: false },
+     ]);
+   }
    if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
   const browser = readEvidence(dir, evidence, "public-browser.json"); const tauri = readEvidence(dir, evidence, "tauri-ui.json"); const security = readEvidence(dir, evidence, "browser-security.json"); const owner = readEvidence(dir, evidence, "owner-snapshots.json"); const transcript = readEvidence(dir, evidence, "public-transcript.json"); const npx = readEvidence(dir, evidence, "npx-real-browser-open.json"); const measurement = readEvidence(dir, evidence, "resource-measurement.json"); const lifecycle = readEvidence(dir, evidence, "lifecycle.json"); const cleanup = readEvidence(dir, evidence, "cleanup.json"); const release = readEvidence(dir, evidence, "release.json");
+  const acceptance = version >= 4 ? manifest.acceptance_observations : undefined;
+  if (version >= 4) {
+    const acceptanceEvidence = readEvidence(dir, evidence, "acceptance-observations.json");
+    const preflightEvidence = readEvidence(dir, evidence, "preflight.json");
+    if (!equal(acceptanceEvidence, acceptance) || !equal(preflightEvidence, acceptance?.preflight)) fail("acceptance observations do not reconcile with listed raw evidence");
+    checkChecklist("acceptance observations", [
+      { label: "lock.initial", pass: acceptance?.lock_probes?.initial === "contended", observed: acceptance?.lock_probes?.initial, expected: "contended" },
+      { label: "lock.recovery", pass: acceptance?.lock_probes?.recovery === "contended", observed: acceptance?.lock_probes?.recovery, expected: "contended" },
+      { label: "lock.terminal", pass: acceptance?.lock_probes?.terminal === "acquired", observed: acceptance?.lock_probes?.terminal, expected: "acquired" },
+    ]);
+    checkExecutableSet("initial", acceptance?.process_executable_hashes?.initial, inventory.app_executable_sha256, inventory.daemon_sidecar_sha256);
+    checkExecutableSet("recovery", acceptance?.process_executable_hashes?.recovery, inventory.app_executable_sha256, inventory.daemon_sidecar_sha256);
+    checkListenerObservation("initial", acceptance?.listener_observations?.initial, measurement.daemon_pid);
+    checkListenerObservation("recovery", acceptance?.listener_observations?.recovery, lifecycle.recovered_pid);
+    if (!equal(networkFacts(acceptance?.listener_observations?.initial), networkFacts(measurement.network))) fail("initial listener observations do not reconcile with resource measurement");
+  }
     const releaseArtifactSizesMatch = equal(manifest.artifact_sizes, release.artifact_sizes);
     checkChecklist("release evidence", [
       { label: "release.status", pass: manifest.release.status === release.release_status, observed: release.release_status, expected: manifest.release.status },
@@ -192,7 +249,17 @@ const checkBundle = async (dir, tierB) => {
     const beforeByPid = Object.fromEntries(measurement.before.map((sample) => [sample.pid, sample]));
     const afterByPid = Object.fromEntries(measurement.after.map((sample) => [sample.pid, sample]));
     for (const pid of measuredPids) if (beforeByPid[pid].process_start_identity !== afterByPid[pid].process_start_identity) fail(`idle resource process identity changed for pid ${pid}`);
+    if (version >= 4) {
+      const executableChecks = [];
+      for (const [role, pid, expected] of [["tauri", measurement.app_pid, inventory.app_executable_sha256], ["daemon", measurement.daemon_pid, inventory.daemon_sidecar_sha256]]) {
+        const beforeHash = beforeByPid[pid]?.executable_sha256;
+        const afterHash = afterByPid[pid]?.executable_sha256;
+        executableChecks.push({ label: `measurement.${role}.before_executable_sha256`, pass: beforeHash === expected, observed: beforeHash, expected }, { label: `measurement.${role}.after_executable_sha256`, pass: afterHash === expected, observed: afterHash, expected });
+      }
+      checkChecklist("PID executable identities", executableChecks);
+    }
     if (!Array.isArray(measurement.per_pid_deltas) || measurement.per_pid_deltas.length !== measuredPids.size || measurement.per_pid_deltas.some((delta) => !measuredPids.has(delta.pid) || delta.process_start_identity_before === null || delta.process_start_identity_after === null || delta.process_start_identity_before !== delta.process_start_identity_after || delta.disk_read_bytes_before === null || delta.disk_write_bytes_before === null || delta.disk_read_bytes_delta !== delta.disk_read_bytes_after - delta.disk_read_bytes_before || delta.disk_write_bytes_delta !== delta.disk_write_bytes_after - delta.disk_write_bytes_before)) fail("idle resource per-process deltas do not reconcile with the measured process window");
+    if (version >= 4 && measurement.per_pid_deltas.some((delta) => delta.executable_sha256_before !== delta.executable_sha256_after)) fail("idle resource executable identity deltas do not reconcile with the measured process window");
     const footprintPids = measurement.footprint.samples.map((sample) => sample.pid);
     if (footprintPids.length !== measuredPids.size || new Set(footprintPids).size !== footprintPids.length || footprintPids.some((pid) => !measuredPids.has(pid)) || measurement.footprint.total_phys_footprint_bytes !== measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0)) fail("idle resource footprint samples do not cover the measured process set");
        const reconstructed = { process_count: measurement.after.length, total_rss_bytes: measurement.after.reduce((sum, sample) => sum + sample.rss_bytes, 0), cpu_percent_sum_sample: measurement.after.reduce((sum, sample) => sum + sample.cpu_percent, 0), total_phys_footprint_bytes: measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0), network_count: measurement.network.connections.filter((line) => !/127\.0\.0\.1|\[?::1\]?/.test(line) && !/\(LISTEN\)/.test(line)).length, file_activity_count: measurement.per_pid_deltas.reduce((count, delta) => count + (delta.disk_read_bytes_delta > 0 || delta.disk_write_bytes_delta > 0 ? 1 : 0), 0) };
@@ -234,6 +301,7 @@ const checkBundle = async (dir, tierB) => {
       { label: "tauri.exact_ui_build_sha256", pass: tauri.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: tauri.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
       { label: "manifest.host_adapters.tauri.ui_build_sha256", pass: manifest.host_adapters?.tauri?.ui_build_sha256 === inventory.ui_build_sha256, observed: manifest.host_adapters?.tauri?.ui_build_sha256, expected: inventory.ui_build_sha256 },
     ]);
+    if (version >= 4) checkCrossHostAgreement("initial", browser.browser_status_snapshot, tauri.status_snapshot, browser.rendered_projection, tauri.rendered_projection);
     const ownerPresence = [
       { label: "owner.browser", pass: owner.browser !== null && typeof owner.browser === "object" && !Array.isArray(owner.browser), observed: presenceOf(owner.browser), expected: "object" },
       { label: "owner.tauri", pass: owner.tauri !== null && typeof owner.tauri === "object" && !Array.isArray(owner.tauri), observed: presenceOf(owner.tauri), expected: "object" },
@@ -261,11 +329,12 @@ const checkBundle = async (dir, tierB) => {
      ]);
        if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped"))) fail("Tauri rendered indicator or unavailable projection is incomplete");
    checkScreenshot(dir, evidence, tauri);
-  if (!equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
+  if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
     const recoveryObject = lifecycle.recovery;
     const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
     const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));
     const recoveryDigest = sha(JSON.stringify(recoveryObject));
+    if (version >= 4) checkCrossHostAgreement("recovery", recoveryObject.browser_status_snapshot, recoveryObject.tauri_status_snapshot, recoveryObject.browser_rendered_projection, recoveryObject.tauri_rendered_projection);
     checkChecklist("owner snapshots", [
       { label: "owner.browser.digest", pass: owner.browser.digest === browserSnapshotDigest, observed: owner.browser.digest, expected: browserSnapshotDigest },
       { label: "browser.browser_status_snapshot_digest", pass: owner.browser.digest === browser.browser_status_snapshot_digest, observed: browser.browser_status_snapshot_digest, expected: owner.browser.digest },

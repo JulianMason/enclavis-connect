@@ -7,7 +7,7 @@ describe("shared UI idle refresh controller", () => {
     try {
       let visible = true;
       const refresh = vi.fn().mockResolvedValue(true);
-      const controller = createVisibleRefreshController({ refresh, isVisible: () => visible });
+      const controller = createVisibleRefreshController({ refresh, isActive: () => visible });
       controller.start();
       await vi.runAllTicks();
       expect(refresh).toHaveBeenCalledTimes(1);
@@ -31,7 +31,7 @@ describe("shared UI idle refresh controller", () => {
       let visible = false;
       let resolveRefresh!: (value: boolean) => void;
       const refresh = vi.fn(() => new Promise<boolean>((resolve) => { resolveRefresh = resolve; }));
-      const controller = createVisibleRefreshController({ refresh, isVisible: () => visible });
+      const controller = createVisibleRefreshController({ refresh, isActive: () => visible });
       controller.start();
       expect(refresh).not.toHaveBeenCalled();
       visible = true;
@@ -56,7 +56,7 @@ describe("shared UI idle refresh controller", () => {
     try {
       let active = false;
       const refresh = vi.fn().mockResolvedValue(true);
-      const controller = createVisibleRefreshController({ refresh, isVisible: () => active });
+      const controller = createVisibleRefreshController({ refresh, isActive: () => active });
       controller.start();
       active = true;
       controller.handleVisibilityChange();
@@ -75,7 +75,7 @@ describe("shared UI idle refresh controller", () => {
       let active = true;
       let resolveRefresh!: (value: boolean) => void;
       const refresh = vi.fn(() => new Promise<boolean>((resolve) => { resolveRefresh = resolve; }));
-      const controller = createVisibleRefreshController({ refresh, isVisible: () => active, settlementAttempts: 3 });
+      const controller = createVisibleRefreshController({ refresh, isActive: () => active, settlementAttempts: 3 });
       controller.start();
       expect(refresh).toHaveBeenCalledTimes(1);
       expect(controller.reconcile()).toBe(true);

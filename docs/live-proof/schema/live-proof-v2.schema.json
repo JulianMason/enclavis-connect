@@ -269,10 +269,6 @@
           "type": "integer",
           "minimum": 0
         },
-        "npm_bytes": {
-          "type": "integer",
-          "minimum": 0
-        },
         "tauri_executable_bytes": {
           "type": "integer",
           "minimum": 0

@@ -1,13 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { ControlStatusV1 } from "../../contracts/types.js";
-import { validateProductProjection } from "../../contracts/validation.js";
-import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
 import { lifecycleCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
+import { createControlStatus } from "./control-server.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -53,11 +52,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const tickets = new Map<string, Capability>();
   const sessions = new Map<string, Capability>();
   let origin = "";
-  const status = async (): Promise<ControlStatusV1> => {
-    const product = await projection.snapshot();
-    if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-    return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin, transport: "authenticated-same-origin" } };
-  };
+  const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
     const entry = map.get(value);

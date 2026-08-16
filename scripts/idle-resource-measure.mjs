@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
@@ -50,7 +51,15 @@ const psSnapshot = async (pids) => {
     return match ? { pid: Number(match[1]), ppid: Number(match[2]), rss_bytes: Number(match[3]) * 1024, cpu_percent: Number(match[4]), process_start_identity: match[5].trim(), command: redactText(match[6].trim()) } : undefined;
   }).filter(Boolean);
 };
-const publicProcesses = (processes) => processes.map(({ pid, ppid, rss_bytes, cpu_percent, process_start_identity }) => ({ pid, ppid, rss_bytes, cpu_percent, process_start_identity }));
+const executablePathForPid = async (pid) => {
+  const text = await output("lsof", ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
+  const path = text.split("\n").find((line) => line.startsWith("n"))?.slice(1);
+  if (!path?.startsWith("/")) throw new Error(`idle resource measurement could not resolve executable for pid ${pid}`);
+  return path;
+};
+export const resolveExecutableSha256 = async (pid) => createHash("sha256").update(readFileSync(await executablePathForPid(pid))).digest("hex");
+const executableHashes = async (pids) => Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid)])));
+const publicProcesses = (processes) => processes.map(({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }) => ({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }));
 const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.map((pid) => {
   const commandName = processes.find((process) => process.pid === pid)?.command ?? "";
   const role = pid === appPid ? "tauri" : pid === daemonPid ? "connectd" : /WebKit\.GPU/.test(commandName) ? "webkit-gpu" : /WebKit\.Networking/.test(commandName) ? "webkit-networking" : /WebKit\.WebContent/.test(commandName) ? "webkit-webcontent" : "webkit";
@@ -58,13 +67,15 @@ const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.
 }));
 const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
 const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
-const networkConnections = async (pids) => {
+export const parseNetworkConnection = (line) => ({ pid: Number(line.trim().match(/^\S+\s+(\d+)\s+/)?.[1] ?? 0), loopback: /127\.0\.0\.1|\[?::1\]?/.test(line), listening: /\(LISTEN\)/.test(line) });
+export const networkConnections = async (pids) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
   const result = await command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
   const lines = result.stdout.split("\n").filter((line) => line && !/^COMMAND\s/.test(line));
+  const observations = lines.map(parseNetworkConnection);
   const localLoopback = lines.filter((line) => /127\.0\.0\.1|\[?::1\]?/.test(line));
   const unexpected = lines.filter((line) => !localLoopback.includes(line) && !/\(LISTEN\)/.test(line));
-  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, connections: lines.slice(0, 100).map(redactText), lines: lines.slice(0, 20).map(redactText), command: redactedDiagnostic(result) };
+  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, connections: lines.map(redactText), observations, command: redactedDiagnostic(result) };
 };
 export const fileActivity = (before, after) => {
   if (!before.available || !after.available) return { available: false, count: 0, reason: "proc_pid_rusage unavailable", before: before.error ?? null, after: after.error ?? null };
@@ -79,12 +90,12 @@ export const validateMeasurementWindow = (before, after) => {
   if (beforePids.size !== afterPids.size || [...beforePids].some((pid) => !afterPids.has(pid))) throw new Error("idle resource measurement process set changed during the measured window");
   for (const sample of after.samples) {
     const prior = before.samples.find((entry) => entry.pid === sample.pid) ?? before.by_pid?.[sample.pid];
-    if (!prior || prior.process_start_identity !== sample.process_start_identity) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
+    if (!prior || prior.process_start_identity !== sample.process_start_identity || prior.executable_sha256 !== undefined && prior.executable_sha256 !== sample.executable_sha256) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
   }
 };
 export const resourceDeltas = (before, after) => {
   const byPid = Object.fromEntries(before.samples.map((sample) => [sample.pid, sample]));
-  return after.samples.map((sample) => ({ pid: sample.pid, process_start_identity_before: byPid[sample.pid]?.process_start_identity ?? null, process_start_identity_after: sample.process_start_identity ?? null, disk_read_bytes_before: byPid[sample.pid]?.disk_read_bytes ?? null, disk_read_bytes_after: sample.disk_read_bytes, disk_read_bytes_delta: byPid[sample.pid] ? sample.disk_read_bytes - byPid[sample.pid].disk_read_bytes : null, disk_write_bytes_before: byPid[sample.pid]?.disk_write_bytes ?? null, disk_write_bytes_after: sample.disk_write_bytes, disk_write_bytes_delta: byPid[sample.pid] ? sample.disk_write_bytes - byPid[sample.pid].disk_write_bytes : null }));
+  return after.samples.map((sample) => ({ pid: sample.pid, process_start_identity_before: byPid[sample.pid]?.process_start_identity ?? null, process_start_identity_after: sample.process_start_identity ?? null, executable_sha256_before: byPid[sample.pid]?.executable_sha256 ?? null, executable_sha256_after: sample.executable_sha256 ?? null, disk_read_bytes_before: byPid[sample.pid]?.disk_read_bytes ?? null, disk_read_bytes_after: sample.disk_read_bytes, disk_read_bytes_delta: byPid[sample.pid] ? sample.disk_read_bytes - byPid[sample.pid].disk_read_bytes : null, disk_write_bytes_before: byPid[sample.pid]?.disk_write_bytes ?? null, disk_write_bytes_after: sample.disk_write_bytes, disk_write_bytes_delta: byPid[sample.pid] ? sample.disk_write_bytes - byPid[sample.pid].disk_write_bytes : null }));
 };
 export const nonGrowingQuiescenceSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
@@ -94,7 +105,7 @@ export const nonGrowingQuiescenceSnapshot = (before, after) => {
 const sameProcessSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity);
+  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity && (prior[sample.pid]?.executable_sha256 === undefined || prior[sample.pid]?.executable_sha256 === sample.executable_sha256));
 };
 export class IdleResourceBudgetError extends Error {
   constructor(report) {
@@ -161,8 +172,11 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     const processes = await psSnapshot(samplePids);
     const rusage = await rusageSnapshot(samplePids, helper);
     const starts = Object.fromEntries(processes.map((process) => [process.pid, process.process_start_identity]));
+    const hashes = await executableHashes(samplePids);
     const samples = rusage.samples.map((entry) => ({ ...entry, process_start_identity: starts[entry.pid] ?? null }));
-    return { processes, rusage: { ...rusage, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+    const observedProcesses = processes.map((process) => ({ ...process, executable_sha256: hashes[process.pid] }));
+    const observedSamples = samples.map((sample) => ({ ...sample, executable_sha256: hashes[sample.pid] }));
+    return { processes: observedProcesses, rusage: { ...rusage, samples: observedSamples, by_pid: Object.fromEntries(observedSamples.map((entry) => [entry.pid, entry])) } };
   });
   const sleep = adapters.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)));
   const monotonicNow = adapters.now ?? (() => performance.now());
@@ -245,7 +259,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     cpu_percent_sum_sample: cpuSum,
       cpu_samples: after.map(({ pid, cpu_percent }) => ({ pid, cpu_percent })),
     footprint: footprintReport,
-      network: { available: network.available, count: network.count, observed_count: network.observed_count ?? 0, allowed_loopback_count: network.allowed_loopback_count ?? 0, connections: network.connections ?? [] },
+      network: { available: network.available, count: network.count, observed_count: network.observed_count ?? 0, allowed_loopback_count: network.allowed_loopback_count ?? 0, connections: network.connections ?? [], observations: network.observations ?? [] },
     file_activity: files,
     budgets: profile.budgets,
       budget_pass: !hasViolations(budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files })),
