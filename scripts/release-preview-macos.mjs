@@ -11,7 +11,7 @@ const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavi
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
-const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
+const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 const resourceProfilePath = join(root, "docs/live-proof/resource-profile-v1.json");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return hash(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`cannot hash non-file artifact ${path}`); return hash(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };

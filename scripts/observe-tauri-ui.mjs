@@ -82,7 +82,7 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
   const image = validateAppOwnedPng({ observation, expectedPath: path, bytes });
   const contemporaneous = await nativeObserver(installedApp, temporaryRoot, "inspect");
   if (activate && !contemporaneous.is_target_frontmost) throw new Error(`installed Tauri app lost frontmost focus before its app-owned capture was observed: ${contemporaneous.frontmost_name ?? "unknown"}`);
-  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
+  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, indicator_state: observation.indicator_state, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
 };
 
 export const activateTauriUi = (installedApp, temporaryRoot) => native(installedApp, temporaryRoot, "activate");

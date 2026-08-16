@@ -1,0 +1,36 @@
+import { describe, expect, it, afterEach } from "vitest";
+import { render } from "../../apps/desktop/src/render.js";
+
+const makeDocument = () => {
+  const nodes = new Map([
+    [".dot", { dataset: {} as Record<string, string> }],
+    ["#daemon-status", { textContent: "" }],
+    ["#transport", { textContent: "" }],
+    ["#connections", { textContent: "" }],
+    ["#catalogue", { textContent: "" }],
+    ["#agents", { textContent: "" }],
+  ]);
+  return { querySelector: (selector: string) => nodes.get(selector) };
+};
+
+const status = (daemonStatus: "healthy" | "degraded") => ({
+  product: {
+    daemon: { status: daemonStatus, mode: daemonStatus === "healthy" ? "empty" : "degraded", socketTransport: "unix-domain" },
+    connections: { models: [], toolSources: [] },
+    catalogue: { models: [], tools: [] },
+    agentAccess: { agents: [] },
+  },
+  database: { owner: "connectd" },
+});
+
+describe("shared health indicator render", () => {
+  afterEach(() => { delete (globalThis as { document?: unknown }).document; });
+
+  it.each([["healthy", "healthy", "connectd is healthy"], ["degraded", "unavailable", "connectd is unavailable"]] as const)("renders the %s daemon state in the DOM", (daemonStatus, indicatorState, text) => {
+    const document = makeDocument();
+    (globalThis as { document?: unknown }).document = document;
+    render(status(daemonStatus));
+    expect(document.querySelector(".dot")?.dataset.indicatorState).toBe(indicatorState);
+    expect(document.querySelector("#daemon-status")?.textContent).toBe(text);
+  });
+});

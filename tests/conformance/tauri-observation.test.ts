@@ -7,6 +7,7 @@ import { observeTauriUi, validateAppOwnedPng } from "../../scripts/observe-tauri
 const observerSource = readFileSync(new URL("../../scripts/observe-tauri-ui.mjs", import.meta.url), "utf8");
 const liveSource = readFileSync(new URL("../../scripts/c0-live.mjs", import.meta.url), "utf8");
 const appSource = readFileSync(new URL("../../apps/desktop/src/app.js", import.meta.url), "utf8");
+const renderSource = readFileSync(new URL("../../apps/desktop/src/render.js", import.meta.url), "utf8");
 const tauriSource = readFileSync(new URL("../../apps/desktop/src-tauri/src/lib.rs", import.meta.url), "utf8");
 
 describe("fail-closed UI observation", () => {
@@ -83,8 +84,8 @@ describe("fail-closed UI observation", () => {
   it("requires both application visibility and focus guards", () => {
     expect(appSource).toContain('document.visibilityState === "visible"');
     expect(appSource).toContain("document.hasFocus()");
-    expect(appSource).toContain('if (node.textContent !== text) node.textContent = text;');
-    expect(appSource).toContain('set_window_title", { title: "Enclavis Connect", refreshCount }');
+    expect(renderSource).toContain('if (node.textContent !== text) node.textContent = text;');
+    expect(appSource).toContain('set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator }');
     expect(appSource).not.toContain("refresh ${refreshCount}");
     expect(observerSource).toContain("C0RenderedWindowV2");
     expect(observerSource).toContain("expectedRefreshCount");

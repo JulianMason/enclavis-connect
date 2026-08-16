@@ -53,6 +53,26 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   const manifestPath = join(fixture.bundle, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+  const measurement = values["resource-measurement.json"];
+  if (measurement && typeof measurement === "object") {
+    const value = measurement as Record<string, any>;
+    const pids = [10, 11, 12];
+    value.schema ??= "C0IdleResourceMeasurementV1";
+    value.roles ??= {};
+    value.cpu_samples ??= {};
+    value.wakeups ??= {};
+    value.before = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
+    value.after = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
+    value.per_pid_deltas = pids.map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 }));
+    value.footprint = { available: true, samples: pids.map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 };
+    value.process_count = 3;
+    value.total_rss_bytes = 3;
+    value.cpu_percent_sum_sample = 0;
+    value.network = { available: true, count: 0 };
+    value.file_activity = { available: true, count: 0 };
+    value.budgets = { max_process_count: 3, max_total_rss_bytes: 3, max_cpu_percent_sum: 0, max_network_connections: 0, max_file_activity_events: 0, max_total_footprint_bytes: 3 };
+    value.budget_pass = true;
+  }
   for (const [name, value] of Object.entries(values)) writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
   const screenshot = "evidence/tauri.png";
   const screenshotBytes = Buffer.alloc(1024);
@@ -78,6 +98,13 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
 };
+const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const path = join(fixture.bundle, `evidence/${name}`);
+  manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === `evidence/${name}` ? { ...entry, sha256: sha(readFileSync(path)) } : entry);
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+};
 const syntheticSample = (footprint: number, diskRead = 0) => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? footprint : 1, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 })), by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 }])) } });
 const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, options: { timeout?: number; quiescence?: number; tickMs?: number } = {}) => {
   let clock = 0;
@@ -94,7 +121,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(verdict).toBe(error.verdict === "blocked" ? "blocked" : "fail");
     expect(exitCode).toBe(verdict === "blocked" ? 2 : 1);
   });
-
   it("does not overwrite a previous attempt for the same artifact set", () => {
     const attempts = new Set<string>();
     const publish = (artifactSet: string, attempt: string) => { const path = `${artifactSet}/${attempt}`; if (attempts.has(path)) throw new Error("attempt overwritten"); attempts.add(path); };
@@ -102,7 +128,6 @@ describe("C0-LIVE fail-closed validation", () => {
     publish("same-artifact-set", "second");
     expect(attempts).toEqual(new Set(["same-artifact-set/first", "same-artifact-set/second"]));
   });
-
   it.each([
     ["new pid", [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }]],
     ["disappeared pid", [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }]],
@@ -110,11 +135,9 @@ describe("C0-LIVE fail-closed validation", () => {
     const beforeSamples = _description === "new pid" ? [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }] : [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }];
     expect(() => validateMeasurementWindow({ samples: beforeSamples }, { samples: afterSamples })).toThrow("process set changed");
   });
-
   it("rejects non-zero cumulative reads from a new pid", () => {
     expect(() => fileActivity({ available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: { 10: { disk_read_bytes: 0, disk_write_bytes: 0 } } }, { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", disk_read_bytes: 4, disk_write_bytes: 0 }] })).toThrow("process set changed");
   });
-
   it("rejects a reused pid with a different start identity", () => {
     expect(() => validateMeasurementWindow({ samples: [{ pid: 10, process_start_identity: "old", disk_read_bytes: 0, disk_write_bytes: 0 }] }, { samples: [{ pid: 10, process_start_identity: "new", disk_read_bytes: 0, disk_write_bytes: 0 }] })).toThrow("process identity changed");
   });
@@ -153,7 +176,6 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(reports[0]).toBe("C0-LIVE blocked: real journey cause");
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
-
   it("reports the original cause when blocked proof writing fails", async () => {
     const reports: string[] = [];
     let exitCode = 0;
@@ -162,7 +184,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(exitCode).toBe(1);
     expect(reports).toEqual(["C0-LIVE blocked: original journey cause", "C0-LIVE blocked handler internal error: proof write cause"]);
   });
-
   it("preserves timeout and non-zero sampler failures instead of producing zero", async () => {
     const timeout = await command(process.execPath, ["-e", "setTimeout(() => {}, 1000)"], { timeout: 10, killSignal: "SIGKILL" });
     const nonZero = await command(process.execPath, ["-e", "process.stderr.write('probe failed'); process.exit(7)"]);
@@ -171,18 +192,15 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(timeout.stdout).toBe("");
     expect(nonZero.stdout).toBe("");
   });
-
   it("does not turn an unavailable privileged-style probe into zero activity", () => {
     const unavailable = fileActivity({ available: false, error: { status: 1, stderr: "operation not permitted" } }, { available: false, error: { status: 1, stderr: "operation not permitted" } });
     expect(unavailable).toMatchObject({ available: false, count: 0 });
     expect(unavailable.reason).toContain("unavailable");
   });
-
   it("blocks empty WebKit ownership and missing connectd coverage", () => {
     expect(() => validateRequiredCoverage({ appPid: 10, daemonPid: 12, webkitPids: [], observedPids: [10, 12] })).toThrow(/WebKit process set is empty/);
     expect(() => validateRequiredCoverage({ appPid: 10, daemonPid: 12, webkitPids: [11], observedPids: [10, 11] })).toThrow(/connectd:12/);
   });
-
   it("settles successfully when WebKit coverage arrives after empty polls", async () => {
     let clock = 0;
     let listCalls = 0;
@@ -222,7 +240,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(report.budgets.max_file_activity_events).toBe(0);
     expect(sleeps).toContain(5000);
   });
-
   it("scopes readiness quiescence to the app and daemon while measuring WebKit fully", async () => {
     let clock = 0;
     let calls = 0;
@@ -259,7 +276,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(report.webkit_child_pids).toEqual([12]);
     expect(report.footprint.samples.map(({ pid }) => pid)).toEqual([10, 11, 12]);
   });
-
   it.each([["app", 10], ["daemon", 11]] as const)("still resets readiness when the %s moves", async (_role, movingPid) => {
     let clock = 0;
     let calls = 0;
@@ -280,7 +296,6 @@ describe("C0-LIVE fail-closed validation", () => {
       },
     })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
   });
-
   it("keeps WebKit activity in the measured window budget", async () => {
     let clock = 0;
     let measuring = false;
@@ -301,7 +316,6 @@ describe("C0-LIVE fail-closed validation", () => {
       },
     })).rejects.toMatchObject({ name: "IdleResourceBudgetError", report: { pids: [10, 11, 12], webkit_child_pids: [12], footprint: { samples: [{ pid: 10 }, { pid: 11 }, { pid: 12 }] }, file_activity: { count: 1 }, budget_pass: false } });
   });
-
   it("blocks persistent absence after consuming the immutable settling deadline", async () => {
     let clock = 0;
     let samples = 0;
@@ -324,7 +338,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(settledSleep).toBe(15000);
     expect(samples).toBe(0);
   });
-
   it("blocks when WebKit coverage disappears after settling", async () => {
     let clock = 0;
     let measuring = false;
@@ -345,24 +358,20 @@ describe("C0-LIVE fail-closed validation", () => {
       },
     })).rejects.toThrow("idle resource measurement blocked: newly owned WebKit process set is empty");
   });
-
   it("blocks non-positive and implausibly large physical footprints", () => {
     expect(() => validateRusageSamples([{ pid: 1413, phys_footprint_bytes: 0 }])).toThrow(/pid 1413: 0/);
     expect(() => validateRusageSamples([{ pid: 4314, phys_footprint_bytes: 2 ** 40 + 1 }])).toThrow(/pid 4314: 1099511627777/);
   });
-
   it("calculates exact per-process and aggregate physical I/O deltas", () => {
     const before = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 100, disk_write_bytes: 200 }] };
     const after = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 113, disk_write_bytes: 205 }] };
     expect(resourceDeltas(before, after)[0]).toMatchObject({ disk_read_bytes_delta: 13, disk_write_bytes_delta: 5 });
     expect(fileActivity({ ...before, available: true, by_pid: { 10: before.samples[0] } }, { ...after, available: true })).toMatchObject({ disk_read_bytes: 13, disk_write_bytes: 5 });
   });
-
   it("rejects PID reuse instead of treating it as a zero delta", () => {
     expect(nonGrowingQuiescenceSnapshot([{ pid: 10, process_start_identity: "a", disk_read_bytes: 1, disk_write_bytes: 1 }], [{ pid: 10, process_start_identity: "b", disk_read_bytes: 1, disk_write_bytes: 1 }])).toBe(false);
     expect(resourceDeltas({ samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 10, disk_write_bytes: 20 }] }, { samples: [{ pid: 10, process_start_identity: "b", disk_read_bytes: 10, disk_write_bytes: 20 }] })[0].process_start_identity_after).toBe("b");
   });
-
   it("accepts strictly decreasing per-process footprints", async () => {
     const settlePollMs = 0;
     const quiescenceMs = 500;
@@ -374,14 +383,12 @@ describe("C0-LIVE fail-closed validation", () => {
     const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs, settlePollMs, quiescenceMs, adapters });
     expect(report.quiescence.outcome).toBe("accepted");
   });
-
   it("rejects one process growth even when aggregate footprint falls", () => {
     const before = [10, 10, 10].map((phys_footprint_bytes, index) => ({ pid: index + 10, process_start_identity: "start", phys_footprint_bytes, disk_read_bytes: 0, disk_write_bytes: 0 }));
     const after = [11, 8, 10].map((phys_footprint_bytes, index) => ({ pid: index + 10, process_start_identity: "start", phys_footprint_bytes, disk_read_bytes: 0, disk_write_bytes: 0 }));
     expect(after.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0)).toBeLessThan(before.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0));
     expect(nonGrowingQuiescenceSnapshot(before, after)).toBe(false);
   });
-
   it("confines startup I/O to settling and never retries a dirty measurement window", async () => {
     const sample = (read: number) => ({ processes: [{ pid: 10, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "tauri" }, { pid: 11, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "connectd" }, { pid: 12, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "webkit" }], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: read, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? read : 0, disk_write_bytes: 0 }])) } });
      let calls = 0;
@@ -389,17 +396,14 @@ describe("C0-LIVE fail-closed validation", () => {
      let measuring = false;
      await expect(measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { calls += 1; return sample(measuring ? 100 : 1); }, sleep: async (milliseconds) => { measuring ||= milliseconds === 5; clock += 100; }, now: () => (clock += 100), networkConnections: async () => ({ available: true, count: 0 }) } })).rejects.toBeInstanceOf(IdleResourceBudgetError);
      expect(calls).toBeGreaterThan(3);
-  });
-
-  it("blocks when bounded quiescence cannot be established", async () => {
+   });
+   it("blocks when bounded quiescence cannot be established", async () => {
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: -1, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: Date.now(), disk_write_bytes: 0 }] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } });
-  });
-
-  it("resets quiescence when rusage is unavailable", async () => {
+   });
+   it("resets quiescence when rusage is unavailable", async () => {
     await expect(measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1000, settlePollMs: 0, quiescenceMs: 500, adapters: { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: false, samples: [] } }), sleep: async () => undefined } })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
-  });
-
-  it("fails closed when available rusage samples contain no readiness pids", async () => {
+   });
+   it("fails closed when available rusage samples contain no readiness pids", async () => {
     let clock = 0;
     await expect(measureIdleResources({
       appPid: 10,
@@ -435,9 +439,8 @@ describe("C0-LIVE fail-closed validation", () => {
         now: () => clock,
       },
     })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached", readiness: { missing_pids: [11] } } } });
-  });
-
-  it("keeps empty quiescence snapshots true in isolation", () => {
+   });
+   it("keeps empty quiescence snapshots true in isolation", () => {
     expect(nonGrowingQuiescenceSnapshot([], [])).toBe(true);
   });
 
@@ -513,7 +516,6 @@ describe("C0-LIVE fail-closed validation", () => {
     expect(Number.isInteger(report.quiescence.streak_ms)).toBe(false);
     expect(new Ajv({ strict: false }).compile(schema.$defs.resourceMeasurementStrict)(report)).toBe(true);
   });
-
   it("rejects a forged passing budget flag through the validator", async () => {
     const fixture = makePassShape();
     try {
@@ -524,7 +526,7 @@ describe("C0-LIVE fail-closed validation", () => {
       const manifestPath = join(fixture.bundle, "manifest.json");
        let manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-      manifest.schema = "LiveProofV2";
+        manifest.schema = "LiveProofV2";
       manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
       manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
       manifest.artifact_sizes = inventory.sizes;
@@ -537,28 +539,34 @@ describe("C0-LIVE fail-closed validation", () => {
        manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
        writeFileSync(manifestPath, JSON.stringify(manifest));
        writeEvidence(fixture, {
-          "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
+         "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_projection: { indicator: "healthy", indicator_color: "rgb(136, 213, 167)" }, unavailable_rendered_projection: { indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" }, rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
           "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
-          "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256 },
-         "owner-snapshots.json": { browser: { digest: "" }, tauri: { digest: "" }, recovery: { digest: "recovery" } },
+           "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256, indicator_state: "healthy" },
+          "owner-snapshots.json": { browser: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: "recovery" } },
           "public-transcript.json": { schema: "C0PublicTranscriptV2", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] },
-         "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy" } },
+          "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy", indicator: "healthy" } },
          "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
          "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
          "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
          "resource-measurement.json": report,
        });
          expect(report.quiescence.streak_ms).toBeGreaterThan(5000);
-         expect(() => validateSelected(fixture)).not.toThrow();
-         const transcriptPath = join(fixture.bundle, "evidence/public-transcript.json");
-         const transcript = JSON.parse(readFileSync(transcriptPath, "utf8"));
-         transcript.events[0].outcome.during.status_requests = 4;
+          expect(() => validateSelected(fixture)).not.toThrow();
+          const transcriptPath = join(fixture.bundle, "evidence/public-transcript.json");
+          const transcript = JSON.parse(readFileSync(transcriptPath, "utf8"));
+          transcript.events[0].outcome.during.status_requests = 4;
          writeFileSync(transcriptPath, `${JSON.stringify(transcript)}\n`);
          manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
          manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/public-transcript.json" ? { ...entry, sha256: sha(readFileSync(transcriptPath)) } : entry);
          writeFileSync(manifestPath, JSON.stringify(manifest));
-         expect(() => validateSelected(fixture)).toThrow(/public transcript status request counts/);
-         transcript.events[0].outcome.during.status_requests = 3;
+          expect(() => validateSelected(fixture)).toThrow(/public transcript status request counts/);
+          transcript.schema = "C0PublicTranscriptV3";
+          writeFileSync(transcriptPath, `${JSON.stringify(transcript)}\n`);
+          manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+          manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/public-transcript.json" ? { ...entry, sha256: sha(readFileSync(transcriptPath)) } : entry);
+          writeFileSync(manifestPath, JSON.stringify(manifest));
+          expect(() => validateSelected(fixture)).toThrow(/public transcript status request counts/);
+          transcript.events[0].outcome.during.status_requests = 3;
          writeFileSync(transcriptPath, `${JSON.stringify(transcript)}\n`);
          manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
          manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/public-transcript.json" ? { ...entry, sha256: sha(readFileSync(transcriptPath)) } : entry);
@@ -583,25 +591,21 @@ describe("C0-LIVE fail-closed validation", () => {
        expect(() => validateSelected(fixture)).toThrow(/physical footprint is over budget/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("uses one-shot C0 capture per launch", () => {
     const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
     expect(source).toContain("screenshot_started");
     expect(source).toContain("Mutex<C0ObservationState>");
   });
-
   it("keeps a recorded C0 screenshot error in later observations", () => {
     const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
     expect(source).toContain("screenshot_error: Option<String>");
     expect(source).toContain("error.or_else(|| state.screenshot_error.clone())");
   });
-
   it("accepts only an honestly blocked structural bundle", () => {
     const fixture = makeBlocked();
     try { expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).not.toThrow(); }
     finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("rejects a corrupted digest during bare structural validation", () => {
     const fixture = makeBlocked();
     try {
@@ -613,13 +617,12 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).toThrow(/manifest artifact digests are not inventory-bound/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("rejects a home directory path in V2 JSON evidence", () => {
     const fixture = makeBlocked();
     try {
       const manifestPath = join(fixture.bundle, "manifest.json");
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      manifest.schema = "LiveProofV2";
+       manifest.schema = "LiveProofV2";
       manifest.verdict = "fail";
       delete manifest.blockers;
       delete manifest.executed_attempts;
@@ -631,13 +634,105 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => validateBare(fixture)).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("validates all three committed C0 bundles without selecting one", () => {
     for (const artifactSet of ["4ac0c44a72f37bd8a880d19243c45059a2c763cc65688a0a5754a0020cbf9a43", "4b3facb7aaa918ff2fd1fea707e67a192059a645efaee32f445a91ff873323a3", "a83c3d53653e838bc89be304bfbdfc36b4f434d596b38630a3228f3adb9e6ced"]) {
       expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--artifact-set", artifactSet], { cwd: root, stdio: "pipe" })).not.toThrow();
     }
+   });
+   it("rejects a recorded indicator that disagrees with daemon status without selecting a bundle", () => {
+    const fixture = makePassShape();
+    try {
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      manifest.schema = "LiveProofV1";
+      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+      manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
+      manifest.artifact_sizes = inventory.sizes;
+      manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
+      manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
+      manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
+      manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      writeEvidence(fixture, {
+        "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_projection: { indicator: "unavailable" }, rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
+        "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
+        "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256 },
+        "owner-snapshots.json": { browser: { digest: "", daemon_status: "healthy" }, tauri: { digest: "", daemon_status: "healthy" }, recovery: { digest: "recovery" } },
+        "public-transcript.json": { schema: "C0PublicTranscriptV2", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] },
+        "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy" } },
+        "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
+        "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
+        "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
+        "resource-measurement.json": { app_pid: 10, daemon_pid: 11, webkit_child_pids: [12], pids: [10, 11, 12], window_ms: 1, actual_window_ms: 1, budgets: { max_process_count: 3, max_total_rss_bytes: 3, max_cpu_percent_sum: 0, max_network_connections: 0, max_file_activity_events: 0, max_total_footprint_bytes: 3 }, before: [], after: [], per_pid_deltas: [], footprint: { samples: [], total_phys_footprint_bytes: 0 }, process_count: 0, total_rss_bytes: 0, cpu_percent_sum_sample: 0, network: { available: true, count: 0 }, file_activity: { available: true, count: 0 }, budget_pass: true, settling: { outcome: "quiescent", quiescence_ms: 5000 }, quiescence: { outcome: "accepted", streak_ms: 5000 } },
+      });
+      expect(() => validateBare(fixture)).toThrow(/indicator/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
+  it("requires every indicator field in the indicator carrying transcript version", () => {
+    const fixture = makePassShape();
+    try {
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      manifest.schema = "LiveProofV1";
+      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+      manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
+      manifest.artifact_sizes = inventory.sizes;
+      manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
+      manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
+      manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      writeEvidence(fixture, {
+         "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_projection: { indicator: "healthy", indicator_color: "rgb(136, 213, 167)" }, unavailable_rendered_projection: { indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" }, rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
+        "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
+        "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256, indicator_state: "healthy" },
+        "owner-snapshots.json": { browser: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: "recovery" } },
+        "public-transcript.json": { schema: "C0PublicTranscriptV3", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] },
+        "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy", indicator: "healthy" } },
+        "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
+        "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
+        "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
+        "resource-measurement.json": { app_pid: 10, daemon_pid: 11, webkit_child_pids: [12], pids: [10, 11, 12], window_ms: 1, actual_window_ms: 1, budgets: { max_process_count: 3, max_total_rss_bytes: 3, max_cpu_percent_sum: 0, max_network_connections: 0, max_file_activity_events: 0, max_total_footprint_bytes: 3 }, before: [], after: [], per_pid_deltas: [], footprint: { samples: [], total_phys_footprint_bytes: 0 }, process_count: 0, total_rss_bytes: 0, cpu_percent_sum_sample: 0, network: { available: true, count: 0 }, file_activity: { available: true, count: 0 }, budget_pass: true, settling: { outcome: "quiescent", quiescence_ms: 5000 }, quiescence: { outcome: "accepted", streak_ms: 5000 } },
+      });
+      expect(() => validateBare(fixture)).not.toThrow();
+      const browserPath = join(fixture.bundle, "evidence/public-browser.json"); const browser = JSON.parse(readFileSync(browserPath, "utf8"));
+      browser.unavailable_rendered_projection.indicator_color = browser.rendered_projection.indicator_color; writeFileSync(browserPath, `${JSON.stringify(browser)}\n`); refreshEvidenceHash(fixture, "public-browser.json");
+      expect(() => validateBare(fixture)).toThrow(/browser indicator colours/);
+      browser.unavailable_rendered_projection.indicator_color = "rgb(224, 122, 122)"; writeFileSync(browserPath, `${JSON.stringify(browser)}\n`); refreshEvidenceHash(fixture, "public-browser.json");
+      const ownerPath = join(fixture.bundle, "evidence/owner-snapshots.json"); const owner = JSON.parse(readFileSync(ownerPath, "utf8"));
+      delete owner.tauri.indicator_state; writeFileSync(ownerPath, `${JSON.stringify(owner)}\n`); refreshEvidenceHash(fixture, "owner-snapshots.json");
+      expect(() => validateBare(fixture)).toThrow(/Tauri snapshot indicator is missing/); } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("rejects a Tauri indicator that disagrees with the rendered Tauri snapshot", () => {
+    const fixture = makePassShape();
+    try {
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      manifest.schema = "LiveProofV1";
+      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+      manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
+      manifest.artifact_sizes = inventory.sizes;
+      manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
+      manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
+      manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      writeEvidence(fixture, {
+         "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_projection: { indicator: "healthy", indicator_color: "rgb(136, 213, 167)" }, unavailable_rendered_projection: { indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" }, rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4, exact_ui_build_sha256: inventory.ui_build_sha256 },
+        "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true },
+        "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, ui_build_sha256: inventory.ui_build_sha256, indicator_state: "unavailable" },
+        "owner-snapshots.json": { browser: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: "recovery" } },
+        "public-transcript.json": { schema: "C0PublicTranscriptV3", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] },
+        "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy", indicator: "healthy" } },
+        "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true },
+        "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true },
+        "release.json": { release_status: manifest.release.status, artifact_sizes: manifest.artifact_sizes, dmg_sha256: manifest.artifacts.dmg_sha256, npm_sha256: manifest.artifacts.npm_sha256, resource_profile_sha256: manifest.artifacts.resource_profile_sha256 },
+        "resource-measurement.json": { app_pid: 10, daemon_pid: 11, webkit_child_pids: [12], pids: [10, 11, 12], window_ms: 1, actual_window_ms: 1, budgets: { max_process_count: 3, max_total_rss_bytes: 3, max_cpu_percent_sum: 0, max_network_connections: 0, max_file_activity_events: 0, max_total_footprint_bytes: 3 }, before: [], after: [], per_pid_deltas: [], footprint: { samples: [], total_phys_footprint_bytes: 0 }, process_count: 0, total_rss_bytes: 0, cpu_percent_sum_sample: 0, network: { available: true, count: 0 }, file_activity: { available: true, count: 0 }, budget_pass: true, settling: { outcome: "quiescent", quiescence_ms: 5000 }, quiescence: { outcome: "accepted", streak_ms: 5000 } },
+      });
+      expect(() => validateBare(fixture)).toThrow(/Tauri indicator disagrees with daemon status/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
   it("rejects a typed upgrade from blocked to pass", () => {
     const fixture = makeBlocked();
     try {
@@ -648,7 +743,6 @@ describe("C0-LIVE fail-closed validation", () => {
        expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" })).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("rejects the ten-field handwritten pass", () => {
     const fixture = makeBlocked();
     try {
@@ -660,7 +754,6 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => validateSelected(fixture)).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("rejects a wrong plan digest", () => {
     const fixture = makeBlocked();
     try {
@@ -671,7 +764,6 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => validateSelected(fixture)).toThrow(/current plan and source/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("does not apply current plan currency to an archive", () => {
     const fixture = makeBlocked();
     try {
@@ -683,7 +775,6 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => validateSelected(fixture)).toThrow(/current plan and source/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it("reports compiled schema errors for the current bundle", () => {
     const fixture = makeBlocked();
     try {
@@ -694,7 +785,6 @@ describe("C0-LIVE fail-closed validation", () => {
       expect(() => validateSelected(fixture)).toThrow(/manifest schema invalid: .*required property 'plan_sha256'/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-
   it.each(["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"])("rejects a pass with omitted %s evidence", (name) => {
     const fixture = makePassShape();
     try {

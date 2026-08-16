@@ -1,3 +1,3 @@
 // build-connect replaces this typed placeholder with the exact shared UI
 // bytes before connectd is bundled. It is intentionally not a runtime path.
-export const uiAssets = { index: "", app: "", styles: "", refreshController: "" } as const;
+export const uiAssets = { index: "", app: "", render: "", styles: "", refreshController: "" } as const;

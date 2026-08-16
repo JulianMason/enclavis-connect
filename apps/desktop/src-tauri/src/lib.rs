@@ -33,6 +33,7 @@ static C0_OBSERVATION_STATE: OnceLock<Mutex<C0ObservationState>> = OnceLock::new
 #[derive(Default)]
 struct C0ObservationState {
     title: String,
+    indicator_state: Option<String>,
     refresh_count: u64,
     screenshot_started: bool,
     screenshot_captured_at_refresh_count: Option<u64>,
@@ -52,6 +53,7 @@ fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBu
     let fields = serde_json::json!({
         "process_id": std::process::id(),
         "title": state.title,
+        "indicator_state": state.indicator_state,
         "refresh_count": state.refresh_count,
         "screenshot_captured_at_refresh_count": state.screenshot_captured_at_refresh_count,
         "screenshot_path": screenshot_path.map(|path| path.to_string_lossy().to_string()),
@@ -60,9 +62,9 @@ fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBu
         "content_non_blank": state.content_non_blank,
     });
     if let Some(error) = error {
-        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
+        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
     } else {
-        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
+        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
     }
 }
 
@@ -168,13 +170,15 @@ fn connect_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn set_window_title(app: AppHandle, title: String, refresh_count: u64) -> Result<(), String> {
+fn set_window_title(app: AppHandle, title: String, refresh_count: u64, indicator_state: String) -> Result<(), String> {
     if title != "Enclavis Connect" { return Err("invalid Connect window title".to_string()); }
+    if indicator_state != "healthy" && indicator_state != "unavailable" { return Err("invalid Connect indicator state".to_string()); }
     let window = app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?;
     {
         let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
         if refresh_count < state.refresh_count { return Err("refresh count must be non decreasing".to_string()); }
         state.title = title.clone();
+        state.indicator_state = Some(indicator_state);
         state.refresh_count = refresh_count;
     }
     if window.title().map_err(|error| error.to_string())? != title { window.set_title(&title).map_err(|error| error.to_string())?; }

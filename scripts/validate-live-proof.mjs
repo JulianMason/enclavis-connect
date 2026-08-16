@@ -32,6 +32,10 @@ const parse = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); }
 const canonical = (value) => { if (Array.isArray(value)) return value.map(canonical); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; };
 const equal = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 const contains = (value, predicate) => Array.isArray(value) ? value.some((entry) => contains(entry, predicate)) : value && typeof value === "object" ? Object.entries(value).some(([key, entry]) => predicate(key, entry) || contains(entry, predicate)) : false;
+const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
+const currentTranscriptVersion = 3;
+const transcriptVersion = (schema) => Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0);
+const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -58,9 +62,9 @@ const checkScreenshot = (dir, evidence, tauri) => {
 const checkBundle = async (dir, tierB) => {
   const manifestPath = join(dir, "manifest.json"); const inventoryPath = join(dir, "artifact_inventory.json");
   if (!existsSync(manifestPath) || !existsSync(inventoryPath)) fail("manifest.json and artifact_inventory.json are required");
-  const manifest = parse(manifestPath); const inventory = parse(inventoryPath);
-  validateWithSchema(manifest);
-  const isV2 = manifest.schema === "LiveProofV2";
+   const manifest = parse(manifestPath); const inventory = parse(inventoryPath);
+   validateWithSchema(manifest);
+    const isV2 = manifest.schema === "LiveProofV2";
   if (isV2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
   if (!inventory.sizes || Object.values(inventory.sizes).some((value) => typeof value === "object" ? Object.values(value).some((size) => !Number.isInteger(size) || size < 0) : !Number.isInteger(value) || value < 0)) fail("inventory sizes are missing or invalid");
   if (!Array.isArray(inventory.artifacts) || inventory.artifacts.length !== 2 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".dmg")).length !== 1 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) fail("C0 inventory must contain exactly one DMG and one npm tarball");
@@ -77,7 +81,7 @@ const checkBundle = async (dir, tierB) => {
   for (const entry of manifest.evidence_files) { if (!safe(entry.path) || !/^[0-9a-f]{64}$/.test(entry.sha256) || evidence.has(entry.path)) fail("invalid evidence entry"); const path = join(dir, entry.path); if (!within(dir, entry.path) || !existsSync(path) || !lstatSync(path).isFile() || fileSha(path) !== entry.sha256) fail(`evidence mismatch ${entry.path}`); evidence.set(entry.path, entry); }
   const listed = new Set(["manifest.json", "artifact_inventory.json", ...evidence.keys()]);
   const walk = (base, prefix = "") => { for (const entry of readdirSync(base, { withFileTypes: true })) { const path = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) walk(join(base, entry.name), path); else if (!listed.has(path)) fail(`unlisted proof file ${path}`); } };
-  walk(dir);
+    walk(dir);
   if (isV2) for (const entry of evidence.values()) if (!entry.path.endsWith(".png")) rejectPrivateData(parse(join(dir, entry.path)), entry.path);
   if (tierB) {
     if (manifest.milestone !== "C0-LIVE" || manifest.commit_sha !== inventory.source_commit || manifest.plan_sha256 !== fileSha(join(root, "docs/PLAN.md"))) fail("manifest is not bound to the current plan and source");
@@ -114,12 +118,24 @@ const checkBundle = async (dir, tierB) => {
     if (measurement.budget_pass !== independentlyComputedBudgetPass) fail("idle resource budget verdict does not reconcile with independent validation");
     if (measurement.settling.outcome !== "quiescent" || measurement.settling.quiescence_ms !== 5000 || measurement.quiescence.outcome !== "accepted" || measurement.quiescence.streak_ms < measurement.settling.quiescence_ms) fail("idle resource quiescence evidence is incomplete");
     if (measurement.process_count !== measurement.after.length || measurement.process_count > measurement.budgets.max_process_count || measurement.total_rss_bytes > measurement.budgets.max_total_rss_bytes || measurement.cpu_percent_sum_sample > measurement.budgets.max_cpu_percent_sum || measurement.network.available !== true || measurement.network.count !== 0 || measurement.file_activity.available !== true || measurement.file_activity.count !== 0 || contains(measurement, (key, value) => key === "timed_out" && value === true)) fail("idle resource evidence is unavailable, timed out, incomplete, or over budget");
-  if (browser.observer !== "Chrome CDP" || browser.status !== "pass" || browser.browser_status_owner !== "connectd" || !String(browser.rendered_text).includes("0 attached agents") || browser.initial_status_requests !== 1 || browser.visible_cadence_baseline_status_requests <= browser.initial_status_requests || browser.before_hidden_status_requests <= browser.visible_cadence_baseline_status_requests || browser.hidden_status_requests !== browser.before_hidden_status_requests || browser.after_foreground_status_requests !== browser.hidden_status_requests + 1 || tauri.status !== "pass" || tauri.launch_services !== "open -na <installed-app>" || !Number.isInteger(tauri.refresh_process_id) || tauri.refresh_process_id <= 0 || !Number.isInteger(tauri.refresh_count_before_background) || tauri.refresh_count_before_background < 1 || tauri.refresh_count_after_hidden !== tauri.refresh_count_before_background || tauri.refresh_count_after_foreground !== tauri.refresh_count_after_hidden + 1 || tauri.ui_build_sha256 !== inventory.ui_build_sha256 || browser.exact_ui_build_sha256 !== inventory.ui_build_sha256) fail("host evidence is not a rendered application observation");
+   if (browser.observer !== "Chrome CDP" || browser.status !== "pass" || browser.browser_status_owner !== "connectd" || !String(browser.rendered_text).includes("0 attached agents") || browser.initial_status_requests !== 1 || browser.visible_cadence_baseline_status_requests <= browser.initial_status_requests || browser.before_hidden_status_requests <= browser.visible_cadence_baseline_status_requests || browser.hidden_status_requests !== browser.before_hidden_status_requests || browser.after_foreground_status_requests !== browser.hidden_status_requests + 1 || tauri.status !== "pass" || tauri.launch_services !== "open -na <installed-app>" || !Number.isInteger(tauri.refresh_process_id) || tauri.refresh_process_id <= 0 || !Number.isInteger(tauri.refresh_count_before_background) || tauri.refresh_count_before_background < 1 || tauri.refresh_count_after_hidden !== tauri.refresh_count_before_background || tauri.refresh_count_after_foreground !== tauri.refresh_count_after_hidden + 1 || tauri.ui_build_sha256 !== inventory.ui_build_sha256 || browser.exact_ui_build_sha256 !== inventory.ui_build_sha256) fail("host evidence is not a rendered application observation");
+   const version = transcriptVersion(transcript.schema);
+    checkIndicator(browser.rendered_projection?.indicator, owner.browser.daemon_status, "browser", version >= currentTranscriptVersion);
+    if (version >= currentTranscriptVersion) {
+      const healthy = browser.rendered_projection;
+      const unavailable = browser.unavailable_rendered_projection;
+      if (healthy?.indicator !== "healthy" || !healthy.indicator_color || unavailable?.indicator !== "unavailable" || !unavailable.indicator_color || healthy.indicator_color === unavailable.indicator_color) fail("browser indicator colours do not distinguish healthy and unavailable states");
+    }
+    checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", version >= currentTranscriptVersion);
+    checkIndicator(owner.browser.indicator_state, owner.browser.daemon_status, "browser snapshot", version >= currentTranscriptVersion);
+    checkIndicator(owner.tauri.indicator_state, owner.tauri.daemon_status, "Tauri snapshot", version >= currentTranscriptVersion);
+    if (version >= currentTranscriptVersion && tauri.indicator_state !== owner.tauri.indicator_state) fail("Tauri rendered indicator does not match Tauri snapshot");
   checkScreenshot(dir, evidence, tauri);
   if (!equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
   if (owner.browser.digest !== browser.browser_status_snapshot_digest || owner.tauri.digest !== tauri.tauri_status_snapshot_digest || !owner.recovery?.digest) fail("owner snapshots do not reconcile with host evidence");
-    if ((!tierB && transcript.schema !== "C0PublicTranscriptV1" && transcript.schema !== "C0PublicTranscriptV2") || (artifactRoot && transcript.schema !== "C0PublicTranscriptV2") || transcript.all_paths_redacted !== true || !Array.isArray(transcript.events) || transcript.events.length < 4 || npx.status !== "pass" || npx.owner !== "connectd" || npx.rendered_projection?.daemon !== "connectd is healthy") fail("transcript or npx evidence is incomplete");
-    if (transcript.schema === "C0PublicTranscriptV2") {
+      if ((!tierB && !["C0PublicTranscriptV1", "C0PublicTranscriptV2", "C0PublicTranscriptV3"].includes(transcript.schema)) || (artifactRoot && version !== currentTranscriptVersion) || transcript.all_paths_redacted !== true || !Array.isArray(transcript.events) || transcript.events.length < 4 || npx.status !== "pass" || npx.owner !== "connectd" || npx.rendered_projection?.daemon !== "connectd is healthy") fail("transcript or npx evidence is incomplete");
+      checkIndicator(npx.rendered_projection?.indicator, owner.browser.daemon_status, "npx browser", version >= currentTranscriptVersion);
+     if (version >= 2) {
      const cadence = transcript.events.find((entry) => entry.surface === "browser" && entry.action === "hidden for one bounded cadence then foregrounded")?.outcome;
      if (!cadence || cadence.before.status_requests !== browser.before_hidden_status_requests || cadence.during.status_requests !== browser.hidden_status_requests || cadence.after.status_requests !== browser.after_foreground_status_requests) fail("public transcript status request counts do not reconcile with browser evidence");
    }

@@ -75,13 +75,13 @@ if (/tauri-plugin-|tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail
 const refresh = read("apps/desktop/src/refresh-controller.js");
 if (!/document\.visibilityState|isVisible/.test(read("apps/desktop/src/app.js")) || !/inFlight/.test(refresh)) fail("shared UI must implement visible-only non-overlapping refresh");
 if (!/DEFAULT_VISIBLE_INTERVAL_MS = 15_000/.test(refresh) || !/DEFAULT_MAX_BACKOFF_MS = 60_000/.test(refresh)) fail("shared UI refresh cadence must be bounded at 15s/60s");
-for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/refresh-controller.js"]) {
+for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/render.js", "apps/desktop/src/refresh-controller.js"]) {
   const content = read(path);
   if (/setInterval\s*\(/.test(content)) fail(`${path}: unconditional interval polling is forbidden`);
   if (/setTimeout\s*\([^,]+,\s*(?:[0-9]{1,3}|[1-9][0-9]{0,2})\s*\)/.test(content)) fail(`${path}: sub-second polling is forbidden`);
 }
 
-const uiFiles = ["index.html", "app.js", "styles.css", "refresh-controller.js"];
+const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 const source = Object.fromEntries(uiFiles.map((name) => [name, read(`apps/desktop/src/${name}`)]));
 for (const destination of ["packages/connect/dist/ui", "apps/desktop/dist"]) {
   if (!existsSync(join(root, destination))) continue;
