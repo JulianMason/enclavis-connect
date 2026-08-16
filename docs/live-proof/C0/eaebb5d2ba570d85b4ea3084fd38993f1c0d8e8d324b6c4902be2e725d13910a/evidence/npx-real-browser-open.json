@@ -1,0 +1,19 @@
+{
+  "schema": "NpxRealBrowserOpenSmokeV1",
+  "status": "pass",
+  "public_command": "npx --yes --package <exact-tgz> -- enclavis-connect open",
+  "default_browser_open_suppressed": true,
+  "loopback_url_returned": true,
+  "browser_observer": "Chrome",
+  "rendered_projection": {
+    "daemon": "connectd is healthy",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)",
+    "connections": "0 models · 0 tool sources",
+    "catalogue": "0 models · 0 tools",
+    "agents": "0 attached agents",
+    "transport": "unix-domain · database owner connectd"
+  },
+  "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\n\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is healthy\nunix-domain · database owner connectd\n01\nConnections\n\n0 models · 0 tool sources\n\n02\nCatalogue\n\n0 models · 0 tools\n\n03\nAgents\n\n0 attached agents\n\nStop Connect\nRemove app, preserve state\nRemove app and state\n\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
+  "owner": "connectd"
+}
