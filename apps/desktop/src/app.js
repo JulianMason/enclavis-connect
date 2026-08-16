@@ -39,7 +39,6 @@ const refresh = async () => {
     const value = await host.status();
     projection = render(value);
     frameStatus = { kind: "healthy", statusSnapshot: value };
-    refreshCount += 1;
   } catch (error) {
     projection = render();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };

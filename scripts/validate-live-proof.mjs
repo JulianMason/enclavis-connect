@@ -70,12 +70,13 @@ const checkScreenshot = (dir, evidence, tauri) => {
   if (!safe(path) || !evidence.has(path)) fail("Tauri screenshot is not a listed evidence file");
   const bytes = readFileSync(join(dir, path));
   const image = decodePng(bytes);
+  if (!image.nonUniform) fail("Tauri screenshot pixels are uniform");
   if (image.width < 200 || image.height < 100 || tauri.screenshot_sha256 !== fileSha(join(dir, path))) fail("Tauri screenshot digest or dimensions are not content-bound");
 };
 const decodePng = (bytes) => {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   if (!bytes.subarray(0, 8).equals(signature)) fail("PNG signature is invalid");
-  let offset = 8; let width; let height; let bitDepth; let colourType; let interlace; const idat = [];
+  let offset = 8; let width; let height; let bitDepth; let colourType; let interlace; let palette; let transparency; const idat = [];
   while (offset < bytes.length) {
     if (offset + 12 > bytes.length) fail("PNG chunk is truncated");
     const length = bytes.readUInt32BE(offset); const type = bytes.subarray(offset + 4, offset + 8).toString("ascii");
@@ -84,19 +85,34 @@ const decodePng = (bytes) => {
     let crc = 0xffffffff; for (const byte of Buffer.concat([Buffer.from(type), data])) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0); } crc = (crc ^ 0xffffffff) >>> 0;
     if (crc !== expected) fail("PNG chunk CRC is invalid");
     if (type === "IHDR") { if (length !== 13) fail("PNG IHDR is invalid"); width = data.readUInt32BE(0); height = data.readUInt32BE(4); bitDepth = data[8]; colourType = data[9]; interlace = data[12]; }
+    if (type === "PLTE") { if (length === 0 || length % 3 !== 0) fail("PNG palette is invalid"); palette = Buffer.from(data); }
+    if (type === "tRNS") transparency = Buffer.from(data);
     if (type === "IDAT") idat.push(data);
     if (type === "IEND") { if (end !== bytes.length) fail("PNG contains trailing data"); break; }
     offset = end;
   }
-  if (!width || !height || bitDepth !== 8 || interlace !== 0 || ![0, 2, 3, 4, 6].includes(colourType) || !idat.length) fail("PNG format is unsupported or incomplete");
+  if (!width || !height || bitDepth !== 8 || interlace !== 0 || ![0, 2, 3, 4, 6].includes(colourType) || (colourType === 3 && !palette) || !idat.length) fail("PNG format is unsupported or incomplete");
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colourType]; const stride = width * channels; const decoded = inflateSync(Buffer.concat(idat));
   if (decoded.length !== height * (stride + 1)) fail("PNG scanlines are truncated");
-  let previous = Buffer.alloc(stride); let cursor = 0;
+  let previous = Buffer.alloc(stride); let cursor = 0; let firstPixel; let nonUniform = false;
   for (let row = 0; row < height; row++) { const filter = decoded[cursor++]; const current = Buffer.from(decoded.subarray(cursor, cursor + stride)); cursor += stride;
     for (let i = 0; i < stride; i++) { const left = i >= channels ? current[i - channels] : 0; const up = previous[i] ?? 0; const upperLeft = i >= channels ? previous[i - channels] : 0; if (filter === 1) current[i] = (current[i] + left) & 255; else if (filter === 2) current[i] = (current[i] + up) & 255; else if (filter === 3) current[i] = (current[i] + Math.floor((left + up) / 2)) & 255; else if (filter === 4) { const p = left + up - upperLeft; const pa = Math.abs(p - left); const pb = Math.abs(p - up); const pc = Math.abs(p - upperLeft); current[i] = (current[i] + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upperLeft)) & 255; } else if (filter !== 0) fail("PNG filter is invalid"); }
+    for (let column = 0; column < width; column++) {
+      const pixelOffset = column * channels;
+      if (colourType === 3) {
+        const paletteOffset = current[pixelOffset] * 3;
+        if (paletteOffset + 3 > palette.length) fail("PNG palette index is invalid");
+        const pixel = [palette[paletteOffset], palette[paletteOffset + 1], palette[paletteOffset + 2], transparency?.[current[pixelOffset]] ?? 255];
+        if (!firstPixel) firstPixel = pixel;
+        else if (!nonUniform && pixel.some((value, index) => value !== firstPixel[index])) nonUniform = true;
+      } else {
+        if (!firstPixel) firstPixel = Buffer.from(current.subarray(pixelOffset, pixelOffset + channels));
+        else if (!nonUniform) for (let channel = 0; channel < channels; channel++) if (current[pixelOffset + channel] !== firstPixel[channel]) { nonUniform = true; break; }
+      }
+    }
     previous = current;
   }
-  return { width, height };
+  return { width, height, nonUniform };
 };
 const checkBundle = async (dir, tierB) => {
   const manifestPath = join(dir, "manifest.json"); const inventoryPath = join(dir, "artifact_inventory.json");
@@ -189,6 +205,8 @@ const checkBundle = async (dir, tierB) => {
     const browserRenderedTextIncludesAgents = String(browser.rendered_text).includes("0 attached agents");
     const tauriExecutableIdentityMatches = Boolean(inventory.app_executable_sha256) && /^[0-9a-f]{64}$/.test(tauri.exact_app_executable_sha256 ?? "") && tauri.exact_app_executable_sha256 === inventory.app_executable_sha256;
     const tauriSidecarIdentityMatches = /^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") && tauri.exact_sidecar_sha256 === inventory.daemon_sidecar_sha256;
+    const foregroundStatusSnapshotPresent = tauri.foreground_status_snapshot !== null && typeof tauri.foreground_status_snapshot === "object" && !Array.isArray(tauri.foreground_status_snapshot);
+    const foregroundStatusSnapshotDigest = foregroundStatusSnapshotPresent ? sha(JSON.stringify(tauri.foreground_status_snapshot)) : null;
     checkChecklist("host observations", [
       { label: "browser.observer", pass: browser.observer === "Chrome CDP", observed: browser.observer, expected: "Chrome CDP" },
       { label: "browser.status", pass: browser.status === "pass", observed: browser.status, expected: "pass" },
@@ -204,9 +222,13 @@ const checkBundle = async (dir, tierB) => {
       { label: "tauri.status", pass: tauri.status === "pass", observed: tauri.status, expected: "pass" },
       { label: "tauri.launch_services", pass: tauri.launch_services === "open -na <installed-app>", observed: tauri.launch_services, expected: "open -na <installed-app>" },
       { label: "tauri.refresh_process_id", pass: Number.isInteger(tauri.refresh_process_id) && tauri.refresh_process_id > 0, observed: tauri.refresh_process_id, expected: "positive integer" },
-      { label: "tauri.refresh_count_before_background", pass: Number.isInteger(tauri.refresh_count_before_background) && tauri.refresh_count_before_background >= 1, observed: tauri.refresh_count_before_background, expected: "integer >= 1" },
+      { label: "tauri.refresh_count_before_background", pass: tauri.refresh_count_before_background === 1, observed: tauri.refresh_count_before_background, expected: 1 },
       { label: "tauri.refresh_count_after_hidden", pass: Number.isInteger(tauri.refresh_count_after_hidden) && tauri.refresh_count_after_hidden === tauri.refresh_count_before_background, observed: tauri.refresh_count_after_hidden, expected: tauri.refresh_count_before_background },
       { label: "tauri.refresh_count_after_foreground", pass: tauri.refresh_count_after_foreground === tauri.refresh_count_after_hidden + 1, observed: tauri.refresh_count_after_foreground, expected: tauri.refresh_count_after_hidden + 1 },
+      { label: "tauri.refresh_process_id_after_hidden", pass: tauri.refresh_process_id_after_hidden === tauri.refresh_process_id, observed: tauri.refresh_process_id_after_hidden, expected: tauri.refresh_process_id },
+      { label: "tauri.refresh_process_id_after_foreground", pass: tauri.refresh_process_id_after_foreground === tauri.refresh_process_id, observed: tauri.refresh_process_id_after_foreground, expected: tauri.refresh_process_id },
+      { label: "tauri.screenshot_generation", pass: tauri.screenshot_refresh_count === tauri.screenshot_captured_at_refresh_count, observed: tauri.screenshot_captured_at_refresh_count, expected: tauri.screenshot_refresh_count },
+      { label: "tauri.foreground_screenshot_generation", pass: tauri.foreground_screenshot_captured_at_refresh_count === tauri.refresh_count_after_foreground, observed: tauri.foreground_screenshot_captured_at_refresh_count, expected: tauri.refresh_count_after_foreground },
       { label: "tauri.exact_app_executable_sha256", pass: tauriExecutableIdentityMatches, observed: tauri.exact_app_executable_sha256, expected: inventory.app_executable_sha256 },
       { label: "tauri.exact_sidecar_sha256", pass: tauriSidecarIdentityMatches, observed: tauri.exact_sidecar_sha256, expected: inventory.daemon_sidecar_sha256 },
       { label: "tauri.exact_ui_build_sha256", pass: tauri.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: tauri.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
@@ -228,9 +250,15 @@ const checkBundle = async (dir, tierB) => {
        const unavailable = browser.unavailable_rendered_projection;
        if (healthy?.indicator !== "healthy" || !healthy.indicator_color || unavailable?.indicator !== "unavailable" || !unavailable.indicator_color || healthy.indicator_color === unavailable.indicator_color || !["connections", "catalogue", "agents"].every((key) => String(unavailable[key] ?? unavailable.text ?? "").includes("Unavailable while connectd is stopped"))) fail("browser indicator colours or unavailable projection do not distinguish complete states");
     }
-     checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", transcriptVersionNumber >= currentTranscriptVersion);
+       checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", transcriptVersionNumber >= currentTranscriptVersion);
      checkIndicator(owner.browser.indicator_state, owner.browser.daemon_status, "browser snapshot", transcriptVersionNumber >= currentTranscriptVersion);
      checkIndicator(owner.tauri.indicator_state, owner.tauri.daemon_status, "Tauri snapshot", transcriptVersionNumber >= currentTranscriptVersion);
+     checkChecklist("Tauri foreground health", [
+       { label: "tauri.foreground_indicator_state", pass: tauri.foreground_indicator_state === "healthy", observed: tauri.foreground_indicator_state, expected: "healthy" },
+       { label: "tauri.foreground_status_snapshot_present", pass: tauri.foreground_status_snapshot_present === true && foregroundStatusSnapshotPresent, observed: tauri.foreground_status_snapshot_present, expected: true },
+       { label: "tauri.foreground_status_snapshot_digest", pass: /^[0-9a-f]{64}$/.test(tauri.foreground_status_snapshot_digest ?? "") && tauri.foreground_status_snapshot_digest === foregroundStatusSnapshotDigest, observed: tauri.foreground_status_snapshot_digest, expected: foregroundStatusSnapshotDigest },
+       { label: "tauri.foreground_status_snapshot.product.daemon.status", pass: tauri.foreground_status_snapshot?.product?.daemon?.status === "healthy", observed: tauri.foreground_status_snapshot?.product?.daemon?.status, expected: "healthy" },
+     ]);
        if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped"))) fail("Tauri rendered indicator or unavailable projection is incomplete");
    checkScreenshot(dir, evidence, tauri);
   if (!equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })) fail("security-negative evidence is incomplete");

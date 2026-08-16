@@ -289,6 +289,15 @@ describe("C0-LIVE negative evidence validation", () => {
       expect(() => validateSelected(fixture)).toThrow(/PNG/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
+  it("rejects a pixel-uniform coloured PNG", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/tauri.png");
+      writeFileSync(path, png(200, 100, true));
+      refreshEvidenceHash(fixture, "tauri.png");
+      expect(() => validateSelected(fixture)).toThrow(/pixels are uniform/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
   it("rejects a screenshot without a sibling projection", () => {
     const fixture = makeRichPass();
     try {

@@ -51,6 +51,24 @@ describe("shared UI idle refresh controller", () => {
     }
   });
 
+  it("coalesces visibility and focus events after the first refresh completes", async () => {
+    vi.useFakeTimers();
+    try {
+      let active = false;
+      const refresh = vi.fn().mockResolvedValue(true);
+      const controller = createVisibleRefreshController({ refresh, isVisible: () => active });
+      controller.start();
+      active = true;
+      controller.handleVisibilityChange();
+      await vi.runAllTicks();
+      controller.handleFocus();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reconciles lifecycle settlement on the shared cadence, without overlap, then stops", async () => {
     vi.useFakeTimers();
     try {

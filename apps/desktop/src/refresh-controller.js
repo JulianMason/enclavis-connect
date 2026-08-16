@@ -17,6 +17,7 @@ export const createVisibleRefreshController = ({
   let inFlight = false;
   let failures = 0;
   let settlementRemaining = 0;
+  let wasActive = active();
 
   const clear = () => {
     if (timer !== undefined) {
@@ -52,16 +53,22 @@ export const createVisibleRefreshController = ({
     }
   };
 
+  const handleActivityChange = () => {
+    const nextActive = active();
+    const enteredActive = !wasActive && nextActive;
+    wasActive = nextActive;
+    if (!nextActive) {
+      clear();
+      return;
+    }
+    if (enteredActive) void run();
+  };
+
   return {
     start: () => void run(),
-    handleVisibilityChange: () => {
-      if (active()) void run();
-      else clear();
-    },
-    handleFocus: () => {
-      if (active()) void run();
-    },
-    handleBlur: clear,
+    handleVisibilityChange: handleActivityChange,
+    handleFocus: handleActivityChange,
+    handleBlur: handleActivityChange,
     reconcile: () => {
       if (!active()) return false;
       settlementRemaining = settlementAttempts;

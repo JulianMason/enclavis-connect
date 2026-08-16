@@ -275,15 +275,37 @@ async fn capture_webview(window: &tauri::WebviewWindow) -> Result<CaptureEvidenc
                 let image = unsafe { &*image };
                 let tiff: Retained<NSData> = image.TIFFRepresentation().ok_or_else(|| "WKWebView snapshot returned no bitmap".to_string())?;
                 let bitmap = NSBitmapImageRep::initWithData(NSBitmapImageRep::alloc(), &tiff).ok_or_else(|| "WKWebView snapshot bitmap could not be decoded".to_string())?;
-                let width = bitmap.pixelsWide();
-                let height = bitmap.pixelsHigh();
+                let width = usize::try_from(bitmap.pixelsWide()).map_err(|_| "WKWebView snapshot bitmap width is invalid".to_string())?;
+                let height = usize::try_from(bitmap.pixelsHigh()).map_err(|_| "WKWebView snapshot bitmap height is invalid".to_string())?;
                 if width == 0 || height == 0 { return Err("WKWebView snapshot decoded to zero dimensions".to_string()); }
                 let bitmap_data = bitmap.bitmapData();
                 if bitmap_data.is_null() { return Err("WKWebView snapshot bitmap has no pixel data".to_string()); }
-                let bytes_per_row = bitmap.bytesPerRow();
-                if bytes_per_row <= 0 { return Err("WKWebView snapshot bitmap has no row data".to_string()); }
-                let sample = unsafe { std::slice::from_raw_parts(bitmap_data as *const u8, (bytes_per_row as usize).saturating_mul(height as usize)) };
-                if sample.first().is_some_and(|first| sample.iter().all(|byte| byte == first)) {
+                let bytes_per_row = usize::try_from(bitmap.bytesPerRow()).map_err(|_| "WKWebView snapshot bitmap has no row data".to_string())?;
+                let bits_per_pixel = bitmap.bitsPerPixel();
+                let samples_per_pixel = bitmap.samplesPerPixel();
+                if bytes_per_row == 0 || bits_per_pixel <= 0 || samples_per_pixel <= 0 || bits_per_pixel % samples_per_pixel != 0 {
+                    return Err("WKWebView snapshot bitmap pixel layout is invalid".to_string());
+                }
+                let bits_per_sample = bits_per_pixel / samples_per_pixel;
+                let bytes_per_sample = usize::try_from(bits_per_sample / 8).map_err(|_| "WKWebView snapshot bitmap sample size is invalid".to_string())?;
+                if bits_per_sample % 8 != 0 || bytes_per_sample == 0 {
+                    return Err("WKWebView snapshot bitmap sample size is invalid".to_string());
+                }
+                let samples_per_pixel = usize::try_from(samples_per_pixel).map_err(|_| "WKWebView snapshot bitmap sample count is invalid".to_string())?;
+                let pixel_stride = bytes_per_sample.checked_mul(samples_per_pixel).ok_or_else(|| "WKWebView snapshot bitmap pixel stride overflowed".to_string())?;
+                let row_pixels = width.checked_mul(pixel_stride).ok_or_else(|| "WKWebView snapshot bitmap row size overflowed".to_string())?;
+                if row_pixels > bytes_per_row { return Err("WKWebView snapshot bitmap row is shorter than its pixels".to_string()); }
+                let sample_len = bytes_per_row.checked_mul(height).ok_or_else(|| "WKWebView snapshot bitmap size overflowed".to_string())?;
+                let sample = unsafe { std::slice::from_raw_parts(bitmap_data as *const u8, sample_len) };
+                let first_pixel = &sample[..pixel_stride];
+                let uniform = (0..height).all(|row| {
+                    let row_start = row * bytes_per_row;
+                    (0..width).all(|column| {
+                        let start = row_start + column * pixel_stride;
+                        &sample[start..start + pixel_stride] == first_pixel
+                    })
+                });
+                if uniform {
                     return Err("WKWebView snapshot decoded to a uniform image".to_string());
                 }
                 let properties = objc2_foundation::NSDictionary::new();

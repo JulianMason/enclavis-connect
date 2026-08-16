@@ -36,6 +36,10 @@ describe("fail-closed UI observation", () => {
     expect(() => validateAppOwnedPng({ observation: { schema: "C0RenderedWindowV2", process_id: 123, screenshot_path: "/tmp/app.png", screenshot_bytes: bytes.length, screenshot_sha256: "foreign" }, expectedPath: "/tmp/app.png", bytes })).toThrow();
   });
 
+  it("does not allow callers to bypass screenshot generation coherence", async () => {
+    await expect(observeTauriUi({ requireCurrentScreenshot: false })).rejects.toThrow("cannot be disabled");
+  });
+
   it("fails when the recovered Tauri window observation is absent", async () => {
     await expect(observeTauriUi({
       screenshotPath: "/tmp/enclavis-connect-c0-live-recovered.png",
