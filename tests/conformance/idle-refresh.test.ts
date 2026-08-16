@@ -50,4 +50,36 @@ describe("shared UI idle refresh controller", () => {
       vi.useRealTimers();
     }
   });
+
+  it("reconciles lifecycle settlement on the shared cadence, without overlap, then stops", async () => {
+    vi.useFakeTimers();
+    try {
+      let active = true;
+      let resolveRefresh!: (value: boolean) => void;
+      const refresh = vi.fn(() => new Promise<boolean>((resolve) => { resolveRefresh = resolve; }));
+      const controller = createVisibleRefreshController({ refresh, isVisible: () => active, settlementAttempts: 3 });
+      controller.start();
+      expect(refresh).toHaveBeenCalledTimes(1);
+      expect(controller.reconcile()).toBe(true);
+      expect(refresh).toHaveBeenCalledTimes(1);
+      resolveRefresh(true);
+      await vi.runAllTicks();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(refresh).toHaveBeenCalledTimes(2);
+      resolveRefresh(true);
+      await vi.runAllTicks();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      resolveRefresh(true);
+      await vi.runAllTicks();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      expect(controller.isRefreshing()).toBe(false);
+      await vi.advanceTimersByTimeAsync(13_998);
+      expect(refresh).toHaveBeenCalledTimes(3);
+      controller.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

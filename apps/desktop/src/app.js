@@ -40,7 +40,7 @@ const refresh = async () => {
     if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator });
     return true;
   } catch (error) {
-    const projection = render(undefined, error instanceof Error ? error.message : "connectd is unavailable");
+    const projection = render();
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
     if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
     if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator });
@@ -50,16 +50,16 @@ const refresh = async () => {
 const action = async (name, message, confirmation) => {
   if (confirmation && !window.confirm(confirmation)) return;
   status.textContent = message;
-  try { await host.lifecycle(name); transport.textContent = "Lifecycle action accepted; daemon is settling"; }
+  try { await host.lifecycle(name); transport.textContent = "Lifecycle action accepted; daemon is settling"; refreshController.reconcile(); }
   catch (error) { status.textContent = `Connect action failed: ${error instanceof Error ? error.message : error}`; }
 };
-document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));
-document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing the app; preserving local state…"));
-document.querySelector("#uninstall-remove").addEventListener("click", () => void action("uninstall-remove", "Removing Connect and local state…", "Remove Connect and its local state? This cannot be undone."));
 const refreshController = createVisibleRefreshController({
   refresh,
   isActive: () => document.visibilityState === "visible" && document.hasFocus(),
 });
+document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping Connect…"));
+document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing the app; preserving local state…"));
+document.querySelector("#uninstall-remove").addEventListener("click", () => void action("uninstall-remove", "Removing Connect and local state…", "Remove Connect and its local state? This cannot be undone."));
 document.addEventListener("visibilitychange", () => refreshController.handleVisibilityChange());
 window.addEventListener("focus", () => refreshController.handleFocus());
 window.addEventListener("blur", () => refreshController.handleBlur());

@@ -33,4 +33,12 @@ describe("shared health indicator render", () => {
     expect(document.querySelector(".dot")?.dataset.indicatorState).toBe(indicatorState);
     expect(document.querySelector("#daemon-status")?.textContent).toBe(text);
   });
+
+  it("renders the canonical unavailable projection when status observation fails", () => {
+    const document = makeDocument();
+    (globalThis as { document?: unknown }).document = document;
+    render();
+    expect(document.querySelector(".dot")?.dataset.indicatorState).toBe("unavailable");
+    expect(document.querySelector("#daemon-status")?.textContent).toBe("connectd is unavailable");
+  });
 });

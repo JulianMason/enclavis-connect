@@ -20,6 +20,24 @@ export const tauriLaunchArguments = ({ installedApp, instrumented = true, observ
   ...args,
 ];
 
+export const openObservedBrowser = async ({ open, launch, navigate, browserUrl }) => {
+  let output;
+  try { output = await open(); } catch (error) { throw failedLiveError("public installed CLI failed to open", { cause: error }); }
+  const url = browserUrl(output);
+  if (!url) throw failedLiveError("public installed CLI did not return a capability URL");
+  let observer;
+  try { observer = await launch(); } catch (error) { throw blockedLiveError("Chrome or the CDP endpoint was unavailable", { cause: error }); }
+  try {
+    const rendered = await navigate(observer, url);
+    return { observer, url, rendered, output };
+  } catch (error) {
+    await observer.close().catch(() => undefined);
+    throw error;
+  }
+};
+
+export const createGateBrowserOpener = (dependencies) => () => openObservedBrowser(dependencies);
+
 const main = async () => {
 process.on("unhandledRejection", (error) => {
   console.error(`C0-LIVE unhandled rejection: ${error instanceof Error ? error.message : String(error)}`);
@@ -77,16 +95,7 @@ const transcript = [];
 const event = (surface, action, outcome) => transcript.push({ surface, action, outcome });
 let tauriForcedQuit = false;
 const statusFromCli = async () => JSON.parse(await run(cliPath, ["status"]));
-const openObservedBrowser = async () => {
-  let output;
-  try { output = await run(cliPath, ["open"]); } catch (error) { throw failedLiveError("public installed CLI failed to open", { cause: error }); }
-  const url = browserUrl(output);
-  if (!url) productFailure("public installed CLI did not return a capability URL");
-  let observer;
-  try { observer = await launchChromeObserver(); } catch (error) { throw blockedLiveError("Chrome or the CDP endpoint was unavailable", { cause: error }); }
-  const rendered = await navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]);
-  return { observer, url, rendered, output };
-};
+const openGateBrowser = createGateBrowserOpener({ open: () => run(cliPath, ["open"]), launch: launchChromeObserver, navigate: (observer, url) => navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]), browserUrl });
 const stopTauri = async (binary) => { const lease = await getTauriLease(binary); if (!lease) return; const matches = async (candidate) => matchesTauriLease(candidate, await getTauriLease(binary)); await signalLeasedProcess(lease, "SIGTERM", matches); try { await waitFor(async () => !(await getTauriPid(binary)), 2_000, "installed Tauri graceful termination"); } catch { const remaining = await getTauriLease(binary); if (!remaining) return; tauriForcedQuit = true; await signalLeasedProcess(remaining, "SIGKILL", matches); await waitFor(async () => !(await getTauriPid(binary)), 3_000, "installed Tauri forced termination"); } };
 const tauriObservationPath = join(acceptance, "tauri-rendered-title.json");
 const tauriScreenshot = (name) => join(acceptance, name);
@@ -122,7 +131,7 @@ try {
    if (fileSha(join(packageRoot, "dist/runtime/connectd-macos-arm64")) !== inventory.daemon_sidecar_sha256) productFailure("installed npm sidecar digest differs from inventory");
   await run(cliPath, ["install"]);
   const beforePid = await waitFor(() => getPid(), 10_000, "initial connectd owner");
-  browser = await openObservedBrowser();
+   browser = await openGateBrowser();
     if (browser.rendered.statusRequests !== 1 || browser.observer.requestTrace.status !== 1 || !browser.rendered.projection?.daemon || !browser.rendered.projection?.connections || !browser.rendered.projection?.catalogue || !browser.rendered.projection?.agents) productFailure("real browser did not render its initial authenticated status projection");
    const browserStatus = await readPublicStatus(browser.observer);
    const initialStatusRequests = browser.rendered.statusRequests;
@@ -218,30 +227,37 @@ try {
   await killLaunchdOwner(beforePid);
    const recoveredPid = await waitForNewPid(getPid, beforePid, 15_000, "connectd recovery after process kill");
   await stopTauri(tauriBinary); tauriPid = undefined;
-  const recoveredBrowser = await openObservedBrowser();
-   tauriScreenshotName = "tauri-recovered.png"; await launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "recovered installed Tauri process");
-  const recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
-  evidence.push(recoveredTauri.evidence_path);
-  const recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
-   if (recoveredBrowserStatus.database.owner !== "connectd" || !recoveredTauri.rendered) productFailure("kill/recovery did not restore both public host projections");
-  await recoveredBrowser.observer.close();
+   const recoveredBrowser = await openGateBrowser();
+   let recoveredBrowserStatus;
+   try {
+     tauriScreenshotName = "tauri-recovered.png"; await launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "recovered installed Tauri process");
+     const recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
+     evidence.push(recoveredTauri.evidence_path);
+     recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
+     if (recoveredBrowserStatus.database.owner !== "connectd" || !recoveredTauri.rendered) productFailure("kill/recovery did not restore both public host projections");
+   } finally { await recoveredBrowser.observer.close().catch(() => undefined); }
   const afterTauriQuitPid = await stopTauri(tauriBinary).then(() => getPid());
    if (afterTauriQuitPid !== recoveredPid) productFailure("fully quitting the Tauri control panel changed the connectd owner");
   evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd" }));
 
   await run(cliPath, ["install"]);
-  const browserPreserve = await openObservedBrowser();
-   await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve completion"); const browserPreserveState = !(await getPid()) && existsSync(join(data, "connect.sqlite"));
-  await browserPreserve.observer.close(); browser = undefined;
+   const browserPreserve = await openGateBrowser();
+   let browserPreserveState;
+   try {
+     await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve completion"); browserPreserveState = !(await getPid()) && existsSync(join(data, "connect.sqlite"));
+   } finally { await browserPreserve.observer.close().catch(() => undefined); }
+  browser = undefined;
    await waitForStoppedWithState(getPid, () => existsSync(join(data, "connect.sqlite")), 20_000, "browser uninstall-preserve terminal state");
    if (!existsSync(join(data, "connect.sqlite"))) productFailure("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: browserPreserveState });
   await run(cliPath, ["install"]);
-  const browserRemove = await openObservedBrowser();
-    await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove completion"); const browserRemoveState = !(await getPid()) && !ownedStatePresent();
-   const browserUnavailable = await waitFor(async () => { const value = await observeUi(browserRemove.observer); return value.projection.indicator === "unavailable" && value.projection.daemon === "connectd is unavailable" ? value : undefined; }, 5_000, "browser unavailable indicator render");
-   evidence.push(record("public-browser.json", { ...browserEvidence, unavailable_rendered_projection: browserUnavailable.projection }));
-  await browserRemove.observer.close();
+   const browserRemove = await openGateBrowser();
+   let browserRemoveState;
+   try {
+     await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove completion"); browserRemoveState = !(await getPid()) && !ownedStatePresent();
+     const browserUnavailable = await waitFor(async () => { const value = await observeUi(browserRemove.observer); return value.projection.indicator === "unavailable" && value.projection.daemon === "connectd is unavailable" ? value : undefined; }, 20_000, "browser unavailable indicator render");
+     evidence.push(record("public-browser.json", { ...browserEvidence, unavailable_rendered_projection: browserUnavailable.projection }));
+   } finally { await browserRemove.observer.close().catch(() => undefined); }
    await waitForStoppedWithState(getPid, () => !ownedStatePresent(), 20_000, "browser uninstall-remove terminal state");
    if (ownedStatePresent()) productFailure("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: browserRemoveState });

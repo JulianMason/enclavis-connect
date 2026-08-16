@@ -1,7 +1,7 @@
-export const render = (value, failureMessage) => {
-  const healthy = !failureMessage && value?.product.daemon.status === "healthy";
+export const render = (value) => {
+  const healthy = value?.product.daemon.status === "healthy";
   const projection = {
-    status: failureMessage ?? (healthy ? "connectd is healthy" : "connectd is unavailable"),
+    status: healthy ? "connectd is healthy" : "connectd is unavailable",
     indicator: healthy ? "healthy" : "unavailable",
   };
   const dot = document.querySelector(".dot");
