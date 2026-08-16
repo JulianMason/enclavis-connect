@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
@@ -16,7 +16,220 @@ const writeArtifacts = (fixture: { temp: string }) => {
   writeFileSync(join(fixture.temp, "artifacts/preview.tgz"), "npm");
 };
 const makeRichPass = () => { const fixture = makePassShape(); const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")); writeEvidence(fixture, { "public-browser.json": { observer: "Chrome CDP", status: "pass", browser_status_owner: "connectd", rendered_projection: { indicator: "healthy", indicator_color: "rgb(136, 213, 167)" }, unavailable_rendered_projection: { indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped" }, rendered_text: "0 attached agents", initial_status_requests: 1, visible_cadence_baseline_status_requests: 2, before_hidden_status_requests: 3, hidden_status_requests: 3, after_foreground_status_requests: 4 }, "browser-security.json": { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true }, "tauri-ui.json": { status: "pass", launch_services: "open -na <installed-app>", rendered_window_title: "Enclavis Connect", refresh_process_id: 1234, refresh_count_before_background: 1, refresh_count_after_hidden: 1, refresh_count_after_foreground: 2, indicator_state: "healthy" }, "owner-snapshots.json": { browser: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: "", daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: "recovery" } }, "public-transcript.json": { schema: "C0PublicTranscriptV3", all_paths_redacted: true, events: [{ surface: "browser", action: "hidden for one bounded cadence then foregrounded", outcome: { before: { status_requests: 3 }, during: { status_requests: 3 }, after: { status_requests: 4 } } }, {}, {}, {}] }, "npx-real-browser-open.json": { status: "pass", owner: "connectd", rendered_projection: { daemon: "connectd is healthy", indicator: "healthy" } }, "lifecycle.json": { database_owner: "connectd", daemon_kill_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, preserved_projection: true }, "cleanup.json": { state_preserved_then_removed: true, public_ui_actions_completed: true }, "release.json": { release_status: "Developer Preview — not notarized", artifact_sizes: inventory.sizes, dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, resource_profile_sha256: inventory.resource_profile_sha256 } }); return fixture; };
+const makeCurrentRichPass = () => {
+  const fixture = makeRichPass();
+  const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+  const healthyStatus = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: [], toolSources: [] }, catalogue: { models: [], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" } };
+  const healthyProjection = { daemon: "connectd is healthy", connections: "0 models · 0 tool sources", catalogue: "0 models · 0 tools", agents: "0 attached agents", indicator: "healthy", indicator_color: "rgb(136, 213, 167)", transport: "unix-domain · database owner connectd" };
+  const unavailableProjection = { daemon: "connectd is unavailable", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", transport: "Waiting for the one local owner" };
+  const digest = (value: unknown) => sha(JSON.stringify(value));
+  const write = (name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
+  const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
+  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\n0 models · 0 tool sources\n0 models · 0 tools\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256 });
+  write("public-browser.json", browser);
+  const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
+  Object.assign(tauri, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\n0 models · 0 tool sources\n0 models · 0 tools\n0 attached agents", status_snapshot: healthyStatus, foreground_status_snapshot: healthyStatus, foreground_status_snapshot_present: true, foreground_status_snapshot_digest: digest(healthyStatus), tauri_status_snapshot_digest: digest(healthyStatus), exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, screenshot_evidence: "evidence/tauri.png", screenshot_sha256: sha(readFileSync(join(fixture.bundle, "evidence/tauri.png"))), foreground_indicator_state: "healthy", indicator_state: "healthy" });
+  write("tauri-ui.json", tauri);
+  const lifecycle = JSON.parse(readFileSync(join(fixture.bundle, "evidence/lifecycle.json"), "utf8"));
+  lifecycle.recovery = { browser_status_snapshot: healthyStatus, browser_rendered_projection: healthyProjection, tauri_status_snapshot: healthyStatus, tauri_rendered_projection: healthyProjection };
+  Object.assign(lifecycle, { owner_before_pid: 10, owner_after_browser_quit_pid: 10, recovered_pid: 11, owner_after_tauri_quit_pid: 11 });
+  write("lifecycle.json", lifecycle);
+  const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
+  Object.assign(owner, { browser: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: digest(lifecycle.recovery) } });
+  write("owner-snapshots.json", owner);
+  const npx = JSON.parse(readFileSync(join(fixture.bundle, "evidence/npx-real-browser-open.json"), "utf8"));
+  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, owner: "connectd" });
+  write("npx-real-browser-open.json", npx);
+  const preflight = { production: { label_loaded: false, plist_exists: false, control_socket_exists: false, data_directory_exists: false, launch_agent_plist_path: "<private-redacted>", control_socket_path: "<private-redacted>", data_directory_path: "<private-redacted>", install_destination: { path: "<production-app-destination>", exists: false } }, sandbox: { label_loaded: false, plist_exists: false, control_socket_exists: false, data_directory_exists: false, install_destination: { path: "<acceptance-app-destination>", exists: false } } };
+  write("preflight.json", preflight);
+  const acceptancePath = join(fixture.bundle, "evidence/acceptance-observations.json");
+  const acceptance = JSON.parse(readFileSync(acceptancePath, "utf8"));
+  acceptance.preflight = preflight;
+  write("acceptance-observations.json", acceptance);
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.schema = "LiveProofV6";
+  manifest.acceptance_observations.preflight = preflight;
+  manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, launch_services: true } };
+  manifest.evidence_files = manifest.evidence_files.map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  return fixture;
+};
+const readEvidence = (fixture: { bundle: string }, name: string) => JSON.parse(readFileSync(join(fixture.bundle, `evidence/${name}`), "utf8"));
+const writeEvidenceJson = (fixture: { bundle: string }, name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
+const resealEvidence = (fixture: { bundle: string }) => {
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.evidence_files = manifest.evidence_files.map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+};
+const reconcileStatusSurface = (fixture: { bundle: string }, snapshot: Record<string, any>, projection: Record<string, string>) => {
+  const digest = sha(JSON.stringify(snapshot));
+  const browser = readEvidence(fixture, "public-browser.json");
+  Object.assign(browser, { browser_status_snapshot: snapshot, browser_status_snapshot_digest: digest, foreground_status_snapshot: snapshot, foreground_status_snapshot_digest: digest, rendered_projection: projection, foreground_rendered_projection: projection });
+  writeEvidenceJson(fixture, "public-browser.json", browser);
+  const tauri = readEvidence(fixture, "tauri-ui.json");
+  Object.assign(tauri, { status_snapshot: snapshot, tauri_status_snapshot_digest: digest, foreground_status_snapshot: snapshot, foreground_status_snapshot_digest: digest, rendered_projection: projection, foreground_rendered_projection: projection });
+  writeEvidenceJson(fixture, "tauri-ui.json", tauri);
+  const lifecycle = readEvidence(fixture, "lifecycle.json");
+  lifecycle.recovery = { browser_status_snapshot: snapshot, browser_rendered_projection: projection, tauri_status_snapshot: snapshot, tauri_rendered_projection: projection };
+  writeEvidenceJson(fixture, "lifecycle.json", lifecycle);
+  const owner = readEvidence(fixture, "owner-snapshots.json");
+  owner.browser.digest = digest; owner.tauri.digest = digest; owner.recovery.digest = sha(JSON.stringify(lifecycle.recovery));
+  writeEvidenceJson(fixture, "owner-snapshots.json", owner);
+  const npx = readEvidence(fixture, "npx-real-browser-open.json");
+  Object.assign(npx, { status_snapshot: snapshot, rendered_projection: projection });
+  writeEvidenceJson(fixture, "npx-real-browser-open.json", npx);
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.host_adapters.browser.rendered_projection = projection; manifest.host_adapters.browser.foreground_rendered_projection = projection;
+  manifest.host_adapters.tauri.rendered_projection = projection; manifest.host_adapters.tauri.foreground_rendered_projection = projection;
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  resealEvidence(fixture);
+};
 describe("C0-LIVE negative evidence validation", () => {
+  it("rejects rendered projection text forged away from an empty status snapshot", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/public-browser.json");
+      const browser = JSON.parse(readFileSync(path, "utf8"));
+      browser.rendered_projection.connections = "7 models · 9 tool sources";
+      writeFileSync(path, JSON.stringify(browser));
+      const tauriPath = join(fixture.bundle, "evidence/tauri-ui.json");
+      const tauri = JSON.parse(readFileSync(tauriPath, "utf8"));
+      tauri.rendered_projection.connections = browser.rendered_projection.connections;
+      writeFileSync(tauriPath, JSON.stringify(tauri));
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.host_adapters.browser.rendered_projection.connections = browser.rendered_projection.connections;
+      manifest.host_adapters.tauri.rendered_projection.connections = tauri.rendered_projection.connections;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      refreshEvidenceHash(fixture, "public-browser.json");
+      refreshEvidenceHash(fixture, "tauri-ui.json");
+      expect(() => validateSelected(fixture)).toThrow(/initial browser projection derivation: initial browser\.connections observed=7 models · 9 tool sources expected=0 models · 0 tool sources/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects matching non-empty snapshots behind empty rendered projections", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const snapshot = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: ["forged-model"], toolSources: ["forged-source"] }, catalogue: { models: ["forged-model"], tools: ["forged-tool"] }, agentAccess: { agents: ["forged-agent"] } }, database: { owner: "connectd" } };
+      for (const [name, field] of [["public-browser.json", "browser_status_snapshot"], ["tauri-ui.json", "status_snapshot"]] as const) {
+        const path = join(fixture.bundle, `evidence/${name}`);
+        const value = JSON.parse(readFileSync(path, "utf8"));
+        value[field] = snapshot;
+        if (name === "public-browser.json") value.browser_status_snapshot_digest = sha(JSON.stringify(snapshot));
+        else value.tauri_status_snapshot_digest = sha(JSON.stringify(snapshot));
+        writeFileSync(path, JSON.stringify(value));
+        refreshEvidenceHash(fixture, name);
+      }
+      const ownerPath = join(fixture.bundle, "evidence/owner-snapshots.json");
+      const owner = JSON.parse(readFileSync(ownerPath, "utf8"));
+      owner.browser.digest = sha(JSON.stringify(snapshot)); owner.tauri.digest = sha(JSON.stringify(snapshot));
+      writeFileSync(ownerPath, JSON.stringify(owner));
+      refreshEvidenceHash(fixture, "owner-snapshots.json");
+      expect(() => validateSelected(fixture)).toThrow(/initial browser projection derivation: initial browser\.connections observed=0 models · 0 tool sources expected=1 models · 1 tool sources/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a non-empty catalogue.models snapshot with reconciled projections", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const snapshot = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: [], toolSources: [] }, catalogue: { models: ["forged-catalogue-model"], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" } };
+      const projection = { daemon: "connectd is healthy", connections: "0 models · 0 tool sources", catalogue: "1 models · 0 tools", agents: "0 attached agents", indicator: "healthy", indicator_color: "rgb(136, 213, 167)", transport: "unix-domain · database owner connectd" };
+      reconcileStatusSurface(fixture, snapshot, projection);
+      expect(() => validateSelected(fixture)).toThrow(/initial browser C0 empty product: initial browser\.catalogue\.models observed=1 expected=0/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a socketTransport forged to tcp with reconciled transport projections", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const snapshot = { product: { daemon: { status: "healthy", socketTransport: "tcp" }, connections: { models: [], toolSources: [] }, catalogue: { models: [], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" } };
+      const projection = { daemon: "connectd is healthy", connections: "0 models · 0 tool sources", catalogue: "0 models · 0 tools", agents: "0 attached agents", indicator: "healthy", indicator_color: "rgb(136, 213, 167)", transport: "tcp · database owner connectd" };
+      reconcileStatusSurface(fixture, snapshot, projection);
+      expect(() => validateSelected(fixture)).toThrow(/initial browser C0 empty product: initial browser\.daemon\.socketTransport observed=tcp expected=unix-domain/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a forged foreground projection", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/public-browser.json");
+      const browser = JSON.parse(readFileSync(path, "utf8"));
+      browser.foreground_rendered_projection.catalogue = "7 models · 42 tools";
+      writeFileSync(path, JSON.stringify(browser));
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.host_adapters.browser.foreground_rendered_projection.catalogue = browser.foreground_rendered_projection.catalogue;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      refreshEvidenceHash(fixture, "public-browser.json");
+      expect(() => validateSelected(fixture)).toThrow(/foreground browser projection derivation: foreground browser\.catalogue observed=7 models · 42 tools expected=0 models · 0 tools/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a forged unavailable projection", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/tauri-ui.json");
+      const tauri = JSON.parse(readFileSync(path, "utf8"));
+      tauri.unavailable_rendered_projection.transport = "tcp · database owner someone-else";
+      writeFileSync(path, JSON.stringify(tauri));
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.host_adapters.tauri.unavailable_rendered_projection.transport = tauri.unavailable_rendered_projection.transport;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      refreshEvidenceHash(fixture, "tauri-ui.json");
+      expect(() => validateSelected(fixture)).toThrow(/unavailable Tauri projection derivation: unavailable Tauri\.transport observed=tcp · database owner someone-else expected=Waiting for the one local owner/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("proves the current-schema acceptance path with real temporary artifacts", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      writeArtifacts(fixture);
+      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      inventory.sizes.dmg_bytes = 3;
+      inventory.sizes.npm_bytes = 3;
+      inventory.artifact_set_sha256 = inventoryDigest(inventory);
+      writeFileSync(join(fixture.bundle, "artifact_inventory.json"), JSON.stringify(inventory));
+      const selectedBundle = join(fixture.docs, "C0", inventory.artifact_set_sha256);
+      renameSync(fixture.bundle, selectedBundle);
+      fixture.bundle = selectedBundle;
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.artifact_set_sha256 = inventory.artifact_set_sha256;
+      manifest.artifact_sizes = inventory.sizes;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const releasePath = join(fixture.bundle, "evidence/release.json");
+      const release = JSON.parse(readFileSync(releasePath, "utf8"));
+      release.artifact_sizes = inventory.sizes;
+      writeFileSync(releasePath, JSON.stringify(release));
+      refreshEvidenceHash(fixture, "release.json");
+      const result = execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), "--require-pass", "--bundle-root", fixture.bundle, "--artifact-root", fixture.temp], { cwd: root, encoding: "utf8" });
+      expect(result.trim()).toBe("LiveProof validation: pass=1 blocked=0 structural=0 fail=0 total=1");
+      expect(inventory.artifact_set_sha256).toBeTruthy();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("packaged public CLI rejects contradictory and unknown uninstall flags without invoking lifecycle", () => {
+    const fixture = makeBlocked();
+    try {
+      const cli = join(root, "packages/connect/dist/public/cli.js");
+      expect(existsSync(cli)).toBe(true);
+      const recorder = join(fixture.temp, "recorder.mjs");
+      const output = join(fixture.temp, "recorder-output");
+      writeFileSync(recorder, "#!/usr/bin/env node\nimport { appendFileSync } from \"node:fs\"; appendFileSync(process.env.RECORDER_OUTPUT, process.argv.slice(2).join(\" \") + \"\\n\");\n");
+      chmodSync(recorder, 0o755);
+      for (const flags of [["--preserve", "--remove"], ["--remove", "--preserve"], ["--unknown"]]) {
+        const result = spawnSync(process.execPath, [cli, "uninstall", ...flags], { cwd: root, encoding: "utf8", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: recorder, RECORDER_OUTPUT: output } });
+        expect(result.status).toBe(2);
+        expect(result.stderr.trim()).toBe("Usage: enclavis-connect uninstall --preserve | --remove");
+        expect(existsSync(output)).toBe(false);
+      }
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("rejects an artifact set directory with a forged basename under artifact set selection", () => {
     const fixture = makeBlocked();
     try {
@@ -431,4 +644,4 @@ describe("C0-LIVE negative evidence validation", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });
-export { makeRichPass, validateSelected };
+export { makeCurrentRichPass, makeRichPass, validateSelected };

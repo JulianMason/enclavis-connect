@@ -31,8 +31,9 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
     process.exitCode = 1;
   }
 } else if (command === "uninstall") {
-  const removeState = process.argv.slice(3).includes("--remove");
-  const preserveState = process.argv.slice(3).includes("--preserve");
+  const uninstallFlags = process.argv.slice(3);
+  const removeState = uninstallFlags.length === 1 && uninstallFlags[0] === "--remove";
+  const preserveState = uninstallFlags.length === 1 && uninstallFlags[0] === "--preserve";
   if (!removeState && !preserveState) {
     console.error("Usage: enclavis-connect uninstall --preserve | --remove");
     process.exitCode = 2;

@@ -29,6 +29,7 @@ const schemas = new Map([
   ["LiveProofV3", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v3.schema.json"), "utf8"))],
   ["LiveProofV4", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v4.schema.json"), "utf8"))],
   ["LiveProofV5", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v5.schema.json"), "utf8"))],
+  ["LiveProofV6", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v6.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -43,7 +44,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 5;
+const currentLiveProofVersion = 6;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -60,10 +61,12 @@ const checkListenerObservation = (label, value, daemonPid, strict = true) => {
   const unexpected = strict ? parsed.filter((entry) => !isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => !entry.loopback && !entry.listening);
   const loopback = parsed.filter((entry) => entry.loopback);
   const listeners = strict ? parsed.filter((entry) => isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => entry.loopback && entry.listening);
+  const submittedUnexpectedCountMatches = value.count === unexpected.length;
+  const noUnexpectedTraffic = unexpected.length === 0;
+  if (!(submittedUnexpectedCountMatches && noUnexpectedTraffic)) fail(`${label} listener observations: ${label}.unexpected_traffic_count submitted=${value.count} submitted_matches_recomputed=${submittedUnexpectedCountMatches} recomputed=${unexpected.length} no_unexpected_traffic=${noUnexpectedTraffic} expected_recomputed=0 unexpected_observations=${JSON.stringify(unexpected)}`);
   checkChecklist(`${label} listener observations`, [
     { label: `${label}.observed_count`, pass: value.observed_count === parsed.length, observed: value.observed_count, expected: parsed.length },
     { label: `${label}.allowed_loopback_count`, pass: value.allowed_loopback_count === (strict ? listeners.length : loopback.length), observed: value.allowed_loopback_count, expected: strict ? listeners.length : loopback.length },
-    { label: `${label}.unexpected_traffic_count`, pass: value.count === unexpected.length && unexpected.length === 0, observed: value.count, expected: 0 },
     { label: `${label}.listener_count`, pass: listeners.length === 1, observed: listeners.length, expected: 1 },
     { label: `${label}.listener_owner_pid`, pass: listeners.length === 1 && listeners[0].pid === daemonPid, observed: listeners[0]?.pid, expected: daemonPid },
   ]);
@@ -74,7 +77,6 @@ const checkExecutableSet = (label, value, expectedApp, expectedDaemon) => checkC
   { label: `${label}.daemon_pid`, pass: Number.isInteger(value?.daemon?.pid) && value.daemon.pid > 0, observed: value?.daemon?.pid, expected: "positive integer" },
   { label: `${label}.daemon_sha256`, pass: value?.daemon?.sha256 === expectedDaemon, observed: value?.daemon?.sha256, expected: expectedDaemon },
 ]);
-const renderedAgreement = (value) => value;
 const legacyRenderedAgreement = (value) => ({ daemon: value?.daemon, connections: value?.connections, catalogue: value?.catalogue, agents: value?.agents, indicator: value?.indicator });
 const renderedProjectionFields = ["daemon", "connections", "catalogue", "agents", "indicator", "indicator_color", "transport"];
 const requireRenderedProjection = (label, value) => {
@@ -84,7 +86,7 @@ const requireRenderedProjection = (label, value) => {
 };
 const checkCrossHostAgreement = (label, browserSnapshot, tauriSnapshot, browserProjection, tauriProjection, full = false) => checkChecklist(`${label} cross-host agreement`, [
   { label: `${label}.product_snapshot`, pass: equal(browserSnapshot?.product, tauriSnapshot?.product), observed: equal(browserSnapshot?.product, tauriSnapshot?.product), expected: true },
-  { label: `${label}.rendered_projection`, pass: equal(full ? renderedAgreement(browserProjection) : legacyRenderedAgreement(browserProjection), full ? renderedAgreement(tauriProjection) : legacyRenderedAgreement(tauriProjection)), observed: equal(full ? renderedAgreement(browserProjection) : legacyRenderedAgreement(browserProjection), full ? renderedAgreement(tauriProjection) : legacyRenderedAgreement(tauriProjection)), expected: true },
+  { label: `${label}.rendered_projection`, pass: equal(full ? browserProjection : legacyRenderedAgreement(browserProjection), full ? tauriProjection : legacyRenderedAgreement(tauriProjection)), observed: equal(full ? browserProjection : legacyRenderedAgreement(browserProjection), full ? tauriProjection : legacyRenderedAgreement(tauriProjection)), expected: true },
 ]);
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
@@ -286,17 +288,45 @@ const checkBundle = async (dir, tierB) => {
      if (version >= 3 && measurement.budget_pass !== independentlyComputedBudgetPass) fail("idle resource budget verdict does not reconcile with independent validation");
     if (measurement.settling.outcome !== "quiescent" || measurement.settling.quiescence_ms !== 5000 || measurement.quiescence.outcome !== "accepted" || measurement.quiescence.streak_ms < measurement.settling.quiescence_ms) fail("idle resource quiescence evidence is incomplete");
     if (measurement.network.available !== true || reconstructed.network_count !== 0 || measurement.file_activity.available !== true || reconstructed.file_activity_count !== 0 || contains(measurement, (key, value) => key === "timed_out" && value === true)) fail("idle resource evidence is unavailable, timed out, incomplete, or over budget");
-    const browserRenderedTextIncludesAgents = String(browser.rendered_text).includes("0 attached agents");
     const tauriExecutableIdentityMatches = Boolean(inventory.app_executable_sha256) && /^[0-9a-f]{64}$/.test(tauri.exact_app_executable_sha256 ?? "") && tauri.exact_app_executable_sha256 === inventory.app_executable_sha256;
     const tauriSidecarIdentityMatches = /^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") && tauri.exact_sidecar_sha256 === inventory.daemon_sidecar_sha256;
     const foregroundStatusSnapshotPresent = tauri.foreground_status_snapshot !== null && typeof tauri.foreground_status_snapshot === "object" && !Array.isArray(tauri.foreground_status_snapshot);
     const foregroundStatusSnapshotDigest = foregroundStatusSnapshotPresent ? sha(JSON.stringify(tauri.foreground_status_snapshot)) : null;
+    const unavailableProjection = { daemon: "connectd is unavailable", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", transport: "Waiting for the one local owner" };
+    const deriveRenderedProjection = (snapshot, label) => {
+      if (snapshot === null) return unavailableProjection;
+      if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) || !snapshot.product || !snapshot.database || !snapshot.product.daemon || !snapshot.product.connections || !snapshot.product.catalogue || !snapshot.product.agentAccess || !Array.isArray(snapshot.product.connections.models) || !Array.isArray(snapshot.product.connections.toolSources) || !Array.isArray(snapshot.product.catalogue.models) || !Array.isArray(snapshot.product.catalogue.tools) || !Array.isArray(snapshot.product.agentAccess.agents) || typeof snapshot.product.daemon.status !== "string" || typeof snapshot.product.daemon.socketTransport !== "string" || typeof snapshot.database.owner !== "string") fail(`${label} raw status snapshot is incomplete`);
+      const healthy = snapshot.product.daemon.status === "healthy";
+      return { daemon: healthy ? "connectd is healthy" : "connectd is unavailable", connections: `${snapshot.product.connections.models.length} models · ${snapshot.product.connections.toolSources.length} tool sources`, catalogue: `${snapshot.product.catalogue.models.length} models · ${snapshot.product.catalogue.tools.length} tools`, agents: `${snapshot.product.agentAccess.agents.length} attached agents`, indicator: healthy ? "healthy" : "unavailable", indicator_color: healthy ? "rgb(136, 213, 167)" : "rgb(224, 122, 122)", transport: `${snapshot.product.daemon.socketTransport} · database owner ${snapshot.database.owner}` };
+    };
+    const checkEmptyProduct = (label, snapshot) => checkChecklist(`${label} C0 empty product`, [
+      { label: `${label}.connections.models`, pass: Array.isArray(snapshot?.product?.connections?.models) && snapshot.product.connections.models.length === 0, observed: snapshot?.product?.connections?.models?.length, expected: 0 },
+      { label: `${label}.connections.toolSources`, pass: Array.isArray(snapshot?.product?.connections?.toolSources) && snapshot.product.connections.toolSources.length === 0, observed: snapshot?.product?.connections?.toolSources?.length, expected: 0 },
+      { label: `${label}.catalogue.models`, pass: Array.isArray(snapshot?.product?.catalogue?.models) && snapshot.product.catalogue.models.length === 0, observed: snapshot?.product?.catalogue?.models?.length, expected: 0 },
+      { label: `${label}.catalogue.tools`, pass: Array.isArray(snapshot?.product?.catalogue?.tools) && snapshot.product.catalogue.tools.length === 0, observed: snapshot?.product?.catalogue?.tools?.length, expected: 0 },
+      { label: `${label}.agentAccess.agents`, pass: Array.isArray(snapshot?.product?.agentAccess?.agents) && snapshot.product.agentAccess.agents.length === 0, observed: snapshot?.product?.agentAccess?.agents?.length, expected: 0 },
+      { label: `${label}.daemon.status`, pass: snapshot?.product?.daemon?.status === "healthy", observed: snapshot?.product?.daemon?.status, expected: "healthy" },
+      { label: `${label}.daemon.socketTransport`, pass: snapshot?.product?.daemon?.socketTransport === "unix-domain", observed: snapshot?.product?.daemon?.socketTransport, expected: "unix-domain" },
+      { label: `${label}.database.owner`, pass: snapshot?.database?.owner === "connectd", observed: snapshot?.database?.owner, expected: "connectd" },
+    ]);
+    const checkDerivedProjection = (label, snapshot, projection, emptyProduct) => {
+      const actual = requireRenderedProjection(label, projection);
+      const expected = deriveRenderedProjection(snapshot, label);
+      checkChecklist(`${label} projection derivation`, renderedProjectionFields.map((field) => ({ label: `${label}.${field}`, pass: actual[field] === expected[field], observed: actual[field], expected: expected[field] })));
+      if (emptyProduct) checkEmptyProduct(label, snapshot);
+    };
     if (version >= 5) {
       const browserProjection = requireRenderedProjection("browser", browser.rendered_projection);
       const tauriProjection = requireRenderedProjection("Tauri", tauri.rendered_projection);
       checkChecklist("manifest rendered projections", [
         { label: "manifest.host_adapters.browser.rendered_projection", pass: equal(manifest.host_adapters?.browser?.rendered_projection, browserProjection), observed: equal(manifest.host_adapters?.browser?.rendered_projection, browserProjection), expected: true },
         { label: "manifest.host_adapters.tauri.rendered_projection", pass: equal(manifest.host_adapters?.tauri?.rendered_projection, tauriProjection), observed: equal(manifest.host_adapters?.tauri?.rendered_projection, tauriProjection), expected: true },
+        ...(version >= 6 ? [
+          { label: "manifest.host_adapters.browser.foreground_rendered_projection", pass: equal(manifest.host_adapters?.browser?.foreground_rendered_projection, browser.foreground_rendered_projection), observed: equal(manifest.host_adapters?.browser?.foreground_rendered_projection, browser.foreground_rendered_projection), expected: true },
+          { label: "manifest.host_adapters.browser.unavailable_rendered_projection", pass: equal(manifest.host_adapters?.browser?.unavailable_rendered_projection, browser.unavailable_rendered_projection), observed: equal(manifest.host_adapters?.browser?.unavailable_rendered_projection, browser.unavailable_rendered_projection), expected: true },
+          { label: "manifest.host_adapters.tauri.foreground_rendered_projection", pass: equal(manifest.host_adapters?.tauri?.foreground_rendered_projection, tauri.foreground_rendered_projection), observed: equal(manifest.host_adapters?.tauri?.foreground_rendered_projection, tauri.foreground_rendered_projection), expected: true },
+          { label: "manifest.host_adapters.tauri.unavailable_rendered_projection", pass: equal(manifest.host_adapters?.tauri?.unavailable_rendered_projection, tauri.unavailable_rendered_projection), observed: equal(manifest.host_adapters?.tauri?.unavailable_rendered_projection, tauri.unavailable_rendered_projection), expected: true },
+        ] : []),
       ]);
     }
     checkChecklist("host observations", [
@@ -305,7 +335,6 @@ const checkBundle = async (dir, tierB) => {
       { label: "browser.browser_status_owner", pass: browser.browser_status_owner === "connectd", observed: browser.browser_status_owner, expected: "connectd" },
       { label: "browser.exact_ui_build_sha256", pass: browser.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: browser.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
       { label: "manifest.host_adapters.browser.ui_build_sha256", pass: manifest.host_adapters?.browser?.ui_build_sha256 === inventory.ui_build_sha256, observed: manifest.host_adapters?.browser?.ui_build_sha256, expected: inventory.ui_build_sha256 },
-      { label: "browser.rendered_text", pass: browserRenderedTextIncludesAgents, observed: browserRenderedTextIncludesAgents, expected: true },
       { label: "browser.initial_status_requests", pass: browser.initial_status_requests === 1, observed: browser.initial_status_requests, expected: 1 },
       { label: "browser.visible_cadence_baseline_status_requests", pass: browser.visible_cadence_baseline_status_requests === browser.initial_status_requests, observed: browser.visible_cadence_baseline_status_requests, expected: browser.initial_status_requests },
       { label: "browser.before_hidden_status_requests", pass: browser.before_hidden_status_requests > browser.visible_cadence_baseline_status_requests, observed: browser.before_hidden_status_requests, expected: `> ${browser.visible_cadence_baseline_status_requests}` },
@@ -343,7 +372,7 @@ const checkBundle = async (dir, tierB) => {
        const unavailable = browser.unavailable_rendered_projection;
        if (healthy?.indicator !== "healthy" || !healthy.indicator_color || unavailable?.indicator !== "unavailable" || !unavailable.indicator_color || healthy.indicator_color === unavailable.indicator_color || !["connections", "catalogue", "agents"].every((key) => String(unavailable[key] ?? unavailable.text ?? "").includes("Unavailable while connectd is stopped"))) fail("browser indicator colours or unavailable projection do not distinguish complete states");
     }
-       checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", transcriptVersionNumber >= currentTranscriptVersion);
+     checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", transcriptVersionNumber >= currentTranscriptVersion);
      checkIndicator(owner.browser.indicator_state, owner.browser.daemon_status, "browser snapshot", transcriptVersionNumber >= currentTranscriptVersion);
      checkIndicator(owner.tauri.indicator_state, owner.tauri.daemon_status, "Tauri snapshot", transcriptVersionNumber >= currentTranscriptVersion);
      checkChecklist("Tauri foreground health", [
@@ -352,10 +381,28 @@ const checkBundle = async (dir, tierB) => {
        { label: "tauri.foreground_status_snapshot_digest", pass: /^[0-9a-f]{64}$/.test(tauri.foreground_status_snapshot_digest ?? "") && tauri.foreground_status_snapshot_digest === foregroundStatusSnapshotDigest, observed: tauri.foreground_status_snapshot_digest, expected: foregroundStatusSnapshotDigest },
        { label: "tauri.foreground_status_snapshot.product.daemon.status", pass: tauri.foreground_status_snapshot?.product?.daemon?.status === "healthy", observed: tauri.foreground_status_snapshot?.product?.daemon?.status, expected: "healthy" },
      ]);
-       if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || (version >= 5 ? !["connections", "catalogue", "agents"].every((key) => String(tauri.unavailable_rendered_projection?.[key] ?? "").includes("Unavailable while connectd is stopped")) : !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped")))) fail("Tauri rendered indicator or unavailable projection is incomplete");
+    if (version >= 3 && version < 6 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || (version >= 5 ? !["connections", "catalogue", "agents"].every((key) => String(tauri.unavailable_rendered_projection?.[key] ?? "").includes("Unavailable while connectd is stopped")) : !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped")))) fail("Tauri rendered indicator or unavailable projection is incomplete");
+    const recoveryObject = lifecycle.recovery;
+    if (version >= 6) {
+      const statusSnapshot = (value, field, label) => { if (!Object.prototype.hasOwnProperty.call(value, field)) fail(`${label}.${field} status snapshot is missing`); return value[field]; };
+      const browserForegroundSnapshot = statusSnapshot(browser, "foreground_status_snapshot", "browser foreground");
+      const tauriForegroundSnapshot = statusSnapshot(tauri, "foreground_status_snapshot", "Tauri foreground");
+      const browserUnavailableSnapshot = statusSnapshot(browser, "unavailable_status_snapshot", "browser unavailable");
+      const tauriUnavailableSnapshot = statusSnapshot(tauri, "unavailable_status_snapshot", "Tauri unavailable");
+      checkDerivedProjection("initial browser", browser.browser_status_snapshot, browser.rendered_projection, true);
+      checkDerivedProjection("initial Tauri", tauri.status_snapshot, tauri.rendered_projection, true);
+      checkDerivedProjection("foreground browser", browserForegroundSnapshot, browser.foreground_rendered_projection, true);
+      checkDerivedProjection("foreground Tauri", tauriForegroundSnapshot, tauri.foreground_rendered_projection, true);
+      checkDerivedProjection("unavailable browser", browserUnavailableSnapshot, browser.unavailable_rendered_projection, false);
+      checkDerivedProjection("unavailable Tauri", tauriUnavailableSnapshot, tauri.unavailable_rendered_projection, false);
+      checkCrossHostAgreement("foreground", browserForegroundSnapshot, tauriForegroundSnapshot, browser.foreground_rendered_projection, tauri.foreground_rendered_projection, true);
+      checkCrossHostAgreement("unavailable", browserUnavailableSnapshot, tauriUnavailableSnapshot, browser.unavailable_rendered_projection, tauri.unavailable_rendered_projection, true);
+      checkDerivedProjection("recovery browser", recoveryObject.browser_status_snapshot, recoveryObject.browser_rendered_projection, true);
+      checkDerivedProjection("recovery Tauri", recoveryObject.tauri_status_snapshot, recoveryObject.tauri_rendered_projection, true);
+      checkDerivedProjection("npx browser", npx.status_snapshot, npx.rendered_projection, true);
+    }
    checkScreenshot(dir, evidence, tauri);
   if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
-    const recoveryObject = lifecycle.recovery;
     const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
     const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));
     const recoveryDigest = sha(JSON.stringify(recoveryObject));
