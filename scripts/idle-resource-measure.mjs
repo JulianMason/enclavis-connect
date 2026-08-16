@@ -52,13 +52,29 @@ const psSnapshot = async (pids) => {
   }).filter(Boolean);
 };
 const executablePathForPid = async (pid) => {
-  const text = await output("lsof", ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
+  const result = await command("lsof", ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
+  const processGone = !result.ok && result.status === 1 && result.signal === null && !result.timed_out && result.stdout === "" && result.stderr === "";
+  if (!result.ok) {
+    if (processGone) return undefined;
+    throw new Error(`command failed: lsof -p ${pid} -a -d txt -Fn: ${JSON.stringify(diagnostic(result))}`);
+  }
+  const text = result.stdout;
   const path = text.split("\n").find((line) => line.startsWith("n"))?.slice(1);
   if (!path?.startsWith("/")) throw new Error(`idle resource measurement could not resolve executable for pid ${pid}`);
   return path;
 };
-export const resolveExecutableSha256 = async (pid) => createHash("sha256").update(readFileSync(await executablePathForPid(pid))).digest("hex");
-const executableHashes = async (pids) => Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid)])));
+export const resolveExecutableSha256 = async (pid, { required = true } = {}) => {
+  const path = await executablePathForPid(pid);
+  if (!path) {
+    if (required) throw new Error(`idle resource measurement could not resolve executable for pid ${pid}`);
+    return undefined;
+  }
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+};
+export const executableHashes = async (pids, requiredPids = []) => {
+  const required = new Set(requiredPids);
+  return Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid, { required: required.has(pid) })])));
+};
 const publicProcesses = (processes) => processes.map(({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }) => ({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }));
 const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.map((pid) => {
   const commandName = processes.find((process) => process.pid === pid)?.command ?? "";
@@ -172,7 +188,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     const processes = await psSnapshot(samplePids);
     const rusage = await rusageSnapshot(samplePids, helper);
     const starts = Object.fromEntries(processes.map((process) => [process.pid, process.process_start_identity]));
-    const hashes = await executableHashes(samplePids);
+    const hashes = await executableHashes(samplePids, [appPid, daemonPid]);
     const samples = rusage.samples.map((entry) => ({ ...entry, process_start_identity: starts[entry.pid] ?? null }));
     const observedProcesses = processes.map((process) => ({ ...process, executable_sha256: hashes[process.pid] }));
     const observedSamples = samples.map((sample) => ({ ...sample, executable_sha256: hashes[sample.pid] }));
