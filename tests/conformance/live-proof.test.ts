@@ -188,6 +188,10 @@ const makeValidPassShape = () => {
   return fixture;
 };
 if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validation", () => {
+  const tracked = execFileSync("git", ["ls-files", "docs/live-proof"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+  const bundleSegments = new Set(tracked.filter((file) => file.startsWith("docs/live-proof/C0/")).map((file) => file.split("/")[3]));
+  const expected = bundleSegments.size;
+  const enumerationTimeoutMs = Math.max(5_000, expected * 1_000);
   it.each([failedLiveError("executed assertion"), blockedLiveError("unavailable prerequisite")])("records the typed live verdict and exits nonzero", async (error) => {
     let exitCode = 0;
     const verdict = error.verdict;
@@ -679,8 +683,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       const temp = mkdtempSync(join(tmpdir(), "enclavis-tracked-live-proof-test-"));
       try {
         const proofRoot = join(temp, "docs/live-proof");
-        const tracked = execFileSync("git", ["ls-files", "docs/live-proof"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
-        const bundleSegments = new Set(tracked.filter((file) => file.startsWith("docs/live-proof/C0/")).map((file) => file.split("/")[3])); const expected = bundleSegments.size; expect([...bundleSegments].filter((segment) => !/^[0-9a-f]{64}$/.test(segment))).toEqual([]);
+        expect([...bundleSegments].filter((segment) => !/^[0-9a-f]{64}$/.test(segment))).toEqual([]);
         for (const file of tracked) {
           const target = join(temp, file);
           mkdirSync(join(target, ".."), { recursive: true });
@@ -691,7 +694,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
         expect(expected).toBeGreaterThan(0);
         expect(`${result.stdout}${result.stderr}`).toContain(`pass=0 blocked=0 structural=${expected} fail=0 total=${expected}`);
       } finally { rmSync(temp, { recursive: true, force: true }); }
-    });
+    }, enumerationTimeoutMs);
    it("rejects a recorded indicator that disagrees with daemon status without selecting a bundle", () => {
     const fixture = makeValidPassShape();
     try {
