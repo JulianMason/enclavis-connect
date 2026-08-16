@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { processIds } from "../../scripts/idle-resource-measure.mjs";
-import { waitForNewPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
+import { waitForControlSocket, waitForNewPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
 describe("async I/O composition", () => {
@@ -27,6 +27,29 @@ describe("async I/O composition", () => {
   it("retains the last state", async () => {
     const error = await waitForStoppedWithState(async () => 1, async () => ({ observed: "last" }), () => false, 1, "stopped", async () => undefined).catch((value) => value);
     expect(error.last_observed_state).toEqual({ observed: "last" });
+  });
+
+  it("does not treat a stale socket refusal as readiness", async () => {
+    const refusal = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+    const error = await waitForControlSocket("stale.sock", 10, "control socket", async () => { throw refusal; }, async () => undefined).catch((value) => value);
+    expect(error.message).toBe("timed out waiting for control socket");
+  });
+
+  it("waits for an absent socket to become connectable", async () => {
+    let attempts = 0;
+    const connected = await waitForControlSocket("eventual.sock", 100, "control socket", async () => {
+      attempts += 1;
+      if (attempts === 1) throw Object.assign(new Error("socket absent"), { code: "ENOENT" });
+    }, async () => undefined);
+    expect(connected).toBe(true);
+    expect(attempts).toBe(2);
+  });
+
+  it("times out when a socket never becomes connectable", async () => {
+    const error = await waitForControlSocket("missing.sock", 10, "control socket", async () => {
+      throw Object.assign(new Error("socket absent"), { code: "ENOENT" });
+    }, async () => undefined).catch((value) => value);
+    expect(error.message).toBe("timed out waiting for control socket");
   });
 
   it("terminates cyclic causes in failure evidence", () => {

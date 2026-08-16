@@ -1,3 +1,5 @@
+import { createConnection } from "node:net";
+
 export const waitFor = async (predicate, timeoutMs = 10_000, label = "live acceptance state", wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -11,6 +13,21 @@ export const waitFor = async (predicate, timeoutMs = 10_000, label = "live accep
 export const waitForNewPid = (getPid, beforePid, timeoutMs, label, wait) => waitFor(async () => {
   const candidate = await getPid();
   return candidate && candidate !== beforePid ? candidate : undefined;
+}, timeoutMs, label, wait);
+
+const connectControlSocket = (socketPath) => new Promise((resolve, reject) => {
+  const socket = createConnection(socketPath);
+  socket.once("connect", () => { socket.destroy(); resolve(true); });
+  socket.once("error", reject);
+});
+
+export const waitForControlSocket = (socketPath, timeoutMs, label, connect = connectControlSocket, wait) => waitFor(async () => {
+  try {
+    await connect(socketPath);
+    return true;
+  } catch {
+    return undefined;
+  }
 }, timeoutMs, label, wait);
 
 export const waitForStoppedWithState = async (getPid, observeState, completionPredicate, timeoutMs, label, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
