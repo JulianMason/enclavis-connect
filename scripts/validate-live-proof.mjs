@@ -39,10 +39,16 @@ const equal = (left, right) => JSON.stringify(canonical(left)) === JSON.stringif
 const contains = (value, predicate) => Array.isArray(value) ? value.some((entry) => contains(entry, predicate)) : value && typeof value === "object" ? Object.entries(value).some(([key, entry]) => predicate(key, entry) || contains(entry, predicate)) : false;
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
-const transcriptVersion = (schema) => Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0);
+const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
 const currentLiveProofVersion = 3;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
+const observedValue = (value) => value === undefined ? "<missing>" : value;
+const presenceOf = (value) => value === undefined ? undefined : value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
+const checkChecklist = (group, entries) => {
+  const failed = entries.filter((entry) => !entry.pass);
+  if (failed.length) fail(`${group}: ${failed.map((entry) => `${entry.label} observed=${observedValue(entry.observed)} expected=${entry.expected}`).join(", ")}`);
+};
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -144,7 +150,19 @@ const checkBundle = async (dir, tierB) => {
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
   const browser = readEvidence(dir, evidence, "public-browser.json"); const tauri = readEvidence(dir, evidence, "tauri-ui.json"); const security = readEvidence(dir, evidence, "browser-security.json"); const owner = readEvidence(dir, evidence, "owner-snapshots.json"); const transcript = readEvidence(dir, evidence, "public-transcript.json"); const npx = readEvidence(dir, evidence, "npx-real-browser-open.json"); const measurement = readEvidence(dir, evidence, "resource-measurement.json"); const lifecycle = readEvidence(dir, evidence, "lifecycle.json"); const cleanup = readEvidence(dir, evidence, "cleanup.json"); const release = readEvidence(dir, evidence, "release.json");
-   if (manifest.release.status !== release.release_status || manifest.release.signing !== release.signing || manifest.release.notarization !== release.notarization || manifest.release.c5_claim_eligible !== release.c5_claim_eligible || !equal(manifest.artifact_sizes, release.artifact_sizes) || manifest.artifacts.dmg_sha256 !== release.dmg_sha256 || manifest.artifacts.npm_sha256 !== release.npm_sha256 || manifest.artifacts.daemon_sidecar_sha256 !== release.daemon_sidecar_sha256 || manifest.artifacts.ui_build_sha256 !== release.ui_build_sha256 || manifest.artifacts.resource_profile_sha256 !== release.resource_profile_sha256) fail("release evidence does not reconcile with the manifest");
+    const releaseArtifactSizesMatch = equal(manifest.artifact_sizes, release.artifact_sizes);
+    checkChecklist("release evidence", [
+      { label: "release.status", pass: manifest.release.status === release.release_status, observed: release.release_status, expected: manifest.release.status },
+      { label: "release.signing", pass: manifest.release.signing === release.signing, observed: release.signing, expected: manifest.release.signing },
+      { label: "release.notarization", pass: manifest.release.notarization === release.notarization, observed: release.notarization, expected: manifest.release.notarization },
+      { label: "release.c5_claim_eligible", pass: manifest.release.c5_claim_eligible === release.c5_claim_eligible, observed: release.c5_claim_eligible, expected: manifest.release.c5_claim_eligible },
+      { label: "release.artifact_sizes", pass: releaseArtifactSizesMatch, observed: releaseArtifactSizesMatch, expected: true },
+      { label: "release.dmg_sha256", pass: manifest.artifacts.dmg_sha256 === release.dmg_sha256, observed: release.dmg_sha256, expected: manifest.artifacts.dmg_sha256 },
+      { label: "release.npm_sha256", pass: manifest.artifacts.npm_sha256 === release.npm_sha256, observed: release.npm_sha256, expected: manifest.artifacts.npm_sha256 },
+      { label: "release.daemon_sidecar_sha256", pass: manifest.artifacts.daemon_sidecar_sha256 === release.daemon_sidecar_sha256, observed: release.daemon_sidecar_sha256, expected: manifest.artifacts.daemon_sidecar_sha256 },
+      { label: "release.ui_build_sha256", pass: manifest.artifacts.ui_build_sha256 === release.ui_build_sha256, observed: release.ui_build_sha256, expected: manifest.artifacts.ui_build_sha256 },
+      { label: "release.resource_profile_sha256", pass: manifest.artifacts.resource_profile_sha256 === release.resource_profile_sha256, observed: release.resource_profile_sha256, expected: manifest.artifacts.resource_profile_sha256 },
+    ]);
   if (!equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
   if (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
     if (measurement.actual_window_ms < measurement.window_ms) fail("idle resource window is invalid");
@@ -168,7 +186,41 @@ const checkBundle = async (dir, tierB) => {
      if (version >= 3 && measurement.budget_pass !== independentlyComputedBudgetPass) fail("idle resource budget verdict does not reconcile with independent validation");
     if (measurement.settling.outcome !== "quiescent" || measurement.settling.quiescence_ms !== 5000 || measurement.quiescence.outcome !== "accepted" || measurement.quiescence.streak_ms < measurement.settling.quiescence_ms) fail("idle resource quiescence evidence is incomplete");
     if (measurement.network.available !== true || reconstructed.network_count !== 0 || measurement.file_activity.available !== true || reconstructed.file_activity_count !== 0 || contains(measurement, (key, value) => key === "timed_out" && value === true)) fail("idle resource evidence is unavailable, timed out, incomplete, or over budget");
-      if (browser.observer !== "Chrome CDP" || browser.status !== "pass" || browser.browser_status_owner !== "connectd" || browser.exact_ui_build_sha256 !== inventory.ui_build_sha256 || manifest.host_adapters?.browser?.ui_build_sha256 !== inventory.ui_build_sha256 || !String(browser.rendered_text).includes("0 attached agents") || browser.initial_status_requests !== 1 || browser.visible_cadence_baseline_status_requests !== browser.initial_status_requests || browser.before_hidden_status_requests <= browser.visible_cadence_baseline_status_requests || browser.hidden_status_requests !== browser.before_hidden_status_requests || browser.after_foreground_status_requests !== browser.hidden_status_requests + 1 || tauri.status !== "pass" || tauri.launch_services !== "open -na <installed-app>" || !Number.isInteger(tauri.refresh_process_id) || tauri.refresh_process_id <= 0 || !Number.isInteger(tauri.refresh_count_before_background) || tauri.refresh_count_before_background < 1 || !Number.isInteger(tauri.refresh_count_after_hidden) || tauri.refresh_count_after_hidden !== tauri.refresh_count_before_background || tauri.refresh_count_after_foreground !== tauri.refresh_count_after_hidden + 1 || !inventory.app_executable_sha256 || !/^[0-9a-f]{64}$/.test(tauri.exact_app_executable_sha256 ?? "") || tauri.exact_app_executable_sha256 !== inventory.app_executable_sha256 || !/^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") || tauri.exact_sidecar_sha256 !== inventory.daemon_sidecar_sha256 || tauri.exact_ui_build_sha256 !== inventory.ui_build_sha256 || manifest.host_adapters?.tauri?.ui_build_sha256 !== inventory.ui_build_sha256) fail("host evidence is not a rendered application observation");
+    const browserRenderedTextIncludesAgents = String(browser.rendered_text).includes("0 attached agents");
+    const tauriExecutableIdentityMatches = Boolean(inventory.app_executable_sha256) && /^[0-9a-f]{64}$/.test(tauri.exact_app_executable_sha256 ?? "") && tauri.exact_app_executable_sha256 === inventory.app_executable_sha256;
+    const tauriSidecarIdentityMatches = /^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") && tauri.exact_sidecar_sha256 === inventory.daemon_sidecar_sha256;
+    checkChecklist("host observations", [
+      { label: "browser.observer", pass: browser.observer === "Chrome CDP", observed: browser.observer, expected: "Chrome CDP" },
+      { label: "browser.status", pass: browser.status === "pass", observed: browser.status, expected: "pass" },
+      { label: "browser.browser_status_owner", pass: browser.browser_status_owner === "connectd", observed: browser.browser_status_owner, expected: "connectd" },
+      { label: "browser.exact_ui_build_sha256", pass: browser.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: browser.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
+      { label: "manifest.host_adapters.browser.ui_build_sha256", pass: manifest.host_adapters?.browser?.ui_build_sha256 === inventory.ui_build_sha256, observed: manifest.host_adapters?.browser?.ui_build_sha256, expected: inventory.ui_build_sha256 },
+      { label: "browser.rendered_text", pass: browserRenderedTextIncludesAgents, observed: browserRenderedTextIncludesAgents, expected: true },
+      { label: "browser.initial_status_requests", pass: browser.initial_status_requests === 1, observed: browser.initial_status_requests, expected: 1 },
+      { label: "browser.visible_cadence_baseline_status_requests", pass: browser.visible_cadence_baseline_status_requests === browser.initial_status_requests, observed: browser.visible_cadence_baseline_status_requests, expected: browser.initial_status_requests },
+      { label: "browser.before_hidden_status_requests", pass: browser.before_hidden_status_requests > browser.visible_cadence_baseline_status_requests, observed: browser.before_hidden_status_requests, expected: `> ${browser.visible_cadence_baseline_status_requests}` },
+      { label: "browser.hidden_status_requests", pass: browser.hidden_status_requests === browser.before_hidden_status_requests, observed: browser.hidden_status_requests, expected: browser.before_hidden_status_requests },
+      { label: "browser.after_foreground_status_requests", pass: browser.after_foreground_status_requests === browser.hidden_status_requests + 1, observed: browser.after_foreground_status_requests, expected: browser.hidden_status_requests + 1 },
+      { label: "tauri.status", pass: tauri.status === "pass", observed: tauri.status, expected: "pass" },
+      { label: "tauri.launch_services", pass: tauri.launch_services === "open -na <installed-app>", observed: tauri.launch_services, expected: "open -na <installed-app>" },
+      { label: "tauri.refresh_process_id", pass: Number.isInteger(tauri.refresh_process_id) && tauri.refresh_process_id > 0, observed: tauri.refresh_process_id, expected: "positive integer" },
+      { label: "tauri.refresh_count_before_background", pass: Number.isInteger(tauri.refresh_count_before_background) && tauri.refresh_count_before_background >= 1, observed: tauri.refresh_count_before_background, expected: "integer >= 1" },
+      { label: "tauri.refresh_count_after_hidden", pass: Number.isInteger(tauri.refresh_count_after_hidden) && tauri.refresh_count_after_hidden === tauri.refresh_count_before_background, observed: tauri.refresh_count_after_hidden, expected: tauri.refresh_count_before_background },
+      { label: "tauri.refresh_count_after_foreground", pass: tauri.refresh_count_after_foreground === tauri.refresh_count_after_hidden + 1, observed: tauri.refresh_count_after_foreground, expected: tauri.refresh_count_after_hidden + 1 },
+      { label: "tauri.exact_app_executable_sha256", pass: tauriExecutableIdentityMatches, observed: tauri.exact_app_executable_sha256, expected: inventory.app_executable_sha256 },
+      { label: "tauri.exact_sidecar_sha256", pass: tauriSidecarIdentityMatches, observed: tauri.exact_sidecar_sha256, expected: inventory.daemon_sidecar_sha256 },
+      { label: "tauri.exact_ui_build_sha256", pass: tauri.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: tauri.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
+      { label: "manifest.host_adapters.tauri.ui_build_sha256", pass: manifest.host_adapters?.tauri?.ui_build_sha256 === inventory.ui_build_sha256, observed: manifest.host_adapters?.tauri?.ui_build_sha256, expected: inventory.ui_build_sha256 },
+    ]);
+    const ownerPresence = [
+      { label: "owner.browser", pass: owner.browser !== null && typeof owner.browser === "object" && !Array.isArray(owner.browser), observed: presenceOf(owner.browser), expected: "object" },
+      { label: "owner.tauri", pass: owner.tauri !== null && typeof owner.tauri === "object" && !Array.isArray(owner.tauri), observed: presenceOf(owner.tauri), expected: "object" },
+      { label: "owner.recovery", pass: owner.recovery !== null && typeof owner.recovery === "object" && !Array.isArray(owner.recovery), observed: presenceOf(owner.recovery), expected: "object" },
+      { label: "browser.browser_status_snapshot", pass: browser.browser_status_snapshot !== null && typeof browser.browser_status_snapshot === "object" && !Array.isArray(browser.browser_status_snapshot), observed: presenceOf(browser.browser_status_snapshot), expected: "object" },
+      { label: "tauri.status_snapshot", pass: tauri.status_snapshot !== null && typeof tauri.status_snapshot === "object" && !Array.isArray(tauri.status_snapshot), observed: presenceOf(tauri.status_snapshot), expected: "object" },
+      { label: "lifecycle.recovery", pass: lifecycle.recovery !== null && typeof lifecycle.recovery === "object" && !Array.isArray(lifecycle.recovery), observed: presenceOf(lifecycle.recovery), expected: "object" },
+    ];
+    checkChecklist("owner snapshot presence", ownerPresence);
     const transcriptVersionNumber = transcriptVersion(transcript.schema);
      checkIndicator(browser.rendered_projection?.indicator, owner.browser.daemon_status, "browser", transcriptVersionNumber >= currentTranscriptVersion);
      if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion) {
@@ -183,16 +235,57 @@ const checkBundle = async (dir, tierB) => {
    checkScreenshot(dir, evidence, tauri);
   if (!equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
     const recoveryObject = lifecycle.recovery;
-    if (owner.browser.digest !== sha(JSON.stringify(browser.browser_status_snapshot)) || owner.browser.digest !== browser.browser_status_snapshot_digest || owner.tauri.digest !== sha(JSON.stringify(tauri.status_snapshot)) || owner.tauri.digest !== tauri.tauri_status_snapshot_digest || !browser.browser_status_snapshot || !tauri.status_snapshot || !recoveryObject || owner.recovery.digest !== sha(JSON.stringify(recoveryObject)) || recoveryObject.browser_status_snapshot?.database?.owner !== "connectd" || recoveryObject.browser_status_snapshot?.product?.daemon?.status !== "healthy" || recoveryObject.browser_rendered_projection?.indicator !== "healthy" || recoveryObject.tauri_status_snapshot?.database?.owner !== "connectd" || recoveryObject.tauri_status_snapshot?.product?.daemon?.status !== "healthy" || recoveryObject.tauri_rendered_projection?.indicator !== "healthy") fail("owner snapshots do not reconcile with host evidence");
+    const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
+    const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));
+    const recoveryDigest = sha(JSON.stringify(recoveryObject));
+    checkChecklist("owner snapshots", [
+      { label: "owner.browser.digest", pass: owner.browser.digest === browserSnapshotDigest, observed: owner.browser.digest, expected: browserSnapshotDigest },
+      { label: "browser.browser_status_snapshot_digest", pass: owner.browser.digest === browser.browser_status_snapshot_digest, observed: browser.browser_status_snapshot_digest, expected: owner.browser.digest },
+      { label: "owner.tauri.digest", pass: owner.tauri.digest === tauriSnapshotDigest, observed: owner.tauri.digest, expected: tauriSnapshotDigest },
+      { label: "tauri.tauri_status_snapshot_digest", pass: owner.tauri.digest === tauri.tauri_status_snapshot_digest, observed: tauri.tauri_status_snapshot_digest, expected: owner.tauri.digest },
+      { label: "owner.recovery.digest", pass: owner.recovery.digest === recoveryDigest, observed: owner.recovery.digest, expected: recoveryDigest },
+      { label: "recovery.browser_status_snapshot.database.owner", pass: recoveryObject.browser_status_snapshot?.database?.owner === "connectd", observed: recoveryObject.browser_status_snapshot?.database?.owner, expected: "connectd" },
+      { label: "recovery.browser_status_snapshot.product.daemon.status", pass: recoveryObject.browser_status_snapshot?.product?.daemon?.status === "healthy", observed: recoveryObject.browser_status_snapshot?.product?.daemon?.status, expected: "healthy" },
+      { label: "recovery.browser_rendered_projection.indicator", pass: recoveryObject.browser_rendered_projection?.indicator === "healthy", observed: recoveryObject.browser_rendered_projection?.indicator, expected: "healthy" },
+      { label: "recovery.tauri_status_snapshot.database.owner", pass: recoveryObject.tauri_status_snapshot?.database?.owner === "connectd", observed: recoveryObject.tauri_status_snapshot?.database?.owner, expected: "connectd" },
+      { label: "recovery.tauri_status_snapshot.product.daemon.status", pass: recoveryObject.tauri_status_snapshot?.product?.daemon?.status === "healthy", observed: recoveryObject.tauri_status_snapshot?.product?.daemon?.status, expected: "healthy" },
+      { label: "recovery.tauri_rendered_projection.indicator", pass: recoveryObject.tauri_rendered_projection?.indicator === "healthy", observed: recoveryObject.tauri_rendered_projection?.indicator, expected: "healthy" },
+    ]);
     if (![lifecycle.owner_before_pid, lifecycle.owner_after_browser_quit_pid, lifecycle.recovered_pid, lifecycle.owner_after_tauri_quit_pid].every((pid) => Number.isInteger(pid) && pid > 0) || lifecycle.owner_after_browser_quit_pid !== lifecycle.owner_before_pid || lifecycle.recovered_pid === lifecycle.owner_before_pid || lifecycle.owner_after_tauri_quit_pid !== lifecycle.recovered_pid) fail("lifecycle PID relations are invalid");
-        if (!["C0PublicTranscriptV1", "C0PublicTranscriptV2", "C0PublicTranscriptV3"].includes(transcript.schema) || (artifactRoot && transcriptVersionNumber !== currentTranscriptVersion) || transcript.all_paths_redacted !== true || !Array.isArray(transcript.events) || transcript.events.length < 4 || npx.status !== "pass" || npx.owner !== "connectd" || npx.rendered_projection?.daemon !== "connectd is healthy") fail("transcript or npx evidence is incomplete");
+         checkChecklist("transcript and npx evidence", [
+           { label: "transcript.schema", pass: ["C0PublicTranscriptV1", "C0PublicTranscriptV2", "C0PublicTranscriptV3"].includes(transcript.schema), observed: transcript.schema, expected: "C0PublicTranscriptV1, C0PublicTranscriptV2, or C0PublicTranscriptV3" },
+           { label: "transcript.current_version", pass: !artifactRoot || transcriptVersionNumber === currentTranscriptVersion, observed: transcriptVersionNumber, expected: currentTranscriptVersion },
+           { label: "transcript.all_paths_redacted", pass: transcript.all_paths_redacted === true, observed: transcript.all_paths_redacted, expected: true },
+           { label: "transcript.events", pass: Array.isArray(transcript.events) && transcript.events.length >= 4, observed: Array.isArray(transcript.events) ? transcript.events.length : undefined, expected: ">= 4" },
+           { label: "npx.status", pass: npx.status === "pass", observed: npx.status, expected: "pass" },
+           { label: "npx.owner", pass: npx.owner === "connectd", observed: npx.owner, expected: "connectd" },
+           { label: "npx.rendered_projection.daemon", pass: npx.rendered_projection?.daemon === "connectd is healthy", observed: npx.rendered_projection?.daemon, expected: "connectd is healthy" },
+         ]);
        checkIndicator(npx.rendered_projection?.indicator, owner.browser.daemon_status, "npx browser", transcriptVersionNumber >= currentTranscriptVersion);
       if (transcriptVersionNumber >= 2) {
      const cadence = transcript.events.find((entry) => entry.surface === "browser" && entry.action === "hidden for one bounded cadence then foregrounded")?.outcome;
      if (!cadence || cadence.before.status_requests !== browser.before_hidden_status_requests || cadence.during.status_requests !== browser.hidden_status_requests || cadence.after.status_requests !== browser.after_foreground_status_requests) fail("public transcript status request counts do not reconcile with browser evidence");
    }
     const cleanupFactsComplete = (facts, preserved) => facts && facts.launch_agent_loaded === false && facts.launch_agent_plist_exists === false && facts.configured_socket_exists === false && (preserved ? facts.data_directory_exists === true && facts.connect_database_exists === true && facts.connect_database_valid === true : facts.data_directory_exists === false);
-   if (lifecycle.database_owner !== "connectd" || lifecycle.daemon_kill_recovery !== true || lifecycle.browser_quit_survives !== true || lifecycle.tauri_quit_survives !== true || lifecycle.preserved_projection !== true || cleanup.state_preserved_then_removed !== true || cleanup.public_ui_actions_completed !== true || !cleanupFactsComplete(cleanup.browser_preserve_facts, true) || !cleanupFactsComplete(cleanup.browser_remove_facts, false) || !cleanupFactsComplete(cleanup.tauri_preserve_facts, true) || !cleanupFactsComplete(cleanup.tauri_remove_facts, false) || !cleanupFactsComplete(cleanup.terminal_facts, false)) fail("lifecycle and cleanup evidence is incomplete");
+    const browserPreserveFactsComplete = cleanupFactsComplete(cleanup.browser_preserve_facts, true);
+    const browserRemoveFactsComplete = cleanupFactsComplete(cleanup.browser_remove_facts, false);
+    const tauriPreserveFactsComplete = cleanupFactsComplete(cleanup.tauri_preserve_facts, true);
+    const tauriRemoveFactsComplete = cleanupFactsComplete(cleanup.tauri_remove_facts, false);
+    const terminalFactsComplete = cleanupFactsComplete(cleanup.terminal_facts, false);
+    checkChecklist("lifecycle and cleanup evidence", [
+      { label: "lifecycle.database_owner", pass: lifecycle.database_owner === "connectd", observed: lifecycle.database_owner, expected: "connectd" },
+      { label: "lifecycle.daemon_kill_recovery", pass: lifecycle.daemon_kill_recovery === true, observed: lifecycle.daemon_kill_recovery, expected: true },
+      { label: "lifecycle.browser_quit_survives", pass: lifecycle.browser_quit_survives === true, observed: lifecycle.browser_quit_survives, expected: true },
+      { label: "lifecycle.tauri_quit_survives", pass: lifecycle.tauri_quit_survives === true, observed: lifecycle.tauri_quit_survives, expected: true },
+      { label: "lifecycle.preserved_projection", pass: lifecycle.preserved_projection === true, observed: lifecycle.preserved_projection, expected: true },
+      { label: "cleanup.state_preserved_then_removed", pass: cleanup.state_preserved_then_removed === true, observed: cleanup.state_preserved_then_removed, expected: true },
+      { label: "cleanup.public_ui_actions_completed", pass: cleanup.public_ui_actions_completed === true, observed: cleanup.public_ui_actions_completed, expected: true },
+      { label: "cleanup.browser_preserve_facts", pass: browserPreserveFactsComplete === true, observed: browserPreserveFactsComplete, expected: true },
+      { label: "cleanup.browser_remove_facts", pass: browserRemoveFactsComplete === true, observed: browserRemoveFactsComplete, expected: true },
+      { label: "cleanup.tauri_preserve_facts", pass: tauriPreserveFactsComplete === true, observed: tauriPreserveFactsComplete, expected: true },
+      { label: "cleanup.tauri_remove_facts", pass: tauriRemoveFactsComplete === true, observed: tauriRemoveFactsComplete, expected: true },
+      { label: "cleanup.terminal_facts", pass: terminalFactsComplete === true, observed: terminalFactsComplete, expected: true },
+    ]);
    if (!tierB) return "structural";
   return artifactRoot ? "pass" : "structural";
 };

@@ -30,6 +30,7 @@ static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
 static C0_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_OBSERVATION_STATE: OnceLock<Mutex<C0ObservationState>> = OnceLock::new();
+const UI_ASSET_NAMES: [&str; 5] = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 
 #[derive(Default)]
 struct C0ObservationState {
@@ -302,9 +303,8 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, 
 }
 
 fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    let names = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
     let mut digest = sha2::Sha256::new();
-    for (index, name) in names.iter().enumerate() {
+    for (index, name) in UI_ASSET_NAMES.iter().enumerate() {
         let asset = app.asset_resolver().get((*name).to_string()).ok_or_else(|| format!("Tauri asset resolver could not resolve {name}"))?;
         if index > 0 { digest.update([0]); }
         digest.update(name.as_bytes());
@@ -312,6 +312,10 @@ fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, S
         digest.update(asset.bytes());
     }
     Ok(format!("{:x}", digest.finalize()))
+}
+
+fn app_context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -330,13 +334,18 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, report_rendered_frame])
-        .run(tauri::generate_context!())
+        .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::RenderedFrameStatus;
+    use super::{app_context, UI_ASSET_NAMES};
+    use tauri::utils::assets::AssetKey;
+    use tauri::utils::config::DisabledCspModificationKind;
 
     #[test]
     fn rendered_frame_status_deserializes_javascript_payloads() {
@@ -350,5 +359,22 @@ mod tests {
     fn healthy_frame_requires_a_snapshot() {
         let result = serde_json::from_value::<RenderedFrameStatus>(serde_json::json!({"kind":"healthy"}));
         assert!(result.is_err());
+    }
+
+    #[test]
+    #[ignore]
+    fn production_context_embeds_exact_ui_source_bytes() {
+        assert!(!tauri::is_dev());
+        let context = app_context();
+        assert!(context.config().app.security.csp.is_some());
+        assert_eq!(context.config().app.security.dangerous_disable_asset_csp_modification, DisabledCspModificationKind::Flag(false));
+        let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src");
+        for name in UI_ASSET_NAMES {
+            let source = std::fs::read(source_root.join(name)).expect("UI source asset must be readable");
+            let embedded = context.assets().get(&AssetKey::from(name)).expect("UI asset must be embedded");
+            let embedded = embedded.as_ref();
+            let first_difference = source.iter().zip(embedded.iter()).position(|(left, right)| left != right).or_else(|| (source.len() != embedded.len()).then_some(source.len().min(embedded.len())));
+            assert!(first_difference.is_none(), "{name} differs: source length {}, embedded length {}, first differing offset {:?}", source.len(), embedded.len(), first_difference);
+        }
     }
 }

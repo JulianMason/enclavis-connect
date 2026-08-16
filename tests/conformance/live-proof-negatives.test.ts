@@ -179,7 +179,7 @@ describe("C0-LIVE negative evidence validation", () => {
       const transcriptPath = join(fixture.bundle, "evidence/public-transcript.json");
       writeFileSync(transcriptPath, JSON.stringify({ schema: "C0PublicTranscriptV99", all_paths_redacted: true, events: [] }));
       refreshEvidenceHash(fixture, "public-transcript.json");
-      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--bundle-root", fixture.bundle], { cwd: root, stdio: "pipe" })).toThrow(/transcript or npx evidence is incomplete/);
+       expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--bundle-root", fixture.bundle], { cwd: root, stdio: "pipe" })).toThrow(/transcript\.schema observed=C0PublicTranscriptV99/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
   it("reports an unselected V2 bundle as structural", () => {
@@ -202,7 +202,82 @@ describe("C0-LIVE negative evidence validation", () => {
       tauri.exact_sidecar_sha256 = "0".repeat(64);
       writeFileSync(path, JSON.stringify(tauri));
       refreshEvidenceHash(fixture, "tauri-ui.json");
-      expect(() => validateSelected(fixture)).toThrow(/rendered application observation/);
+      expect(() => validateSelected(fixture)).toThrow(new RegExp(`tauri\\.exact_sidecar_sha256 observed=${"0".repeat(64)} expected=${sha("sidecar")}`));
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("reports both UI digest bindings when both are wrong", () => {
+    const fixture = makeRichPass();
+    try {
+      const wrong = "f".repeat(64);
+      const tauriPath = join(fixture.bundle, "evidence/tauri-ui.json");
+      const tauri = JSON.parse(readFileSync(tauriPath, "utf8"));
+      tauri.exact_ui_build_sha256 = wrong;
+      writeFileSync(tauriPath, JSON.stringify(tauri));
+      refreshEvidenceHash(fixture, "tauri-ui.json");
+      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.host_adapters.tauri.ui_build_sha256 = wrong;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      let error: unknown;
+      try { validateSelected(fixture); } catch (caught) { error = caught; }
+      expect(error).toBeDefined();
+      expect(String(error)).toContain(`tauri.exact_ui_build_sha256 observed=${wrong} expected=${sha("ui")}`);
+      expect(String(error)).toContain(`manifest.host_adapters.tauri.ui_build_sha256 observed=${wrong} expected=${sha("ui")}`);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("reports a missing browser status snapshot without a type error", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/public-browser.json");
+      const browser = JSON.parse(readFileSync(path, "utf8"));
+      delete browser.browser_status_snapshot;
+      writeFileSync(path, JSON.stringify(browser));
+      refreshEvidenceHash(fixture, "public-browser.json");
+       expect(() => validateSelected(fixture)).toThrow(/browser\.browser_status_snapshot observed=<missing> expected=object/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("reports a missing owner recovery snapshot without a type error", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/owner-snapshots.json");
+      const owner = JSON.parse(readFileSync(path, "utf8"));
+      delete owner.recovery;
+      writeFileSync(path, JSON.stringify(owner));
+      refreshEvidenceHash(fixture, "owner-snapshots.json");
+       expect(() => validateSelected(fixture)).toThrow(/owner\.recovery observed=<missing> expected=object/);
+     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+   });
+  it("reports a null owner recovery snapshot without claiming presence", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/owner-snapshots.json");
+      const owner = JSON.parse(readFileSync(path, "utf8"));
+      owner.recovery = null;
+      writeFileSync(path, JSON.stringify(owner));
+      refreshEvidenceHash(fixture, "owner-snapshots.json");
+      expect(() => validateSelected(fixture)).toThrow(/owner\.recovery observed=null expected=object/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("reports the exact release UI digest binding", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/release.json");
+      const release = JSON.parse(readFileSync(path, "utf8"));
+      release.ui_build_sha256 = "e".repeat(64);
+      writeFileSync(path, JSON.stringify(release));
+      refreshEvidenceHash(fixture, "release.json");
+      expect(() => validateSelected(fixture)).toThrow(/release\.ui_build_sha256 observed=e{64}/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("reports the exact cleanup fact group", () => {
+    const fixture = makeRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/cleanup.json");
+      const cleanup = JSON.parse(readFileSync(path, "utf8"));
+      cleanup.terminal_facts.data_directory_exists = true;
+      writeFileSync(path, JSON.stringify(cleanup));
+      refreshEvidenceHash(fixture, "cleanup.json");
+      expect(() => validateSelected(fixture)).toThrow(/cleanup\.terminal_facts observed=false expected=true/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
   it.each(["corrupt", "truncated"])("rejects a %s PNG", (kind) => {

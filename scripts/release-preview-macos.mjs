@@ -26,6 +26,7 @@ mkdirSync(artifacts, { recursive: true });
 run("pnpm", ["run", "generate:artifacts"]);
 run("pnpm", ["run", "package:daemon"]);
 run("pnpm", ["--filter", "@enclavis/desktop", "build"]);
+run("cargo", ["test", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml", "--locked", "--lib", "--features", "tauri/custom-protocol", "tests::production_context_embeds_exact_ui_source_bytes", "--", "--ignored", "--exact"]);
 if (!existsSync(appSidecar) || !existsSync(dmg)) throw new Error("Tauri preview build did not produce both the app sidecar and DMG");
 copyFileSync(appSidecar, canonicalSidecar);
 copyFileSync(appSidecar, join(root, "packages/connect/dist/runtime/connectd-macos-arm64"));
