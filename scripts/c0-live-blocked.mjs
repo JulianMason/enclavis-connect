@@ -1,5 +1,23 @@
 const errorDetail = (error) => error instanceof Error ? error.message : String(error);
 
+export const serializeLiveFailure = (error) => {
+  const chain = [];
+  const seen = new Set();
+  let current = error;
+  let lastObservedState;
+  while (current && chain.length < 8 && typeof current === "object" && !seen.has(current)) {
+    seen.add(current);
+    if (lastObservedState === undefined && current.last_observed_state !== undefined) lastObservedState = current.last_observed_state;
+    const entry = { name: typeof current.name === "string" ? current.name : "Error", message: typeof current.message === "string" ? current.message : String(current) };
+    if (typeof current.code === "string" || typeof current.code === "number") entry.code = current.code;
+    chain.push(entry);
+    current = current.cause;
+  }
+  const result = { chain };
+  if (lastObservedState !== undefined) result.last_observed_state = lastObservedState;
+  return result;
+};
+
 export class C0LiveError extends Error {
   constructor(verdict, message, options) { super(message, options); this.verdict = verdict; }
 }

@@ -1,0 +1,21 @@
+import { describe, expect, it } from "vitest";
+import { launchAgentPlist } from "../../apps/daemon/src/lifecycle.ts";
+
+describe("daemon rendering", () => {
+  it("binds the install-time home with XML escaping", async () => {
+    const previousHome = process.env.HOME;
+    const previousData = process.env.ENCLAVIS_CONNECT_DATA_DIR;
+    const previousSidecar = process.env.ENCLAVIS_CONNECT_SIDECAR;
+    process.env.HOME = "/tmp/home&<escaped>";
+    process.env.ENCLAVIS_CONNECT_DATA_DIR = "/tmp/connect-data";
+    process.env.ENCLAVIS_CONNECT_SIDECAR = "/tmp/connectd";
+    try {
+      const plist = launchAgentPlist();
+      expect(plist).toContain("<key>HOME</key><string>/tmp/home&amp;&lt;escaped&gt;</string>");
+    } finally {
+      if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
+      if (previousData === undefined) delete process.env.ENCLAVIS_CONNECT_DATA_DIR; else process.env.ENCLAVIS_CONNECT_DATA_DIR = previousData;
+      if (previousSidecar === undefined) delete process.env.ENCLAVIS_CONNECT_SIDECAR; else process.env.ENCLAVIS_CONNECT_SIDECAR = previousSidecar;
+    }
+  });
+});

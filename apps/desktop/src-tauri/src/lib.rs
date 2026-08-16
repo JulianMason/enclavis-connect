@@ -39,7 +39,8 @@ struct C0ObservationState {
     indicator_color: Option<String>,
     status_snapshot: Option<serde_json::Value>,
     refresh_count: u64,
-    screenshot_started: bool,
+    screenshot_in_flight: bool,
+    screenshot_complete: bool,
     screenshot_captured_at_refresh_count: Option<u64>,
     screenshot_bytes: Option<usize>,
     screenshot_sha256: Option<String>,
@@ -206,12 +207,13 @@ fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indi
     if let Some(path) = C0_SCREENSHOT_PATH.get() {
         let capture = {
             let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
-            if state.screenshot_started { false } else { state.screenshot_started = true; true }
+            if state.screenshot_in_flight || state.screenshot_complete { false } else { state.screenshot_in_flight = true; true }
         };
         if capture {
             if let Err(error) = capture_webview(&window, path.clone(), title, refresh_count) {
                 {
                     let mut state = c0_observation_state().lock().map_err(|_| "C0 observation state mutex poisoned".to_string())?;
+                    state.screenshot_in_flight = false;
                     state.screenshot_error = Some(error.clone());
                 }
                 write_c0_observation(Some(error), Some(path));
@@ -231,6 +233,7 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, 
             None => {
                 if observation_path.is_some() {
                     if let Ok(mut state) = c0_observation_state().lock() {
+                        state.screenshot_in_flight = false;
                         state.title = title.clone();
                         state.refresh_count = refresh_count;
                         state.screenshot_error = Some("WKWebView snapshot callback was not on the main thread".to_string());
@@ -268,19 +271,26 @@ fn capture_webview(window: &tauri::WebviewWindow, path: PathBuf, title: String, 
                 let digest = format!("{:x}", sha2::Sha256::digest(&bytes));
                 Ok((bytes.len(), digest))
             })();
+            match &result {
+                Ok((bytes, digest)) => {
+                    if let Ok(mut state) = c0_observation_state().lock() {
+                        state.screenshot_in_flight = false;
+                        state.screenshot_complete = true;
+                        state.screenshot_error = None;
+                        state.screenshot_captured_at_refresh_count = Some(refresh_count);
+                        state.screenshot_bytes = Some(*bytes);
+                        state.screenshot_sha256 = Some(digest.clone());
+                        state.content_non_blank = Some(true);
+                    }
+                }
+                Err(error) => {
+                    if let Ok(mut state) = c0_observation_state().lock() { state.screenshot_in_flight = false; state.screenshot_error = Some(error.clone()); }
+                }
+            }
             if let Some(observation_path) = observation_path.as_ref() {
                 let payload = match result {
-                    Ok((bytes, digest)) => {
-                        if let Ok(mut state) = c0_observation_state().lock() {
-                            state.screenshot_captured_at_refresh_count = Some(refresh_count);
-                            state.screenshot_bytes = Some(bytes);
-                            state.screenshot_sha256 = Some(digest.clone());
-                            state.content_non_blank = Some(true);
-                        }
-                        c0_observation_payload(None, Some(&path))
-                    }
+                    Ok(_) => c0_observation_payload(None, Some(&path)),
                     Err(error) => {
-                        if let Ok(mut state) = c0_observation_state().lock() { state.screenshot_error = Some(error.clone()); }
                         c0_observation_payload(Some(error), Some(&path))
                     }
                 };

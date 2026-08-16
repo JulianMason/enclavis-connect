@@ -1,4 +1,5 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, expect, it } from "vitest";
@@ -23,7 +24,7 @@ describe("fail-closed UI observation", () => {
       installedApp: "/tmp/Recovered.app",
       temporaryRoot: "/tmp/enclavis-connect-c0-live-recovered",
       observationPath: "/tmp/enclavis-connect-c0-live-recovered-observation.json",
-      timeoutMs: 1,
+       observationTimeoutMs: 1,
       nativeObserver: () => ({ is_target_frontmost: true, frontmost_name: "Recovered" }),
     })).rejects.toThrow("did not report an app-owned WKWebView snapshot");
   });
@@ -53,7 +54,7 @@ describe("fail-closed UI observation", () => {
         temporaryRoot,
         observationPath,
         expectedProcessId: 123,
-        timeoutMs: 20,
+        observationTimeoutMs: 20,
         nativeObserver: () => ({ target_pid: 123, is_target_frontmost: true, frontmost_name: "Recovered" }),
       })).rejects.toThrow("did not report an app-owned WKWebView snapshot");
     } finally {
@@ -68,6 +69,27 @@ describe("fail-closed UI observation", () => {
     expect(observerSource).not.toMatch(/rendered:\s*true/);
     expect(observerSource).toContain('nativeObserver(installedApp, temporaryRoot, "inspect")');
     expect(observerSource).toContain("lost frontmost focus");
+  });
+
+  it("keeps polling after a transient snapshot error", async () => {
+    const temporaryRoot = mkdtempSync(join(tmpdir(), "enclavis-tauri-observation-retry-test-"));
+    const screenshotPath = join(temporaryRoot, "capture.png");
+    const observationPath = join(temporaryRoot, "observation.json");
+    const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(256, 1)]);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const nativeObserver = (_app: string, _root: string, mode: string) => {
+      if (mode === "activate") {
+        writeFileSync(observationPath, JSON.stringify({ schema: "C0RenderedWindowErrorV2", process_id: 123, screenshot_path: screenshotPath, error: "transient" }));
+        setTimeout(() => { writeFileSync(screenshotPath, bytes); writeFileSync(observationPath, JSON.stringify({ schema: "C0RenderedWindowV2", process_id: 123, title: "Enclavis Connect", refresh_count: 2, screenshot_captured_at_refresh_count: 2, screenshot_path: screenshotPath, screenshot_bytes: bytes.length, screenshot_sha256: digest, content_non_blank: true, rendered_text: "ready", indicator_state: "healthy", indicator_color: "green", status_snapshot: { product: { daemon: { status: "healthy" } } }, ui_build_sha256: "a".repeat(64) })); }, 20);
+      }
+      return { target_pid: 123, is_target_frontmost: true, frontmost_name: "Recovered" };
+    };
+    try {
+      const result = await observeTauriUi({ screenshotPath, allowedRoot: temporaryRoot, installedApp: "/tmp/Recovered.app", temporaryRoot, observationPath, observationTimeoutMs: 300, nativeObserver });
+      expect(result.refresh_count).toBe(2);
+    } finally {
+      rmSync(temporaryRoot, { recursive: true, force: true });
+    }
   });
 
   it("does not file lifecycle images before their actions", () => {

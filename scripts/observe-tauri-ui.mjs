@@ -45,11 +45,12 @@ const native = async (installedApp, temporaryRoot, mode) => {
  * observer uses Launch Services/AppKit to activate the installed app, checks
  * the actual frontmost NSRunningApplication, then consumes the app-owned WKWebView snapshot.
  */
-export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWindowTitle, expectedProcessId, expectedRefreshCount, activate = true, requireCurrentScreenshot = true, installedApp, temporaryRoot = allowedRoot, observationPath, timeoutMs = 5_000, nativeObserver = native } = {}) => {
+export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWindowTitle, expectedProcessId, expectedRefreshCount, activate = true, requireCurrentScreenshot = true, installedApp, temporaryRoot = allowedRoot, observationPath, activationTimeoutMs = 5_000, observationTimeoutMs = 5_000, nativeObserver = native } = {}) => {
   const path = validateScreenshotPath(screenshotPath, allowedRoot);
-  const deadline = Date.now() + timeoutMs;
+  if (nativeObserver === native) await ensureHelper(temporaryRoot);
+  const activationDeadline = Date.now() + activationTimeoutMs;
   let observed;
-  while (Date.now() < deadline) {
+  while (Date.now() < activationDeadline) {
     observed = await nativeObserver(installedApp, temporaryRoot, activate ? "activate" : "inspect");
     if (!activate || observed.is_target_frontmost === true) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -57,8 +58,9 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
   if (activate && !observed?.is_target_frontmost) throw new Error(`installed Tauri app is not the frontmost Launch Services process: ${observed?.frontmost_name ?? "unknown"}`);
   if (expectedProcessId !== undefined && observed.target_pid !== expectedProcessId) throw new Error(`installed Tauri app process changed: expected ${expectedProcessId}, observed ${observed.target_pid ?? "unknown"}`);
   let observation;
+  let latestError;
   if (observationPath) {
-    const observationDeadline = Date.now() + timeoutMs;
+    const observationDeadline = Date.now() + observationTimeoutMs;
     while (Date.now() < observationDeadline) {
       let candidate;
       try {
@@ -66,7 +68,7 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
       } catch {}
       const completeCapture = Number.isInteger(candidate?.screenshot_captured_at_refresh_count) && Number.isInteger(candidate?.screenshot_bytes) && candidate.screenshot_bytes > 0 && typeof candidate?.screenshot_sha256 === "string" && candidate.screenshot_sha256.length > 0 && candidate?.content_non_blank === true;
       if (candidate && (candidate.schema === "C0RenderedWindowV2" || candidate.schema === "C0RenderedWindowErrorV2") && candidate.screenshot_path === path && candidate.process_id === (expectedProcessId ?? observed.target_pid)) {
-        if (candidate.schema === "C0RenderedWindowErrorV2") observation = candidate;
+        if (candidate.schema === "C0RenderedWindowErrorV2") latestError = candidate;
         if (expectedRefreshCount !== undefined && candidate.refresh_count > expectedRefreshCount) throw new Error(`installed Tauri app refresh count overshot expected ${expectedRefreshCount}: ${candidate.refresh_count}`);
         if (candidate.schema === "C0RenderedWindowV2" && completeCapture && (expectedRefreshCount === undefined || candidate.refresh_count >= expectedRefreshCount)) observation = candidate;
       }
@@ -74,8 +76,10 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  if (!observation) throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
-  if (observation.schema === "C0RenderedWindowErrorV2") throw new Error(`installed Tauri app snapshot failed: ${observation.error || "unknown snapshot error"}`);
+   if (!observation) {
+     if (latestError) throw new Error(`installed Tauri app snapshot failed: ${latestError.error || "unknown snapshot error"}`);
+     throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
+   }
   if (expectedWindowTitle && !observation.title.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${observation.title || "unknown"}`);
     if (observation.screenshot_path !== path || typeof observation.rendered_text !== "string" || typeof observation.indicator_color !== "string" || !/^[0-9a-f]{64}$/.test(observation.ui_build_sha256 ?? "")) throw new Error("installed Tauri app did not report its complete rendered projection and UI build digest");
    if (observation.indicator_state === "healthy" && (!observation.status_snapshot || observation.status_snapshot.product?.daemon?.status !== "healthy")) throw new Error("healthy Tauri observation has no healthy status snapshot");

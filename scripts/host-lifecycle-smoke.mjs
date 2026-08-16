@@ -61,7 +61,7 @@ try {
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
   const stableSidecar = join(data, "runtime/0.1.0-c0.0/connectd-macos-arm64");
-  if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, and conditional crash-only KeepAlive");
+   if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes(`<key>HOME</key><string>${home}</string>`) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, install-time HOME, and conditional crash-only KeepAlive");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;
   run(["install"]);

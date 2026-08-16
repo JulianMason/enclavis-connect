@@ -85,7 +85,7 @@ const launchctl = async (args: readonly string[], allowFailure = false): Promise
   catch (error) { if (allowFailure) return ""; throw error; }
 };
 const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
-const launchAgentPlist = (): string => {
+export const launchAgentPlist = (): string => {
   const data = dataDirectory();
   const installed = installedSidecarPath();
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -93,7 +93,7 @@ const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string></dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>

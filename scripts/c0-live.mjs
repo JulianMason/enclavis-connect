@@ -7,7 +7,7 @@ import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
 import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
-import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "./c0-live-blocked.mjs";
+import { blockedLiveError, failedLiveError, finalizeBlockedProof, serializeLiveFailure } from "./c0-live-blocked.mjs";
 import { waitFor, waitForNewPid, waitForStoppedWithState } from "./live-async-observations.mjs";
 import { digestUiFiles } from "./ui-build-digest.mjs";
 import { redactHostPaths } from "./host-path.mjs";
@@ -125,7 +125,7 @@ const waitForOwnedWebkitToDisappear = async (baselinePids) => await waitFor(asyn
 const observeInstalledTauri = async (name, expectedWindowTitle, options = {}) => {
    const temporaryScreenshot = tauriScreenshot(name);
    let observed;
-   try { observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, ...options }); } catch (error) {
+    try { observed = await observeTauriUi({ screenshotPath: temporaryScreenshot, allowedRoot: acceptance, expectedWindowTitle, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, activationTimeoutMs: 40_000, observationTimeoutMs: 40_000, ...options }); } catch (error) {
      if (/frontmost|Launch Services process|loginwindow/i.test(error instanceof Error ? error.message : String(error))) throw blockedLiveError("installed Tauri app was not frontmost during observation", { cause: error });
      throw failedLiveError("installed Tauri app observation failed", { cause: error });
    }
@@ -232,14 +232,14 @@ try {
     await waitForOwnedWebkitToDisappear(measurementWebkitBaselinePids);
     await launchTauri();
     tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "evidence installed Tauri process");
-    const tauriCadenceBaseline = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, activate: false });
+     const tauriCadenceBaseline = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, activate: false });
      const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
     const tauriBeforeHidden = tauriCadenceBaseline.refresh_count;
     const refreshProcessId = tauriCadenceBaseline.process_id;
     const tauriBackground = await backgroundTauriUi(installedApp, acceptance); await wait(16_000);
-   const tauriHidden = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, activate: false, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden });
+    const tauriHidden = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, activate: false, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden });
     if (tauriHidden.process_id !== refreshProcessId || tauriHidden.refresh_count !== tauriBeforeHidden) productFailure("Tauri background refresh changed the bound process or count");
-    const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, timeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1, requireCurrentScreenshot: false });
+     const tauriForeground = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, expectedProcessId: refreshProcessId, expectedRefreshCount: tauriBeforeHidden + 1, requireCurrentScreenshot: false });
    const foregroundTauriRefresh = tauriForeground.refresh_count;
     if (tauriForeground.process_id !== refreshProcessId || foregroundTauriRefresh !== tauriBeforeHidden + 1) productFailure(`Tauri background/foreground refresh count was not exactly one foreground refresh: ${tauriBeforeHidden} -> ${foregroundTauriRefresh}`);
        evidence.push(record("tauri-ui.json", { host: "tauri", status: "pass", launch_services: "open -na <installed-app>", rendered_projection: { text: tauriRendered.rendered_text, indicator: tauriRendered.indicator_state, indicator_color: tauriRendered.indicator_color }, rendered_window_title: tauriRendered.window_title, status_snapshot: tauriStatus, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, screenshot_evidence: tauriRendered.evidence_path, screenshot_sha256: tauriRendered.sha256, exact_app_executable_sha256: fileSha(tauriBinary), exact_sidecar_sha256: fileSha(installedSidecar), exact_ui_build_sha256: tauriRendered.ui_build_sha256, tauri_status_snapshot_digest: tauriSnapshot.digest, indicator_state: tauriRendered.indicator_state }));
@@ -271,10 +271,10 @@ try {
     let browserPreserveState;
     let browserPreserveFacts;
    try {
-      await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-preserve completion"); browserPreserveFacts = await cleanupFacts(); browserPreserveState = preserveCleanupComplete(browserPreserveFacts);
+       await clickUi(browserPreserve.observer, "uninstall-preserve"); await waitForStoppedWithState(getPid, cleanupFacts, preserveCleanupComplete, 40_000, "browser uninstall-preserve completion"); browserPreserveFacts = await cleanupFacts(); browserPreserveState = preserveCleanupComplete(browserPreserveFacts);
    } finally { await browserPreserve.observer.close().catch(() => undefined); }
   browser = undefined;
-    await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-preserve terminal state");
+     await waitForStoppedWithState(getPid, cleanupFacts, preserveCleanupComplete, 40_000, "browser uninstall-preserve terminal state");
    if (!existsSync(join(data, "connect.sqlite"))) productFailure("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: browserPreserveState });
   await run(cliPath, ["install"]);
@@ -282,16 +282,16 @@ try {
     let browserRemoveState;
     let browserRemoveFacts;
    try {
-      await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-remove completion"); browserRemoveFacts = await cleanupFacts(); browserRemoveState = removeCleanupComplete(browserRemoveFacts);
+       await clickUi(browserRemove.observer, "uninstall-remove"); await waitForStoppedWithState(getPid, cleanupFacts, removeCleanupComplete, 40_000, "browser uninstall-remove completion"); browserRemoveFacts = await cleanupFacts(); browserRemoveState = removeCleanupComplete(browserRemoveFacts);
      const browserUnavailable = await waitFor(async () => { const value = await observeUi(browserRemove.observer); return value.projection.indicator === "unavailable" && value.projection.daemon === "connectd is unavailable" ? value : undefined; }, 20_000, "browser unavailable indicator render");
      evidence.push(record("public-browser.json", { ...browserEvidence, unavailable_rendered_projection: browserUnavailable.projection }));
    } finally { await browserRemove.observer.close().catch(() => undefined); }
-    await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "browser uninstall-remove terminal state");
+     await waitForStoppedWithState(getPid, cleanupFacts, removeCleanupComplete, 40_000, "browser uninstall-remove terminal state");
     if (!removeCleanupComplete(await cleanupFacts())) productFailure("browser uninstall-remove did not remove Connect-owned state");
   event("browser", "uninstall-remove via rendered UI", { state_removed: browserRemoveState });
 
   await run(cliPath, ["install"]);
-   tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, async () => preserveCleanupComplete(await cleanupFacts()), 40_000, "Tauri uninstall-preserve completion");
+   tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, cleanupFacts, preserveCleanupComplete, 40_000, "Tauri uninstall-preserve completion");
   const tauriPreserve = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriPreserve.evidence_path, tauriPreserve.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
@@ -299,7 +299,7 @@ try {
    const tauriPreserveState = preserveCleanupComplete(tauriPreserveFacts);
    if (!tauriPreserveState) productFailure("Tauri uninstall-preserve did not preserve state");
   await run(cliPath, ["install"]);
-   tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, async () => removeCleanupComplete(await cleanupFacts()), 40_000, "Tauri uninstall-remove completion");
+    tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, cleanupFacts, removeCleanupComplete, 40_000, "Tauri uninstall-remove completion");
   const tauriRemove = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriRemove.evidence_path, tauriRemove.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined;
@@ -331,7 +331,7 @@ try {
        detail,
        verdict,
        evidence,
-       recordFailure: () => record("failure.json", { error: detail, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: { observed: productionLabelPreflight ?? null, label: productionLaunchLabel }, executed_at: now() }),
+        recordFailure: () => record("failure.json", { error: detail, serialized_error: serializeLiveFailure(classifiedError), artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: { observed: productionLabelPreflight ?? null, label: productionLaunchLabel }, executed_at: now() }),
         writeProof: (attemptEvidence) => writeActiveProof({ milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict, blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: attemptEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, attemptEvidence),
        validate: () => runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: `C0 validate staged ${verdict} proof` }),
         publish: () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); if (verdict !== "pass") { mkdirSync(join(root, "docs/live-proof/C0/attempts", inventory.artifact_set_sha256), { recursive: true }); renameSync(activeProofRoot, attemptRoot); } else renameSync(activeProofRoot, proofRoot); published = true; },
