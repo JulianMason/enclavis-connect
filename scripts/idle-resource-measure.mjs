@@ -63,7 +63,7 @@ const networkConnections = async (pids) => {
   const lines = result.stdout.split("\n").filter((line) => line && !/^COMMAND\s/.test(line));
   const localLoopback = lines.filter((line) => /127\.0\.0\.1|\[?::1\]?/.test(line));
   const unexpected = lines.filter((line) => !localLoopback.includes(line) && !/\(LISTEN\)/.test(line));
-  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, lines: lines.slice(0, 20).map(redactText), command: redactedDiagnostic(result) };
+  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, connections: lines.slice(0, 100).map(redactText), lines: lines.slice(0, 20).map(redactText), command: redactedDiagnostic(result) };
 };
 export const fileActivity = (before, after) => {
   if (!before.available || !after.available) return { available: false, count: 0, reason: "proc_pid_rusage unavailable", before: before.error ?? null, after: after.error ?? null };

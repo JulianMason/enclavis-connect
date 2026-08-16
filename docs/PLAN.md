@@ -582,7 +582,7 @@ The selected C0 sidecar path is a Node 24.19.0 SEA built from the official darwi
 
 C0 ships `enclavis-connect-<version>.tgz` and `Enclavis-Connect-<version>-macos-arm64.dmg` as local developer-preview artifacts. The release inventory records `Developer Preview — not notarized`, `ad-hoc`, `not_run` notarization, exact artifact hashes, the daemon sidecar digest and shared UI digest. Developer ID signing, notarization, stapling and warning-free public Gatekeeper distribution are deferred to the repeatable C5 release gate. Intel and other operating systems remain explicit post-beta gaps.
 
-The Tauri host is intentionally thin and idle-efficient. It has no tray, updater, telemetry, watcher, background window, framework runtime or unnecessary plugin. Its stable release profile is `codegen-units = 1`, `lto = true`, `opt-level = "s"`, `panic = "abort"`, `strip = true`, with unused commands removed. The exact shared UI is dependency-free and copied as files into both the npm UI payload and Tauri frontend; the four files are `index.html`, `app.js`, `styles.css` and `refresh-controller.js`, with one content digest and no duplicate UI authority.
+The Tauri host is intentionally thin and idle-efficient. It has no tray, updater, telemetry, watcher, background window, framework runtime or unnecessary plugin. Its stable release profile is `codegen-units = 1`, `lto = true`, `opt-level = "s"`, `panic = "abort"`, `strip = true`, with unused commands removed. The exact shared UI is dependency-free and copied as files into both the npm UI payload and Tauri frontend; the five files are `index.html`, `app.js`, `render.js`, `styles.css` and `refresh-controller.js`, with one content digest and no duplicate UI authority.
 
 The shared UI refresh is change-aware at the host seam: one immediate refresh, no overlapping request, no timer while hidden or unfocused, immediate refresh on visibility/focus, then a visible-and-active-only 15-second interval with bounded 60-second failure backoff. The deterministic guard and C0-LIVE evidence must prove hidden and backgrounded polling stops, one foreground refresh occurs and state remains correct for the real Chrome observer and installed Tauri host. This follows the Tauri size guidance and Apple's timer/App Nap guidance: use a small release, avoid periodic work when idle, and do not rely on App Nap to hide work.
 
@@ -897,7 +897,7 @@ Values selected during the named task, without changing architecture:
 
 - exact supported macOS versions and CPU architectures — C0;
 - exact Node SEA payload, shared UI build, Tauri ad-hoc DMG and npm packaging pipeline — C0; Developer ID signing/notarization is C5;
-- lightweight Tauri host with stable release profile, no C0-unneeded plugins/resources, shared four-file UI and visible-only idle refresh — C0;
+- lightweight Tauri host with stable release profile, no C0-unneeded plugins/resources, shared five-file UI and visible-only idle refresh — C0;
 - five-second quiescent resource profile over Tauri plus WebKit children and `connectd`, with artifact sizes and conservative ceilings bound into C0-LIVE evidence — C0;
 - source/operation/result/CPU/memory quotas — C2/C3;
 - exact supported versions of each agent — its adapter task;

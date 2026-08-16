@@ -85,7 +85,7 @@ describe("fail-closed UI observation", () => {
     expect(appSource).toContain('document.visibilityState === "visible"');
     expect(appSource).toContain("document.hasFocus()");
     expect(renderSource).toContain('if (node.textContent !== text) node.textContent = text;');
-    expect(appSource).toContain('set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator }');
+    expect(appSource).toContain('set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText');
     expect(appSource).not.toContain("refresh ${refreshCount}");
     expect(observerSource).toContain("C0RenderedWindowV2");
     expect(observerSource).toContain("expectedRefreshCount");

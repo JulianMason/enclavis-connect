@@ -40,5 +40,9 @@ describe("shared health indicator render", () => {
     render();
     expect(document.querySelector(".dot")?.dataset.indicatorState).toBe("unavailable");
     expect(document.querySelector("#daemon-status")?.textContent).toBe("connectd is unavailable");
+    expect(document.querySelector("#transport")?.textContent).toBe("Waiting for the one local owner");
+    expect(document.querySelector("#connections")?.textContent).toContain("Unavailable while connectd is stopped");
+    expect(document.querySelector("#catalogue")?.textContent).toContain("Unavailable while connectd is stopped");
+    expect(document.querySelector("#agents")?.textContent).toContain("Unavailable while connectd is stopped");
   });
 });

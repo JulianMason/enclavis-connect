@@ -77,12 +77,12 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
   if (!observation) throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
   if (observation.schema === "C0RenderedWindowErrorV2") throw new Error(`installed Tauri app snapshot failed: ${observation.error || "unknown snapshot error"}`);
   if (expectedWindowTitle && !observation.title.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${observation.title || "unknown"}`);
-  if (observation.screenshot_path !== path) throw new Error("installed Tauri app reported a screenshot at an unexpected path");
+  if (observation.screenshot_path !== path || typeof observation.rendered_text !== "string" || typeof observation.indicator_color !== "string") throw new Error("installed Tauri app did not report its complete rendered projection");
   const bytes = readFileSync(path);
   const image = validateAppOwnedPng({ observation, expectedPath: path, bytes });
   const contemporaneous = await nativeObserver(installedApp, temporaryRoot, "inspect");
   if (activate && !contemporaneous.is_target_frontmost) throw new Error(`installed Tauri app lost frontmost focus before its app-owned capture was observed: ${contemporaneous.frontmost_name ?? "unknown"}`);
-  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, indicator_state: observation.indicator_state, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
+  return { application: contemporaneous.frontmost_name, frontmost: contemporaneous.frontmost_name, process_id: observation.process_id, refresh_count: observation.refresh_count, window_title: observation.title, indicator_state: observation.indicator_state, rendered_text: observation.rendered_text, indicator_color: observation.indicator_color, status_snapshot: observation.status_snapshot, screenshot_path: path, screenshot_bytes: image.bytes, screenshot_sha256: image.sha256, rendered: image.contentNonBlank, observer: "Launch Services + AppKit NSRunningApplication + app-owned WKWebView snapshot", inspectability: "not enabled", native_observation: contemporaneous };
 };
 
 export const activateTauriUi = (installedApp, temporaryRoot) => native(installedApp, temporaryRoot, "activate");

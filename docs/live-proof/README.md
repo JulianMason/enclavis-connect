@@ -4,7 +4,7 @@
 
 The C0 release status is honestly `Developer Preview — not notarized` with an ad-hoc signature. This proof cannot satisfy C5's later Developer ID/notarized release gate.
 
-The shared UI performs one immediate status refresh, pauses completely while hidden, refreshes on foreground/focus, and uses only a visible 15-second cadence with bounded backoff. C0-LIVE records exact `.app`, `.dmg`, Tauri executable, daemon and four-file UI sizes, then measures a five-second quiescent window across the Tauri parent, WebKit children and `connectd`. Process count, RSS, CPU, network and file activity are compared with `resource-profile-v1.json`; available violations fail the verdict. Privileged wakeup sampling is recorded as unavailable when the unprivileged journey cannot obtain it.
+The shared UI performs one immediate status refresh, pauses completely while hidden, refreshes on foreground/focus, and uses only a visible 15-second cadence with bounded backoff. C0-LIVE records exact `.app`, `.dmg`, Tauri executable, daemon and five-file UI sizes, then measures a five-second quiescent window across the Tauri parent, WebKit children and `connectd`. Process count, RSS, CPU, network and file activity are compared with `resource-profile-v1.json`; available violations fail the verdict. Privileged wakeup sampling is recorded as unavailable when the unprivileged journey cannot obtain it.
 
 Run:
 

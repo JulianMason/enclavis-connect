@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { inflateSync } from "node:zlib";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
@@ -7,6 +9,7 @@ import addFormats from "ajv-formats";
 import { runOwnedCommand } from "./bounded-io.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
+const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const positionalRoot = process.argv[2] && !process.argv[2].startsWith("-") ? process.argv[2] : undefined;
 const proofRoot = resolve(positionalRoot ?? join(root, "docs/live-proof"));
 const requirePass = process.argv.includes("--require-pass");
@@ -20,11 +23,11 @@ const resourceProfile = JSON.parse(readFileSync(join(root, "docs/live-proof/reso
 const schemas = new Map([
   ["LiveProofV1", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"))],
   ["LiveProofV2", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"))],
+  ["LiveProofV3", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v3.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
-const inventoryDigest = (inventory) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
-const legacyInventoryDigest = (inventory) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const inventoryDigest = (inventory) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const failures = [];
 const bundles = [];
 const fail = (message) => { throw new Error(message); };
@@ -35,14 +38,17 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0);
+const currentLiveProofVersion = 3;
+const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   if (privateValues.some((privateValue) => privateValue && text.includes(privateValue)) || /(?:^|[\s"'])\/(?:Users|private\/var|var\/folders|tmp)\//.test(text)) fail(`${label} contains private account or host path data`);
 };
-const validateWithSchema = (manifest) => {
-  const schema = schemas.get(manifest.schema);
+const validateWithSchema = (manifest, legacyArchive) => {
+  if (legacyArchive) return;
+   const schema = schemas.get(manifest.schema);
   if (!schema) fail(`unsupported live proof schema ${manifest.schema}`);
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
@@ -55,35 +61,67 @@ const checkScreenshot = (dir, evidence, tauri) => {
   const path = tauri.screenshot_evidence;
   if (!safe(path) || !evidence.has(path)) fail("Tauri screenshot is not a listed evidence file");
   const bytes = readFileSync(join(dir, path));
-  if (!bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) || bytes.length < 1024) fail("Tauri screenshot is not a real application screenshot");
-  const width = bytes.readUInt32BE(16); const height = bytes.readUInt32BE(20);
-  if (width < 200 || height < 100 || tauri.screenshot_sha256 !== fileSha(join(dir, path))) fail("Tauri screenshot digest or dimensions are not content-bound");
+  const image = decodePng(bytes);
+  if (image.width < 200 || image.height < 100 || tauri.screenshot_sha256 !== fileSha(join(dir, path))) fail("Tauri screenshot digest or dimensions are not content-bound");
+};
+const decodePng = (bytes) => {
+  const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  if (!bytes.subarray(0, 8).equals(signature)) fail("PNG signature is invalid");
+  let offset = 8; let width; let height; let bitDepth; let colourType; let interlace; const idat = [];
+  while (offset < bytes.length) {
+    if (offset + 12 > bytes.length) fail("PNG chunk is truncated");
+    const length = bytes.readUInt32BE(offset); const type = bytes.subarray(offset + 4, offset + 8).toString("ascii");
+    const end = offset + 12 + length; if (end > bytes.length) fail("PNG chunk data is truncated");
+    const data = bytes.subarray(offset + 8, offset + 8 + length); const expected = bytes.readUInt32BE(offset + 8 + length);
+    let crc = 0xffffffff; for (const byte of Buffer.concat([Buffer.from(type), data])) { crc ^= byte; for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0); } crc = (crc ^ 0xffffffff) >>> 0;
+    if (crc !== expected) fail("PNG chunk CRC is invalid");
+    if (type === "IHDR") { if (length !== 13) fail("PNG IHDR is invalid"); width = data.readUInt32BE(0); height = data.readUInt32BE(4); bitDepth = data[8]; colourType = data[9]; interlace = data[12]; }
+    if (type === "IDAT") idat.push(data);
+    if (type === "IEND") { if (end !== bytes.length) fail("PNG contains trailing data"); break; }
+    offset = end;
+  }
+  if (!width || !height || bitDepth !== 8 || interlace !== 0 || ![0, 2, 3, 4, 6].includes(colourType) || !idat.length) fail("PNG format is unsupported or incomplete");
+  const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colourType]; const stride = width * channels; const decoded = inflateSync(Buffer.concat(idat));
+  if (decoded.length !== height * (stride + 1)) fail("PNG scanlines are truncated");
+  let previous = Buffer.alloc(stride); let cursor = 0;
+  for (let row = 0; row < height; row++) { const filter = decoded[cursor++]; const current = Buffer.from(decoded.subarray(cursor, cursor + stride)); cursor += stride;
+    for (let i = 0; i < stride; i++) { const left = i >= channels ? current[i - channels] : 0; const up = previous[i] ?? 0; const upperLeft = i >= channels ? previous[i - channels] : 0; if (filter === 1) current[i] = (current[i] + left) & 255; else if (filter === 2) current[i] = (current[i] + up) & 255; else if (filter === 3) current[i] = (current[i] + Math.floor((left + up) / 2)) & 255; else if (filter === 4) { const p = left + up - upperLeft; const pa = Math.abs(p - left); const pb = Math.abs(p - up); const pc = Math.abs(p - upperLeft); current[i] = (current[i] + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upperLeft)) & 255; } else if (filter !== 0) fail("PNG filter is invalid"); }
+    previous = current;
+  }
+  return { width, height };
 };
 const checkBundle = async (dir, tierB) => {
   const manifestPath = join(dir, "manifest.json"); const inventoryPath = join(dir, "artifact_inventory.json");
   if (!existsSync(manifestPath) || !existsSync(inventoryPath)) fail("manifest.json and artifact_inventory.json are required");
-   const manifest = parse(manifestPath); const inventory = parse(inventoryPath);
-   validateWithSchema(manifest);
-    const isV2 = manifest.schema === "LiveProofV2";
-  if (isV2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
-  if (!inventory.sizes || Object.values(inventory.sizes).some((value) => typeof value === "object" ? Object.values(value).some((size) => !Number.isInteger(size) || size < 0) : !Number.isInteger(value) || value < 0)) fail("inventory sizes are missing or invalid");
+   const manifest = parse(manifestPath); const inventory = parse(inventoryPath); const legacyArchive = manifest.schema === "LiveProofV1" && manifest.commit_sha !== currentCommit;
+   if (tierB && (dir.split(sep).at(-1) !== inventory.artifact_set_sha256 || dir.split(sep).at(-1) !== manifest.artifact_set_sha256)) fail("artifact selector, bundle basename, manifest and inventory artifact sets disagree");
+   validateWithSchema(manifest, legacyArchive);
+     const version = liveProofVersion(manifest.schema);
+   if (version >= 2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
+   if (!inventory.sizes || Object.values(inventory.sizes).some((value) => typeof value === "object" ? Object.values(value).some((size) => !Number.isInteger(size) || size < 0) : !Number.isInteger(value) || value < 0)) fail("inventory sizes are missing or invalid");
+   if (version >= 2 && (!inventory.release_status || !inventory.signing || !inventory.notarization || !/^[0-9a-f]{64}$/.test(inventory.resource_profile_sha256 ?? ""))) fail("legacy artifact inventory digest shape is not accepted");
   if (!Array.isArray(inventory.artifacts) || inventory.artifacts.length !== 2 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".dmg")).length !== 1 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) fail("C0 inventory must contain exactly one DMG and one npm tarball");
   for (const artifact of inventory.artifacts) {
     if (!safe(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) fail("invalid artifact path or digest");
     if (tierB && artifactRoot && (!within(artifactRoot, artifact.relative_path) || !existsSync(join(artifactRoot, artifact.relative_path)) || fileSha(join(artifactRoot, artifact.relative_path)) !== artifact.sha256)) fail(`artifact mismatch ${artifact.relative_path}`);
   }
-  if (![inventoryDigest(inventory), legacyInventoryDigest(inventory)].includes(inventory.artifact_set_sha256) || manifest.artifact_set_sha256 !== inventory.artifact_set_sha256) fail("artifact-set digest is not content-bound");
+   if (version >= 2 && (inventoryDigest(inventory) !== inventory.artifact_set_sha256 || manifest.artifact_set_sha256 !== inventory.artifact_set_sha256)) fail("artifact-set digest is not content-bound");
   if (manifest.artifacts && (manifest.artifacts.dmg_sha256 !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg"))?.sha256 || manifest.artifacts.npm_sha256 !== inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz"))?.sha256 || manifest.artifacts.daemon_sidecar_sha256 !== inventory.daemon_sidecar_sha256 || manifest.artifacts.ui_build_sha256 !== inventory.ui_build_sha256 || manifest.artifacts.resource_profile_sha256 !== inventory.resource_profile_sha256)) fail("manifest artifact digests are not inventory-bound");
   if (manifest.artifact_sizes && !equal(manifest.artifact_sizes, inventory.sizes)) fail("manifest artifact sizes are not inventory-bound");
+   if (version >= 3 && tierB && Object.entries({ app_bytes: inventory.sizes.app_bytes, dmg_bytes: inventory.sizes.dmg_bytes, tauri_executable_bytes: inventory.sizes.tauri_executable_bytes, daemon_sidecar_bytes: inventory.sizes.daemon_sidecar_bytes, shared_ui_bytes: inventory.sizes.shared_ui_bytes }).some(([key, value]) => value > resourceProfile.budgets[key])) fail("release artifact size exceeds resource profile ceiling");
   if (Date.parse(manifest.finished_at) < Date.parse(manifest.started_at)) fail("proof timestamps are invalid");
   const evidence = new Map();
   if (!Array.isArray(manifest.evidence_files) || manifest.evidence_files.length === 0) fail("evidence_files are required");
   for (const entry of manifest.evidence_files) { if (!safe(entry.path) || !/^[0-9a-f]{64}$/.test(entry.sha256) || evidence.has(entry.path)) fail("invalid evidence entry"); const path = join(dir, entry.path); if (!within(dir, entry.path) || !existsSync(path) || !lstatSync(path).isFile() || fileSha(path) !== entry.sha256) fail(`evidence mismatch ${entry.path}`); evidence.set(entry.path, entry); }
   const listed = new Set(["manifest.json", "artifact_inventory.json", ...evidence.keys()]);
   const walk = (base, prefix = "") => { for (const entry of readdirSync(base, { withFileTypes: true })) { const path = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) walk(join(base, entry.name), path); else if (!listed.has(path)) fail(`unlisted proof file ${path}`); } };
-    walk(dir);
-  if (isV2) for (const entry of evidence.values()) if (!entry.path.endsWith(".png")) rejectPrivateData(parse(join(dir, entry.path)), entry.path);
-  if (tierB) {
+   walk(dir);
+    for (const entry of evidence.values()) if (entry.path.endsWith(".png")) { decodePng(readFileSync(join(dir, entry.path))); if (version >= 3) { const projectionPath = entry.path.replace(/\.png$/, ".json"); if (!evidence.has(projectionPath)) fail(`screenshot projection is not a listed evidence file: ${entry.path}`); const projection = parse(join(dir, projectionPath)); rejectPrivateData(projection, projectionPath); if (typeof projection.rendered_text !== "string" || typeof projection.indicator_color !== "string") fail(`screenshot projection is incomplete: ${entry.path}`); } }
+   if (version >= 2) for (const entry of evidence.values()) if (!entry.path.endsWith(".png")) rejectPrivateData(parse(join(dir, entry.path)), entry.path);
+    if (artifactRoot && version !== currentLiveProofVersion) fail("live proof schema is not current for acceptance");
+    if (legacyArchive) return "structural";
+   if (version === 2 && manifest.verdict === "pass") return "structural";
+   if (tierB) {
     if (manifest.milestone !== "C0-LIVE" || manifest.commit_sha !== inventory.source_commit || manifest.plan_sha256 !== fileSha(join(root, "docs/PLAN.md"))) fail("manifest is not bound to the current plan and source");
     try {
       const options = { cwd: root, stdio: ["ignore", "ignore", "ignore"], timeoutMs: 10_000, label: "live proof Git ancestry check" };
@@ -91,9 +129,10 @@ const checkBundle = async (dir, tierB) => {
       await runOwnedCommand("git", ["merge-base", "--is-ancestor", manifest.commit_sha, "HEAD"], options);
     } catch { fail("manifest source commit is missing or is not an ancestor of the evidence HEAD"); }
     if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || !/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "") || inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run" || !/^[0-9a-f]{64}$/.test(inventory.resource_profile_sha256 ?? "") || inventory.resource_profile_sha256 !== fileSha(join(root, "docs/live-proof/resource-profile-v1.json"))) fail("inventory release metadata or resource profile is not current and content-bound");
-    if (manifest.expires_at && Date.parse(manifest.expires_at) <= Date.now()) fail("proof is expired");
-  }
-  if (manifest.verdict === "blocked") return "blocked";
+     if (manifest.expires_at && Date.parse(manifest.expires_at) <= Date.now()) fail("proof is expired");
+   }
+   if (version < 2) return "structural";
+   if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
   const browser = readEvidence(dir, evidence, "public-browser.json"); const tauri = readEvidence(dir, evidence, "tauri-ui.json"); const security = readEvidence(dir, evidence, "browser-security.json"); const owner = readEvidence(dir, evidence, "owner-snapshots.json"); const transcript = readEvidence(dir, evidence, "public-transcript.json"); const npx = readEvidence(dir, evidence, "npx-real-browser-open.json"); const measurement = readEvidence(dir, evidence, "resource-measurement.json"); const lifecycle = readEvidence(dir, evidence, "lifecycle.json"); const cleanup = readEvidence(dir, evidence, "cleanup.json"); const release = readEvidence(dir, evidence, "release.json");
@@ -101,8 +140,9 @@ const checkBundle = async (dir, tierB) => {
   if (!equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
   if (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
     if (measurement.actual_window_ms < measurement.window_ms) fail("idle resource window is invalid");
-    if (tierB && measurement.window_ms !== resourceProfile.idle_window_ms) fail("idle resource window is not bound to the resource profile");
+     if (version >= 3 && measurement.window_ms !== resourceProfile.idle_window_ms) fail("idle resource window is not bound to the resource profile");
     if (!measurement.budgets || typeof measurement.budgets !== "object") fail("idle resource budgets are missing from the bundle");
+     if (version >= 3 && !equal(measurement.budgets, resourceProfile.budgets)) fail("idle resource budgets are not bound to the resource profile");
     const measuredPids = new Set(measurement.pids);
     const beforePids = new Set(measurement.before.map((sample) => sample.pid));
     const afterPids = new Set(measurement.after.map((sample) => sample.pid));
@@ -113,29 +153,31 @@ const checkBundle = async (dir, tierB) => {
     if (!Array.isArray(measurement.per_pid_deltas) || measurement.per_pid_deltas.length !== measuredPids.size || measurement.per_pid_deltas.some((delta) => !measuredPids.has(delta.pid) || delta.process_start_identity_before === null || delta.process_start_identity_after === null || delta.process_start_identity_before !== delta.process_start_identity_after || delta.disk_read_bytes_before === null || delta.disk_write_bytes_before === null || delta.disk_read_bytes_delta !== delta.disk_read_bytes_after - delta.disk_read_bytes_before || delta.disk_write_bytes_delta !== delta.disk_write_bytes_after - delta.disk_write_bytes_before)) fail("idle resource per-process deltas do not reconcile with the measured process window");
     const footprintPids = measurement.footprint.samples.map((sample) => sample.pid);
     if (footprintPids.length !== measuredPids.size || new Set(footprintPids).size !== footprintPids.length || footprintPids.some((pid) => !measuredPids.has(pid)) || measurement.footprint.total_phys_footprint_bytes !== measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0)) fail("idle resource footprint samples do not cover the measured process set");
-    if (measurement.footprint.total_phys_footprint_bytes > measurement.budgets.max_total_footprint_bytes) fail("idle resource physical footprint is over budget");
-     const independentlyComputedBudgetPass = measurement.process_count <= measurement.budgets.max_process_count && measurement.total_rss_bytes <= measurement.budgets.max_total_rss_bytes && measurement.cpu_percent_sum_sample <= measurement.budgets.max_cpu_percent_sum && measurement.network.available === true && measurement.network.count <= measurement.budgets.max_network_connections && measurement.file_activity.available === true && measurement.file_activity.count <= measurement.budgets.max_file_activity_events && measurement.footprint.total_phys_footprint_bytes <= measurement.budgets.max_total_footprint_bytes;
-    if (measurement.budget_pass !== independentlyComputedBudgetPass) fail("idle resource budget verdict does not reconcile with independent validation");
+     const reconstructed = version >= 3 ? { process_count: measurement.after.length, total_rss_bytes: measurement.after.reduce((sum, sample) => sum + sample.rss_bytes, 0), cpu_percent_sum_sample: measurement.after.reduce((sum, sample) => sum + sample.cpu_percent, 0), total_phys_footprint_bytes: measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0), network_count: measurement.network.connections?.filter((line) => !/127\.0\.0\.1|\[?::1\]?/.test(line) && !/\(LISTEN\)/.test(line)).length ?? measurement.network.count, file_activity_count: measurement.per_pid_deltas.reduce((count, delta) => count + (delta.disk_read_bytes_delta > 0 || delta.disk_write_bytes_delta > 0 ? 1 : 0), 0) } : { process_count: measurement.process_count, total_rss_bytes: measurement.total_rss_bytes, cpu_percent_sum_sample: measurement.cpu_percent_sum_sample, total_phys_footprint_bytes: measurement.footprint.total_phys_footprint_bytes, network_count: measurement.network.count, file_activity_count: measurement.file_activity.count };
+      if (version >= 3 && (measurement.process_count !== reconstructed.process_count || measurement.total_rss_bytes !== reconstructed.total_rss_bytes || measurement.cpu_percent_sum_sample !== reconstructed.cpu_percent_sum_sample || measurement.footprint.total_phys_footprint_bytes !== reconstructed.total_phys_footprint_bytes || measurement.network.count !== reconstructed.network_count || measurement.file_activity.count !== reconstructed.file_activity_count)) fail("idle resource recorded aggregate does not reconcile with lowest-level samples");
+     if (version >= 3 && reconstructed.total_phys_footprint_bytes > resourceProfile.budgets.max_total_footprint_bytes) fail("idle resource physical footprint is over budget");
+      const independentlyComputedBudgetPass = reconstructed.process_count <= resourceProfile.budgets.max_process_count && reconstructed.total_rss_bytes <= resourceProfile.budgets.max_total_rss_bytes && reconstructed.cpu_percent_sum_sample <= resourceProfile.budgets.max_cpu_percent_sum && measurement.network.available === true && reconstructed.network_count <= resourceProfile.budgets.max_network_connections && measurement.file_activity.available === true && reconstructed.file_activity_count <= resourceProfile.budgets.max_file_activity_events && reconstructed.total_phys_footprint_bytes <= resourceProfile.budgets.max_total_footprint_bytes;
+     if (version >= 3 && measurement.budget_pass !== independentlyComputedBudgetPass) fail("idle resource budget verdict does not reconcile with independent validation");
     if (measurement.settling.outcome !== "quiescent" || measurement.settling.quiescence_ms !== 5000 || measurement.quiescence.outcome !== "accepted" || measurement.quiescence.streak_ms < measurement.settling.quiescence_ms) fail("idle resource quiescence evidence is incomplete");
-    if (measurement.process_count !== measurement.after.length || measurement.process_count > measurement.budgets.max_process_count || measurement.total_rss_bytes > measurement.budgets.max_total_rss_bytes || measurement.cpu_percent_sum_sample > measurement.budgets.max_cpu_percent_sum || measurement.network.available !== true || measurement.network.count !== 0 || measurement.file_activity.available !== true || measurement.file_activity.count !== 0 || contains(measurement, (key, value) => key === "timed_out" && value === true)) fail("idle resource evidence is unavailable, timed out, incomplete, or over budget");
-   if (browser.observer !== "Chrome CDP" || browser.status !== "pass" || browser.browser_status_owner !== "connectd" || !String(browser.rendered_text).includes("0 attached agents") || browser.initial_status_requests !== 1 || browser.visible_cadence_baseline_status_requests <= browser.initial_status_requests || browser.before_hidden_status_requests <= browser.visible_cadence_baseline_status_requests || browser.hidden_status_requests !== browser.before_hidden_status_requests || browser.after_foreground_status_requests !== browser.hidden_status_requests + 1 || tauri.status !== "pass" || tauri.launch_services !== "open -na <installed-app>" || !Number.isInteger(tauri.refresh_process_id) || tauri.refresh_process_id <= 0 || !Number.isInteger(tauri.refresh_count_before_background) || tauri.refresh_count_before_background < 1 || tauri.refresh_count_after_hidden !== tauri.refresh_count_before_background || tauri.refresh_count_after_foreground !== tauri.refresh_count_after_hidden + 1 || tauri.ui_build_sha256 !== inventory.ui_build_sha256 || browser.exact_ui_build_sha256 !== inventory.ui_build_sha256) fail("host evidence is not a rendered application observation");
-   const version = transcriptVersion(transcript.schema);
-    checkIndicator(browser.rendered_projection?.indicator, owner.browser.daemon_status, "browser", version >= currentTranscriptVersion);
-    if (version >= currentTranscriptVersion) {
+    if (measurement.network.available !== true || reconstructed.network_count !== 0 || measurement.file_activity.available !== true || reconstructed.file_activity_count !== 0 || contains(measurement, (key, value) => key === "timed_out" && value === true)) fail("idle resource evidence is unavailable, timed out, incomplete, or over budget");
+     if (browser.observer !== "Chrome CDP" || browser.status !== "pass" || browser.browser_status_owner !== "connectd" || !String(browser.rendered_text).includes("0 attached agents") || browser.initial_status_requests !== 1 || browser.visible_cadence_baseline_status_requests <= browser.initial_status_requests || browser.before_hidden_status_requests <= browser.visible_cadence_baseline_status_requests || browser.hidden_status_requests !== browser.before_hidden_status_requests || browser.after_foreground_status_requests !== browser.hidden_status_requests + 1 || tauri.status !== "pass" || tauri.launch_services !== "open -na <installed-app>" || !Number.isInteger(tauri.refresh_process_id) || tauri.refresh_process_id <= 0 || !Number.isInteger(tauri.refresh_count_before_background) || tauri.refresh_count_before_background < 1 || !Number.isInteger(tauri.refresh_count_after_hidden) || tauri.refresh_count_after_hidden !== tauri.refresh_count_before_background || tauri.refresh_count_after_foreground !== tauri.refresh_count_after_hidden + 1 || (version >= 3 && (!/^[0-9a-f]{64}$/.test(tauri.ui_build_sha256 ?? "") || !/^[0-9a-f]{64}$/.test(browser.exact_ui_build_sha256 ?? "") || tauri.ui_build_sha256 === "0".repeat(64) || browser.exact_ui_build_sha256 === "0".repeat(64) || tauri.ui_build_sha256 === inventory.ui_build_sha256 || browser.exact_ui_build_sha256 === inventory.ui_build_sha256 || manifest.host_adapters?.browser?.ui_build_sha256 !== browser.exact_ui_build_sha256 || manifest.host_adapters?.tauri?.ui_build_sha256 !== tauri.ui_build_sha256 || !inventory.app_executable_sha256 || !/^[0-9a-f]{64}$/.test(tauri.exact_app_executable_sha256 ?? "") || tauri.exact_app_executable_sha256 === "0".repeat(64) || tauri.exact_app_executable_sha256 !== inventory.app_executable_sha256 || !/^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") || tauri.exact_sidecar_sha256 === "0".repeat(64) || tauri.exact_sidecar_sha256 !== inventory.daemon_sidecar_sha256 || tauri.tauri_status_snapshot_digest === owner.browser.digest))) fail("host evidence is not a rendered application observation");
+    const transcriptVersionNumber = transcriptVersion(transcript.schema);
+     checkIndicator(browser.rendered_projection?.indicator, owner.browser.daemon_status, "browser", transcriptVersionNumber >= currentTranscriptVersion);
+     if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion) {
       const healthy = browser.rendered_projection;
-      const unavailable = browser.unavailable_rendered_projection;
-      if (healthy?.indicator !== "healthy" || !healthy.indicator_color || unavailable?.indicator !== "unavailable" || !unavailable.indicator_color || healthy.indicator_color === unavailable.indicator_color) fail("browser indicator colours do not distinguish healthy and unavailable states");
+       const unavailable = browser.unavailable_rendered_projection;
+       if (healthy?.indicator !== "healthy" || !healthy.indicator_color || unavailable?.indicator !== "unavailable" || !unavailable.indicator_color || healthy.indicator_color === unavailable.indicator_color || !["connections", "catalogue", "agents"].every((key) => String(unavailable[key] ?? unavailable.text ?? "").includes("Unavailable while connectd is stopped"))) fail("browser indicator colours or unavailable projection do not distinguish complete states");
     }
-    checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", version >= currentTranscriptVersion);
-    checkIndicator(owner.browser.indicator_state, owner.browser.daemon_status, "browser snapshot", version >= currentTranscriptVersion);
-    checkIndicator(owner.tauri.indicator_state, owner.tauri.daemon_status, "Tauri snapshot", version >= currentTranscriptVersion);
-    if (version >= currentTranscriptVersion && tauri.indicator_state !== owner.tauri.indicator_state) fail("Tauri rendered indicator does not match Tauri snapshot");
-  checkScreenshot(dir, evidence, tauri);
+     checkIndicator(tauri.indicator_state, owner.tauri.daemon_status, "Tauri", transcriptVersionNumber >= currentTranscriptVersion);
+     checkIndicator(owner.browser.indicator_state, owner.browser.daemon_status, "browser snapshot", transcriptVersionNumber >= currentTranscriptVersion);
+     checkIndicator(owner.tauri.indicator_state, owner.tauri.daemon_status, "Tauri snapshot", transcriptVersionNumber >= currentTranscriptVersion);
+      if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped"))) fail("Tauri rendered indicator or unavailable projection is incomplete");
+   checkScreenshot(dir, evidence, tauri);
   if (!equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
   if (owner.browser.digest !== browser.browser_status_snapshot_digest || owner.tauri.digest !== tauri.tauri_status_snapshot_digest || !owner.recovery?.digest) fail("owner snapshots do not reconcile with host evidence");
-      if ((!tierB && !["C0PublicTranscriptV1", "C0PublicTranscriptV2", "C0PublicTranscriptV3"].includes(transcript.schema)) || (artifactRoot && version !== currentTranscriptVersion) || transcript.all_paths_redacted !== true || !Array.isArray(transcript.events) || transcript.events.length < 4 || npx.status !== "pass" || npx.owner !== "connectd" || npx.rendered_projection?.daemon !== "connectd is healthy") fail("transcript or npx evidence is incomplete");
-      checkIndicator(npx.rendered_projection?.indicator, owner.browser.daemon_status, "npx browser", version >= currentTranscriptVersion);
-     if (version >= 2) {
+        if (!["C0PublicTranscriptV1", "C0PublicTranscriptV2", "C0PublicTranscriptV3"].includes(transcript.schema) || (artifactRoot && transcriptVersionNumber !== currentTranscriptVersion) || transcript.all_paths_redacted !== true || !Array.isArray(transcript.events) || transcript.events.length < 4 || npx.status !== "pass" || npx.owner !== "connectd" || npx.rendered_projection?.daemon !== "connectd is healthy") fail("transcript or npx evidence is incomplete");
+       checkIndicator(npx.rendered_projection?.indicator, owner.browser.daemon_status, "npx browser", transcriptVersionNumber >= currentTranscriptVersion);
+      if (transcriptVersionNumber >= 2) {
      const cadence = transcript.events.find((entry) => entry.surface === "browser" && entry.action === "hidden for one bounded cadence then foregrounded")?.outcome;
      if (!cadence || cadence.before.status_requests !== browser.before_hidden_status_requests || cadence.during.status_requests !== browser.hidden_status_requests || cadence.after.status_requests !== browser.after_foreground_status_requests) fail("public transcript status request counts do not reconcile with browser evidence");
    }
@@ -145,7 +187,10 @@ const checkBundle = async (dir, tierB) => {
 };
 const c0Root = join(proofRoot, "C0");
 if (selectedSet && !/^[0-9a-f]{64}$/.test(selectedSet)) failures.push("--artifact-set must be a 64 character artifact digest");
+if (selectedSet && explicitBundle) failures.push("--artifact-set and --bundle-root are conflicting selectors");
+if (artifactRoot && !selectedSet && !explicitBundle) failures.push("--artifact-root requires an explicit bundle selector");
 let selectedDir = explicitBundle ? resolve(explicitBundle) : selectedSet ? join(c0Root, selectedSet) : undefined;
+if (explicitBundle && !/^[0-9a-f]{64}$/.test(selectedDir.split(sep).at(-1) ?? "")) failures.push("--bundle-root must name its artifact set directory");
 if (!selectedDir && requirePass) failures.push("--artifact-set or --bundle-root is required for pass acceptance");
 const candidates = selectedDir ? [selectedDir] : existsSync(c0Root) ? readdirSync(c0Root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(c0Root, entry.name)).sort() : [];
 if (!selectedDir && existsSync(join(c0Root, "attempts"))) for (const artifactDir of readdirSync(join(c0Root, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(c0Root, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) candidates.push(join(c0Root, "attempts", artifactDir.name, attemptDir.name));

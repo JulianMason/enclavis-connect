@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { deflateSync } from "node:zlib";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,29 +9,30 @@ import Ajv from "ajv";
 import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateMeasurementWindow, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
 import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
-
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
-const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
-
+const png = (width: number, height: number) => { const crc = (value: Buffer) => { let result = 0xffffffff; for (const byte of value) { result ^= byte; for (let bit = 0; bit < 8; bit++) result = (result >>> 1) ^ (result & 1 ? 0xedb88320 : 0); } return (result ^ 0xffffffff) >>> 0; }; const chunk = (type: string, data: Buffer) => { const header = Buffer.alloc(8); header.writeUInt32BE(data.length, 0); Buffer.from(type).copy(header, 4); const checksum = Buffer.alloc(4); checksum.writeUInt32BE(crc(Buffer.concat([Buffer.from(type), data])), 0); return Buffer.concat([header, data, checksum]); }; const rows = Buffer.alloc(height * (width * 4 + 1)); for (let row = 0; row < height; row++) { rows[row * (width * 4 + 1)] = 0; for (let column = 0; column < width; column++) { const offset = row * (width * 4 + 1) + 1 + column * 4; rows[offset] = row === column % height ? 255 : 32; rows[offset + 1] = 96; rows[offset + 2] = 64; rows[offset + 3] = 255; } } const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6; return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]); };
+const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const resourceProfile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
+const passMeasurement = () => ({ schema: "C0IdleResourceMeasurementV1", window_ms: 5000, actual_window_ms: 5000, app_pid: 10, daemon_pid: 11, pids: [10, 11, 12], webkit_child_pids: [12], roles: { "10": "tauri", "11": "connectd", "12": "webkit" }, settling: { timeout_ms: 15000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" }, quiescence: { baseline_processes: [], baseline_rusage: {}, streak_ms: 5000, outcome: "accepted" }, process_count: 3, before: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 })), after: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0, disk_read_bytes: 0, disk_write_bytes: 0 })), per_pid_deltas: [10, 11, 12].map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 })), total_rss_bytes: 3, cpu_percent_sum_sample: 0, cpu_samples: [{ pid: 10, cpu_percent: 0 }], footprint: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 }, network: { available: true, count: 0 }, file_activity: { available: true, count: 0 }, budgets: resourceProfile.budgets, budget_pass: true, wakeups: {} });
 const makeBlocked = () => {
   const temp = mkdtempSync(join(tmpdir(), "enclavis-live-proof-test-"));
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-  const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", resource_profile_sha256: sha(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"))), artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
+   const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", resource_profile_sha256: sha(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"))), artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], app_executable_sha256: sha("app"), daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "render.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
   inventory.artifact_set_sha256 = inventoryDigest(inventory);
   const bundle = join(temp, "docs/live-proof/C0", inventory.artifact_set_sha256);
   mkdirSync(join(bundle, "evidence"), { recursive: true });
-  const evidence = "Observed blocked execution boundary.\n";
+  const evidence = JSON.stringify({ detail: "Observed blocked execution boundary." }) + "\n";
   writeFileSync(join(bundle, "evidence/failure.json"), evidence);
   writeFileSync(join(bundle, "artifact_inventory.json"), `${JSON.stringify(inventory)}\n`);
-  writeFileSync(join(bundle, "manifest.json"), `${JSON.stringify({ schema: "LiveProofV1", milestone: "C0-LIVE", commit_sha: sourceCommit, plan_sha256: sha(readFileSync(join(root, "docs/PLAN.md"))), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: "2099-01-01T00:00:00.000Z", operator: "test", started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:00:01.000Z", verdict: "blocked", blockers: [{ code: "TEST", detail: "not a pass", observedAt: "2026-01-01T00:00:00.000Z", executed: true }], executed_attempts: ["validator test"], unexecuted_requirements: ["live journey"], evidence_files: [{ path: "evidence/failure.json", sha256: sha(evidence) }] }, null, 2)}\n`);
+  writeFileSync(join(bundle, "manifest.json"), `${JSON.stringify({ schema: "LiveProofV3", milestone: "C0-LIVE", commit_sha: sourceCommit, plan_sha256: sha(readFileSync(join(root, "docs/PLAN.md"))), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: "2099-01-01T00:00:00.000Z", operator: "test", started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:00:01.000Z", verdict: "blocked", blockers: [{ code: "TEST", detail: "not a pass", observedAt: "2026-01-01T00:00:00.000Z", executed: true }], executed_attempts: ["validator test"], unexecuted_requirements: ["live journey"], evidence_files: [{ path: "evidence/failure.json", sha256: sha(evidence) }] }, null, 2)}\n`);
   return { temp, docs: join(temp, "docs/live-proof"), bundle };
 };
-
 const makePassShape = () => {
   const fixture = makeBlocked();
   const manifestPath = join(fixture.bundle, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
   rmSync(join(fixture.bundle, "evidence/failure.json"));
   const names = ["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"];
   const evidenceFiles = names.map((name) => {
@@ -43,10 +45,17 @@ const makePassShape = () => {
   delete manifest.executed_attempts;
   delete manifest.unexecuted_requirements;
   manifest.evidence_files = evidenceFiles;
+  manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+  manifest.release = { status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, c5_claim_eligible: false };
+  manifest.artifact_sizes = inventory.sizes;
+  manifest.resource_measurement = passMeasurement();
+  manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
+  manifest.security_negative = { missing_capability: "rejected", wrong_host: "rejected", wrong_origin: "rejected", expired_ticket: "rejected", replayed_ticket: "rejected", get_status: "rejected" };
+  manifest.lifecycle = Object.fromEntries(["single_owner", "recovery", "reload_preserves_state", "state_preserved", "cleanup_preserve", "cleanup_remove", "command_exit_no_second_owner", "daemon_survived_browser_quit", "daemon_survived_tauri_quit", "browser_hidden_no_periodic", "tauri_background_no_periodic"].map((key) => [key, true]));
+  manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: "c".repeat(64), rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: "b".repeat(64), rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return fixture;
 };
-
 const validateSelected = (fixture: { docs: string; bundle: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" });
 const validateBare = (fixture: { docs: string }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" });
 const writeEvidence = (fixture: { bundle: string }, values: Record<string, unknown>) => {
@@ -57,32 +66,41 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   if (measurement && typeof measurement === "object") {
     const value = measurement as Record<string, any>;
     const pids = [10, 11, 12];
+    Object.assign(value, { ...passMeasurement(), ...value });
+    value.window_ms = 5000;
+    value.actual_window_ms = Math.max(5000, value.actual_window_ms ?? 0);
+    value.settling = { ...passMeasurement().settling, ...value.settling };
+    value.quiescence = { ...passMeasurement().quiescence, ...value.quiescence };
+    value.budgets = resourceProfile.budgets;
     value.schema ??= "C0IdleResourceMeasurementV1";
     value.roles ??= {};
     value.cpu_samples ??= {};
     value.wakeups ??= {};
-    value.before = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
-    value.after = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
-    value.per_pid_deltas = pids.map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 }));
-    value.footprint = { available: true, samples: pids.map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 };
-    value.process_count = 3;
-    value.total_rss_bytes = 3;
-    value.cpu_percent_sum_sample = 0;
-    value.network = { available: true, count: 0 };
-    value.file_activity = { available: true, count: 0 };
-    value.budgets = { max_process_count: 3, max_total_rss_bytes: 3, max_cpu_percent_sum: 0, max_network_connections: 0, max_file_activity_events: 0, max_total_footprint_bytes: 3 };
+      if (!value.before?.length) value.before = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
+      if (!value.after?.length) value.after = pids.map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0, disk_read_bytes: 0, disk_write_bytes: 0 }));
+      if (!value.per_pid_deltas?.length) value.per_pid_deltas = pids.map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 }));
+      if (!value.footprint?.samples?.length) value.footprint = { available: true, samples: pids.map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 };
+      if (value.process_count === undefined || value.process_count < 1) value.process_count = 3;
+      if (value.total_rss_bytes === undefined || value.total_rss_bytes < 1) value.total_rss_bytes = 3;
+      if (value.cpu_percent_sum_sample === undefined) value.cpu_percent_sum_sample = 0;
+      if (!value.cpu_samples?.length) value.cpu_samples = [{ pid: 10, cpu_percent: 0 }];
+      if (!value.network) value.network = { available: true, count: 0 };
+      if (!value.file_activity) value.file_activity = { available: true, count: 0 };
+     value.budgets ??= resourceProfile.budgets;
     value.budget_pass = true;
   }
-  for (const [name, value] of Object.entries(values)) writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
-  const screenshot = "evidence/tauri.png";
-  const screenshotBytes = Buffer.alloc(1024);
-  Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).copy(screenshotBytes);
-  screenshotBytes.writeUInt32BE(200, 16);
-  screenshotBytes.writeUInt32BE(100, 20);
-  writeFileSync(join(fixture.bundle, screenshot), screenshotBytes);
+   for (const [name, value] of Object.entries(values)) writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
+   if (!measurement) writeFileSync(join(fixture.bundle, "evidence/resource-measurement.json"), `${JSON.stringify(manifest.resource_measurement)}\n`);
+   const screenshot = "evidence/tauri.png";
+   const screenshotBytes = png(200, 100);
+   writeFileSync(join(fixture.bundle, screenshot), screenshotBytes);
+   const projectionPath = "evidence/tauri.json";
+   writeFileSync(join(fixture.bundle, projectionPath), JSON.stringify({ rendered_text: "Enclavis Connect connectd is healthy 0 attached agents", indicator_state: "healthy", indicator_color: "rgb(136, 213, 167)" }));
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
   const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
+  Object.assign(tauri, { exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: "b".repeat(64), unavailable_rendered_projection: { text: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" } }); browser.exact_ui_build_sha256 = "c".repeat(64);
+  if (browser.unavailable_rendered_projection) Object.assign(browser.unavailable_rendered_projection, { connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped" });
   tauri.screenshot_evidence = screenshot;
   tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, screenshot)));
   tauri.tauri_status_snapshot_digest = sha(JSON.stringify(tauri));
@@ -93,9 +111,10 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   writeFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), `${JSON.stringify(tauri)}\n`);
   writeFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), `${JSON.stringify(owner)}\n`);
   manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => entry.path !== screenshot).map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
-  manifest.evidence_files.push({ path: screenshot, sha256: sha(readFileSync(join(fixture.bundle, screenshot))) });
-  manifest.resource_measurement = values["resource-measurement.json"];
-  manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true } };
+   manifest.evidence_files.push({ path: screenshot, sha256: sha(readFileSync(join(fixture.bundle, screenshot))) });
+   manifest.evidence_files.push({ path: projectionPath, sha256: sha(readFileSync(join(fixture.bundle, projectionPath))) });
+   manifest.resource_measurement = values["resource-measurement.json"] ?? measurement ?? manifest.resource_measurement;
+   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: "c".repeat(64), rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: "b".repeat(64), rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
 };
 const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
@@ -104,16 +123,12 @@ const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
   const path = join(fixture.bundle, `evidence/${name}`);
   manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === `evidence/${name}` ? { ...entry, sha256: sha(readFileSync(path)) } : entry);
   writeFileSync(manifestPath, JSON.stringify(manifest));
-};
-const syntheticSample = (footprint: number, diskRead = 0) => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? footprint : 1, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 })), by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 }])) } });
+}; const syntheticSample = (footprint: number, diskRead = 0) => ({ processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? footprint : 1, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 })), by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 }])) } });
 const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, options: { timeout?: number; quiescence?: number; tickMs?: number } = {}) => {
-  let clock = 0;
-  let phase: "settling" | "window" = "settling";
-  const tickMs = options.tickMs ?? 100;
-  return { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => sample(phase), sleep: async (milliseconds: number) => { if (milliseconds === 5 || milliseconds === 5000) phase = "window"; clock += tickMs; }, now: () => (clock += tickMs), networkConnections: async () => ({ available: true, count: 0 }), timeout: options.timeout, quiescence: options.quiescence };
+  let clock = 0; let phase: "settling" | "window" = "settling";
+  const tickMs = options.tickMs ?? 100; return { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => sample(phase), sleep: async (milliseconds: number) => { if (milliseconds === 5 || milliseconds === 5000) phase = "window"; clock += tickMs; }, now: () => (clock += tickMs), networkConnections: async () => ({ available: true, count: 0 }), timeout: options.timeout, quiescence: options.quiescence };
 };
-
-describe("C0-LIVE fail-closed validation", () => {
+if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validation", () => {
   it.each([failedLiveError("executed assertion"), blockedLiveError("unavailable prerequisite")])("records the typed live verdict and exits nonzero", async (error) => {
     let exitCode = 0;
     const verdict = error.verdict;
@@ -420,9 +435,8 @@ describe("C0-LIVE fail-closed validation", () => {
         now: () => clock,
       },
     })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached", readiness: { missing_pids: [10, 11] } } } });
-  });
-
-  it("fails closed when one readiness pid is absent from available samples", async () => {
+   });
+   it("fails closed when one readiness pid is absent from available samples", async () => {
     let clock = 0;
     await expect(measureIdleResources({
       appPid: 10,
@@ -526,7 +540,7 @@ describe("C0-LIVE fail-closed validation", () => {
       const manifestPath = join(fixture.bundle, "manifest.json");
        let manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-        manifest.schema = "LiveProofV2";
+         manifest.schema = "LiveProofV3";
       manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
       manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
       manifest.artifact_sizes = inventory.sizes;
@@ -583,70 +597,55 @@ describe("C0-LIVE fail-closed validation", () => {
         writeFileSync(manifestPath, JSON.stringify(manifest));
         report.footprint.total_phys_footprint_bytes = 128000001;
        report.footprint.samples[0].phys_footprint_bytes = 127999999;
-       report.budget_pass = true;
-       writeFileSync(measurement, `${JSON.stringify(report)}\n`);
-       manifest.resource_measurement = report;
-       manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/resource-measurement.json" ? { ...entry, sha256: sha(readFileSync(measurement)) } : entry);
-       writeFileSync(manifestPath, JSON.stringify(manifest));
-       expect(() => validateSelected(fixture)).toThrow(/physical footprint is over budget/);
-    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
-  });
-  it("uses one-shot C0 capture per launch", () => {
-    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
-    expect(source).toContain("screenshot_started");
-    expect(source).toContain("Mutex<C0ObservationState>");
-  });
-  it("keeps a recorded C0 screenshot error in later observations", () => {
-    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
-    expect(source).toContain("screenshot_error: Option<String>");
-    expect(source).toContain("error.or_else(|| state.screenshot_error.clone())");
-  });
-  it("accepts only an honestly blocked structural bundle", () => {
-    const fixture = makeBlocked();
-    try { expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).not.toThrow(); }
-    finally { rmSync(fixture.temp, { recursive: true, force: true }); }
-  });
-  it("rejects a corrupted digest during bare structural validation", () => {
-    const fixture = makeBlocked();
-    try {
-      const manifestPath = join(fixture.bundle, "manifest.json");
-      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      manifest.artifacts = { dmg_sha256: "deadbeef".repeat(8), npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
-      writeFileSync(manifestPath, JSON.stringify(manifest));
-      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).toThrow(/manifest artifact digests are not inventory-bound/);
-    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
-  });
-  it("rejects a home directory path in V2 JSON evidence", () => {
-    const fixture = makeBlocked();
-    try {
-      const manifestPath = join(fixture.bundle, "manifest.json");
-      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-       manifest.schema = "LiveProofV2";
-      manifest.verdict = "fail";
-      delete manifest.blockers;
-      delete manifest.executed_attempts;
-      delete manifest.unexecuted_requirements;
-      const evidencePath = join(fixture.bundle, "evidence/failure.json");
-      writeFileSync(evidencePath, JSON.stringify({ path: process.env.HOME ?? join("/", "Users", "private") }));
-      manifest.evidence_files[0].sha256 = sha(readFileSync(evidencePath));
-      writeFileSync(manifestPath, JSON.stringify(manifest));
+       report.budget_pass = true;       writeFileSync(measurement, `${JSON.stringify(report)}\n`);
+       manifest.resource_measurement = report;       manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === "evidence/resource-measurement.json" ? { ...entry, sha256: sha(readFileSync(measurement)) } : entry);
+       writeFileSync(manifestPath, JSON.stringify(manifest));       expect(() => validateSelected(fixture)).toThrow(/physical footprint is over budget/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }  });
+  it("uses one-shot C0 capture per launch", () => {    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");
+    expect(source).toContain("screenshot_started");    expect(source).toContain("Mutex<C0ObservationState>");
+  });  it("keeps a recorded C0 screenshot error in later observations", () => {
+    const source = readFileSync(join(root, "apps/desktop/src-tauri/src/lib.rs"), "utf8");    expect(source).toContain("screenshot_error: Option<String>");
+    expect(source).toContain("error.or_else(|| state.screenshot_error.clone())");  });
+  it("accepts only an honestly blocked structural bundle", () => {    const fixture = makeBlocked();
+    try { expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).not.toThrow(); }    finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });  it("rejects a corrupted digest during bare structural validation", () => {
+    const fixture = makeBlocked();    try {
+      const manifestPath = join(fixture.bundle, "manifest.json");      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));      manifest.artifacts = { dmg_sha256: "deadbeef".repeat(8), npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+      writeFileSync(manifestPath, JSON.stringify(manifest));      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs], { cwd: root, stdio: "pipe" })).toThrow(/manifest artifact digests are not inventory-bound/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }  });
+  it("rejects a home directory path in V2 JSON evidence", () => {    const fixture = makeBlocked();
+    try {      const manifestPath = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));        manifest.schema = "LiveProofV2";
+      manifest.verdict = "fail";      delete manifest.blockers;
+      delete manifest.executed_attempts;      delete manifest.unexecuted_requirements;
+      const evidencePath = join(fixture.bundle, "evidence/failure.json");      writeFileSync(evidencePath, JSON.stringify({ path: process.env.HOME ?? join("/", "Users", "private") }));
+      manifest.evidence_files[0].sha256 = sha(readFileSync(evidencePath));      writeFileSync(manifestPath, JSON.stringify(manifest));
       expect(() => validateBare(fixture)).toThrow();
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-  it("validates all three committed C0 bundles without selecting one", () => {
-    for (const artifactSet of ["4ac0c44a72f37bd8a880d19243c45059a2c763cc65688a0a5754a0020cbf9a43", "4b3facb7aaa918ff2fd1fea707e67a192059a645efaee32f445a91ff873323a3", "a83c3d53653e838bc89be304bfbdfc36b4f434d596b38630a3228f3adb9e6ced"]) {
-      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--artifact-set", artifactSet], { cwd: root, stdio: "pipe" })).not.toThrow();
-    }
-   });
+   it("enumerates every tracked C0 bundle without a handwritten list", () => {
+      const temp = mkdtempSync(join(tmpdir(), "enclavis-tracked-live-proof-test-"));
+      try {
+        const proofRoot = join(temp, "docs/live-proof");
+        const tracked = execFileSync("git", ["ls-files", "docs/live-proof"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+        for (const file of tracked) {
+          const target = join(temp, file);
+          mkdirSync(join(target, ".."), { recursive: true });
+          copyFileSync(join(root, file), target);
+        }
+        const result = spawnSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), proofRoot], { cwd: root, encoding: "utf8" });
+        expect(result.status).toBe(0);
+        expect(`${result.stdout}${result.stderr}`).toContain("structural=5 fail=0");
+      } finally { rmSync(temp, { recursive: true, force: true }); }
+    });
    it("rejects a recorded indicator that disagrees with daemon status without selecting a bundle", () => {
     const fixture = makePassShape();
     try {
       const manifestPath = join(fixture.bundle, "manifest.json");
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-      manifest.schema = "LiveProofV1";
-      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
+       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+        manifest.schema = "LiveProofV3";      manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
       manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
       manifest.artifact_sizes = inventory.sizes;
       manifest.idle_behavior = { schema: "C0IdleRefreshBehaviorV1", status: "pass", hidden_periodic_calls: 0, overlap_calls: 1 };
@@ -674,8 +673,8 @@ describe("C0-LIVE fail-closed validation", () => {
     try {
       const manifestPath = join(fixture.bundle, "manifest.json");
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-      manifest.schema = "LiveProofV1";
+       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+        manifest.schema = "LiveProofV3";
       manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
       manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
       manifest.artifact_sizes = inventory.sizes;
@@ -709,8 +708,8 @@ describe("C0-LIVE fail-closed validation", () => {
     try {
       const manifestPath = join(fixture.bundle, "manifest.json");
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-      const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-      manifest.schema = "LiveProofV1";
+       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
+        manifest.schema = "LiveProofV3";
       manifest.artifacts = { dmg_sha256: inventory.artifacts[0].sha256, npm_sha256: inventory.artifacts[1].sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 };
       manifest.release = { status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", c5_claim_eligible: false };
       manifest.artifact_sizes = inventory.sizes;
@@ -797,3 +796,4 @@ describe("C0-LIVE fail-closed validation", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });
+export { makeBlocked, makePassShape, refreshEvidenceHash, validateBare, validateSelected, png, writeEvidence };
