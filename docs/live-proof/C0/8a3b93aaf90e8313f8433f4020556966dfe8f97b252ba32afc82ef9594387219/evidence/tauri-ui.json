@@ -1,0 +1,123 @@
+{
+  "host": "tauri",
+  "status": "pass",
+  "launch_services": "open -na <installed-app>",
+  "rendered_projection": {
+    "text": "ENCLAVIS CONNECT\n\nOne local connection point.\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is healthy\nunix-domain · database owner connectd\n01\nConnections\n0 models · 0 tool sources\n\n02\nCatalogue\n0 models · 0 tools\n\n03\nAgents\n0 attached agents\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)"
+  },
+  "rendered_window_title": "Enclavis Connect",
+  "status_snapshot": {
+    "browser": {
+      "origin": "http://127.0.0.1:63409",
+      "transport": "authenticated-same-origin"
+    },
+    "credentialStore": {
+      "available": true,
+      "mode": "os-credential-store",
+      "secretMaterialRead": false
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 1
+    },
+    "product": {
+      "agentAccess": {
+        "agents": [],
+        "schema": "AgentSnapshotV1",
+        "status": "empty"
+      },
+      "catalogue": {
+        "authorityRevision": 0,
+        "models": [],
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "tools": []
+      },
+      "connections": {
+        "authorityId": "local",
+        "generation": 0,
+        "models": [],
+        "schema": "ConnectionSnapshotV1",
+        "status": "empty",
+        "toolSources": []
+      },
+      "daemon": {
+        "mode": "empty",
+        "socketTransport": "unix-domain",
+        "status": "healthy"
+      },
+      "schema": "ProductProjectionV1"
+    },
+    "schema": "ControlStatusV1"
+  },
+  "refresh_process_id": 2808,
+  "refresh_process_id_after_hidden": 2808,
+  "refresh_process_id_after_foreground": 2808,
+  "refresh_count_before_background": 1,
+  "refresh_count_after_hidden": 1,
+  "refresh_count_after_foreground": 2,
+  "screenshot_refresh_count": 1,
+  "screenshot_captured_at_refresh_count": 1,
+  "foreground_screenshot_captured_at_refresh_count": 2,
+  "foreground_indicator_state": "healthy",
+  "foreground_status_snapshot_present": true,
+  "foreground_status_snapshot": {
+    "browser": {
+      "origin": "http://127.0.0.1:63409",
+      "transport": "authenticated-same-origin"
+    },
+    "credentialStore": {
+      "available": true,
+      "mode": "os-credential-store",
+      "secretMaterialRead": false
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 1
+    },
+    "product": {
+      "agentAccess": {
+        "agents": [],
+        "schema": "AgentSnapshotV1",
+        "status": "empty"
+      },
+      "catalogue": {
+        "authorityRevision": 0,
+        "models": [],
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "tools": []
+      },
+      "connections": {
+        "authorityId": "local",
+        "generation": 0,
+        "models": [],
+        "schema": "ConnectionSnapshotV1",
+        "status": "empty",
+        "toolSources": []
+      },
+      "daemon": {
+        "mode": "empty",
+        "socketTransport": "unix-domain",
+        "status": "healthy"
+      },
+      "schema": "ProductProjectionV1"
+    },
+    "schema": "ControlStatusV1"
+  },
+  "foreground_status_snapshot_digest": "9eec3fd939f803079f4029d9c25aa286486c6f2ee7883af1f204b9f655ce81d3",
+  "screenshot_evidence": "evidence/tauri-refresh-proof.png",
+  "screenshot_sha256": "8a2e8e098fc3224eb48f49c789f3333aff3b0d7a2fad80024b14cb2a0e6afc5a",
+  "exact_app_executable_sha256": "212252b0d48305e65cd7db0b16110bb73a29b3096db24c356c196b6926bee280",
+  "exact_sidecar_sha256": "c1a045f9da1bfcabd84b0e179a400d47d2ed9a666839d55bf828a2a9923e812e",
+  "exact_ui_build_sha256": "8bbc5684e7323661daff570e6301fda1e6466a29e1b2eb1b56517a4dd309002a",
+  "tauri_status_snapshot_digest": "9eec3fd939f803079f4029d9c25aa286486c6f2ee7883af1f204b9f655ce81d3",
+  "indicator_state": "healthy",
+  "unavailable_rendered_projection": {
+    "text": "ENCLAVIS CONNECT\n\nOne local connection point.\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is unavailable\nWaiting for the one local owner\n01\nConnections\nUnavailable while connectd is stopped\n\n02\nCatalogue\nUnavailable while connectd is stopped\n\n03\nAgents\nUnavailable while connectd is stopped\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
+    "indicator": "unavailable",
+    "indicator_color": "rgb(224, 122, 122)"
+  }
+}
