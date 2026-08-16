@@ -1,0 +1,90 @@
+{
+  "preflight": {
+    "production": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+      "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+      "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+      "install_destination": {
+        "path": "<absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    },
+    "sandbox": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "install_destination": {
+        "path": "<private-redacted>/enclavis-connect-c0-live-WiHIkE<absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    }
+  },
+  "lock_probes": {
+    "initial": "contended",
+    "recovery": "contended",
+    "terminal": "acquired"
+  },
+  "listener_observations": {
+    "initial": {
+      "daemon_pid": 66635,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "connectd- 66635  <private-redacted>   17u  IPv4 0x893d5b511d3b4fc3      0t0  TCP 127.0.0.1:61491 (LISTEN)"
+      ],
+      "observations": [
+        {
+          "pid": 66635,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    },
+    "recovery": {
+      "daemon_pid": 73001,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "connectd- 73001  <private-redacted>   17u  IPv4 0x893d5b511d3b4fc3      0t0  TCP 127.0.0.1:61753 (LISTEN)"
+      ],
+      "observations": [
+        {
+          "pid": 73001,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    }
+  },
+  "process_executable_hashes": {
+    "initial": {
+      "tauri": {
+        "pid": 68355,
+        "sha256": "48aa24b3c24f879e53697ec91eff68043367614056efa94515b4ce24b4e69611"
+      },
+      "daemon": {
+        "pid": 66635,
+        "sha256": "22fcf891bacea07bd57138478820e858760396d45daf5bee703670fd24c98247"
+      }
+    },
+    "recovery": {
+      "tauri": {
+        "pid": 73192,
+        "sha256": "48aa24b3c24f879e53697ec91eff68043367614056efa94515b4ce24b4e69611"
+      },
+      "daemon": {
+        "pid": 73001,
+        "sha256": "22fcf891bacea07bd57138478820e858760396d45daf5bee703670fd24c98247"
+      }
+    }
+  }
+}
