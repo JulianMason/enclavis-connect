@@ -8,7 +8,7 @@ import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { containsHostPath } from "./host-path.mjs";
-import { parseNetworkConnection } from "./idle-resource-measure.mjs";
+import { isAllowedLoopbackListener, parseNetworkConnection } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -28,6 +28,7 @@ const schemas = new Map([
   ["LiveProofV2", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"))],
   ["LiveProofV3", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v3.schema.json"), "utf8"))],
   ["LiveProofV4", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v4.schema.json"), "utf8"))],
+  ["LiveProofV5", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v5.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -42,7 +43,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 4;
+const currentLiveProofVersion = 5;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -52,16 +53,16 @@ const checkChecklist = (group, entries) => {
   if (failed.length) fail(`${group}: ${failed.map((entry) => `${entry.label} observed=${observedValue(entry.observed)} expected=${entry.expected}`).join(", ")}`);
 };
 const networkFacts = (value) => ({ available: value?.available, count: value?.count, observed_count: value?.observed_count, allowed_loopback_count: value?.allowed_loopback_count, connections: value?.connections, observations: value?.observations });
-const checkListenerObservation = (label, value, daemonPid) => {
+const checkListenerObservation = (label, value, daemonPid, strict = true) => {
   if (!value || value.available !== true || !Array.isArray(value.connections) || !Array.isArray(value.observations)) fail(`${label}.raw_observation is incomplete`);
   const parsed = value.connections.map(parseNetworkConnection);
   if (!parsed.every((entry) => entry.pid > 0) || !equal(parsed, value.observations)) fail(`${label}.structured_observation does not reconcile with the full lsof set`);
-  const unexpected = parsed.filter((entry) => !entry.loopback && !entry.listening);
+  const unexpected = strict ? parsed.filter((entry) => !isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => !entry.loopback && !entry.listening);
   const loopback = parsed.filter((entry) => entry.loopback);
-  const listeners = parsed.filter((entry) => entry.loopback && entry.listening);
+  const listeners = strict ? parsed.filter((entry) => isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => entry.loopback && entry.listening);
   checkChecklist(`${label} listener observations`, [
     { label: `${label}.observed_count`, pass: value.observed_count === parsed.length, observed: value.observed_count, expected: parsed.length },
-    { label: `${label}.allowed_loopback_count`, pass: value.allowed_loopback_count === loopback.length, observed: value.allowed_loopback_count, expected: loopback.length },
+    { label: `${label}.allowed_loopback_count`, pass: value.allowed_loopback_count === (strict ? listeners.length : loopback.length), observed: value.allowed_loopback_count, expected: strict ? listeners.length : loopback.length },
     { label: `${label}.unexpected_traffic_count`, pass: value.count === unexpected.length && unexpected.length === 0, observed: value.count, expected: 0 },
     { label: `${label}.listener_count`, pass: listeners.length === 1, observed: listeners.length, expected: 1 },
     { label: `${label}.listener_owner_pid`, pass: listeners.length === 1 && listeners[0].pid === daemonPid, observed: listeners[0]?.pid, expected: daemonPid },
@@ -73,10 +74,17 @@ const checkExecutableSet = (label, value, expectedApp, expectedDaemon) => checkC
   { label: `${label}.daemon_pid`, pass: Number.isInteger(value?.daemon?.pid) && value.daemon.pid > 0, observed: value?.daemon?.pid, expected: "positive integer" },
   { label: `${label}.daemon_sha256`, pass: value?.daemon?.sha256 === expectedDaemon, observed: value?.daemon?.sha256, expected: expectedDaemon },
 ]);
-const renderedAgreement = (value) => ({ daemon: value?.daemon, connections: value?.connections, catalogue: value?.catalogue, agents: value?.agents, indicator: value?.indicator });
-const checkCrossHostAgreement = (label, browserSnapshot, tauriSnapshot, browserProjection, tauriProjection) => checkChecklist(`${label} cross-host agreement`, [
+const renderedAgreement = (value) => value;
+const legacyRenderedAgreement = (value) => ({ daemon: value?.daemon, connections: value?.connections, catalogue: value?.catalogue, agents: value?.agents, indicator: value?.indicator });
+const renderedProjectionFields = ["daemon", "connections", "catalogue", "agents", "indicator", "indicator_color", "transport"];
+const requireRenderedProjection = (label, value) => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) fail(`${label} rendered projection is missing`);
+  for (const field of renderedProjectionFields) if (typeof value[field] !== "string") fail(`${label} rendered projection is missing ${field}`);
+  return value;
+};
+const checkCrossHostAgreement = (label, browserSnapshot, tauriSnapshot, browserProjection, tauriProjection, full = false) => checkChecklist(`${label} cross-host agreement`, [
   { label: `${label}.product_snapshot`, pass: equal(browserSnapshot?.product, tauriSnapshot?.product), observed: equal(browserSnapshot?.product, tauriSnapshot?.product), expected: true },
-  { label: `${label}.rendered_projection`, pass: equal(renderedAgreement(browserProjection), renderedAgreement(tauriProjection)), observed: equal(renderedAgreement(browserProjection), renderedAgreement(tauriProjection)), expected: true },
+  { label: `${label}.rendered_projection`, pass: equal(full ? renderedAgreement(browserProjection) : legacyRenderedAgreement(browserProjection), full ? renderedAgreement(tauriProjection) : legacyRenderedAgreement(tauriProjection)), observed: equal(full ? renderedAgreement(browserProjection) : legacyRenderedAgreement(browserProjection), full ? renderedAgreement(tauriProjection) : legacyRenderedAgreement(tauriProjection)), expected: true },
 ]);
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
@@ -194,9 +202,15 @@ const checkBundle = async (dir, tierB) => {
      if (manifest.expires_at && Date.parse(manifest.expires_at) <= Date.now()) fail("proof is expired");
    }
    if (version < 2) return "structural";
-   if (version >= 4) {
+   if (version >= 4 && manifest.verdict === "pass") {
      const preflight = readEvidence(dir, evidence, "preflight.json");
-     checkChecklist("clean-state preflight", [
+     if (version >= 5) checkChecklist("clean-state preflight", [
+       { label: "preflight.production.label_loaded", pass: preflight.production?.label_loaded === false, observed: preflight.production?.label_loaded, expected: false },
+       { label: "preflight.production.plist_exists", pass: preflight.production?.plist_exists === false, observed: preflight.production?.plist_exists, expected: false },
+       { label: "preflight.production.control_socket_exists", pass: preflight.production?.control_socket_exists === false, observed: preflight.production?.control_socket_exists, expected: false },
+       { label: "preflight.production.data_directory_exists", pass: preflight.production?.data_directory_exists === false, observed: preflight.production?.data_directory_exists, expected: false },
+       { label: "preflight.production.install_destination.exists", pass: preflight.production?.install_destination?.exists === false, observed: preflight.production?.install_destination?.exists, expected: false },
+     ]); else checkChecklist("clean-state preflight", [
        { label: "preflight.production_label_loaded", pass: preflight.production_label_loaded === false, observed: preflight.production_label_loaded, expected: false },
        { label: "preflight.production_plist_exists", pass: preflight.production_plist_exists === false, observed: preflight.production_plist_exists, expected: false },
        { label: "preflight.configured_socket_exists", pass: preflight.configured_socket_exists === false, observed: preflight.configured_socket_exists, expected: false },
@@ -219,8 +233,8 @@ const checkBundle = async (dir, tierB) => {
     ]);
     checkExecutableSet("initial", acceptance?.process_executable_hashes?.initial, inventory.app_executable_sha256, inventory.daemon_sidecar_sha256);
     checkExecutableSet("recovery", acceptance?.process_executable_hashes?.recovery, inventory.app_executable_sha256, inventory.daemon_sidecar_sha256);
-    checkListenerObservation("initial", acceptance?.listener_observations?.initial, measurement.daemon_pid);
-    checkListenerObservation("recovery", acceptance?.listener_observations?.recovery, lifecycle.recovered_pid);
+    checkListenerObservation("initial", acceptance?.listener_observations?.initial, measurement.daemon_pid, version >= 5);
+    checkListenerObservation("recovery", acceptance?.listener_observations?.recovery, lifecycle.recovered_pid, version >= 5);
     if (!equal(networkFacts(acceptance?.listener_observations?.initial), networkFacts(measurement.network))) fail("initial listener observations do not reconcile with resource measurement");
   }
     const releaseArtifactSizesMatch = equal(manifest.artifact_sizes, release.artifact_sizes);
@@ -262,7 +276,10 @@ const checkBundle = async (dir, tierB) => {
     if (version >= 4 && measurement.per_pid_deltas.some((delta) => delta.executable_sha256_before !== delta.executable_sha256_after)) fail("idle resource executable identity deltas do not reconcile with the measured process window");
     const footprintPids = measurement.footprint.samples.map((sample) => sample.pid);
     if (footprintPids.length !== measuredPids.size || new Set(footprintPids).size !== footprintPids.length || footprintPids.some((pid) => !measuredPids.has(pid)) || measurement.footprint.total_phys_footprint_bytes !== measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0)) fail("idle resource footprint samples do not cover the measured process set");
-       const reconstructed = { process_count: measurement.after.length, total_rss_bytes: measurement.after.reduce((sum, sample) => sum + sample.rss_bytes, 0), cpu_percent_sum_sample: measurement.after.reduce((sum, sample) => sum + sample.cpu_percent, 0), total_phys_footprint_bytes: measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0), network_count: measurement.network.connections.filter((line) => !/127\.0\.0\.1|\[?::1\]?/.test(line) && !/\(LISTEN\)/.test(line)).length, file_activity_count: measurement.per_pid_deltas.reduce((count, delta) => count + (delta.disk_read_bytes_delta > 0 || delta.disk_write_bytes_delta > 0 ? 1 : 0), 0) };
+       const networkCount = version >= 5
+         ? measurement.network.connections.map(parseNetworkConnection).filter((entry) => !isAllowedLoopbackListener(entry, measurement.daemon_pid)).length
+         : measurement.network.connections.filter((line) => !/127\.0\.0\.1|\[?::1\]?/.test(line) && !/\(LISTEN\)/.test(line)).length;
+       const reconstructed = { process_count: measurement.after.length, total_rss_bytes: measurement.after.reduce((sum, sample) => sum + sample.rss_bytes, 0), cpu_percent_sum_sample: measurement.after.reduce((sum, sample) => sum + sample.cpu_percent, 0), total_phys_footprint_bytes: measurement.footprint.samples.reduce((sum, sample) => sum + sample.phys_footprint_bytes, 0), network_count: networkCount, file_activity_count: measurement.per_pid_deltas.reduce((count, delta) => count + (delta.disk_read_bytes_delta > 0 || delta.disk_write_bytes_delta > 0 ? 1 : 0), 0) };
       if (version >= 3 && (measurement.process_count !== reconstructed.process_count || measurement.total_rss_bytes !== reconstructed.total_rss_bytes || measurement.cpu_percent_sum_sample !== reconstructed.cpu_percent_sum_sample || measurement.footprint.total_phys_footprint_bytes !== reconstructed.total_phys_footprint_bytes || measurement.network.count !== reconstructed.network_count || measurement.file_activity.count !== reconstructed.file_activity_count)) fail("idle resource recorded aggregate does not reconcile with lowest-level samples");
      if (version >= 3 && reconstructed.total_phys_footprint_bytes > resourceProfile.budgets.max_total_footprint_bytes) fail("idle resource physical footprint is over budget");
       const independentlyComputedBudgetPass = reconstructed.process_count <= resourceProfile.budgets.max_process_count && reconstructed.total_rss_bytes <= resourceProfile.budgets.max_total_rss_bytes && reconstructed.cpu_percent_sum_sample <= resourceProfile.budgets.max_cpu_percent_sum && measurement.network.available === true && reconstructed.network_count <= resourceProfile.budgets.max_network_connections && measurement.file_activity.available === true && reconstructed.file_activity_count <= resourceProfile.budgets.max_file_activity_events && reconstructed.total_phys_footprint_bytes <= resourceProfile.budgets.max_total_footprint_bytes;
@@ -274,6 +291,14 @@ const checkBundle = async (dir, tierB) => {
     const tauriSidecarIdentityMatches = /^[0-9a-f]{64}$/.test(tauri.exact_sidecar_sha256 ?? "") && tauri.exact_sidecar_sha256 === inventory.daemon_sidecar_sha256;
     const foregroundStatusSnapshotPresent = tauri.foreground_status_snapshot !== null && typeof tauri.foreground_status_snapshot === "object" && !Array.isArray(tauri.foreground_status_snapshot);
     const foregroundStatusSnapshotDigest = foregroundStatusSnapshotPresent ? sha(JSON.stringify(tauri.foreground_status_snapshot)) : null;
+    if (version >= 5) {
+      const browserProjection = requireRenderedProjection("browser", browser.rendered_projection);
+      const tauriProjection = requireRenderedProjection("Tauri", tauri.rendered_projection);
+      checkChecklist("manifest rendered projections", [
+        { label: "manifest.host_adapters.browser.rendered_projection", pass: equal(manifest.host_adapters?.browser?.rendered_projection, browserProjection), observed: equal(manifest.host_adapters?.browser?.rendered_projection, browserProjection), expected: true },
+        { label: "manifest.host_adapters.tauri.rendered_projection", pass: equal(manifest.host_adapters?.tauri?.rendered_projection, tauriProjection), observed: equal(manifest.host_adapters?.tauri?.rendered_projection, tauriProjection), expected: true },
+      ]);
+    }
     checkChecklist("host observations", [
       { label: "browser.observer", pass: browser.observer === "Chrome CDP", observed: browser.observer, expected: "Chrome CDP" },
       { label: "browser.status", pass: browser.status === "pass", observed: browser.status, expected: "pass" },
@@ -301,7 +326,7 @@ const checkBundle = async (dir, tierB) => {
       { label: "tauri.exact_ui_build_sha256", pass: tauri.exact_ui_build_sha256 === inventory.ui_build_sha256, observed: tauri.exact_ui_build_sha256, expected: inventory.ui_build_sha256 },
       { label: "manifest.host_adapters.tauri.ui_build_sha256", pass: manifest.host_adapters?.tauri?.ui_build_sha256 === inventory.ui_build_sha256, observed: manifest.host_adapters?.tauri?.ui_build_sha256, expected: inventory.ui_build_sha256 },
     ]);
-    if (version >= 4) checkCrossHostAgreement("initial", browser.browser_status_snapshot, tauri.status_snapshot, browser.rendered_projection, tauri.rendered_projection);
+    if (version >= 4) checkCrossHostAgreement("initial", browser.browser_status_snapshot, tauri.status_snapshot, browser.rendered_projection, tauri.rendered_projection, version >= 5);
     const ownerPresence = [
       { label: "owner.browser", pass: owner.browser !== null && typeof owner.browser === "object" && !Array.isArray(owner.browser), observed: presenceOf(owner.browser), expected: "object" },
       { label: "owner.tauri", pass: owner.tauri !== null && typeof owner.tauri === "object" && !Array.isArray(owner.tauri), observed: presenceOf(owner.tauri), expected: "object" },
@@ -327,14 +352,18 @@ const checkBundle = async (dir, tierB) => {
        { label: "tauri.foreground_status_snapshot_digest", pass: /^[0-9a-f]{64}$/.test(tauri.foreground_status_snapshot_digest ?? "") && tauri.foreground_status_snapshot_digest === foregroundStatusSnapshotDigest, observed: tauri.foreground_status_snapshot_digest, expected: foregroundStatusSnapshotDigest },
        { label: "tauri.foreground_status_snapshot.product.daemon.status", pass: tauri.foreground_status_snapshot?.product?.daemon?.status === "healthy", observed: tauri.foreground_status_snapshot?.product?.daemon?.status, expected: "healthy" },
      ]);
-       if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped"))) fail("Tauri rendered indicator or unavailable projection is incomplete");
+       if (version >= 3 && transcriptVersionNumber >= currentTranscriptVersion && (tauri.indicator_state !== owner.tauri.indicator_state || tauri.unavailable_rendered_projection?.indicator !== "unavailable" || !tauri.unavailable_rendered_projection?.indicator_color || tauri.unavailable_rendered_projection.indicator_color === tauri.rendered_projection?.indicator_color || (version >= 5 ? !["connections", "catalogue", "agents"].every((key) => String(tauri.unavailable_rendered_projection?.[key] ?? "").includes("Unavailable while connectd is stopped")) : !String(tauri.unavailable_rendered_projection?.text).includes("Unavailable while connectd is stopped")))) fail("Tauri rendered indicator or unavailable projection is incomplete");
    checkScreenshot(dir, evidence, tauri);
   if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
     const recoveryObject = lifecycle.recovery;
     const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
     const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));
     const recoveryDigest = sha(JSON.stringify(recoveryObject));
-    if (version >= 4) checkCrossHostAgreement("recovery", recoveryObject.browser_status_snapshot, recoveryObject.tauri_status_snapshot, recoveryObject.browser_rendered_projection, recoveryObject.tauri_rendered_projection);
+    if (version >= 5) {
+      requireRenderedProjection("recovery browser", recoveryObject.browser_rendered_projection);
+      requireRenderedProjection("recovery Tauri", recoveryObject.tauri_rendered_projection);
+      checkCrossHostAgreement("recovery", recoveryObject.browser_status_snapshot, recoveryObject.tauri_status_snapshot, recoveryObject.browser_rendered_projection, recoveryObject.tauri_rendered_projection, true);
+    } else if (version >= 4) checkCrossHostAgreement("recovery", recoveryObject.browser_status_snapshot, recoveryObject.tauri_status_snapshot, recoveryObject.browser_rendered_projection, recoveryObject.tauri_rendered_projection);
     checkChecklist("owner snapshots", [
       { label: "owner.browser.digest", pass: owner.browser.digest === browserSnapshotDigest, observed: owner.browser.digest, expected: browserSnapshotDigest },
       { label: "browser.browser_status_snapshot_digest", pass: owner.browser.digest === browser.browser_status_snapshot_digest, observed: browser.browser_status_snapshot_digest, expected: owner.browser.digest },

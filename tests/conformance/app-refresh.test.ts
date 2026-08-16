@@ -53,4 +53,22 @@ describe("desktop refresh IPC path", () => {
     expect(reports.map((frame) => frame.refreshCount)).toEqual([1, 2]);
     expect(reports.map((frame) => frame.status.kind)).toEqual(["healthy", "unavailable"]);
   });
+
+  it("does not start the app refresh while hidden or unfocused", async () => {
+    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
+    let visibility = "hidden";
+    let focused = false;
+    const documentListeners = new Map<string, () => void>();
+    const invoke = vi.fn().mockResolvedValue(status);
+    (globalThis as any).document = { title: "", body: { innerText: "" }, get visibilityState() { return visibility; }, hasFocus: () => focused, querySelector: (selector: string) => nodes.get(selector), addEventListener: (name: string, handler: () => void) => documentListeners.set(name, handler) };
+    (globalThis as any).window = { __TAURI__: { core: { invoke } }, addEventListener: vi.fn() };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_status")).toHaveLength(0);
+    visibility = "visible";
+    focused = true;
+    documentListeners.get("visibilitychange")?.();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_status")).toHaveLength(1);
+  });
 });

@@ -84,14 +84,15 @@ const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.
 const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
 const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
 export const parseNetworkConnection = (line) => ({ pid: Number(line.trim().match(/^\S+\s+(\d+)\s+/)?.[1] ?? 0), loopback: /127\.0\.0\.1|\[?::1\]?/.test(line), listening: /\(LISTEN\)/.test(line) });
-export const networkConnections = async (pids) => {
+export const isAllowedLoopbackListener = (observation, daemonPid) => observation.loopback && observation.listening && observation.pid === daemonPid;
+export const networkConnections = async (pids, daemonPid) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
   const result = await command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
   const lines = result.stdout.split("\n").filter((line) => line && !/^COMMAND\s/.test(line));
   const observations = lines.map(parseNetworkConnection);
-  const localLoopback = lines.filter((line) => /127\.0\.0\.1|\[?::1\]?/.test(line));
-  const unexpected = lines.filter((line) => !localLoopback.includes(line) && !/\(LISTEN\)/.test(line));
-  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: localLoopback.length, connections: lines.map(redactText), observations, command: redactedDiagnostic(result) };
+  const allowed = observations.filter((observation) => isAllowedLoopbackListener(observation, daemonPid));
+  const unexpected = observations.filter((observation) => !isAllowedLoopbackListener(observation, daemonPid));
+  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: allowed.length, connections: lines.map(redactText), observations, command: redactedDiagnostic(result) };
 };
 export const fileActivity = (before, after) => {
   if (!before.available || !after.available) return { available: false, count: 0, reason: "proc_pid_rusage unavailable", before: before.error ?? null, after: after.error ?? null };
@@ -254,7 +255,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
   const totalRss = after.reduce((sum, entry) => sum + entry.rss_bytes, 0);
   const cpuSum = after.reduce((sum, entry) => sum + entry.cpu_percent, 0);
   const footprintReport = { available: true, total_phys_footprint_bytes: rusageAfter.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0), samples: rusageAfter.samples.map(({ pid, phys_footprint_bytes }) => ({ pid, phys_footprint_bytes })) };
-   const network = await (adapters.networkConnections ?? networkConnections)(measuredPids);
+   const network = await (adapters.networkConnections ?? networkConnections)(measuredPids, daemonPid);
   const files = fileActivity(rusageBefore, rusageAfter);
   const report = {
      schema: "C0IdleResourceMeasurementV1",

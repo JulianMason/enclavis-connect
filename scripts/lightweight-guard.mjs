@@ -73,7 +73,8 @@ if (existsSync(join(root, "apps/desktop/src-tauri/icon.svg"))) fail("superseded 
 if (/tauri-plugin-|tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary Tauri plugins/features are forbidden");
 
 const refresh = read("apps/desktop/src/refresh-controller.js");
-if (!/document\.visibilityState|isVisible/.test(read("apps/desktop/src/app.js")) || !/inFlight/.test(refresh)) fail("shared UI must implement visible-only non-overlapping refresh");
+const app = read("apps/desktop/src/app.js");
+if (!/isActive:\s*\(\)\s*=>\s*document\.visibilityState\s*===\s*["']visible["']\s*&&\s*document\.hasFocus\(\)/.test(app) || !/if\s*\(\s*!active\(\)\s*\|\|\s*inFlight\s*\)\s*return\s+false/.test(refresh)) fail("shared UI must gate refresh on visible active state and in-flight state");
 if (!/DEFAULT_VISIBLE_INTERVAL_MS = 15_000/.test(refresh) || !/DEFAULT_MAX_BACKOFF_MS = 60_000/.test(refresh)) fail("shared UI refresh cadence must be bounded at 15s/60s");
 for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/render.js", "apps/desktop/src/refresh-controller.js"]) {
   const content = read(path);

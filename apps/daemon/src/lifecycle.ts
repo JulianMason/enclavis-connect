@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
-import { requestBrowserTicket, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
+import { requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
@@ -156,7 +156,10 @@ const waitForLoaded = async (timeout = 5_000): Promise<void> => {
 const waitForSocket = async (timeout = 5_000): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
-    if (existsSync(socketPath())) return;
+    try {
+      await requestStatus(socketPath(), Math.max(1, Math.min(2_000, deadline - Date.now())));
+      return;
+    } catch {}
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   throw new Error("timed out waiting for connectd control socket");
@@ -215,7 +218,10 @@ const install = async (): Promise<void> => {
 
 const start = async (): Promise<void> => {
   await install();
-  if (existsSync(socketPath())) return;
+  try {
+    await requestStatus(socketPath());
+    return;
+  } catch {}
   if (await loaded()) {
     await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
     await waitForSocket();

@@ -1,0 +1,1294 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://enclavis.dev/schemas/live-proof-v5.json",
+  "title": "LiveProofV5",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "milestone",
+    "commit_sha",
+    "plan_sha256",
+    "artifact_set_sha256",
+    "expires_at",
+    "operator",
+    "started_at",
+    "finished_at",
+    "verdict",
+    "evidence_files"
+  ],
+  "properties": {
+    "schema": {
+      "const": "LiveProofV5"
+    },
+    "milestone": {
+      "const": "C0-LIVE"
+    },
+    "commit_sha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "plan_sha256": {
+      "$ref": "#/$defs/digest"
+    },
+    "artifact_set_sha256": {
+      "$ref": "#/$defs/digest"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "operator": {
+      "type": "string",
+      "minLength": 1
+    },
+    "started_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "finished_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "verdict": {
+      "enum": [
+        "pass",
+        "fail",
+        "blocked"
+      ]
+    },
+    "evidence_files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/evidence"
+      }
+    },
+    "blockers": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/blocker"
+      }
+    },
+    "executed_attempts": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "unexecuted_requirements": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string"
+      }
+    },
+    "artifacts": {
+      "$ref": "#/$defs/artifacts"
+    },
+    "release": {
+      "$ref": "#/$defs/release"
+    },
+    "artifact_sizes": {
+      "$ref": "#/$defs/artifactSizes"
+    },
+    "resource_measurement": {
+      "$ref": "#/$defs/resourceMeasurementStrict"
+    },
+    "idle_behavior": {
+      "$ref": "#/$defs/idleBehavior"
+    },
+    "host_adapters": {
+      "$ref": "#/$defs/hostAdapters"
+    },
+    "security_negative": {
+      "$ref": "#/$defs/securityNegative"
+    },
+    "lifecycle": {
+      "$ref": "#/$defs/lifecycle"
+    },
+    "acceptance_observations": {
+      "$ref": "#/$defs/acceptanceObservations"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "const": "pass"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "artifacts",
+          "release",
+          "artifact_sizes",
+          "resource_measurement",
+          "idle_behavior",
+          "host_adapters",
+          "security_negative",
+          "lifecycle",
+          "acceptance_observations"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "verdict": {
+            "enum": [
+              "blocked",
+              "fail"
+            ]
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "blockers",
+          "executed_attempts",
+          "unexecuted_requirements"
+        ]
+      }
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+"
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "blocker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "detail",
+        "observedAt",
+        "executed"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        },
+        "observedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "executed": {
+          "type": "boolean"
+        }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dmg_sha256",
+        "npm_sha256",
+        "daemon_sidecar_sha256",
+        "ui_build_sha256",
+        "resource_profile_sha256"
+      ],
+      "properties": {
+        "dmg_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "npm_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "daemon_sidecar_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "ui_build_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "resource_profile_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "release": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "signing",
+        "notarization",
+        "c5_claim_eligible"
+      ],
+      "properties": {
+        "status": {
+          "const": "Developer Preview — not notarized"
+        },
+        "signing": {
+          "const": "ad-hoc"
+        },
+        "notarization": {
+          "const": "not_run"
+        },
+        "c5_claim_eligible": {
+          "const": false
+        }
+      }
+    },
+    "artifactSizes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "app_bytes",
+        "dmg_bytes",
+        "npm_bytes",
+        "tauri_executable_bytes",
+        "daemon_sidecar_bytes",
+        "shared_ui_bytes",
+        "ui_file_bytes"
+      ],
+      "properties": {
+        "app_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "dmg_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "npm_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "tauri_executable_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "daemon_sidecar_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "shared_ui_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "ui_file_bytes": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "resourceMeasurementStrict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "window_ms",
+        "actual_window_ms",
+        "app_pid",
+        "daemon_pid",
+        "pids",
+        "webkit_child_pids",
+        "roles",
+        "settling",
+        "quiescence",
+        "process_count",
+        "before",
+        "after",
+        "per_pid_deltas",
+        "total_rss_bytes",
+        "cpu_percent_sum_sample",
+        "cpu_samples",
+        "footprint",
+        "network",
+        "file_activity",
+        "budgets",
+        "budget_pass",
+        "wakeups"
+      ],
+      "properties": {
+        "schema": {
+          "const": "C0IdleResourceMeasurementV1"
+        },
+        "window_ms": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "actual_window_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "app_pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "daemon_pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "pids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "webkit_child_pids": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          }
+        },
+        "roles": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "settling": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "timeout_ms",
+            "poll_ms",
+            "quiescence_ms",
+            "snapshots",
+            "outcome"
+          ],
+          "properties": {
+            "timeout_ms": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "poll_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "quiescence_ms": {
+              "const": 5000
+            },
+            "snapshots": {
+              "type": "array"
+            },
+            "readiness": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "pids",
+                "roles"
+              ],
+              "properties": {
+                "pids": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                },
+                "roles": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "missing_pids": {
+                  "type": "array",
+                  "items": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              }
+            },
+            "longest_stable_streak_ms": {
+              "type": "number",
+              "minimum": 0
+            },
+            "outcome": {
+              "const": "quiescent"
+            }
+          }
+        },
+        "quiescence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "baseline_processes",
+            "baseline_rusage",
+            "streak_ms",
+            "outcome"
+          ],
+          "properties": {
+            "baseline_processes": {
+              "type": "array"
+            },
+            "baseline_rusage": {
+              "type": "object"
+            },
+            "streak_ms": {
+              "type": "number",
+              "minimum": 5000
+            },
+            "outcome": {
+              "const": "accepted"
+            }
+          }
+        },
+        "process_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "before": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/processSampleBefore"
+          }
+        },
+        "after": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/processSampleAfter"
+          }
+        },
+        "per_pid_deltas": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/processDelta"
+          }
+        },
+        "total_rss_bytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "cpu_percent_sum_sample": {
+          "type": "number",
+          "minimum": 0
+        },
+        "cpu_samples": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/cpuSample"
+          }
+        },
+        "footprint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "total_phys_footprint_bytes",
+            "samples"
+          ],
+          "properties": {
+            "available": {
+              "const": true
+            },
+            "total_phys_footprint_bytes": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "samples": {
+              "type": "array",
+              "minItems": 1
+            }
+          }
+        },
+        "network": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "available",
+            "count",
+            "observed_count",
+            "allowed_loopback_count",
+            "connections",
+            "observations"
+          ],
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "observed_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "allowed_loopback_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "connections": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "observations": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "$ref": "#/$defs/networkObservation"
+              }
+            }
+          }
+        },
+        "file_activity": {
+          "type": "object"
+        },
+        "budgets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "app_bytes",
+            "dmg_bytes",
+            "tauri_executable_bytes",
+            "daemon_sidecar_bytes",
+            "shared_ui_bytes",
+            "max_process_count",
+            "max_total_rss_bytes",
+            "max_total_footprint_bytes",
+            "max_cpu_percent_sum",
+            "max_network_connections",
+            "max_file_activity_events"
+          ],
+          "properties": {
+            "app_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "dmg_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tauri_executable_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "daemon_sidecar_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "shared_ui_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_process_count": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_total_rss_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_total_footprint_bytes": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_cpu_percent_sum": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max_network_connections": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "max_file_activity_events": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "budget_pass": {
+          "type": "boolean"
+        },
+        "wakeups": {
+          "type": "object"
+        }
+      }
+    },
+    "processSampleBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "ppid",
+        "rss_bytes",
+        "cpu_percent",
+        "process_start_identity",
+        "executable_sha256"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rss_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpu_percent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "process_start_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "executable_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "processSampleAfter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "ppid",
+        "rss_bytes",
+        "cpu_percent",
+        "process_start_identity",
+        "executable_sha256"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "ppid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "process_start_identity": {
+          "type": "string",
+          "minLength": 1
+        },
+        "rss_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cpu_percent": {
+          "type": "number",
+          "minimum": 0
+        },
+        "disk_read_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_write_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "executable_sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "processDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "process_start_identity_before",
+        "executable_sha256_before",
+        "executable_sha256_after",
+        "process_start_identity_after",
+        "disk_read_bytes_before",
+        "disk_read_bytes_after",
+        "disk_read_bytes_delta",
+        "disk_write_bytes_before",
+        "disk_write_bytes_after",
+        "disk_write_bytes_delta"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "process_start_identity_before": {
+          "type": "string",
+          "minLength": 1
+        },
+        "process_start_identity_after": {
+          "type": "string",
+          "minLength": 1
+        },
+        "disk_read_bytes_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_read_bytes_after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_read_bytes_delta": {
+          "type": "integer"
+        },
+        "disk_write_bytes_before": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_write_bytes_after": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "disk_write_bytes_delta": {
+          "type": "integer"
+        },
+        "executable_sha256_before": {
+          "$ref": "#/$defs/digest"
+        },
+        "executable_sha256_after": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "cpuSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "cpu_percent"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "cpu_percent": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "idleBehavior": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "status",
+        "hidden_periodic_calls",
+        "overlap_calls"
+      ],
+      "properties": {
+        "schema": {
+          "const": "C0IdleRefreshBehaviorV1"
+        },
+        "status": {
+          "const": "pass"
+        },
+        "hidden_periodic_calls": {
+          "const": 0
+        },
+        "overlap_calls": {
+          "const": 1
+        }
+      }
+    },
+    "host": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "database_owner",
+        "ui_build_sha256",
+        "rendered_projection"
+      ],
+      "properties": {
+        "status": {
+          "const": "pass"
+        },
+        "database_owner": {
+          "const": "connectd"
+        },
+        "ui_build_sha256": {
+          "$ref": "#/$defs/digest"
+        },
+        "rendered_projection": {
+          "$ref": "#/$defs/renderedProjection"
+        },
+        "real_browser_observer": {
+          "const": "Chrome CDP"
+        },
+        "launch_services": {
+          "const": true
+        }
+      }
+    },
+    "hostAdapters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "browser",
+        "tauri"
+      ],
+      "properties": {
+        "browser": {
+          "$ref": "#/$defs/host"
+        },
+        "tauri": {
+          "$ref": "#/$defs/host"
+        }
+      }
+    },
+    "securityNegative": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "missing_capability",
+        "wrong_host",
+        "wrong_origin",
+        "expired_ticket",
+        "replayed_ticket",
+        "get_status",
+        "never_issued_capability"
+      ],
+      "properties": {
+        "missing_capability": {
+          "const": "rejected"
+        },
+        "wrong_host": {
+          "const": "rejected"
+        },
+        "wrong_origin": {
+          "const": "rejected"
+        },
+        "expired_ticket": {
+          "const": "rejected"
+        },
+        "replayed_ticket": {
+          "const": "rejected"
+        },
+        "get_status": {
+          "const": "rejected"
+        },
+        "never_issued_capability": {
+          "const": "rejected"
+        }
+      }
+    },
+    "lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "single_owner",
+        "recovery",
+        "reload_preserves_state",
+        "state_preserved",
+        "cleanup_preserve",
+        "cleanup_remove",
+        "command_exit_no_second_owner",
+        "daemon_survived_browser_quit",
+        "daemon_survived_tauri_quit",
+        "browser_hidden_no_periodic",
+        "tauri_background_no_periodic"
+      ],
+      "properties": {
+        "single_owner": {
+          "const": true
+        },
+        "recovery": {
+          "const": true
+        },
+        "reload_preserves_state": {
+          "const": true
+        },
+        "state_preserved": {
+          "const": true
+        },
+        "cleanup_preserve": {
+          "const": true
+        },
+        "cleanup_remove": {
+          "const": true
+        },
+        "command_exit_no_second_owner": {
+          "const": true
+        },
+        "daemon_survived_browser_quit": {
+          "const": true
+        },
+        "daemon_survived_tauri_quit": {
+          "const": true
+        },
+        "browser_hidden_no_periodic": {
+          "const": true
+        },
+        "tauri_background_no_periodic": {
+          "const": true
+        }
+      }
+    },
+    "networkObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "loopback",
+        "listening"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "loopback": {
+          "type": "boolean"
+        },
+        "listening": {
+          "type": "boolean"
+        }
+      }
+    },
+    "acceptanceObservations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "preflight",
+        "lock_probes",
+        "listener_observations",
+        "process_executable_hashes"
+      ],
+      "properties": {
+        "preflight": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "production",
+            "sandbox"
+          ],
+          "properties": {
+            "production": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label_loaded",
+                "plist_exists",
+                "control_socket_exists",
+                "data_directory_exists",
+                "launch_agent_plist_path",
+                "control_socket_path",
+                "data_directory_path",
+                "install_destination"
+              ],
+              "properties": {
+                "label_loaded": {
+                  "type": "boolean"
+                },
+                "plist_exists": {
+                  "type": "boolean"
+                },
+                "control_socket_exists": {
+                  "type": "boolean"
+                },
+                "data_directory_exists": {
+                  "type": "boolean"
+                },
+                "launch_agent_plist_path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "control_socket_path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "data_directory_path": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "install_destination": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "exists"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "exists": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            },
+            "sandbox": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "label_loaded",
+                "plist_exists",
+                "control_socket_exists",
+                "data_directory_exists",
+                "install_destination"
+              ],
+              "properties": {
+                "label_loaded": {
+                  "type": "boolean"
+                },
+                "plist_exists": {
+                  "type": "boolean"
+                },
+                "control_socket_exists": {
+                  "type": "boolean"
+                },
+                "data_directory_exists": {
+                  "type": "boolean"
+                },
+                "install_destination": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "path",
+                    "exists"
+                  ],
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "exists": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "lock_probes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "initial",
+            "recovery",
+            "terminal"
+          ],
+          "properties": {
+            "initial": {
+              "enum": [
+                "contended",
+                "acquired",
+                "missing"
+              ]
+            },
+            "recovery": {
+              "enum": [
+                "contended",
+                "acquired",
+                "missing"
+              ]
+            },
+            "terminal": {
+              "enum": [
+                "contended",
+                "acquired",
+                "missing"
+              ]
+            }
+          }
+        },
+        "listener_observations": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "initial",
+            "recovery"
+          ],
+          "properties": {
+            "initial": {
+              "$ref": "#/$defs/listenerObservationSet"
+            },
+            "recovery": {
+              "$ref": "#/$defs/listenerObservationSet"
+            }
+          }
+        },
+        "process_executable_hashes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "initial",
+            "recovery"
+          ],
+          "properties": {
+            "initial": {
+              "$ref": "#/$defs/processExecutableSet"
+            },
+            "recovery": {
+              "$ref": "#/$defs/processExecutableSet"
+            }
+          }
+        }
+      }
+    },
+    "listenerObservationSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "daemon_pid",
+        "available",
+        "count",
+        "observed_count",
+        "allowed_loopback_count",
+        "connections",
+        "observations"
+      ],
+      "properties": {
+        "daemon_pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "available": {
+          "const": true
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "observed_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "allowed_loopback_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "connections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "observations": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/networkObservation"
+          }
+        }
+      }
+    },
+    "processExecutable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pid",
+        "sha256"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "sha256": {
+          "$ref": "#/$defs/digest"
+        }
+      }
+    },
+    "processExecutableSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tauri",
+        "daemon"
+      ],
+      "properties": {
+        "tauri": {
+          "$ref": "#/$defs/processExecutable"
+        },
+        "daemon": {
+          "$ref": "#/$defs/processExecutable"
+        }
+      }
+    },
+    "renderedProjection": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      },
+      "required": [
+        "daemon",
+        "connections",
+        "catalogue",
+        "agents",
+        "indicator",
+        "indicator_color",
+        "transport"
+      ],
+      "properties": {
+        "daemon": {
+          "type": "string",
+          "minLength": 1
+        },
+        "connections": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogue": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agents": {
+          "type": "string",
+          "minLength": 1
+        },
+        "indicator": {
+          "type": "string",
+          "minLength": 1
+        },
+        "indicator_color": {
+          "type": "string",
+          "minLength": 1
+        },
+        "transport": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    }
+  }
+}
