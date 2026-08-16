@@ -33,20 +33,21 @@ const status = document.querySelector("#daemon-status");
 const transport = document.querySelector("#transport");
 let refreshCount = 0;
 const refresh = async () => {
+  let frameStatus;
+  let projection;
   try {
     const value = await host.status();
-    const projection = render(value);
+    projection = render(value);
+    frameStatus = { kind: "healthy", statusSnapshot: value };
     refreshCount += 1;
-    if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
-    if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText, indicatorColor: projection.indicator_color, statusSnapshot: value });
-    return true;
   } catch (error) {
-    const projection = render();
+    projection = render();
+    frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
-    if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
-    if (invoke) void invoke("set_window_title", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText, indicatorColor: projection.indicator_color });
-    return false;
   }
+  if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
+  if (invoke) void invoke("report_rendered_frame", { title: "Enclavis Connect", refreshCount, indicatorState: projection.indicator, renderedText: document.body.innerText, indicatorColor: projection.indicator_color, status: frameStatus });
+  return frameStatus.kind === "healthy";
 };
 const action = async (name, message, confirmation) => {
   if (confirmation && !window.confirm(confirmation)) return;

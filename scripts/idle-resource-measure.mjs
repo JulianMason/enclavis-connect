@@ -244,7 +244,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     cpu_percent_sum_sample: cpuSum,
       cpu_samples: after.map(({ pid, cpu_percent }) => ({ pid, cpu_percent })),
     footprint: footprintReport,
-      network: { available: network.available, count: network.count, observed_count: network.observed_count, allowed_loopback_count: network.allowed_loopback_count },
+      network: { available: network.available, count: network.count, observed_count: network.observed_count ?? 0, allowed_loopback_count: network.allowed_loopback_count ?? 0, connections: network.connections ?? [] },
     file_activity: files,
     budgets: profile.budgets,
       budget_pass: !hasViolations(budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files })),

@@ -7,18 +7,17 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import Ajv from "ajv";
 import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateMeasurementWindow, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
-import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs";
-import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
+import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs"; import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const png = (width: number, height: number) => { const crc = (value: Buffer) => { let result = 0xffffffff; for (const byte of value) { result ^= byte; for (let bit = 0; bit < 8; bit++) result = (result >>> 1) ^ (result & 1 ? 0xedb88320 : 0); } return (result ^ 0xffffffff) >>> 0; }; const chunk = (type: string, data: Buffer) => { const header = Buffer.alloc(8); header.writeUInt32BE(data.length, 0); Buffer.from(type).copy(header, 4); const checksum = Buffer.alloc(4); checksum.writeUInt32BE(crc(Buffer.concat([Buffer.from(type), data])), 0); return Buffer.concat([header, data, checksum]); }; const rows = Buffer.alloc(height * (width * 4 + 1)); for (let row = 0; row < height; row++) { rows[row * (width * 4 + 1)] = 0; for (let column = 0; column < width; column++) { const offset = row * (width * 4 + 1) + 1 + column * 4; rows[offset] = row === column % height ? 255 : 32; rows[offset + 1] = 96; rows[offset + 2] = 64; rows[offset + 3] = 255; } } const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6; return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]); };
 const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const resourceProfile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
-const passMeasurement = () => ({ schema: "C0IdleResourceMeasurementV1", window_ms: 5000, actual_window_ms: 5000, app_pid: 10, daemon_pid: 11, pids: [10, 11, 12], webkit_child_pids: [12], roles: { "10": "tauri", "11": "connectd", "12": "webkit" }, settling: { timeout_ms: 15000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" }, quiescence: { baseline_processes: [], baseline_rusage: {}, streak_ms: 5000, outcome: "accepted" }, process_count: 3, before: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 })), after: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0, disk_read_bytes: 0, disk_write_bytes: 0 })), per_pid_deltas: [10, 11, 12].map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 })), total_rss_bytes: 3, cpu_percent_sum_sample: 0, cpu_samples: [{ pid: 10, cpu_percent: 0 }], footprint: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 }, network: { available: true, count: 0 }, file_activity: { available: true, count: 0 }, budgets: resourceProfile.budgets, budget_pass: true, wakeups: {} });
+const passMeasurement = () => ({ schema: "C0IdleResourceMeasurementV1", window_ms: 5000, actual_window_ms: 5000, app_pid: 10, daemon_pid: 11, pids: [10, 11, 12], webkit_child_pids: [12], roles: { "10": "tauri", "11": "connectd", "12": "webkit" }, settling: { timeout_ms: 15000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" }, quiescence: { baseline_processes: [], baseline_rusage: {}, streak_ms: 5000, outcome: "accepted" }, process_count: 3, before: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), after: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), per_pid_deltas: [10, 11, 12].map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 })), total_rss_bytes: 3, cpu_percent_sum_sample: 0, cpu_samples: [10, 11, 12].map((pid) => ({ pid, cpu_percent: 0 })), footprint: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 }, network: { available: true, count: 0, observed_count: 0, allowed_loopback_count: 0, connections: [] }, file_activity: { available: true, count: 0 }, budgets: resourceProfile.budgets, budget_pass: true, wakeups: {} });
 const makeBlocked = () => {
   const temp = mkdtempSync(join(tmpdir(), "enclavis-live-proof-test-"));
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
-   const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", resource_profile_sha256: sha(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"))), artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], app_executable_sha256: sha("app"), daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "render.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
+   const inventory = { schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Developer Preview — not notarized", signing: "ad-hoc", notarization: "not_run", resource_profile_sha256: sha(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"))), artifacts: [{ name: "DMG", relative_path: "artifacts/preview.dmg", sha256: sha("dmg") }, { name: "npm", relative_path: "artifacts/preview.tgz", sha256: sha("npm") }], app_executable_sha256: sha("app"), daemon_sidecar_sha256: sha("sidecar"), ui_build_sha256: sha("ui"), sizes: { app_bytes: 1, dmg_bytes: 1, npm_bytes: 1, tauri_executable_bytes: 1, daemon_sidecar_bytes: 1, shared_ui_bytes: 1, ui_file_bytes: { "index.html": 1, "app.js": 0, "render.js": 0, "styles.css": 0, "refresh-controller.js": 0 } } };
   inventory.artifact_set_sha256 = inventoryDigest(inventory);
   const bundle = join(temp, "docs/live-proof/C0", inventory.artifact_set_sha256);
   mkdirSync(join(bundle, "evidence"), { recursive: true });
@@ -76,15 +75,15 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
     value.roles ??= {};
     value.cpu_samples ??= {};
     value.wakeups ??= {};
-      if (!value.before?.length) value.before = pids.map((pid) => ({ pid, process_start_identity: "start", disk_read_bytes: 0, disk_write_bytes: 0 }));
-      if (!value.after?.length) value.after = pids.map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0, disk_read_bytes: 0, disk_write_bytes: 0 }));
+      value.before = (value.before?.length ? value.before : pids.map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0 }))).map((sample: any) => ({ pid: sample.pid, ppid: sample.ppid ?? 1, rss_bytes: sample.rss_bytes ?? 1, cpu_percent: sample.cpu_percent ?? 0, process_start_identity: sample.process_start_identity ?? "start" }));
+      value.after = (value.after?.length ? value.after : pids.map((pid) => ({ pid, process_start_identity: "start", rss_bytes: 1, cpu_percent: 0 }))).map((sample: any) => ({ pid: sample.pid, ppid: sample.ppid ?? 1, rss_bytes: sample.rss_bytes ?? 1, cpu_percent: sample.cpu_percent ?? 0, process_start_identity: sample.process_start_identity ?? "start" }));
       if (!value.per_pid_deltas?.length) value.per_pid_deltas = pids.map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 }));
       if (!value.footprint?.samples?.length) value.footprint = { available: true, samples: pids.map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 };
       if (value.process_count === undefined || value.process_count < 1) value.process_count = 3;
       if (value.total_rss_bytes === undefined || value.total_rss_bytes < 1) value.total_rss_bytes = 3;
       if (value.cpu_percent_sum_sample === undefined) value.cpu_percent_sum_sample = 0;
       if (!value.cpu_samples?.length) value.cpu_samples = [{ pid: 10, cpu_percent: 0 }];
-      if (!value.network) value.network = { available: true, count: 0 };
+       value.network = { available: true, count: 0, observed_count: 0, allowed_loopback_count: 0, connections: [], ...value.network };
       if (!value.file_activity) value.file_activity = { available: true, count: 0 };
      value.budgets ??= resourceProfile.budgets;
     value.budget_pass = true;
@@ -99,12 +98,14 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
   const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
-  Object.assign(tauri, { exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: "b".repeat(64), unavailable_rendered_projection: { text: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" } }); browser.exact_ui_build_sha256 = "c".repeat(64);
+   Object.assign(tauri, { exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, unavailable_rendered_projection: { text: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)" } }); browser.exact_ui_build_sha256 = inventory.ui_build_sha256;
   if (browser.unavailable_rendered_projection) Object.assign(browser.unavailable_rendered_projection, { connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped" });
-  tauri.screenshot_evidence = screenshot;
+   browser.browser_status_snapshot = { product: { daemon: { status: "healthy" } }, database: { owner: "connectd" } };
+   tauri.status_snapshot = { product: { daemon: { status: "healthy" } }, database: { owner: "connectd" } };
+   tauri.screenshot_evidence = screenshot;
   tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, screenshot)));
-  tauri.tauri_status_snapshot_digest = sha(JSON.stringify(tauri));
-  browser.browser_status_snapshot_digest = sha(JSON.stringify(browser));
+   tauri.tauri_status_snapshot_digest = sha(JSON.stringify(tauri.status_snapshot));
+   browser.browser_status_snapshot_digest = sha(JSON.stringify(browser.browser_status_snapshot));
   owner.browser.digest = browser.browser_status_snapshot_digest;
   owner.tauri.digest = tauri.tauri_status_snapshot_digest;
   writeFileSync(join(fixture.bundle, "evidence/public-browser.json"), `${JSON.stringify(browser)}\n`);
@@ -114,7 +115,7 @@ const writeEvidence = (fixture: { bundle: string }, values: Record<string, unkno
    manifest.evidence_files.push({ path: screenshot, sha256: sha(readFileSync(join(fixture.bundle, screenshot))) });
    manifest.evidence_files.push({ path: projectionPath, sha256: sha(readFileSync(join(fixture.bundle, projectionPath))) });
    manifest.resource_measurement = values["resource-measurement.json"] ?? measurement ?? manifest.resource_measurement;
-   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: "c".repeat(64), rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: "b".repeat(64), rendered_projection: true } };
+   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: true }, tauri: { status: "pass", database_owner: "connectd", rendered_projection: true } };
   writeFileSync(manifestPath, JSON.stringify(manifest));
 };
 const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
@@ -795,5 +796,4 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       expect(() => validateSelected(fixture)).toThrow(/required evidence/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
-});
-export { makeBlocked, makePassShape, refreshEvidenceHash, validateBare, validateSelected, png, writeEvidence };
+}); export { makeBlocked, makePassShape, refreshEvidenceHash, validateBare, validateSelected, png, writeEvidence };

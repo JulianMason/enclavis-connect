@@ -77,7 +77,8 @@ export const observeTauriUi = async ({ screenshotPath, allowedRoot, expectedWind
   if (!observation) throw new Error("installed Tauri app did not report an app-owned WKWebView snapshot");
   if (observation.schema === "C0RenderedWindowErrorV2") throw new Error(`installed Tauri app snapshot failed: ${observation.error || "unknown snapshot error"}`);
   if (expectedWindowTitle && !observation.title.includes(expectedWindowTitle)) throw new Error(`installed Tauri app did not report its app-owned rendered title: ${observation.title || "unknown"}`);
-  if (observation.screenshot_path !== path || typeof observation.rendered_text !== "string" || typeof observation.indicator_color !== "string") throw new Error("installed Tauri app did not report its complete rendered projection");
+   if (observation.screenshot_path !== path || typeof observation.rendered_text !== "string" || typeof observation.indicator_color !== "string" || !observation.status_snapshot) throw new Error("installed Tauri app did not report its complete rendered projection and status snapshot");
+   if (observation.screenshot_captured_at_refresh_count !== observation.refresh_count) throw new Error("installed Tauri screenshot generation does not match its rendered frame");
   const bytes = readFileSync(path);
   const image = validateAppOwnedPng({ observation, expectedPath: path, bytes });
   const contemporaneous = await nativeObserver(installedApp, temporaryRoot, "inspect");

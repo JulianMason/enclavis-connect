@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { digestUiFiles } from "./ui-build-digest.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const version = "0.1.0-c0.0";
@@ -47,10 +48,11 @@ const inventory = {
   ],
    app_executable_sha256: fileHash(join(app, "Contents/MacOS/enclavis-connect-desktop")),
    daemon_sidecar_sha256: fileHash(appSidecar),
-  ui_build_sha256: hash(uiFiles.map((name) => `${name}\0${readFileSync(join(root, "apps/desktop/src", name), "utf8")}`).join("\0")),
+   ui_build_sha256: digestUiFiles(uiFiles.map((name) => ({ name, content: readFileSync(join(root, "apps/desktop/src", name), "utf8") }))),
   sizes: {
     app_bytes: fileSize(app),
-    dmg_bytes: fileSize(previewDmg),
+     dmg_bytes: fileSize(previewDmg),
+     npm_bytes: fileSize(npm),
     tauri_executable_bytes: fileSize(join(app, "Contents/MacOS/enclavis-connect-desktop")),
     daemon_sidecar_bytes: fileSize(appSidecar),
     shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0),

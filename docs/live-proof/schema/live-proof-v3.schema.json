@@ -255,6 +255,7 @@
       "required": [
         "app_bytes",
         "dmg_bytes",
+        "npm_bytes",
         "tauri_executable_bytes",
         "daemon_sidecar_bytes",
         "shared_ui_bytes",
@@ -266,6 +267,10 @@
           "minimum": 0
         },
         "dmg_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "npm_bytes": {
           "type": "integer",
           "minimum": 0
         },
@@ -456,15 +461,18 @@
         },
         "before": {
           "type": "array",
-          "minItems": 1
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/processSampleBefore" }
         },
         "after": {
           "type": "array",
-          "minItems": 1
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/processSampleAfter" }
         },
         "per_pid_deltas": {
           "type": "array",
-          "minItems": 1
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/processDelta" }
         },
         "total_rss_bytes": {
           "type": "integer",
@@ -476,7 +484,8 @@
         },
         "cpu_samples": {
           "type": "array",
-          "minItems": 1
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/cpuSample" }
         },
         "footprint": {
           "type": "object",
@@ -501,7 +510,16 @@
           }
         },
         "network": {
-          "type": "object"
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["available", "count", "observed_count", "allowed_loopback_count", "connections"],
+          "properties": {
+            "available": { "type": "boolean" },
+            "count": { "type": "integer", "minimum": 0 },
+            "observed_count": { "type": "integer", "minimum": 0 },
+            "allowed_loopback_count": { "type": "integer", "minimum": 0 },
+            "connections": { "type": "array", "items": { "type": "string" } }
+          }
         },
         "file_activity": {
           "type": "object"
@@ -577,6 +595,54 @@
         }
       }
     },
+    "processSampleBefore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "ppid", "rss_bytes", "cpu_percent", "process_start_identity"],
+      "properties": {
+        "pid": { "type": "integer", "exclusiveMinimum": 0 },
+        "ppid": { "type": "integer", "minimum": 0 },
+        "rss_bytes": { "type": "integer", "minimum": 0 },
+        "cpu_percent": { "type": "number", "minimum": 0 },
+        "process_start_identity": { "type": "string", "minLength": 1 }
+      }
+    },
+    "processSampleAfter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "ppid", "rss_bytes", "cpu_percent", "process_start_identity"],
+      "properties": {
+        "pid": { "type": "integer", "exclusiveMinimum": 0 },
+        "ppid": { "type": "integer", "minimum": 0 },
+        "process_start_identity": { "type": "string", "minLength": 1 },
+        "rss_bytes": { "type": "integer", "minimum": 0 },
+        "cpu_percent": { "type": "number", "minimum": 0 },
+        "disk_read_bytes": { "type": "integer", "minimum": 0 },
+        "disk_write_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "processDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "process_start_identity_before", "process_start_identity_after", "disk_read_bytes_before", "disk_read_bytes_after", "disk_read_bytes_delta", "disk_write_bytes_before", "disk_write_bytes_after", "disk_write_bytes_delta"],
+      "properties": {
+        "pid": { "type": "integer", "exclusiveMinimum": 0 },
+        "process_start_identity_before": { "type": "string", "minLength": 1 },
+        "process_start_identity_after": { "type": "string", "minLength": 1 },
+        "disk_read_bytes_before": { "type": "integer", "minimum": 0 },
+        "disk_read_bytes_after": { "type": "integer", "minimum": 0 },
+        "disk_read_bytes_delta": { "type": "integer" },
+        "disk_write_bytes_before": { "type": "integer", "minimum": 0 },
+        "disk_write_bytes_after": { "type": "integer", "minimum": 0 },
+        "disk_write_bytes_delta": { "type": "integer" }
+      }
+    },
+    "cpuSample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "cpu_percent"],
+      "properties": { "pid": { "type": "integer", "exclusiveMinimum": 0 }, "cpu_percent": { "type": "number", "minimum": 0 } }
+    },
     "idleBehavior": {
       "type": "object",
       "additionalProperties": false,
@@ -607,7 +673,6 @@
       "required": [
         "status",
         "database_owner",
-        "ui_build_sha256",
         "rendered_projection"
       ],
       "properties": {

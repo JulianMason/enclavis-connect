@@ -124,17 +124,18 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   }
   const lifecycleEvents = [];
   const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0 };
+  const statusResponses = [];
   const statusRequestIds = new Set();
   cdp.on("Page.lifecycleEvent", (event) => lifecycleEvents.push({ name: event.name, timestamp: event.timestamp }));
   cdp.on("Network.requestWillBeSent", (event) => { if (event.request.url.endsWith("/v1/ui/status")) { statusRequestIds.add(event.requestId); requestTrace.status += 1; requestTrace.inFlight += 1; requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight); } });
-  cdp.on("Network.loadingFinished", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
+  cdp.on("Network.loadingFinished", (event) => { if (statusRequestIds.delete(event.requestId)) { requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); void cdp.send("Network.getResponseBody", { requestId: event.requestId }).then(({ body }) => { const snapshot = JSON.parse(body); statusResponses.push(snapshot); }).catch(() => undefined); } });
   cdp.on("Network.loadingFailed", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {
     cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
   };
-  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, cdp, lifecycleEvents, requestTrace, close };
+  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, cdp, lifecycleEvents, requestTrace, statusResponses, close };
 };
 
 export const navigateAndObserve = async (observer, url, expectedText = []) => {
@@ -144,7 +145,7 @@ export const navigateAndObserve = async (observer, url, expectedText = []) => {
 };
 
 export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);
-export const readPublicStatus = async (observer) => observer.cdp.evaluate(`fetch("/v1/ui/status", {method:"POST", headers:{Authorization:"Bearer "+sessionStorage.getItem("enclavis-connect-session")}}).then((response)=>response.json())`);
+export const readPublicStatus = async (observer) => waitFor(() => observer.statusResponses.at(-1), 2_000);
  export const observeUi = async (observer) => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); return JSON.stringify({url:location.href,visibility:document.visibilityState,active:document.hasFocus(),text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator:dot?.dataset.indicatorState ?? "",indicator_color:dot ? getComputedStyle(dot).backgroundColor : "",connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => JSON.parse(value));
 export const setHidden = async (observer) => {
   await observer.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });

@@ -46,6 +46,13 @@ struct C0ObservationState {
     screenshot_error: Option<String>,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum RenderedFrameStatus {
+    Healthy { status_snapshot: serde_json::Value },
+    Unavailable { reason: String },
+}
+
 fn c0_observation_state() -> &'static Mutex<C0ObservationState> {
     C0_OBSERVATION_STATE.get_or_init(|| Mutex::new(C0ObservationState::default()))
 }
@@ -68,9 +75,9 @@ fn c0_observation_payload(error: Option<String>, screenshot_path: Option<&PathBu
         "content_non_blank": state.content_non_blank,
     });
     if let Some(error) = error {
-        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
+        serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "error": error })
     } else {
-        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
+        serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"] })
     }
 }
 
@@ -176,7 +183,7 @@ fn connect_status() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-fn set_window_title(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status_snapshot: Option<serde_json::Value>) -> Result<(), String> {
+fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status: RenderedFrameStatus) -> Result<(), String> {
     if title != "Enclavis Connect" { return Err("invalid Connect window title".to_string()); }
     if indicator_state != "healthy" && indicator_state != "unavailable" { return Err("invalid Connect indicator state".to_string()); }
     let window = app.get_webview_window("main").ok_or_else(|| "Connect window is unavailable".to_string())?;
@@ -187,7 +194,7 @@ fn set_window_title(app: AppHandle, title: String, refresh_count: u64, indicator
         state.indicator_state = Some(indicator_state);
         state.rendered_text = rendered_text;
         state.indicator_color = Some(indicator_color);
-        state.status_snapshot = status_snapshot;
+        state.status_snapshot = match status { RenderedFrameStatus::Healthy { status_snapshot } => Some(status_snapshot), RenderedFrameStatus::Unavailable { reason: _ } => None };
         state.refresh_count = refresh_count;
     }
     if window.title().map_err(|error| error.to_string())? != title { window.set_title(&title).map_err(|error| error.to_string())?; }
@@ -295,7 +302,26 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, set_window_title])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, report_rendered_frame])
         .run(tauri::generate_context!())
         .expect("error while running Enclavis Connect Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RenderedFrameStatus;
+
+    #[test]
+    fn rendered_frame_status_serializes_both_variants() {
+        let healthy = serde_json::to_value(RenderedFrameStatus::Healthy { status_snapshot: serde_json::json!({"database":{"owner":"connectd"}}) }).unwrap();
+        let unavailable = serde_json::to_value(RenderedFrameStatus::Unavailable { reason: "connectd stopped".to_string() }).unwrap();
+        assert_eq!(healthy["kind"], "healthy");
+        assert_eq!(unavailable["kind"], "unavailable");
+    }
+
+    #[test]
+    fn healthy_frame_requires_a_snapshot() {
+        let result = serde_json::from_value::<RenderedFrameStatus>(serde_json::json!({"kind":"healthy"}));
+        assert!(result.is_err());
+    }
 }
