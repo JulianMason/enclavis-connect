@@ -631,6 +631,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       try {
         const proofRoot = join(temp, "docs/live-proof");
         const tracked = execFileSync("git", ["ls-files", "docs/live-proof"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
+        const bundleSegments = new Set(tracked.filter((file) => file.startsWith("docs/live-proof/C0/")).map((file) => file.split("/")[3])); const expected = bundleSegments.size; expect([...bundleSegments].filter((segment) => !/^[0-9a-f]{64}$/.test(segment))).toEqual([]);
         for (const file of tracked) {
           const target = join(temp, file);
           mkdirSync(join(target, ".."), { recursive: true });
@@ -638,7 +639,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
         }
         const result = spawnSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), proofRoot], { cwd: root, encoding: "utf8" });
         expect(result.status).toBe(0);
-        expect(`${result.stdout}${result.stderr}`).toContain("structural=5 fail=0");
+        expect(expected).toBeGreaterThan(0);
+        expect(`${result.stdout}${result.stderr}`).toContain(`pass=0 blocked=0 structural=${expected} fail=0 total=${expected}`);
       } finally { rmSync(temp, { recursive: true, force: true }); }
     });
    it("rejects a recorded indicator that disagrees with daemon status without selecting a bundle", () => {
