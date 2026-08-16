@@ -1,0 +1,71 @@
+{
+  "preflight": {
+    "production_label_loaded": false,
+    "production_plist_exists": false,
+    "configured_socket_exists": false,
+    "configured_data_location_exists": false
+  },
+  "lock_probes": {
+    "initial": "contended",
+    "recovery": "contended",
+    "terminal": "acquired"
+  },
+  "listener_observations": {
+    "initial": {
+      "daemon_pid": 11589,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "connectd- 11589  <private-redacted>   17u  IPv4 0x8cd9db918cc3a6d8      0t0  TCP 127.0.0.1:52806 (LISTEN)"
+      ],
+      "observations": [
+        {
+          "pid": 11589,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    },
+    "recovery": {
+      "daemon_pid": 22983,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "connectd- 22983  <private-redacted>   17u  IPv4 0x8306e63432e98756      0t0  TCP 127.0.0.1:53075 (LISTEN)"
+      ],
+      "observations": [
+        {
+          "pid": 22983,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    }
+  },
+  "process_executable_hashes": {
+    "initial": {
+      "tauri": {
+        "pid": 17286,
+        "sha256": "ae93522d2684c35ba7b396b5cfbb618b3d21b1bf41aae9e84b50ebeda6f2aac7"
+      },
+      "daemon": {
+        "pid": 11589,
+        "sha256": "9486ae9ed04d2b5948d69f8622dfc74f12a2460b6e83d49916317ec9b7f5ed87"
+      }
+    },
+    "recovery": {
+      "tauri": {
+        "pid": 23293,
+        "sha256": "ae93522d2684c35ba7b396b5cfbb618b3d21b1bf41aae9e84b50ebeda6f2aac7"
+      },
+      "daemon": {
+        "pid": 22983,
+        "sha256": "9486ae9ed04d2b5948d69f8622dfc74f12a2460b6e83d49916317ec9b7f5ed87"
+      }
+    }
+  }
+}
