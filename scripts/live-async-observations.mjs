@@ -10,25 +10,11 @@ export const waitFor = async (predicate, timeoutMs = 10_000, label = "live accep
   throw new Error(`timed out waiting for ${label}`);
 };
 
-export const waitForNewPid = (getPid, beforePid, timeoutMs, label, wait) => waitFor(async () => {
-  const candidate = await getPid();
-  return candidate && candidate !== beforePid ? candidate : undefined;
-}, timeoutMs, label, wait);
-
 const connectControlSocket = (socketPath) => new Promise((resolve, reject) => {
   const socket = createConnection(socketPath);
   socket.once("connect", () => { socket.destroy(); resolve(true); });
   socket.once("error", reject);
 });
-
-export const waitForControlSocket = (socketPath, timeoutMs, label, connect = connectControlSocket, wait) => waitFor(async () => {
-  try {
-    await connect(socketPath);
-    return true;
-  } catch {
-    return undefined;
-  }
-}, timeoutMs, label, wait);
 
 export const waitForReadyPid = async (getPid, beforePid, socketPath, timeoutMs, label, connect = connectControlSocket, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
   const deadline = Date.now() + timeoutMs;

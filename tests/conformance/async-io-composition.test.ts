@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ExecutableResolutionError, processIds } from "../../scripts/idle-resource-measure.mjs";
-import { waitForControlSocket, waitForNewPid, waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
+import { waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
 describe("async I/O composition", () => {
@@ -11,12 +11,6 @@ describe("async I/O composition", () => {
       return [11, 10];
     });
     expect(pids).toEqual([10, 11, 12, 13]);
-  });
-
-  it("rejects the pre-kill pid and accepts only a recovered pid", async () => {
-    const observed = [41, 41, 42];
-    const recovered = await waitForNewPid(async () => observed.shift(), 41, 100, "recovery", async () => undefined);
-    expect(recovered).toBe(42);
   });
 
   it.each([
@@ -59,25 +53,28 @@ describe("async I/O composition", () => {
 
   it("does not treat a stale socket refusal as readiness", async () => {
     const refusal = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
-    const error = await waitForControlSocket("stale.sock", 10, "control socket", async () => { throw refusal; }, async () => undefined).catch((value) => value);
+    const error = await waitForReadyPid(async () => 42, undefined, "stale.sock", 10, "control socket", async () => { throw refusal; }, async () => undefined).catch((value) => value);
     expect(error.message).toBe("timed out waiting for control socket");
+    expect(error.last_observed_pid).toBe(42);
   });
 
-  it("waits for an absent socket to become connectable", async () => {
+  it("waits for a refused socket to become connectable before returning the confirmed pid", async () => {
+    const observed = [42, 43, 44, 44, 44];
     let attempts = 0;
-    const connected = await waitForControlSocket("eventual.sock", 100, "control socket", async () => {
+    const connected = await waitForReadyPid(async () => observed.shift(), undefined, "eventual.sock", 100, "control socket", async () => {
       attempts += 1;
       if (attempts === 1) throw Object.assign(new Error("socket absent"), { code: "ENOENT" });
     }, async () => undefined);
-    expect(connected).toBe(true);
-    expect(attempts).toBe(2);
+    expect(connected).toBe(44);
+    expect(attempts).toBe(3);
   });
 
-  it("times out when a socket never becomes connectable", async () => {
-    const error = await waitForControlSocket("missing.sock", 10, "control socket", async () => {
+  it("does not return a pid for a socket path that does not exist", async () => {
+    const error = await waitForReadyPid(async () => 42, undefined, "missing.sock", 10, "control socket", async () => {
       throw Object.assign(new Error("socket absent"), { code: "ENOENT" });
     }, async () => undefined).catch((value) => value);
     expect(error.message).toBe("timed out waiting for control socket");
+    expect(error.last_observed_pid).toBe(42);
   });
 
   it("terminates cyclic causes in failure evidence", () => {
