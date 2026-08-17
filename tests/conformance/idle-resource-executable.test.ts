@@ -137,6 +137,7 @@ describe("idle resource executable sampling", () => {
     expect(calls).toBeGreaterThan(2);
     expect(report.quiescence.outcome).toBe("accepted");
     expect(report.settling.snapshots.some((snapshot) => snapshot.executable_resolution?.pid === 12)).toBe(true);
+    expect(report.settling.snapshots.flatMap((snapshot) => snapshot.violations ?? [])).toContainEqual(expect.objectContaining({ code: "optional_executable_resolution_failed", role: "webkit", pid: 12, field: "condition", before: null, after: "no-absolute-executable-record" }));
   });
 
   it("fails closed when an optional PID never resolves within the settling bound", async () => {

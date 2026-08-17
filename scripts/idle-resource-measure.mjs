@@ -116,7 +116,6 @@ export const executableHashes = async (pids, requiredPids = [], roles = {}) => {
   return Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid, { required: required.has(pid), role: roles[pid] ?? (required.has(pid) ? "required" : "webkit") })])));
 };
 const publicProcesses = (processes) => processes.map(({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }) => ({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }));
-const completeExecutableDigests = (samples) => samples.every((sample) => /^[0-9a-f]{64}$/i.test(sample.executable_sha256 ?? ""));
 const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.map((pid) => {
   const commandName = processes.find((process) => process.pid === pid)?.command ?? "";
   const role = pid === appPid ? "tauri" : pid === daemonPid ? "connectd" : /WebKit\.GPU/.test(commandName) ? "webkit-gpu" : /WebKit\.Networking/.test(commandName) ? "webkit-networking" : /WebKit\.WebContent/.test(commandName) ? "webkit-webcontent" : "webkit";
@@ -157,17 +156,75 @@ export const resourceDeltas = (before, after) => {
   const byPid = Object.fromEntries(before.samples.map((sample) => [sample.pid, sample]));
   return after.samples.map((sample) => ({ pid: sample.pid, process_start_identity_before: byPid[sample.pid]?.process_start_identity ?? null, process_start_identity_after: sample.process_start_identity ?? null, executable_sha256_before: byPid[sample.pid]?.executable_sha256 ?? null, executable_sha256_after: sample.executable_sha256 ?? null, disk_read_bytes_before: byPid[sample.pid]?.disk_read_bytes ?? null, disk_read_bytes_after: sample.disk_read_bytes, disk_read_bytes_delta: byPid[sample.pid] ? sample.disk_read_bytes - byPid[sample.pid].disk_read_bytes : null, disk_write_bytes_before: byPid[sample.pid]?.disk_write_bytes ?? null, disk_write_bytes_after: sample.disk_write_bytes, disk_write_bytes_delta: byPid[sample.pid] ? sample.disk_write_bytes - byPid[sample.pid].disk_write_bytes : null }));
 };
-export const nonGrowingQuiescenceSnapshot = (before, after) => {
-  if (before.length !== after.length) return false;
-  const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes && sample.phys_footprint_bytes <= prior[sample.pid].phys_footprint_bytes);
+const boundedViolationValue = (value) => {
+  if (typeof value === "string") return redactText(value).slice(0, 128);
+  if (Array.isArray(value)) return value.slice(0, 32).map(boundedViolationValue);
+  return value;
 };
-export const sameProcessSnapshot = (before, after) => {
-  if (before.length !== after.length) return false;
-  if (!completeExecutableDigests(before) || !completeExecutableDigests(after)) return false;
+const violation = (code, details = {}) => Object.fromEntries(Object.entries({ code, ...details }).map(([key, value]) => [key, boundedViolationValue(value)]));
+const roleForPid = (pid, appPid, daemonPid, processes = []) => roleMap([pid], processes, appPid, daemonPid)[pid] ?? "webkit";
+const processSnapshotComparison = (before, after) => {
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity && prior[sample.pid]?.executable_sha256 === sample.executable_sha256);
+  const current = Object.fromEntries(after.map((sample) => [sample.pid, sample]));
+  const pids = [...new Set([...before.map((sample) => sample.pid), ...after.map((sample) => sample.pid)])].sort((left, right) => left - right);
+  const violations = [];
+  if (before.length !== after.length || pids.some((pid) => !prior[pid] || !current[pid])) {
+    for (const pid of pids.filter((value) => !prior[value] || !current[value])) violations.push(violation("process_set_changed", { pid, field: "pid_set", before: Boolean(prior[pid]), after: Boolean(current[pid]) }));
+  }
+  for (const pid of pids.filter((value) => prior[value] && current[value])) {
+    const beforeSample = prior[pid];
+    const afterSample = current[pid];
+    if (beforeSample.process_start_identity !== afterSample.process_start_identity) violations.push(violation("process_start_identity_changed", { pid, field: "process_start_identity", before: beforeSample.process_start_identity ?? null, after: afterSample.process_start_identity ?? null }));
+    const beforeDigestValid = /^[0-9a-f]{64}$/i.test(beforeSample.executable_sha256 ?? "");
+    const afterDigestValid = /^[0-9a-f]{64}$/i.test(afterSample.executable_sha256 ?? "");
+    if (!beforeDigestValid || !afterDigestValid) violations.push(violation("executable_sha256_missing", { pid, field: "executable_sha256", before: beforeSample.executable_sha256 ?? null, after: afterSample.executable_sha256 ?? null }));
+    else if (beforeSample.executable_sha256 !== afterSample.executable_sha256) violations.push(violation("executable_sha256_changed", { pid, field: "executable_sha256", before: beforeSample.executable_sha256, after: afterSample.executable_sha256 }));
+  }
+  for (const sample of [...before, ...after]) {
+    if (!/^[0-9a-f]{64}$/i.test(sample.executable_sha256 ?? "") && !pids.some((pid) => pid === sample.pid && prior[pid] && current[pid])) violations.push(violation("executable_sha256_missing", { pid: sample.pid, field: "executable_sha256", before: prior[sample.pid]?.executable_sha256 ?? null, after: current[sample.pid]?.executable_sha256 ?? null }));
+  }
+  return { stable: violations.length === 0, violations };
 };
+const nonGrowingSnapshotComparison = (before, after) => {
+  const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
+  const current = Object.fromEntries(after.map((sample) => [sample.pid, sample]));
+  const pids = [...new Set([...before.map((sample) => sample.pid), ...after.map((sample) => sample.pid)])].sort((left, right) => left - right);
+  const violations = [];
+  if (before.length !== after.length || pids.some((pid) => !prior[pid] || !current[pid])) {
+    for (const pid of pids.filter((value) => !prior[value] || !current[value])) violations.push(violation("process_set_changed", { pid, field: "pid_set", before: Boolean(prior[pid]), after: Boolean(current[pid]) }));
+  }
+  for (const pid of pids.filter((value) => prior[value] && current[value])) {
+    const beforeSample = prior[pid];
+    const afterSample = current[pid];
+    if (beforeSample.process_start_identity !== afterSample.process_start_identity) violations.push(violation("process_start_identity_changed", { pid, field: "process_start_identity", before: beforeSample.process_start_identity ?? null, after: afterSample.process_start_identity ?? null }));
+    if (beforeSample.disk_read_bytes !== afterSample.disk_read_bytes) violations.push(violation("disk_read_bytes_changed", { pid, field: "disk_read_bytes", before: beforeSample.disk_read_bytes ?? null, after: afterSample.disk_read_bytes ?? null }));
+    if (beforeSample.disk_write_bytes !== afterSample.disk_write_bytes) violations.push(violation("disk_write_bytes_changed", { pid, field: "disk_write_bytes", before: beforeSample.disk_write_bytes ?? null, after: afterSample.disk_write_bytes ?? null }));
+    if (afterSample.phys_footprint_bytes > beforeSample.phys_footprint_bytes) violations.push(violation("phys_footprint_bytes_grew", { pid, field: "phys_footprint_bytes", before: beforeSample.phys_footprint_bytes ?? null, after: afterSample.phys_footprint_bytes ?? null }));
+  }
+  return { stable: violations.length === 0, violations };
+};
+export const nonGrowingQuiescenceSnapshot = (before, after) => nonGrowingSnapshotComparison(before, after).stable;
+export const sameProcessSnapshot = (before, after) => processSnapshotComparison(before, after).stable;
+export const evaluateQuiescenceTransition = ({ previous, current, readinessPids, appPid, daemonPid }) => {
+  const violations = [];
+  if (!previous) violations.push(violation("previous_snapshot_missing"));
+  if (!current?.rusage?.available || (previous && !previous.rusage?.available)) violations.push(violation("rusage_unavailable", { field: "rusage.available", before: Boolean(previous?.rusage?.available), after: Boolean(current?.rusage?.available) }));
+  if (previous && current) {
+    const processComparison = processSnapshotComparison(previous.processes, current.processes);
+    violations.push(...processComparison.violations.map((entry) => ({ ...entry, role: entry.pid === undefined ? undefined : roleForPid(entry.pid, appPid, daemonPid, current.processes) })).filter((entry) => entry.role !== undefined || entry.pid === undefined));
+    const previousReadiness = Object.fromEntries(previous.rusage.samples.map((sample) => [sample.pid, sample]));
+    const currentReadiness = Object.fromEntries(current.rusage.samples.map((sample) => [sample.pid, sample]));
+    for (const pid of readinessPids) {
+      const beforePresent = Boolean(previousReadiness[pid]);
+      const afterPresent = Boolean(currentReadiness[pid]);
+      if (!beforePresent || !afterPresent) violations.push(violation("readiness_pid_missing", { role: pid === appPid ? "tauri" : pid === daemonPid ? "connectd" : "readiness", pid, field: "rusage.samples", before: beforePresent, after: afterPresent }));
+    }
+    const quiescenceComparison = nonGrowingSnapshotComparison([...readinessPids].map((pid) => previousReadiness[pid]).filter(Boolean), [...readinessPids].map((pid) => currentReadiness[pid]).filter(Boolean));
+    violations.push(...quiescenceComparison.violations.map((entry) => ({ ...entry, role: entry.pid === undefined ? undefined : pidRole(entry.pid, appPid, daemonPid) })).filter((entry) => entry.role !== undefined || entry.pid === undefined));
+  }
+  return { stable: violations.length === 0, violations };
+};
+const pidRole = (pid, appPid, daemonPid) => pid === appPid ? "tauri" : pid === daemonPid ? "connectd" : "readiness";
 export class IdleResourceBudgetError extends Error {
   constructor(report) {
     const violations = report.violations ?? {};
@@ -224,7 +281,7 @@ const budgetViolations = ({ processCount, totalRss, footprint, cpuSum, network, 
   file_activity_events: !files.available || files.count > profile.budgets.max_file_activity_events,
 });
 const hasViolations = (violations) => Object.values(violations).some(Boolean);
-export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabel, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 15_000, settlePollMs = 100, quiescenceMs = 5_000, adapters = {} }) => {
+export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabel, webkitBaselinePids = [], durationMs = profile.idle_window_ms ?? 5000, settleTimeoutMs = 30_000, settlePollMs = 100, quiescenceMs = 5_000, adapters = {} }) => {
   daemonPid ??= await daemonPidFromLaunchd(daemonLaunchLabel);
   const listOwnedWebkitPids = async () => (await (adapters.listWebkitPids ?? allWebkitPids)()).filter((pid) => !webkitBaselinePids.includes(pid));
   const ids = adapters.processIds ?? processIds;
@@ -251,13 +308,23 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
   let currentPids = [];
   let webkitPids = [];
   const readinessPids = new Set([appPid, daemonPid]);
-  const readinessSamples = (snapshot) => snapshot.rusage.samples.filter(({ pid }) => readinessPids.has(pid));
   const readiness = { pids: [...readinessPids], roles: { [appPid]: "tauri", [daemonPid]: "connectd" } };
+  const recordSettlingSnapshot = ({ current, completedAt, violations, streakMsAfterSample = 0, executableResolution }) => {
+    settling.push({
+      at: new Date().toISOString(),
+      elapsed_ms: Math.max(0, completedAt - settleStartedAt),
+      streak_ms_after_sample: Math.max(0, streakMsAfterSample),
+      ...(current ? { processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } } : {}),
+      ...(executableResolution ? { executable_resolution: executableResolution } : {}),
+      violations,
+    });
+  };
   while (monotonicNow() - settleStartedAt < settleTimeoutMs) {
     webkitPids = await listOwnedWebkitPids();
     if (!webkitPids.length) {
       previous = undefined;
       stableStartedAt = undefined;
+      recordSettlingSnapshot({ completedAt: monotonicNow(), violations: [violation("newly_owned_webkit_missing")] });
       await sleep(settlePollMs);
       continue;
     }
@@ -268,26 +335,31 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
       current = await sample(currentPids);
     } catch (error) {
       if (!(error instanceof OptionalExecutableResolutionError)) throw error;
-      settling.push({ at: new Date().toISOString(), executable_resolution: { resolver: error.resolver, pid: error.pid, role: error.role, condition: error.condition } });
+      const completedAt = monotonicNow();
+      recordSettlingSnapshot({ completedAt, violations: [violation("optional_executable_resolution_failed", { role: error.role, pid: error.pid, field: "condition", before: null, after: error.condition })], executableResolution: { resolver: error.resolver, pid: error.pid, role: error.role, condition: error.condition } });
       previous = undefined;
       stableStartedAt = undefined;
+      if (completedAt - settleStartedAt >= settleTimeoutMs) break;
       await sleep(settlePollMs);
       continue;
     }
-    settling.push({ at: new Date().toISOString(), processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } });
-    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && completeExecutableDigests(previous.rusage.samples) && completeExecutableDigests(current.rusage.samples) && [...readinessPids].every((pid) => previous.rusage.samples.some((sample) => sample.pid === pid) && current.rusage.samples.some((sample) => sample.pid === pid)) && nonGrowingQuiescenceSnapshot(readinessSamples(previous), readinessSamples(current));
-    if (stable) {
-      stableStartedAt ??= monotonicNow();
-      longestStableStreakMs = Math.max(longestStableStreakMs, monotonicNow() - stableStartedAt);
+    const completedAt = monotonicNow();
+    const transition = evaluateQuiescenceTransition({ previous, current, readinessPids, appPid, daemonPid });
+    let streakMsAfterSample = 0;
+    if (transition.stable) {
+      stableStartedAt ??= completedAt;
+      streakMsAfterSample = completedAt - stableStartedAt;
+      longestStableStreakMs = Math.max(longestStableStreakMs, streakMsAfterSample);
     } else stableStartedAt = undefined;
-    if (stableStartedAt !== undefined && monotonicNow() - stableStartedAt >= quiescenceMs) { observedQuiescenceMs = monotonicNow() - stableStartedAt; baseline = current; break; }
+    recordSettlingSnapshot({ current, completedAt, violations: transition.violations, streakMsAfterSample });
+    const deadlineReached = completedAt - settleStartedAt >= settleTimeoutMs;
+    if (!deadlineReached && stableStartedAt !== undefined && streakMsAfterSample >= quiescenceMs) { observedQuiescenceMs = streakMsAfterSample; baseline = current; break; }
     previous = current;
+    if (deadlineReached) break;
     await sleep(settlePollMs);
   }
   if (!baseline) {
-    webkitPids = await listOwnedWebkitPids();
     currentPids = await ids(appPid, daemonPid, webkitPids);
-    validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
     readiness.missing_pids = [...readinessPids].filter((pid) => !previous?.rusage?.samples.some((sample) => sample.pid === pid));
     throw new IdleResourceQuiescenceError({ schema: "C0IdleResourceMeasurementV1", window_ms: durationMs, actual_window_ms: 0, process_ids: currentPids, roles: roleMap(currentPids, previous?.processes ?? [], appPid, daemonPid), settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: settling, readiness, longest_stable_streak_ms: longestStableStreakMs, outcome: "quiescence_not_reached" }, quiescence: { outcome: "blocked" }, budget_pass: false });
   }

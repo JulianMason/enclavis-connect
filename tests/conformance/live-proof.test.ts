@@ -2,18 +2,19 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { deflateSync } from "node:zlib";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import Ajv2020 from "ajv/dist/2020.js";
 import { command, fileActivity, IdleResourceBudgetError, IdleResourceQuiescenceError, measureIdleResources, nonGrowingQuiescenceSnapshot, resourceDeltas, rusageSnapshot, validateMeasurementWindow, validateRequiredCoverage, validateRusageSamples } from "../../scripts/idle-resource-measure.mjs";
+import { containsHostPath } from "../../scripts/host-path.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof } from "../../scripts/c0-live-blocked.mjs"; import { tauriLaunchArguments } from "../../scripts/c0-live.mjs";
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const png = (width: number, height: number, uniform = false, indicatorColour: readonly [number, number, number] = [255, 96, 64]) => { const crc = (value: Buffer) => { let result = 0xffffffff; for (const byte of value) { result ^= byte; for (let bit = 0; bit < 8; bit++) result = (result >>> 1) ^ (result & 1 ? 0xedb88320 : 0); } return (result ^ 0xffffffff) >>> 0; }; const chunk = (type: string, data: Buffer) => { const header = Buffer.alloc(8); header.writeUInt32BE(data.length, 0); Buffer.from(type).copy(header, 4); const checksum = Buffer.alloc(4); checksum.writeUInt32BE(crc(Buffer.concat([Buffer.from(type), data])), 0); return Buffer.concat([header, data, checksum]); }; const rows = Buffer.alloc(height * (width * 4 + 1)); for (let row = 0; row < height; row++) { rows[row * (width * 4 + 1)] = 0; for (let column = 0; column < width; column++) { const offset = row * (width * 4 + 1) + 1 + column * 4; const isIndicatorPixel = row === column % height; rows[offset] = uniform ? 255 : isIndicatorPixel ? indicatorColour[0] : 32; rows[offset + 1] = uniform ? 96 : isIndicatorPixel ? indicatorColour[1] : 96; rows[offset + 2] = uniform ? 64 : isIndicatorPixel ? indicatorColour[2] : 64; rows[offset + 3] = 255; } } const header = Buffer.alloc(13); header.writeUInt32BE(width, 0); header.writeUInt32BE(height, 4); header[8] = 8; header[9] = 6; return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]); };
 const inventoryDigest = (inventory: Record<string, unknown>) => sha(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const resourceProfile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
-const passMeasurement = () => ({ schema: "C0IdleResourceMeasurementV1", window_ms: 5000, actual_window_ms: 5000, app_pid: 10, daemon_pid: 11, pids: [10, 11, 12], webkit_child_pids: [12], roles: { "10": "tauri", "11": "connectd", "12": "webkit" }, settling: { timeout_ms: 15000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" }, quiescence: { baseline_processes: [], baseline_rusage: {}, streak_ms: 5000, outcome: "accepted" }, process_count: 3, before: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit") })), after: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit") })), per_pid_deltas: [10, 11, 12].map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", executable_sha256_before: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), executable_sha256_after: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 })), total_rss_bytes: 3, cpu_percent_sum_sample: 0, cpu_samples: [10, 11, 12].map((pid) => ({ pid, cpu_percent: 0 })), footprint: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 }, network: { available: true, count: 0, observed_count: 1, allowed_loopback_count: 1, connections: ["connectd 11 user 9u IPv4 0 0 TCP 127.0.0.1:12345 (LISTEN)"], observations: [{ pid: 11, loopback: true, listening: true }] }, file_activity: { available: true, count: 0 }, budgets: resourceProfile.budgets, budget_pass: true, wakeups: {} });
+const passMeasurement = () => ({ schema: "C0IdleResourceMeasurementV1", window_ms: 5000, actual_window_ms: 5000, app_pid: 10, daemon_pid: 11, pids: [10, 11, 12], webkit_child_pids: [12], roles: { "10": "tauri", "11": "connectd", "12": "webkit" }, settling: { timeout_ms: 30000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" }, quiescence: { baseline_processes: [], baseline_rusage: {}, streak_ms: 5000, outcome: "accepted" }, process_count: 3, before: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit") })), after: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit") })), per_pid_deltas: [10, 11, 12].map((pid) => ({ pid, process_start_identity_before: "start", process_start_identity_after: "start", executable_sha256_before: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), executable_sha256_after: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), disk_read_bytes_before: 0, disk_read_bytes_after: 0, disk_read_bytes_delta: 0, disk_write_bytes_before: 0, disk_write_bytes_after: 0, disk_write_bytes_delta: 0 })), total_rss_bytes: 3, cpu_percent_sum_sample: 0, cpu_samples: [10, 11, 12].map((pid) => ({ pid, cpu_percent: 0 })), footprint: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, phys_footprint_bytes: 1 })), total_phys_footprint_bytes: 3 }, network: { available: true, count: 0, observed_count: 1, allowed_loopback_count: 1, connections: ["connectd 11 user 9u IPv4 0 0 TCP 127.0.0.1:12345 (LISTEN)"], observations: [{ pid: 11, loopback: true, listening: true }] }, file_activity: { available: true, count: 0 }, budgets: resourceProfile.budgets, budget_pass: true, wakeups: {} });
 const makeBlocked = () => {
   const temp = mkdtempSync(join(tmpdir(), "enclavis-live-proof-test-"));
   const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -168,10 +169,10 @@ const refreshEvidenceHash = (fixture: { bundle: string }, name: string) => {
   manifest.evidence_files = manifest.evidence_files.map((entry: { path: string; sha256: string }) => entry.path === `evidence/${name}` ? { ...entry, sha256: sha(readFileSync(path)) } : entry);
   writeFileSync(manifestPath, JSON.stringify(manifest));
 }; const syntheticSample = (footprint: number, diskRead = 0) => ({ processes: [10, 11, 12].map((pid) => ({ pid, ppid: 1, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit") })), rusage: { available: true, samples: [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), phys_footprint_bytes: pid === 12 ? footprint : 1, disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 })), by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, process_start_identity: "start", executable_sha256: pid === 10 ? sha("app") : pid === 11 ? sha("sidecar") : sha("webkit"), disk_read_bytes: pid === 10 ? diskRead : 0, disk_write_bytes: 0 }])) } });
-const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, options: { timeout?: number; quiescence?: number; tickMs?: number } = {}) => {
+const syntheticAdapters = (sample: (phase: "settling" | "window") => unknown, options: { tickMs?: number } = {}) => {
   let clock = 0; let phase: "settling" | "window" = "settling";
-  const tickMs = options.tickMs ?? 100; return { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => sample(phase), sleep: async (milliseconds: number) => { if (milliseconds === 5 || milliseconds === 5000) phase = "window"; clock += tickMs; }, now: () => (clock += tickMs), networkConnections: async () => ({ available: true, count: 0, observed_count: 1, allowed_loopback_count: 1, connections: ["connectd 11 user 9u IPv4 0 0 TCP 127.0.0.1:12345 (LISTEN)"], observations: [{ pid: 11, loopback: true, listening: true }] }), timeout: options.timeout, quiescence: options.quiescence };
-};
+  const tickMs = options.tickMs ?? 100; return { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { const result = await sample(phase); clock += tickMs; return result; }, sleep: async (milliseconds: number) => { if (milliseconds === 5 || milliseconds === 5000) phase = "window"; clock += milliseconds; }, now: () => clock, networkConnections: async () => ({ available: true, count: 0, observed_count: 1, allowed_loopback_count: 1, connections: ["connectd 11 user 9u IPv4 127.0.0.1:12345 (LISTEN)"], observations: [{ pid: 11, loopback: true, listening: true }] }) };
+}; const rejected = async (operation: () => Promise<unknown>) => { try { await operation(); } catch (error) { return error; } throw new Error("expected rejection"); };
 const makeValidPassShape = () => {
   const fixture = makePassShape();
   writeEvidence(fixture, {
@@ -359,22 +360,30 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     let clock = 0;
     let calls = 0;
     const executableDigest = sha("test executable");
-    await expect(measureIdleResources({
-      appPid: 10,
-      daemonPid: 11,
-      adapters: {
-        listWebkitPids: async () => [12],
-        processIds: async () => [10, 11, 12],
-        helper: { available: true },
-        sample: async () => {
-          calls += 1;
-          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: pid === movingPid ? calls : 0 }));
-          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: executableDigest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+    let error: unknown;
+    try {
+      await measureIdleResources({
+        appPid: 10,
+        daemonPid: 11,
+        adapters: {
+          listWebkitPids: async () => [12],
+          processIds: async () => [10, 11, 12],
+          helper: { available: true },
+          sample: async () => {
+            calls += 1;
+            const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: pid === movingPid ? calls : 0 }));
+            return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: executableDigest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+          },
+          sleep: async (milliseconds: number) => { clock += milliseconds; },
+          now: () => clock,
         },
-        sleep: async (milliseconds: number) => { clock += milliseconds; },
-        now: () => clock,
-      },
-    })).rejects.toMatchObject({ name: "IdleResourceQuiescenceError", report: { settling: { outcome: "quiescence_not_reached" } } });
+      });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(IdleResourceQuiescenceError);
+    const violations = (error as IdleResourceQuiescenceError).report.settling.snapshots.flatMap((snapshot: { violations?: Array<Record<string, unknown>> }) => snapshot.violations ?? []);
+    expect(violations).toContainEqual(expect.objectContaining({ code: "disk_write_bytes_changed", role: movingPid === 10 ? "tauri" : "connectd", pid: movingPid, field: "disk_write_bytes", before: 1, after: 2 }));
   });
   it("keeps WebKit activity in the measured window budget", async () => {
     let clock = 0;
@@ -397,28 +406,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       },
     })).rejects.toMatchObject({ name: "IdleResourceBudgetError", report: { pids: [10, 11, 12], webkit_child_pids: [12], footprint: { samples: [{ pid: 10 }, { pid: 11 }, { pid: 12 }] }, file_activity: { count: 1 }, budget_pass: false } });
   });
-  it("blocks persistent absence after consuming the immutable settling deadline", async () => {
-    let clock = 0;
-    let samples = 0;
-    let settledSleep = 0;
-    await expect(measureIdleResources({
-      appPid: 10,
-      daemonPid: 11,
-      webkitBaselinePids: [90],
-      settleTimeoutMs: 15000,
-      settlePollMs: 100,
-      adapters: {
-        listWebkitPids: async () => [90],
-        processIds: async () => [10, 11],
-        helper: { available: true },
-        sample: async () => { samples += 1; return syntheticSample(1); },
-        sleep: async (milliseconds: number) => { settledSleep += milliseconds; clock += milliseconds; },
-        now: () => clock,
-      },
-    })).rejects.toThrow("idle resource measurement blocked: newly owned WebKit process set is empty");
-    expect(settledSleep).toBe(15000);
-    expect(samples).toBe(0);
-  });
+  it("blocks persistent absence after consuming the immutable settling deadline", async () => { let clock = 0; let samples = 0; let settledSleep = 0; const error = await rejected(() => measureIdleResources({ appPid: 10, daemonPid: 11, webkitBaselinePids: [90], settleTimeoutMs: 15000, settlePollMs: 100, adapters: { listWebkitPids: async () => [90], processIds: async () => [10, 11], helper: { available: true }, sample: async () => { samples += 1; return syntheticSample(1); }, sleep: async (milliseconds: number) => { settledSleep += milliseconds; clock += milliseconds; }, now: () => clock } })); expect(error).toBeInstanceOf(IdleResourceQuiescenceError); expect(error).toMatchObject({ report: { budget_pass: false, settling: { outcome: "quiescence_not_reached" } } }); expect((error as IdleResourceQuiescenceError).report.settling.snapshots.at(-1).violations).toContainEqual({ code: "newly_owned_webkit_missing" }); expect(settledSleep).toBe(15000); expect(samples).toBe(0); });
   it("blocks when WebKit coverage disappears after settling", async () => {
     let clock = 0;
     let measuring = false;
@@ -439,6 +427,9 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       },
     })).rejects.toThrow("idle resource measurement blocked: newly owned WebKit process set is empty");
   });
+  it("waits past the incident-shaped late footprint growth without weakening the five second claim", async () => { const incidentAdapters = () => { let clock = 0; let sampleCount = 0; return { listWebkitPids: async () => clock < 11_000 ? [] : [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { const current = syntheticSample(1); current.rusage.samples[0].phys_footprint_bytes = ++sampleCount <= 4 ? sampleCount + 1 : 5; clock += 100; return current; }, sleep: async (milliseconds: number) => { clock += milliseconds; }, now: () => clock, networkConnections: async () => ({ available: true, count: 0 }) }; }; const error = await rejected(() => measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settleTimeoutMs: 15_000, settlePollMs: 100, quiescenceMs: 5_000, adapters: incidentAdapters() })); expect(error).toBeInstanceOf(IdleResourceQuiescenceError); const failedViolations = (error as IdleResourceQuiescenceError).report.settling.snapshots.flatMap((snapshot: { violations?: Array<Record<string, unknown>> }) => snapshot.violations ?? []); expect(failedViolations).toContainEqual(expect.objectContaining({ code: "phys_footprint_bytes_grew", role: "tauri", pid: 10, field: "phys_footprint_bytes", before: 2, after: 3 })); expect(failedViolations.some(({ code }) => code === "disk_read_bytes_changed" || code === "disk_write_bytes_changed")).toBe(false); const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 100, adapters: incidentAdapters() }); expect(report.settling.timeout_ms).toBe(30_000); expect(report.settling.quiescence_ms).toBe(5_000); expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(5_000); expect(report.file_activity).toMatchObject({ available: true, count: 0, disk_read_bytes: 0, disk_write_bytes: 0 }); const settlingText = JSON.stringify(report.settling); expect(containsHostPath(settlingText)).toBe(false); for (const privateValue of new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter((value): value is string => Boolean(value)))) expect(settlingText).not.toContain(privateValue); });
+  it("fails closed under persistent readiness activity with the production settling bound", async () => { let calls = 0; let windowSamples = 0; const adapters = syntheticAdapters((phase) => { if (phase === "window") windowSamples += 1; const current = syntheticSample(1); current.rusage.samples[0].phys_footprint_bytes = ++calls; return current; }, { tickMs: 5_000 }); const error = await rejected(() => measureIdleResources({ appPid: 10, daemonPid: 11, settlePollMs: 0, adapters })); expect(error).toBeInstanceOf(IdleResourceQuiescenceError); const report = (error as IdleResourceQuiescenceError).report; expect(report.budget_pass).toBe(false); expect(report.quiescence).toEqual({ outcome: "blocked" }); expect(report.before).toBeUndefined(); expect(report.after).toBeUndefined(); expect(windowSamples).toBe(0); expect(report.settling.timeout_ms).toBe(30_000); });
+  it("records a sampler overrun but never accepts its post-deadline stable sample", async () => { let clock = 0; let calls = 0; const adapters = { listWebkitPids: async () => [12], processIds: async () => [10, 11, 12], helper: { available: true }, sample: async () => { clock = ++calls === 1 ? 100 : 1_001; return syntheticSample(1); }, sleep: async () => undefined, now: () => clock }; const error = await rejected(() => measureIdleResources({ appPid: 10, daemonPid: 11, settleTimeoutMs: 1_000, settlePollMs: 0, quiescenceMs: 500, adapters })); expect(error).toBeInstanceOf(IdleResourceQuiescenceError); const report = (error as IdleResourceQuiescenceError).report; expect(report.settling.snapshots).toHaveLength(2); expect(report.settling.snapshots[1]).toMatchObject({ elapsed_ms: 1_001, streak_ms_after_sample: 0, violations: [] }); expect(report.quiescence).toEqual({ outcome: "blocked" }); });
   it("blocks non-positive and implausibly large physical footprints", () => {
     expect(() => validateRusageSamples([{ pid: 1413, phys_footprint_bytes: 0 }])).toThrow(/pid 1413: 0/);
     expect(() => validateRusageSamples([{ pid: 4314, phys_footprint_bytes: 2 ** 40 + 1 }])).toThrow(/pid 4314: 1099511627777/);
@@ -542,7 +533,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     const report = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, adapters, settleTimeoutMs: 15000, settlePollMs: 0, quiescenceMs: 500 });
     expect(report.quiescence.streak_ms).toBeGreaterThanOrEqual(500);
     expect(report.footprint.total_phys_footprint_bytes).toBe(4);
-    expect(calls).toBe(4);
+    expect(calls).toBe(8);
   });
   it("does not reset the immutable deadline while footprint growth continues", async () => {
     let calls = 0;
