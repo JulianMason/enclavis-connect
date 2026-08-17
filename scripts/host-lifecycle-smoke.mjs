@@ -16,7 +16,7 @@ let packageRoot;
 let cli;
 let sidecar;
 const run = (args, commandEnv = env) => execFileSync(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-const runAsync = (args, commandEnv = env) => new Promise((resolve, reject) => { const child = spawn(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, stdio: ["ignore", "pipe", "pipe"] }); let stderr = ""; child.stderr?.on("data", (chunk) => { stderr += chunk; }); child.on("error", reject); child.on("close", (code) => code === 0 ? resolve() : reject(new Error(`concurrent lifecycle failed (${code}): ${stderr}`))); });
+const runAsync = (args, commandEnv = env) => new Promise((resolve, reject) => { const child = spawn(process.execPath, [cli, ...args], { cwd: staging, env: commandEnv, stdio: ["ignore", "pipe", "pipe"] }); let stderr = ""; child.stderr?.on("data", (chunk) => { stderr += chunk; }); child.on("error", reject); child.on("close", (code) => resolve({ code: code ?? 1, stderr })); });
 const sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const launchdPid = () => {
   try {
@@ -53,7 +53,17 @@ try {
   cli = join(packageRoot, "dist/public/cli.js");
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
-  await Promise.all([runAsync(["install"]), runAsync(["install"])]);
+  const concurrentInstallRounds = 5;
+  const concurrentInstallers = 8;
+  let concurrentRefusals = 0;
+  for (let round = 0; round < concurrentInstallRounds; round += 1) {
+    const results = await Promise.all(Array.from({ length: concurrentInstallers }, () => runAsync(["install"])));
+    concurrentRefusals += results.filter((result) => result.code !== 0 && result.stderr.includes("refusing unowned non-empty Connect data directory")).length;
+    const failed = results.filter((result) => result.code !== 0);
+    if (failed.length !== 0) throw new Error(`concurrent lifecycle failed (${failed.length}): ${failed.map((result) => result.stderr).join("\n")}`);
+    run(["uninstall", "--remove"]);
+  }
+  run(["install"]);
   const launchAgent = join(home, `Library/LaunchAgents/${launchLabel}.plist`);
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
@@ -152,7 +162,7 @@ try {
   execFileSync("mkdir", ["-p", unowned]);
   writeFileSync(join(unowned, "sentinel"), "not Connect state");
   mustFail(["install"], { ...env, ENCLAVIS_CONNECT_DATA_DIR: unowned });
-  console.log(JSON.stringify({ status: "host-lifecycle-smoke-pass", preserve: true, remove: true }));
+  console.log(JSON.stringify({ status: "host-lifecycle-smoke-pass", preserve: true, remove: true, concurrent_install_rounds: concurrentInstallRounds, concurrent_installers: concurrentInstallers, concurrent_refusals: concurrentRefusals }));
 } finally {
   try { if (cli && existsSync(cli)) run(["uninstall", "--remove"]); } catch {}
   rmSync(staging, { recursive: true, force: true });

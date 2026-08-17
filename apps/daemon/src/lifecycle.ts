@@ -1,7 +1,7 @@
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -37,23 +37,32 @@ const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.jso
 // Short-lived installer serialization only; daemon ownership remains the
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
 const lifecycleLockPath = () => join(dataDirectory(), "connectd-lifecycle.sqlite");
-const ownedStatePaths = (): readonly string[] => [
-  markerPath(),
-  join(dataDirectory(), "connect.sqlite"),
-  join(dataDirectory(), "connect.sqlite-wal"),
-  join(dataDirectory(), "connect.sqlite-shm"),
-  join(dataDirectory(), "connect.sqlite-journal"),
-  socketPath(),
-  lockPath(),
-  lifecycleLockPath(),
-  join(dataDirectory(), "connectd-owner.sqlite-wal"),
-  join(dataDirectory(), "connectd-owner.sqlite-shm"),
-  join(dataDirectory(), "connectd-owner.sqlite-journal"),
-  installedSidecarPath(),
-  runtimeManifestPath(),
-  join(dataDirectory(), "connectd.log"),
-  join(dataDirectory(), "connectd.error.log"),
-];
+const ownershipClaimName = (pid: number): string => `${ownershipMarkerName}.tmp-${pid}`;
+const isOwnershipClaimName = (name: string): boolean => /^\.connect-owner\.tmp-\d+$/.test(name);
+const ownedStatePaths = (directoryEntries: readonly string[] = []): readonly string[] => {
+  const data = dataDirectory();
+  return [
+    markerPath(),
+    ...directoryEntries.filter(isOwnershipClaimName).map((entry) => join(data, entry)),
+    join(data, "connect.sqlite"),
+    join(data, "connect.sqlite-wal"),
+    join(data, "connect.sqlite-shm"),
+    join(data, "connect.sqlite-journal"),
+    socketPath(),
+    lockPath(),
+    lifecycleLockPath(),
+    join(data, "connectd-lifecycle.sqlite-wal"),
+    join(data, "connectd-lifecycle.sqlite-shm"),
+    join(data, "connectd-lifecycle.sqlite-journal"),
+    join(data, "connectd-owner.sqlite-wal"),
+    join(data, "connectd-owner.sqlite-shm"),
+    join(data, "connectd-owner.sqlite-journal"),
+    installedSidecarPath(),
+    runtimeManifestPath(),
+    join(data, "connectd.log"),
+    join(data, "connectd.error.log"),
+  ];
+};
 
 const assertNarrowDataDirectory = (): string => {
   const path = normalize(dataDirectory());
@@ -72,12 +81,20 @@ const ensureOwnedDataDirectory = (): void => {
     if (readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
     return;
   }
-  const lifecycleLeaseFiles = new Set(["connectd-lifecycle.sqlite", "connectd-lifecycle.sqlite-wal", "connectd-lifecycle.sqlite-shm", "connectd-lifecycle.sqlite-journal"]);
-  const entries = readdirSync(path).filter((entry) => entry !== ".DS_Store" && !lifecycleLeaseFiles.has(entry));
-  if (entries.length !== 0) throw new Error(`refusing unowned non-empty Connect data directory: ${path}`);
-  const temporary = `${marker}.tmp-${process.pid}`;
+  const entries = readdirSync(path);
+  const ownedPaths = new Set(ownedStatePaths(entries));
+  // Finder metadata is harmless but not Connect-owned, so tolerate only this exact entry.
+  const foreignEntries = entries.filter((entry) => entry !== ".DS_Store" && !ownedPaths.has(join(path, entry)));
+  if (foreignEntries.length !== 0) throw new Error(`refusing unowned non-empty Connect data directory: ${path}`);
+  const temporary = join(path, ownershipClaimName(process.pid));
   writeFileSync(temporary, ownershipMarker, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, marker);
+  try {
+    try { linkSync(temporary, marker); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+  } finally {
+    try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+  }
+  if (!existsSync(marker) || readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
 };
 
 const launchctl = async (args: readonly string[], allowFailure = false): Promise<string> => {
@@ -270,7 +287,7 @@ const uninstall = async (removeState: boolean): Promise<void> => {
     // The marker is the authority for a retry, so it is deliberately deleted
     // last. A failed exact-path deletion leaves the marker and permits a safe
     // retry without ever broad-recursing through user data.
-    for (const path of ownedStatePaths().filter((path) => path !== markerPath() && path !== lifecycleLockPath())) {
+    for (const path of ownedStatePaths(readdirSync(data)).filter((path) => path !== markerPath() && path !== lifecycleLockPath())) {
       try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
     try { unlinkSync(markerPath()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
