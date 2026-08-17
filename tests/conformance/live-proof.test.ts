@@ -322,17 +322,18 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     let clock = 0;
     let calls = 0;
     let measuring = false;
+    const executableDigest = sha("test executable");
     const oldPredicateResults: boolean[] = [];
     const sample = () => {
       const webkitRead = measuring ? 0 : calls;
       const webkitFootprint = measuring ? 1 : calls + 1;
-      const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: pid === 12 ? webkitFootprint : 1, disk_read_bytes: pid === 12 ? webkitRead : 0, disk_write_bytes: 0 }));
+      const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: pid === 12 ? webkitFootprint : 1, disk_read_bytes: pid === 12 ? webkitRead : 0, disk_write_bytes: 0 }));
       if (!measuring && calls > 0) oldPredicateResults.push(nonGrowingQuiescenceSnapshot(previousSamples, samples));
       previousSamples = samples;
       calls += 1;
-      return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+      return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: executableDigest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
     };
-    let previousSamples = [{ pid: 10, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }];
+    let previousSamples = [{ pid: 10, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }];
     const report = await measureIdleResources({
       appPid: 10,
       daemonPid: 11,
@@ -357,6 +358,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
   it.each([["app", 10], ["daemon", 11]] as const)("still resets readiness when the %s moves", async (_role, movingPid) => {
     let clock = 0;
     let calls = 0;
+    const executableDigest = sha("test executable");
     await expect(measureIdleResources({
       appPid: 10,
       daemonPid: 11,
@@ -366,8 +368,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
         helper: { available: true },
         sample: async () => {
           calls += 1;
-          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: pid === movingPid ? calls : 0 }));
-          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: pid === movingPid ? calls : 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: executableDigest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
         },
         sleep: async (milliseconds: number) => { clock += milliseconds; },
         now: () => clock,
@@ -377,6 +379,7 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
   it("keeps WebKit activity in the measured window budget", async () => {
     let clock = 0;
     let measuring = false;
+    const executableDigest = sha("test executable");
     await expect(measureIdleResources({
       appPid: 10,
       daemonPid: 11,
@@ -385,8 +388,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
         processIds: async () => [10, 11, 12],
         helper: { available: true },
         sample: async () => {
-          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", phys_footprint_bytes: 1, disk_read_bytes: pid === 12 && measuring ? 1 : 0, disk_write_bytes: 0 }));
-          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start" })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
+          const samples = [10, 11, 12].map((pid) => ({ pid, process_start_identity: "start", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: pid === 12 && measuring ? 1 : 0, disk_write_bytes: 0 }));
+          return { processes: [10, 11, 12].map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: executableDigest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
         },
         sleep: async (milliseconds: number) => { measuring ||= milliseconds === 5000; clock += milliseconds; },
         now: () => clock,
@@ -441,8 +444,9 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     expect(() => validateRusageSamples([{ pid: 4314, phys_footprint_bytes: 2 ** 40 + 1 }])).toThrow(/pid 4314: 1099511627777/);
   });
   it("calculates exact per-process and aggregate physical I/O deltas", () => {
-    const before = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 100, disk_write_bytes: 200 }] };
-    const after = { samples: [{ pid: 10, process_start_identity: "a", disk_read_bytes: 113, disk_write_bytes: 205 }] };
+    const executableDigest = sha("test executable");
+    const before = { samples: [{ pid: 10, process_start_identity: "a", executable_sha256: executableDigest, disk_read_bytes: 100, disk_write_bytes: 200 }] };
+    const after = { samples: [{ pid: 10, process_start_identity: "a", executable_sha256: executableDigest, disk_read_bytes: 113, disk_write_bytes: 205 }] };
     expect(resourceDeltas(before, after)[0]).toMatchObject({ disk_read_bytes_delta: 13, disk_write_bytes_delta: 5 });
     expect(fileActivity({ ...before, available: true, by_pid: { 10: before.samples[0] } }, { ...after, available: true })).toMatchObject({ disk_read_bytes: 13, disk_write_bytes: 5 });
   });
@@ -468,7 +472,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
     expect(nonGrowingQuiescenceSnapshot(before, after)).toBe(false);
   });
   it("confines startup I/O to settling and never retries a dirty measurement window", async () => {
-    const sample = (read: number) => ({ processes: [{ pid: 10, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "tauri" }, { pid: 11, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "connectd" }, { pid: 12, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", command: "webkit" }], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: read, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "a", phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, disk_read_bytes: pid === 10 ? read : 0, disk_write_bytes: 0 }])) } });
+    const executableDigest = sha("test executable");
+    const sample = (read: number) => ({ processes: [{ pid: 10, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", executable_sha256: executableDigest, command: "tauri" }, { pid: 11, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", executable_sha256: executableDigest, command: "connectd" }, { pid: 12, rss_bytes: 1, cpu_percent: 0, process_start_identity: "a", executable_sha256: executableDigest, command: "webkit" }], rusage: { available: true, samples: [{ pid: 10, process_start_identity: "a", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: read, disk_write_bytes: 0 }, { pid: 11, process_start_identity: "a", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }, { pid: 12, process_start_identity: "a", executable_sha256: executableDigest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }], by_pid: Object.fromEntries([10, 11, 12].map((pid) => [pid, { pid, executable_sha256: executableDigest, disk_read_bytes: pid === 10 ? read : 0, disk_write_bytes: 0 }])) } });
      let calls = 0;
      let clock = 0;
      let measuring = false;

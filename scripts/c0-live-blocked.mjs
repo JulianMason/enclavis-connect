@@ -5,16 +5,24 @@ export const serializeLiveFailure = (error) => {
   const seen = new Set();
   let current = error;
   let lastObservedState;
+  let lastObservedPid;
   while (current && chain.length < 8 && typeof current === "object" && !seen.has(current)) {
     seen.add(current);
     if (lastObservedState === undefined && current.last_observed_state !== undefined) lastObservedState = current.last_observed_state;
+    if (lastObservedPid === undefined && current.last_observed_pid !== undefined) lastObservedPid = current.last_observed_pid;
     const entry = { name: typeof current.name === "string" ? current.name : "Error", message: typeof current.message === "string" ? current.message : String(current) };
     if (typeof current.code === "string" || typeof current.code === "number") entry.code = current.code;
+    if (Number.isInteger(current.pid)) entry.pid = current.pid;
+    if (typeof current.role === "string") entry.role = current.role;
+    if (typeof current.condition === "string") entry.condition = current.condition;
+    if (typeof current.resolver === "string") entry.resolver = current.resolver;
+    if (typeof current.required === "boolean") entry.required = current.required;
     chain.push(entry);
     current = current.cause;
   }
   const result = { chain };
   if (lastObservedState !== undefined) result.last_observed_state = lastObservedState;
+  if (lastObservedPid !== undefined) result.last_observed_pid = lastObservedPid;
   return result;
 };
 

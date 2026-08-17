@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { processIds } from "../../scripts/idle-resource-measure.mjs";
-import { waitForControlSocket, waitForNewPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
+import { ExecutableResolutionError, processIds } from "../../scripts/idle-resource-measure.mjs";
+import { waitForControlSocket, waitForNewPid, waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
 describe("async I/O composition", () => {
@@ -16,6 +17,33 @@ describe("async I/O composition", () => {
     const observed = [41, 41, 42];
     const recovered = await waitForNewPid(async () => observed.shift(), 41, 100, "recovery", async () => undefined);
     expect(recovered).toBe(42);
+  });
+
+  it.each([
+    ["initial", undefined],
+    ["recovered", 41],
+  ] as const)("does not hash the %s daemon until socket readiness and PID reconfirmation", async (_phase, beforePid) => {
+    const observed = [100, 101, 101, 101];
+    let connectCalls = 0;
+    let hashCalls = 0;
+    const readyPid = await waitForReadyPid(async () => observed.shift(), beforePid, "connectd.sock", 100, `${_phase} connectd`, async () => {
+      connectCalls += 1;
+      expect(hashCalls).toBe(0);
+    }, async () => undefined);
+    hashCalls += 1;
+    expect(readyPid).toBe(101);
+    expect(connectCalls).toBe(2);
+    expect(hashCalls).toBe(1);
+  });
+
+  it("fails closed when a daemon candidate never becomes ready", async () => {
+    await expect(waitForReadyPid(async () => 100, undefined, "connectd.sock", 10, "connectd", async () => { throw new Error("not ready"); }, async () => undefined)).rejects.toThrow("timed out waiting for connectd");
+  });
+
+  it("wires both daemon hash sites after the shared causal readiness helper", () => {
+    const source = readFileSync(new URL("../../scripts/c0-live.mjs", import.meta.url), "utf8");
+    expect(source.indexOf("beforePid = await waitForReadyPid")).toBeLessThan(source.indexOf("resolveExecutableSha256(beforePid"));
+    expect(source.indexOf("recoveredPid = await waitForReadyPid")).toBeLessThan(source.indexOf("resolveExecutableSha256(recoveredPid"));
   });
 
   it("waits for an async stopped observation before checking preserved state", async () => {
@@ -60,6 +88,11 @@ describe("async I/O composition", () => {
       { name: "Error", message: "first" },
       { name: "Error", message: "second" },
     ] });
+  });
+
+  it("serializes executable resolver attribution without retaining host paths", () => {
+    const error = new ExecutableResolutionError({ pid: 73441, role: "connectd", condition: "no-absolute-executable-record" });
+    expect(serializeLiveFailure(error)).toEqual({ chain: [{ name: "ExecutableResolutionError", message: "idle resource executable resolution failed: pid 73441 role connectd condition no-absolute-executable-record", pid: 73441, role: "connectd", condition: "no-absolute-executable-record", resolver: "lsof", required: true }] });
   });
 
 });

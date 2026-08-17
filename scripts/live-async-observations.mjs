@@ -30,6 +30,29 @@ export const waitForControlSocket = (socketPath, timeoutMs, label, connect = con
   }
 }, timeoutMs, label, wait);
 
+export const waitForReadyPid = async (getPid, beforePid, socketPath, timeoutMs, label, connect = connectControlSocket, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
+  const deadline = Date.now() + timeoutMs;
+  let lastObservedPid;
+  while (Date.now() < deadline) {
+    const candidate = await getPid();
+    if (candidate && candidate !== beforePid) {
+      lastObservedPid = candidate;
+      try {
+        await connect(socketPath);
+        const confirmedPid = await getPid();
+        lastObservedPid = confirmedPid;
+        if (confirmedPid === candidate) return candidate;
+      } catch {
+        // The candidate is not ready yet. Re-read the candidate on the next poll.
+      }
+    }
+    await wait(50);
+  }
+  const error = new Error(`timed out waiting for ${label}`);
+  error.last_observed_pid = lastObservedPid;
+  throw error;
+};
+
 export const waitForStoppedWithState = async (getPid, observeState, completionPredicate, timeoutMs, label, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
   const deadline = Date.now() + timeoutMs;
   let lastObservedState;

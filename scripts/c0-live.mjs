@@ -9,7 +9,7 @@ import { listWebkitPids, measureIdleResources, networkConnections, resolveExecut
 import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof, serializeLiveFailure } from "./c0-live-blocked.mjs";
-import { waitFor, waitForControlSocket, waitForNewPid, waitForStoppedWithState } from "./live-async-observations.mjs";
+import { waitFor, waitForReadyPid, waitForStoppedWithState } from "./live-async-observations.mjs";
 import { digestUiFiles } from "./ui-build-digest.mjs";
 import { redactHostPaths } from "./host-path.mjs";
 
@@ -179,9 +179,9 @@ try {
   const packageRoot = realpathSync(join(install, "node_modules/enclavis-connect"));
    if (fileSha(join(packageRoot, "dist/runtime/connectd-macos-arm64")) !== inventory.daemon_sidecar_sha256) productFailure("installed npm sidecar digest differs from inventory");
   await run(cliPath, ["install"]);
-  const beforePid = await waitFor(() => getPid(), 10_000, "initial connectd owner");
-  const initialDaemonExecutableSha256 = await resolveExecutableSha256(beforePid);
-  try { await waitForControlSocket(socket, 10_000, "initial connectd control socket"); } catch (error) { productFailure("initial connectd control socket did not become ready", { cause: error }); }
+  let beforePid;
+  try { beforePid = await waitForReadyPid(getPid, undefined, socket, 10_000, "initial connectd control socket"); } catch (error) { productFailure("initial connectd control socket did not become ready", { cause: error }); }
+  const initialDaemonExecutableSha256 = await resolveExecutableSha256(beforePid, { role: "connectd" });
   const initialLockProbe = probeSqliteOwner(lockPath);
   if (initialLockProbe !== "contended") productFailure(`healthy connectd owner probe was ${initialLockProbe}, expected contended`);
    browser = await openGateBrowser();
@@ -295,9 +295,9 @@ try {
    event("tauri", "backgrounded for one bounded cadence then foregrounded", { background_frontmost: tauriBackground.frontmost_name, refresh_process_id: refreshProcessId, refresh_count_before_background: tauriBeforeHidden, refresh_count_after_hidden: tauriHidden.refresh_count, refresh_count_after_foreground: foregroundTauriRefresh, no_periodic_refresh_observable: true });
 
   await killLaunchdOwner(beforePid);
-   const recoveredPid = await waitForNewPid(getPid, beforePid, 15_000, "connectd recovery after process kill");
-  const recoveryDaemonExecutableSha256 = await resolveExecutableSha256(recoveredPid);
-  try { await waitForControlSocket(socket, 15_000, "connectd recovery control socket"); } catch (error) { productFailure("connectd recovery control socket did not become ready", { cause: error }); }
+   let recoveredPid;
+  try { recoveredPid = await waitForReadyPid(getPid, beforePid, socket, 15_000, "connectd recovery control socket"); } catch (error) { productFailure("connectd recovery control socket did not become ready", { cause: error }); }
+  const recoveryDaemonExecutableSha256 = await resolveExecutableSha256(recoveredPid, { role: "connectd" });
   const recoveryLockProbe = probeSqliteOwner(lockPath);
   if (recoveryLockProbe !== "contended") productFailure(`recovered connectd owner probe was ${recoveryLockProbe}, expected contended`);
   const recoveryNetwork = await networkConnections([recoveredPid], recoveredPid);

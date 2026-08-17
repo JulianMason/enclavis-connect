@@ -51,31 +51,55 @@ const psSnapshot = async (pids) => {
     return match ? { pid: Number(match[1]), ppid: Number(match[2]), rss_bytes: Number(match[3]) * 1024, cpu_percent: Number(match[4]), process_start_identity: match[5].trim(), command: redactText(match[6].trim()) } : undefined;
   }).filter(Boolean);
 };
-const executablePathForPid = async (pid) => {
+export class ExecutableResolutionError extends Error {
+  constructor({ pid, role, condition, optional = false }) {
+    super(`idle resource executable resolution failed: pid ${pid} role ${role} condition ${condition}`);
+    this.name = optional ? "OptionalExecutableResolutionError" : "ExecutableResolutionError";
+    this.pid = pid;
+    this.role = role;
+    this.condition = condition;
+    this.required = !optional;
+    this.resolver = "lsof";
+  }
+}
+
+export class OptionalExecutableResolutionError extends ExecutableResolutionError {
+  constructor(options) { super({ ...options, optional: true }); }
+}
+
+const executablePathForPid = async (pid, { role = "unknown" } = {}) => {
   const result = await command("lsof", ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
   const processGone = !result.ok && result.status === 1 && result.signal === null && !result.timed_out && result.stdout === "" && result.stderr === "";
   if (!result.ok) {
-    if (processGone) return undefined;
-    throw new Error(`command failed: lsof -p ${pid} -a -d txt -Fn: ${JSON.stringify(diagnostic(result))}`);
+    if (processGone) return { path: undefined, condition: "process-disappeared" };
+    throw new ExecutableResolutionError({ pid, role, condition: "lsof-command-failed" });
   }
   const text = result.stdout;
   const path = text.split("\n").find((line) => line.startsWith("n"))?.slice(1);
-  if (!path?.startsWith("/")) throw new Error(`idle resource measurement could not resolve executable for pid ${pid}`);
-  return path;
+  if (!path?.startsWith("/")) throw new ExecutableResolutionError({ pid, role, condition: "no-absolute-executable-record" });
+  return { path, condition: undefined };
 };
-export const resolveExecutableSha256 = async (pid, { required = true } = {}) => {
-  const path = await executablePathForPid(pid);
-  if (!path) {
-    if (required) throw new Error(`idle resource measurement could not resolve executable for pid ${pid}`);
-    return undefined;
+export const resolveExecutableSha256 = async (pid, { required = true, role = "unknown" } = {}) => {
+  try {
+    const { path, condition } = await executablePathForPid(pid, { role });
+    if (!path) throw new ExecutableResolutionError({ pid, role, condition });
+    try {
+      return createHash("sha256").update(readFileSync(path)).digest("hex");
+    } catch {
+      throw new ExecutableResolutionError({ pid, role, condition: "executable-read-failed" });
+    }
+  } catch (error) {
+    if (!(error instanceof ExecutableResolutionError)) throw new ExecutableResolutionError({ pid, role, condition: "resolution-failed", optional: !required });
+    if (required || error instanceof OptionalExecutableResolutionError) throw error;
+    throw new OptionalExecutableResolutionError({ pid: error.pid, role: error.role, condition: error.condition });
   }
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
 };
-export const executableHashes = async (pids, requiredPids = []) => {
+export const executableHashes = async (pids, requiredPids = [], roles = {}) => {
   const required = new Set(requiredPids);
-  return Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid, { required: required.has(pid) })])));
+  return Object.fromEntries(await Promise.all(pids.map(async (pid) => [pid, await resolveExecutableSha256(pid, { required: required.has(pid), role: roles[pid] ?? (required.has(pid) ? "required" : "webkit") })])));
 };
 const publicProcesses = (processes) => processes.map(({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }) => ({ pid, ppid, rss_bytes, cpu_percent, process_start_identity, executable_sha256 }));
+const completeExecutableDigests = (samples) => samples.every((sample) => /^[0-9a-f]{64}$/i.test(sample.executable_sha256 ?? ""));
 const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.map((pid) => {
   const commandName = processes.find((process) => process.pid === pid)?.command ?? "";
   const role = pid === appPid ? "tauri" : pid === daemonPid ? "connectd" : /WebKit\.GPU/.test(commandName) ? "webkit-gpu" : /WebKit\.Networking/.test(commandName) ? "webkit-networking" : /WebKit\.WebContent/.test(commandName) ? "webkit-webcontent" : "webkit";
@@ -107,7 +131,9 @@ export const validateMeasurementWindow = (before, after) => {
   if (beforePids.size !== afterPids.size || [...beforePids].some((pid) => !afterPids.has(pid))) throw new Error("idle resource measurement process set changed during the measured window");
   for (const sample of after.samples) {
     const prior = before.samples.find((entry) => entry.pid === sample.pid) ?? before.by_pid?.[sample.pid];
-    if (!prior || prior.process_start_identity !== sample.process_start_identity || prior.executable_sha256 !== undefined && prior.executable_sha256 !== sample.executable_sha256) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
+    if (!prior || prior.process_start_identity !== sample.process_start_identity) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
+    if (!/^[0-9a-f]{64}$/i.test(prior.executable_sha256 ?? "") || !/^[0-9a-f]{64}$/i.test(sample.executable_sha256 ?? "")) throw new Error(`idle resource measurement executable digest missing for pid ${sample.pid}`);
+    if (prior.executable_sha256 !== sample.executable_sha256) throw new Error(`idle resource measurement process identity changed for pid ${sample.pid}`);
   }
 };
 export const resourceDeltas = (before, after) => {
@@ -119,10 +145,11 @@ export const nonGrowingQuiescenceSnapshot = (before, after) => {
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
   return after.every((sample) => prior[sample.pid] && prior[sample.pid].process_start_identity === sample.process_start_identity && prior[sample.pid].disk_read_bytes === sample.disk_read_bytes && prior[sample.pid].disk_write_bytes === sample.disk_write_bytes && sample.phys_footprint_bytes <= prior[sample.pid].phys_footprint_bytes);
 };
-const sameProcessSnapshot = (before, after) => {
+export const sameProcessSnapshot = (before, after) => {
   if (before.length !== after.length) return false;
+  if (!completeExecutableDigests(before) || !completeExecutableDigests(after)) return false;
   const prior = Object.fromEntries(before.map((sample) => [sample.pid, sample]));
-  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity && (prior[sample.pid]?.executable_sha256 === undefined || prior[sample.pid]?.executable_sha256 === sample.executable_sha256));
+  return after.every((sample) => prior[sample.pid]?.process_start_identity === sample.process_start_identity && prior[sample.pid]?.executable_sha256 === sample.executable_sha256);
 };
 export class IdleResourceBudgetError extends Error {
   constructor(report) {
@@ -189,7 +216,7 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     const processes = await psSnapshot(samplePids);
     const rusage = await rusageSnapshot(samplePids, helper);
     const starts = Object.fromEntries(processes.map((process) => [process.pid, process.process_start_identity]));
-    const hashes = await executableHashes(samplePids, [appPid, daemonPid]);
+    const hashes = await executableHashes(samplePids, [appPid, daemonPid], roleMap(samplePids, processes, appPid, daemonPid));
     const samples = rusage.samples.map((entry) => ({ ...entry, process_start_identity: starts[entry.pid] ?? null }));
     const observedProcesses = processes.map((process) => ({ ...process, executable_sha256: hashes[process.pid] }));
     const observedSamples = samples.map((sample) => ({ ...sample, executable_sha256: hashes[sample.pid] }));
@@ -219,9 +246,19 @@ export const measureIdleResources = async ({ appPid, daemonPid, daemonLaunchLabe
     }
     currentPids = await ids(appPid, daemonPid, webkitPids);
     validateRequiredCoverage({ appPid, daemonPid, webkitPids, observedPids: currentPids });
-    const current = await sample(currentPids);
+    let current;
+    try {
+      current = await sample(currentPids);
+    } catch (error) {
+      if (!(error instanceof OptionalExecutableResolutionError)) throw error;
+      settling.push({ at: new Date().toISOString(), executable_resolution: { resolver: error.resolver, pid: error.pid, role: error.role, condition: error.condition } });
+      previous = undefined;
+      stableStartedAt = undefined;
+      await sleep(settlePollMs);
+      continue;
+    }
     settling.push({ at: new Date().toISOString(), processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } });
-    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && [...readinessPids].every((pid) => previous.rusage.samples.some((sample) => sample.pid === pid) && current.rusage.samples.some((sample) => sample.pid === pid)) && nonGrowingQuiescenceSnapshot(readinessSamples(previous), readinessSamples(current));
+    const stable = current.rusage.available && previous?.rusage?.available && sameProcessSnapshot(previous.processes, current.processes) && completeExecutableDigests(previous.rusage.samples) && completeExecutableDigests(current.rusage.samples) && [...readinessPids].every((pid) => previous.rusage.samples.some((sample) => sample.pid === pid) && current.rusage.samples.some((sample) => sample.pid === pid)) && nonGrowingQuiescenceSnapshot(readinessSamples(previous), readinessSamples(current));
     if (stable) {
       stableStartedAt ??= monotonicNow();
       longestStableStreakMs = Math.max(longestStableStreakMs, monotonicNow() - stableStartedAt);
