@@ -1,10 +1,10 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::fs::{self, OpenOptions};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
@@ -33,7 +33,9 @@ static C0_SOCKET_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
 static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
+static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
 const UI_ASSET_NAMES: [&str; 5] = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
+const SIDECAR_STDERR_LIMIT: usize = 16 * 1024;
 
 struct RenderedFrame {
     title: String,
@@ -52,6 +54,23 @@ struct CaptureEvidence {
     content_non_blank: bool,
 }
 
+#[derive(Clone, serde::Serialize)]
+struct LifecycleSidecarResult {
+    schema: &'static str,
+    stage: &'static str,
+    action: String,
+    status: Option<i32>,
+    signal: Option<i32>,
+    stderr: String,
+    stderr_truncated: bool,
+    deadline_fired: bool,
+}
+
+struct BoundedStderr {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RenderedFrameStatus {
@@ -65,6 +84,56 @@ fn c0_last_reported_generation() -> &'static Mutex<u64> {
 
 fn c0_frame_transaction() -> &'static tauri::async_runtime::Mutex<()> {
     C0_FRAME_TRANSACTION.get_or_init(|| tauri::async_runtime::Mutex::new(()))
+}
+
+fn c0_last_lifecycle_result() -> &'static Mutex<Option<LifecycleSidecarResult>> {
+    C0_LAST_LIFECYCLE_RESULT.get_or_init(|| Mutex::new(None))
+}
+
+fn bounded_stderr_append(capture: &mut BoundedStderr, bytes: &[u8]) {
+    let remaining = SIDECAR_STDERR_LIMIT.saturating_sub(capture.bytes.len());
+    let retained = bytes.len().min(remaining);
+    capture.bytes.extend_from_slice(&bytes[..retained]);
+    if retained < bytes.len() { capture.truncated = true; }
+}
+
+fn drain_stderr(mut stderr: ChildStderr) -> std::thread::JoinHandle<BoundedStderr> {
+    std::thread::spawn(move || {
+        let mut capture = BoundedStderr { bytes: Vec::with_capacity(SIDECAR_STDERR_LIMIT), truncated: false };
+        let mut buffer = [0_u8; 8 * 1024];
+        loop {
+            match stderr.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => bounded_stderr_append(&mut capture, &buffer[..count]),
+                Err(_) => break,
+            }
+        }
+        capture
+    })
+}
+
+fn lifecycle_result(action: &str, status: Option<ExitStatus>, stderr: BoundedStderr, deadline_fired: bool) -> LifecycleSidecarResult {
+    LifecycleSidecarResult {
+        schema: "C0LifecycleSidecarResultV1",
+        stage: "lifecycle",
+        action: action.to_string(),
+        status: status.as_ref().and_then(ExitStatus::code),
+        #[cfg(unix)]
+        signal: status.as_ref().and_then(ExitStatusExt::signal),
+        #[cfg(not(unix))]
+        signal: None,
+        stderr: String::from_utf8_lossy(&stderr.bytes).into_owned(),
+        stderr_truncated: stderr.truncated,
+        deadline_fired,
+    }
+}
+
+fn remember_lifecycle_result(result: LifecycleSidecarResult) {
+    if let Ok(mut last) = c0_last_lifecycle_result().lock() { *last = Some(result); }
+}
+
+fn lifecycle_result_value() -> Option<serde_json::Value> {
+    c0_last_lifecycle_result().lock().ok().and_then(|last| last.as_ref().and_then(|result| serde_json::to_value(result).ok()))
 }
 
 fn c0_observation_payload(frame: &RenderedFrame, screenshot_path: &PathBuf, capture: Option<&CaptureEvidence>, error: Option<&str>) -> serde_json::Value {
@@ -83,11 +152,12 @@ fn c0_observation_payload(frame: &RenderedFrame, screenshot_path: &PathBuf, capt
         "screenshot_sha256": capture.map(|evidence| evidence.sha256.as_str()),
         "content_non_blank": capture.map(|evidence| evidence.content_non_blank),
         "ui_build_sha256": frame.ui_build_sha256,
+        "lifecycle_result": lifecycle_result_value(),
     });
     if let Some(error) = error {
-         serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "error": error })
+         serde_json::json!({ "schema": "C0RenderedWindowErrorV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "lifecycle_result": fields["lifecycle_result"], "error": error })
     } else {
-         serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"] })
+         serde_json::json!({ "schema": "C0RenderedWindowV2", "process_id": fields["process_id"], "title": fields["title"], "indicator_state": fields["indicator_state"], "rendered_text": fields["rendered_text"], "indicator_color": fields["indicator_color"], "status_snapshot": fields["status_snapshot"], "status_reason": fields["status_reason"], "refresh_count": fields["refresh_count"], "screenshot_captured_at_refresh_count": fields["screenshot_captured_at_refresh_count"], "screenshot_path": fields["screenshot_path"], "screenshot_bytes": fields["screenshot_bytes"], "screenshot_sha256": fields["screenshot_sha256"], "content_non_blank": fields["content_non_blank"], "ui_build_sha256": fields["ui_build_sha256"], "lifecycle_result": fields["lifecycle_result"] })
     }
 }
 
@@ -177,26 +247,52 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().map(|parent| parent.join("connectd")).ok_or_else(|| "Desktop executable has no parent directory".to_string()))
 }
 
-fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
-    let sidecar = sidecar_path(app)?;
-    if !sidecar.exists() { return Err(format!("packaged connectd sidecar is missing at {}", sidecar.display())); }
+fn publish_lifecycle_observation(result: LifecycleSidecarResult) {
+    remember_lifecycle_result(result.clone());
+    if let Some(path) = C0_OBSERVATION_PATH.get() {
+        if let Ok(bytes) = serde_json::to_vec(&result) { let _ = atomic_write(path, &bytes, "lifecycle observation"); }
+    }
+}
+
+fn sidecar_failure_message(args: &[&str], result: &LifecycleSidecarResult) -> String {
+    let outcome = if result.deadline_fired { "exceeded 30s deadline" } else if let Some(status) = result.status { return format!("connectd lifecycle {:?} failed with exit status {status}: {}", args, result.stderr.trim()); } else if let Some(signal) = result.signal { return format!("connectd lifecycle {:?} terminated by signal {signal}: {}", args, result.stderr.trim()); } else { "did not produce an exit status" };
+    format!("connectd lifecycle {:?} {outcome}: {}", args, result.stderr.trim())
+}
+
+fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket: PathBuf) -> Result<(), String> {
+    if !sidecar.exists() {
+        let result = lifecycle_result(&args.join(" "), None, BoundedStderr { bytes: Vec::new(), truncated: false }, false);
+        publish_lifecycle_observation(result);
+        return Err(format!("packaged connectd sidecar is missing at {}", sidecar.display()));
+    }
     let mut command = Command::new(&sidecar);
     command
         .args(["lifecycle"])
         .args(args)
         .env("ENCLAVIS_CONNECT_SIDECAR", &sidecar)
-        .env("ENCLAVIS_CONNECT_DATA_DIR", data_dir()?)
-        .env("ENCLAVIS_CONNECT_SOCKET", socket_path()?)
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        .env("ENCLAVIS_CONNECT_DATA_DIR", data)
+        .env("ENCLAVIS_CONNECT_SOCKET", socket)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(unix)]
     unsafe { command.pre_exec(|| { if libc::setsid() == -1 { return Err(std::io::Error::last_os_error()); } Ok(()) }); }
-    let mut child = command.spawn().map_err(|error| format!("connectd lifecycle {:?} could not start: {error}", args))?;
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let result = lifecycle_result(&args.join(" "), None, BoundedStderr { bytes: Vec::new(), truncated: false }, false);
+            publish_lifecycle_observation(result);
+            return Err(format!("connectd lifecycle {:?} could not start: {error}", args));
+        }
+    };
+    let stderr = child.stderr.take().ok_or_else(|| format!("connectd lifecycle {:?} did not expose stderr", args))?;
+    let stderr_reader = drain_stderr(stderr);
     let pid = child.id() as libc::pid_t;
-    let service_identity = format!("tauri-sidecar:{}", sidecar.canonicalize().map_err(|error| format!("connectd lifecycle executable identity unavailable: {error}"))?.display());
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Some(status) = child.try_wait().map_err(|error| format!("{service_identity} wait failed: {error}"))? {
-            if !status.success() { return Err(format!("connectd lifecycle {:?} failed with {status}", args)); }
+        if let Some(status) = child.try_wait().map_err(|error| format!("connectd lifecycle {:?} wait failed: {error}", args))? {
+            let result = lifecycle_result(&args.join(" "), Some(status), stderr_reader.join().unwrap_or(BoundedStderr { bytes: Vec::new(), truncated: false }), false);
+            let success = result.status == Some(0);
+            publish_lifecycle_observation(result.clone());
+            if !success { return Err(sidecar_failure_message(args, &result)); }
             return Ok(());
         }
         if Instant::now() >= deadline {
@@ -208,11 +304,20 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
                 let hard_deadline = Instant::now() + Duration::from_secs(1);
                 while Instant::now() < hard_deadline && child.try_wait().ok().flatten().is_none() { std::thread::sleep(Duration::from_millis(10)); }
             }
-            if child.try_wait().ok().flatten().is_none() { return Err(format!("{} blocked: sidecar exceeded 30s deadline and did not exit after SIGTERM/SIGKILL", service_identity)); }
-            return Err(format!("{} blocked: sidecar exceeded 30s deadline", service_identity));
+            let status = child.try_wait().ok().flatten();
+            let result = lifecycle_result(&args.join(" "), status, stderr_reader.join().unwrap_or(BoundedStderr { bytes: Vec::new(), truncated: false }), true);
+            let exited = result.status.is_some() || result.signal.is_some();
+            publish_lifecycle_observation(result.clone());
+            if !exited { return Err(format!("connectd lifecycle {:?} blocked: sidecar exceeded 30s deadline and did not exit after SIGTERM/SIGKILL", args)); }
+            return Err(sidecar_failure_message(args, &result));
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
+    let sidecar = sidecar_path(app)?;
+    invoke_sidecar_process(sidecar, args, data_dir()?, socket_path()?)
 }
 
 #[tauri::command]
@@ -396,6 +501,32 @@ mod tests {
         assert_eq!(last, 1);
         assert!(accept_reported_generation(&mut last, 3).is_ok());
         assert_eq!(last, 3);
+    }
+
+    #[test]
+    fn lifecycle_failure_retains_action_status_and_bounded_stderr() {
+        let status = std::process::Command::new("/bin/sh").args(["-c", "exit 7"]).status().expect("shell should exit");
+        let result = super::lifecycle_result("uninstall --remove", Some(status), super::BoundedStderr { bytes: b"refusal".to_vec(), truncated: false }, false);
+        assert_eq!(result.stage, "lifecycle");
+        assert_eq!(result.action, "uninstall --remove");
+        assert_eq!(result.status, Some(7));
+        assert_eq!(result.signal, None);
+        assert_eq!(result.stderr, "refusal");
+        assert!(!result.deadline_fired);
+    }
+
+    #[test]
+    fn sidecar_stderr_is_drained_continuously_and_capped() {
+        let mut child = std::process::Command::new("/bin/sh")
+            .args(["-c", "i=0; while [ $i -lt 10000 ]; do printf 'sidecar-error-%s\\n' $i >&2; i=$((i + 1)); done"])
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("shell should start");
+        let reader = super::drain_stderr(child.stderr.take().expect("stderr should be piped"));
+        assert!(child.wait().expect("shell should exit").success());
+        let capture = reader.join().expect("stderr reader should finish");
+        assert_eq!(capture.bytes.len(), super::SIDECAR_STDERR_LIMIT);
+        assert!(capture.truncated);
     }
 
     #[test]

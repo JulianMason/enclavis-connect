@@ -10,7 +10,7 @@ const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 const maxPlausibleFootprintBytes = 1 * 1024 ** 4;
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const redactText = (value) => redactHostPaths(privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), value));
-export const evidenceToolPaths = Object.freeze({ lsof: "/usr/sbin/lsof", ps: "/bin/ps", pgrep: "/usr/bin/pgrep", launchctl: "/bin/launchctl" });
+export const evidenceToolPaths = Object.freeze({ lsof: "/usr/sbin/lsof", ps: "/bin/ps", pgrep: "/usr/bin/pgrep", launchctl: "/bin/launchctl", sqlite3: "/usr/bin/sqlite3" });
 export class EvidenceToolMissingError extends Error {
   constructor(name, path) {
     super(`required evidence tool ${name} is missing at ${path}`);

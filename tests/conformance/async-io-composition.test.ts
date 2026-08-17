@@ -51,6 +51,22 @@ describe("async I/O composition", () => {
     expect(error.last_observed_state).toEqual({ observed: "last" });
   });
 
+  it("rejects a non-zero lifecycle result before the filesystem deadline", async () => {
+    const outcome = { stage: "lifecycle", action: "uninstall --remove", status: 1, signal: null, stderr: "refused", deadline_fired: false };
+    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 10_000, "Tauri uninstall-remove", async () => undefined, async () => outcome).catch((value) => value);
+    expect(error.message).toBe("lifecycle action failed while waiting for Tauri uninstall-remove");
+    expect(error.last_observed_state).toEqual({ data_directory_exists: true });
+    expect(error.last_lifecycle_outcome).toBe(outcome);
+  });
+
+  it("keeps a zero lifecycle result insufficient and retains it on timeout", async () => {
+    const outcome = { stage: "lifecycle", action: "uninstall --remove", status: 0, signal: null, stderr: "", deadline_fired: false };
+    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 1, "Tauri uninstall-remove", async () => undefined, async () => outcome).catch((value) => value);
+    expect(error.message).toBe("timed out waiting for Tauri uninstall-remove");
+    expect(error.last_observed_state).toEqual({ data_directory_exists: true });
+    expect(error.last_lifecycle_outcome).toBe(outcome);
+  });
+
   it("does not treat a stale socket refusal as readiness", async () => {
     const refusal = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
     const error = await waitForReadyPid(async () => 42, undefined, "stale.sock", 10, "control socket", async () => { throw refusal; }, async () => undefined).catch((value) => value);

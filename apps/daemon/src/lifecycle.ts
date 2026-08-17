@@ -6,7 +6,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { isConnectDatabase, dataDirectory } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
-import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
+import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 
@@ -287,7 +287,12 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
       finishOwnedStateRemoval();
     }
   } else if (command === "status") {
-    process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
+    const data = dataDirectory();
+    const database = join(data, "connect.sqlite");
+    const entries = existsSync(data) && lstatSync(data).isDirectory() ? readdirSync(data).filter((entry) => entry !== ".DS_Store") : [];
+    const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
+    const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
+    process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
   } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
   return true;
 };

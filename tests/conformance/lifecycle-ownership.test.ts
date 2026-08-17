@@ -1,9 +1,12 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
+import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
+import { validatePreservedDatabase } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 let daemon: string;
@@ -220,4 +223,38 @@ describe("lifecycle data-directory ownership", () => {
       expect(readFileSync(join(data, ".connect-owner"), "utf8")).toBe(ownershipMarker);
     });
   });
+
+  it("removes Connect-owned state while retaining unknown files", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      const database = new DatabaseSync(join(data, "connect.sqlite"));
+      database.exec("PRAGMA application_id = 0x45434f4e; PRAGMA user_version = 1;");
+      database.close();
+      const sentinel = join(data, "operator-sentinel.txt");
+      writeFileSync(sentinel, "keep exactly\n");
+      const removed = await runLifecycle(data, ["uninstall", "--remove"], "foreign-survives");
+      expect(removed.code, removed.stderr).toBe(0);
+      expect(readFileSync(sentinel, "utf8")).toBe("keep exactly\n");
+      expect(existsSync(join(data, ".connect-owner"))).toBe(false);
+      expect(existsSync(join(data, "connect.sqlite"))).toBe(false);
+    });
+  });
+
+  it("completes remove while the read-only cleanup observer races the database unlink", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      const database = new DatabaseSync(join(data, "connect.sqlite"));
+      database.exec("PRAGMA application_id = 0x45434f4e; PRAGMA user_version = 1;");
+      database.close();
+      const observations: Array<Promise<boolean>> = [];
+      const observe = () => { observations.push(validatePreservedDatabase({ database: join(data, "connect.sqlite"), sqlite3Path: evidenceToolPaths.sqlite3 })); };
+      observe();
+      const observerTimer = setInterval(observe, 5);
+      const removed = await runLifecycle(data, ["uninstall", "--remove"], "observer-race");
+      clearInterval(observerTimer);
+      await Promise.all(observations);
+      expect(removed.code, removed.stderr).toBe(0);
+      expect(existsSync(data)).toBe(false);
+    });
+  }, 20_000);
 });

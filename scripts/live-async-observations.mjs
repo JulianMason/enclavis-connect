@@ -39,16 +39,25 @@ export const waitForReadyPid = async (getPid, beforePid, socketPath, timeoutMs, 
   throw error;
 };
 
-export const waitForStoppedWithState = async (getPid, observeState, completionPredicate, timeoutMs, label, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
+export const waitForStoppedWithState = async (getPid, observeState, completionPredicate, timeoutMs, label, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)), observeLifecycle = async () => undefined) => {
   const deadline = Date.now() + timeoutMs;
   let lastObservedState;
+  let lastLifecycleOutcome;
   while (Date.now() < deadline) {
     const processPresent = Boolean(await getPid());
     lastObservedState = await observeState();
+    lastLifecycleOutcome = await observeLifecycle();
+    if (lastLifecycleOutcome && (lastLifecycleOutcome.status !== 0 || lastLifecycleOutcome.signal !== null || lastLifecycleOutcome.deadline_fired === true || lastLifecycleOutcome.error)) {
+      const error = new Error(`lifecycle action failed while waiting for ${label}`);
+      error.last_observed_state = lastObservedState;
+      error.last_lifecycle_outcome = lastLifecycleOutcome;
+      throw error;
+    }
     if (!processPresent && completionPredicate(lastObservedState)) return lastObservedState;
     await wait(50);
   }
   const error = new Error(`timed out waiting for ${label}`);
   error.last_observed_state = lastObservedState;
+  error.last_lifecycle_outcome = lastLifecycleOutcome;
   throw error;
 };
