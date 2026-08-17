@@ -56,7 +56,12 @@ const processStartIdentitySource = new URL("./process-start-identity.c", import.
 const webkitServicePattern = /^\s*(\d+)\s+-\s+(com\.apple\.WebKit\.(WebContent|Networking|GPU)\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
 export const parseLaunchctlWebkitServices = (text) => {
   const services = [];
-  for (const line of String(text).split(/\r?\n/)) {
+  const lines = String(text).split(/\r?\n/);
+  const serviceBlockStart = lines.findIndex((line) => /^\s*services = \{\s*$/.test(line));
+  const serviceBlockEnd = serviceBlockStart < 0 ? -1 : lines.findIndex((line, index) => index > serviceBlockStart && /^\s*}\s*$/.test(line));
+  if (serviceBlockStart >= 0 && serviceBlockEnd < 0) throw new Error("launchctl WebKit service block is incomplete");
+  const candidateLines = serviceBlockStart < 0 ? lines : lines.slice(serviceBlockStart + 1, serviceBlockEnd);
+  for (const line of candidateLines) {
     const match = line.match(webkitServicePattern);
     if (!match) {
       if (/^\s*0\s+(?:[-M D]+\s+)?com\.apple\.WebKit\.(?:WebContent|Networking|GPU)\s*$/.test(line)) continue;

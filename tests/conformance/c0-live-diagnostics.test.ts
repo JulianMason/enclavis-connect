@@ -43,6 +43,20 @@ describe("C0 failure diagnostics", () => {
     ]);
   });
 
+  it("ignores WebKit service stubs outside the membership block and rejects malformed membership rows", () => {
+    const output = [
+      "services = {",
+      "\t\t73198      -  com.apple.WebKit.Networking.14AAD682-0AC1-423C-98BC-C6F3357DB228",
+      "}",
+      "service stubs = {",
+      "\t\tcom.apple.WebKit.WebContent.CaptivePortal",
+      "\t\tcom.apple.WebKit.WebContent.EnhancedSecurity",
+      "}",
+    ].join("\n");
+    expect(parsePidDomainServices(output)).toEqual([{ pid: 73198, role: "Networking", label: "com.apple.WebKit.Networking.14AAD682-0AC1-423C-98BC-C6F3357DB228" }]);
+    expect(() => parsePidDomainServices(["services = {", "\t\t73198 - com.apple.WebKit.Networking.not-a-uuid", "}"].join("\n"))).toThrow(/exact allowlisted row/);
+  });
+
   it("treats parser drift and command-role disagreement as attribution failures", () => {
     expect(() => parsePidDomainServices("73198 - com.apple.WebKit.Networking.not-a-uuid")).toThrow(/exact allowlisted row/);
     expect(parseWebkitCommandRole("/System/Library/Frameworks/WebKit.framework/WebKit.WebContent\n")).toBe("WebContent");
