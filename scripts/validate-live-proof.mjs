@@ -35,6 +35,11 @@ const schemas = new Map([
   ["LiveProofV7", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v7.schema.json"), "utf8"))],
   ["LiveProofV8", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v8.schema.json"), "utf8"))],
   ["LiveProofV9", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-v9.schema.json"), "utf8"), "live-proof-v9.schema.json")],
+  ["LiveProofV10", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-v10.schema.json"), "utf8"), "live-proof-v10.schema.json")],
+]);
+const evidenceSchemas = new Map([
+  ["BrowserOpenReceiptV1", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/browser-open-receipt-v1.schema.json"), "utf8"), "browser-open-receipt-v1.schema.json")],
+  ["NpxRealBrowserOpenSmokeV2", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/npx-real-browser-open-v2.schema.json"), "utf8"), "npx-real-browser-open-v2.schema.json")],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -56,7 +61,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 9;
+const currentLiveProofVersion = 10;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -113,12 +118,18 @@ const validateWithSchema = (manifest, legacyArchive) => {
   if (!schema) fail(`unsupported live proof schema ${manifest.schema}`);
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
-  if (["LiveProofV7", "LiveProofV8", "LiveProofV9"].includes(manifest.schema)) ajv.addSchema(schemas.get("LiveProofV6"));
+  if (["LiveProofV7", "LiveProofV8", "LiveProofV9", "LiveProofV10"].includes(manifest.schema)) ajv.addSchema(schemas.get("LiveProofV6"));
   const validate = ajv.compile(schema);
   if (!validate(manifest)) fail(`manifest schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
 const requiredEvidence = ["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"];
 const readEvidence = (dir, evidence, name) => { const path = `evidence/${name}`; if (!evidence.has(path)) fail(`required evidence is not listed: ${path}`); return parse(join(dir, path)); };
+const validateEvidenceSchema = (name, value, schema) => {
+  const ajv = new Ajv({ allErrors: true, strict: false });
+  addFormats(ajv);
+  const validate = ajv.compile(schema);
+  if (!validate(value)) fail(`${name} schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
+};
 const sortedPids = (values) => [...new Set((values ?? []).filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
 const exactSortedPids = (values, label) => { const expected = sortedPids(values); if (JSON.stringify(values) !== JSON.stringify(expected)) fail(`${label} is not a unique PID-sorted set`); return expected; };
 const endpointOwnedPids = (endpoint, appPid, daemonPid) => sortedPids([appPid, daemonPid, ...(endpoint?.tauri_descendant_pids ?? []), ...(endpoint?.owned_webkit_services ?? []).map((service) => service.pid)]);
@@ -278,6 +289,7 @@ const checkBundle = async (dir, tierB) => {
    if (tierB && (dir.split(sep).at(-1) !== inventory.artifact_set_sha256 || dir.split(sep).at(-1) !== manifest.artifact_set_sha256)) fail("artifact selector, bundle basename, manifest and inventory artifact sets disagree");
    validateWithSchema(manifest, legacyArchive);
      const version = liveProofVersion(manifest.schema);
+   if (artifactRoot && version >= 7 && version < currentLiveProofVersion) fail("live proof schema is not current for acceptance");
    if (version >= 2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
    if (!inventory.sizes || Object.values(inventory.sizes).some((value) => typeof value === "object" ? Object.values(value).some((size) => !Number.isInteger(size) || size < 0) : !Number.isInteger(value) || value < 0)) fail("inventory sizes are missing or invalid");
    if (version >= 2 && (!inventory.release_status || !inventory.signing || !inventory.notarization || !/^[0-9a-f]{64}$/.test(inventory.resource_profile_sha256 ?? ""))) fail("legacy artifact inventory digest shape is not accepted");
@@ -343,6 +355,35 @@ const checkBundle = async (dir, tierB) => {
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
   const browser = readEvidence(dir, evidence, "public-browser.json"); const tauri = readEvidence(dir, evidence, "tauri-ui.json"); const security = readEvidence(dir, evidence, "browser-security.json"); const owner = readEvidence(dir, evidence, "owner-snapshots.json"); const transcript = readEvidence(dir, evidence, "public-transcript.json"); const npx = readEvidence(dir, evidence, "npx-real-browser-open.json"); const measurement = readEvidence(dir, evidence, "resource-measurement.json"); const lifecycle = readEvidence(dir, evidence, "lifecycle.json"); const cleanup = readEvidence(dir, evidence, "cleanup.json"); const release = readEvidence(dir, evidence, "release.json");
+  if (version === 10) {
+    validateEvidenceSchema("public-browser.json", browser.public_handoff, evidenceSchemas.get("BrowserOpenReceiptV1"));
+    validateEvidenceSchema("npx-real-browser-open.json", npx, evidenceSchemas.get("NpxRealBrowserOpenSmokeV2"));
+    checkChecklist("V10 installed public browser handoff", [
+      { label: "public_command", pass: browser.public_command === "installed enclavis-connect open", observed: browser.public_command, expected: "installed enclavis-connect open" },
+      { label: "public_handoff.status", pass: browser.public_handoff.status === "pass", observed: browser.public_handoff.status, expected: "pass" },
+      { label: "public_handoff.mechanism", pass: browser.public_handoff.mechanism === "macos-open-command", observed: browser.public_handoff.mechanism, expected: "macos-open-command" },
+      { label: "public_handoff.open_exit_status", pass: browser.public_handoff.open_exit_status === 0, observed: browser.public_handoff.open_exit_status, expected: 0 },
+      { label: "public_handoff.session_issued", pass: browser.public_handoff.session_issued === true, observed: browser.public_handoff.session_issued, expected: true },
+      { label: "public_handoff.raw_capability_persisted", pass: browser.public_handoff.raw_capability_persisted === false, observed: browser.public_handoff.raw_capability_persisted, expected: false },
+    ]);
+    checkChecklist("V10 installed owned browser", [
+      { label: "owned_render_observation.owner", pass: browser.owned_render_observation.owner === "connectd", observed: browser.owned_render_observation.owner, expected: "connectd" },
+    ]);
+    const receiptTimes = [browser.public_handoff, npx.public_handoff].map((receipt) => [Date.parse(receipt.issued_at), Date.parse(receipt.open_returned_at), Date.parse(receipt.redeemed_at)]);
+    if (receiptTimes.some(([issued, opened, redeemed]) => ![issued, opened, redeemed].every(Number.isFinite) || issued > opened || opened > redeemed)) fail("V10 public browser handoff timestamps are invalid");
+    checkChecklist("V10 npx public browser handoff", [
+      { label: "npx.public_handoff.redemption.redeemed", pass: npx.public_handoff.redemption?.redeemed === true, observed: npx.public_handoff.redemption?.redeemed, expected: true },
+      { label: "npx.public_handoff.redemption.session_issued", pass: npx.public_handoff.redemption?.session_issued === true, observed: npx.public_handoff.redemption?.session_issued, expected: true },
+    ]);
+    if (npx.public_handoff.redemption.redeemed_at !== npx.public_handoff.redeemed_at) fail("V10 npx public browser handoff redemption timestamp does not reconcile");
+    if (npx.public_handoff.ticket_sha256 === npx.owned_render_observation.ticket_sha256) fail("V10 browser process separation: npx.public_handoff.ticket_sha256 differs from npx.owned_render_observation.ticket_sha256 observed=false expected=true");
+    checkChecklist("V10 owned browser render observation", [
+      { label: "npx.owned_render_observation.isolated_profile", pass: npx.owned_render_observation.isolated_profile === true, observed: npx.owned_render_observation.isolated_profile, expected: true },
+      { label: "npx.owned_render_observation.owned_child", pass: npx.owned_render_observation.owned_child === true, observed: npx.owned_render_observation.owned_child, expected: true },
+      { label: "npx.owned_render_observation.child_pid", pass: Number.isInteger(npx.owned_render_observation.child_pid) && npx.owned_render_observation.child_pid > 0, observed: npx.owned_render_observation.child_pid, expected: "positive integer" },
+      { label: "npx.owned_render_observation.child_start_identity", pass: typeof npx.owned_render_observation.child_start_identity === "string" && npx.owned_render_observation.child_start_identity.length > 0, observed: npx.owned_render_observation.child_start_identity, expected: "non-empty start identity" },
+    ]);
+  }
   const acceptance = version >= 4 ? manifest.acceptance_observations : undefined;
   if (version >= 4) {
     const acceptanceEvidence = readEvidence(dir, evidence, "acceptance-observations.json");
@@ -374,7 +415,7 @@ const checkBundle = async (dir, tierB) => {
     ]);
   if (version === 8 && !equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
   if (version === 8) validateV8SuccessMeasurement(measurement);
-  if (version === 9) validateV9SuccessMeasurement(measurement, fail);
+  if (version === 9 || version === 10) validateV9SuccessMeasurement(measurement, fail);
   if (version < 8 && (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid)))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
     if (measurement.actual_window_ms < measurement.window_ms) fail("idle resource window is invalid");
      if (version >= 3 && measurement.window_ms !== resourceProfile.idle_window_ms) fail("idle resource window is not bound to the resource profile");
@@ -482,6 +523,10 @@ const checkBundle = async (dir, tierB) => {
       checkChecklist(`${label} raw rendered observation`, renderedProjectionFields.map((field) => ({ label: `${label}.${field}`, pass: observed[field] === projection[field], observed: observed[field], expected: projection[field] })));
       checkDerivedProjection(label, snapshot, projection, emptyProduct);
     };
+    if (version === 10) {
+      checkRenderedObservation("V10 installed owned browser", browser.owned_render_observation.status_snapshot, browser.owned_render_observation.rendered_projection, browser.owned_render_observation.rendered_text);
+      checkRenderedObservation("V10 npx owned browser", npx.owned_render_observation.status_snapshot, npx.owned_render_observation.rendered_projection, npx.owned_render_observation.rendered_text);
+    }
     const parseRgbColour = (label, value) => {
       if (typeof value !== "string") fail(`${label} indicator color is missing`);
       const match = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(value);
@@ -606,7 +651,7 @@ const checkBundle = async (dir, tierB) => {
         checkScreenshotState(`${phase.phase} Tauri`, image, phase.projection, companion, tauri.unavailable_rendered_projection);
       }
     }
-    if (version >= 7) {
+    if (version >= 7 && version <= 9) {
       const trace = browser.browser_request_trace;
       const requests = Array.isArray(trace?.requests) ? trace.requests : [];
       const foregroundBrowserDigest = sha(JSON.stringify(browser.foreground_status_snapshot));

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
 const { makeBlocked, makePassShape, passMeasurementV8, png, refreshEvidenceHash, validateBare, validateSelected, writeEvidence } = await import("./live-proof.test");
-const { makeCurrentV9RichPass: makeCurrentV9Fixture } = await import("./live-proof-v9-fixture");
+const { makeCurrentV10RichPass: makeCurrentV10Fixture } = await import("./live-proof-v10-fixture");
 
 const root = new URL("../..", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
@@ -26,7 +26,10 @@ const makeCurrentRichPass = () => {
   const digest = (value: unknown) => sha(JSON.stringify(value));
   const write = (name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
-  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256, initial_status_generation: 1, initial_completed_request_count: 1, foreground_baseline_status_generation: 2, foreground_baseline_completed_request_count: 2, foreground_status_generation: 3, foreground_completed_request_count: 3, browser_request_trace: { status: 3, inFlight: 0, maxInFlight: 1, completedRequestCount: 3, completedGeneration: 3, requests: [1, 2, 3].map((generation) => ({ request_id: `request-${generation}`, generation, outcome: "finished", http_status: 200, body: healthyStatus })) } });
+  const publicHandoff = { schema: "BrowserOpenReceiptV1", status: "pass", mechanism: "macos-open-command", open_exit_status: 0, target_origin: "http://127.0.0.1:12345", target_fragment: "#ticket=<redacted>", ticket_sha256: "a".repeat(64), issued_at: "2026-01-01T00:00:00.000Z", open_returned_at: "2026-01-01T00:00:01.000Z", redeemed_at: "2026-01-01T00:00:02.000Z", session_issued: true, raw_capability_persisted: false };
+  const healthyRenderedText = "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents";
+  const ownedRenderObservation = { status: "pass", browser: "Chrome", ticket_sha256: "b".repeat(64), isolated_profile: true, owned_child: true, child_pid: 1234, child_start_identity: "Mon Jan  1 00:00:00 2026", rendered_projection: healthyProjection, rendered_text: healthyRenderedText, status_snapshot: healthyStatus, owner: "connectd" };
+  Object.assign(browser, { public_command: "installed enclavis-connect open", public_handoff: publicHandoff, owned_render_observation: ownedRenderObservation, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: healthyRenderedText, browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256, initial_status_generation: 1, initial_completed_request_count: 1, foreground_baseline_status_generation: 2, foreground_baseline_completed_request_count: 2, foreground_status_generation: 3, foreground_completed_request_count: 3, browser_request_trace: { status: 3, inFlight: 0, maxInFlight: 1, completedRequestCount: 3, completedGeneration: 3, requests: [1, 2, 3].map((generation) => ({ request_id: `request-${generation}`, generation, outcome: "finished", http_status: 200, body: healthyStatus })) } });
   write("public-browser.json", browser);
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
   Object.assign(tauri, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", status_snapshot: healthyStatus, foreground_status_snapshot: healthyStatus, foreground_status_snapshot_present: true, foreground_status_snapshot_digest: digest(healthyStatus), tauri_status_snapshot_digest: digest(healthyStatus), exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, screenshot_evidence: "evidence/tauri-refresh-proof.png", screenshot_sha256: sha("phase-initial"), foreground_indicator_state: "healthy", indicator_state: "healthy" });
@@ -39,8 +42,7 @@ const makeCurrentRichPass = () => {
   Object.assign(owner, { browser: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: digest(lifecycle.recovery) } });
   write("owner-snapshots.json", owner);
   const npx = JSON.parse(readFileSync(join(fixture.bundle, "evidence/npx-real-browser-open.json"), "utf8"));
-  const healthyRenderedText = "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents";
-  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, rendered_text: healthyRenderedText, owner: "connectd", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: true, loopback_url_returned: true, browser_observer: "Chrome" });
+  Object.assign(npx, { schema: "NpxRealBrowserOpenSmokeV1", status: "pass", status_snapshot: healthyStatus, rendered_projection: healthyProjection, rendered_text: healthyRenderedText, owner: "connectd", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: true, loopback_url_returned: true, browser_observer: "Chrome", public_handoff: { ...publicHandoff, ticket_sha256: "c".repeat(64), redemption: { redeemed: true, session_issued: true, redeemed_at: publicHandoff.redeemed_at } }, owned_render_observation: { ...ownedRenderObservation, ticket_sha256: "d".repeat(64), rendered_projection: healthyProjection, rendered_text: healthyRenderedText, status_snapshot: healthyStatus, owner: "connectd" } });
   write("npx-real-browser-open.json", npx);
   const transcript = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-transcript.json"), "utf8"));
   transcript.command_forms = ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"];
@@ -85,7 +87,7 @@ const makeCurrentRichPass = () => {
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return fixture;
 };
-const makeCurrentV9RichPass = () => makeCurrentV9Fixture(makeCurrentRichPass);
+const makeCurrentV10RichPass = () => makeCurrentV10Fixture(makeCurrentRichPass);
 const readEvidence = (fixture: { bundle: string }, name: string) => JSON.parse(readFileSync(join(fixture.bundle, `evidence/${name}`), "utf8"));
 const writeEvidenceJson = (fixture: { bundle: string }, name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
 const resealEvidence = (fixture: { bundle: string }) => {
@@ -334,7 +336,7 @@ describe("C0-LIVE negative evidence validation", () => {
   });
 
   it("proves the current-schema acceptance path with real temporary artifacts", () => {
-    const fixture = makeCurrentV9RichPass();
+    const fixture = makeCurrentV10RichPass();
     try {
       writeArtifacts(fixture);
       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
@@ -793,4 +795,4 @@ describe("C0-LIVE negative evidence validation", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });
-export { makeCurrentRichPass, makeCurrentV9RichPass, makeRichPass, validateSelected };
+export { makeCurrentRichPass, makeCurrentV10RichPass, makeRichPass, readEvidence, resealEvidence, validateSelected, writeEvidenceJson };

@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://enclavis.dev/schemas/browser-open-receipt-v1.json",
+  "title": "BrowserOpenReceiptV1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "mechanism", "open_exit_status", "target_origin", "target_fragment", "ticket_sha256", "issued_at", "open_returned_at", "redeemed_at", "session_issued", "raw_capability_persisted"],
+  "properties": {
+    "schema": { "const": "BrowserOpenReceiptV1" },
+    "status": { "const": "pass" },
+    "mechanism": { "const": "macos-open-command" },
+    "open_exit_status": { "const": 0 },
+    "target_origin": { "type": "string", "pattern": "^http://127\\.0\\.0\\.1:[0-9]+$" },
+    "target_fragment": { "const": "#ticket=<redacted>" },
+    "ticket_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "issued_at": { "type": "string", "format": "date-time" },
+    "open_returned_at": { "type": "string", "format": "date-time" },
+    "redeemed_at": { "type": "string", "format": "date-time" },
+    "session_issued": { "const": true },
+    "raw_capability_persisted": { "const": false }
+  }
+}

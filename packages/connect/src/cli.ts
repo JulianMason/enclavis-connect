@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
+import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 
 const command = process.argv[2] ?? "open";
 if (!["open", "status", "install", "start", "stop", "uninstall"].includes(command)) {
@@ -8,8 +9,8 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
   process.exitCode = 2;
 } else if (command === "open") {
   try {
-    const url = (await invokePackagedLifecycle(["open"])).trim();
-    process.stdout.write(`Enclavis Connect opened ${url}\n`);
+    const receipt = parseBrowserOpenReceiptOutput(await invokePackagedLifecycle(["open"]));
+    process.stdout.write(`${JSON.stringify(receipt)}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Connect browser open failed");
     process.exitCode = 1;

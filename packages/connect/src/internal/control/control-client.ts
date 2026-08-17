@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
@@ -37,13 +38,25 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 2_00
     req.end();
   });
 
-export const requestBrowserTicket = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<{ origin: string; ticket: string }> => new Promise((resolve, reject) => {
+export const requestBrowserTicket = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<{ origin: string } & IssuedBrowserTicket> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
   const req = request({ socketPath, path: "/v1/control/browser-ticket", method: "POST", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("browser ticket response exceeded limit")); });
-    res.on("end", () => { if (settled) return; if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; } try { const value = JSON.parse(body) as { origin?: unknown; ticket?: unknown }; if (typeof value.origin !== "string" || typeof value.ticket !== "string") throw new Error(); settled = true; resolve({ origin: value.origin, ticket: value.ticket }); } catch { fail(new Error("connectd returned invalid browser ticket")); } });
+    res.on("end", () => { if (settled) return; if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; } try { const value = JSON.parse(body) as { origin?: unknown; ticket?: unknown; ticket_sha256?: unknown; issued_at?: unknown }; if (typeof value.origin !== "string" || typeof value.ticket !== "string" || typeof value.ticket_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(value.ticket_sha256) || typeof value.issued_at !== "string") throw new Error(); settled = true; resolve({ origin: value.origin, ticket: value.ticket, ticket_sha256: value.ticket_sha256, issued_at: value.issued_at }); } catch { fail(new Error("connectd returned invalid browser ticket")); } });
   });
   req.setTimeout(timeoutMs, () => fail(new Error(`connectd browser ticket timed out after ${timeoutMs}ms`)));
+  req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`))); req.end();
+});
+
+export const requestBrowserReceipt = (ticketSha256: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<BrowserReceiptStatus> => new Promise((resolve, reject) => {
+  if (!/^[0-9a-f]{64}$/.test(ticketSha256)) { reject(new Error("connectd browser receipt requires a SHA-256 ticket identifier")); return; }
+  let settled = false;
+  const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
+  const req = request({ socketPath, path: `/v1/control/browser-receipt?ticket_sha256=${ticketSha256}`, method: "GET", timeout: timeoutMs }, (res) => {
+    let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("browser receipt response exceeded limit")); });
+    res.on("end", () => { if (settled) return; if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; } try { const value = JSON.parse(body) as Partial<BrowserReceiptStatus>; if (value.schema !== "BrowserReceiptStatusV1" || value.ticket_sha256 !== ticketSha256 || !["pending", "redeemed", "expired", "unknown"].includes(String(value.state)) || typeof value.session_issued !== "boolean" || (value.issued_at !== undefined && typeof value.issued_at !== "string") || (value.redeemed_at !== undefined && typeof value.redeemed_at !== "string")) throw new Error(); settled = true; resolve(value as BrowserReceiptStatus); } catch { fail(new Error("connectd returned invalid browser receipt")); } });
+  });
+  req.setTimeout(timeoutMs, () => fail(new Error(`connectd browser receipt timed out after ${timeoutMs}ms`)));
   req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`))); req.end();
 });

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://enclavis.dev/schemas/npx-real-browser-open-v2.json",
+  "title": "NpxRealBrowserOpenSmokeV2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "public_command", "public_handoff", "owned_render_observation", "rendered_projection", "rendered_text", "status_snapshot", "owner"],
+  "properties": {
+    "schema": { "const": "NpxRealBrowserOpenSmokeV2" },
+    "status": { "const": "pass" },
+    "public_command": { "const": "npx --yes --package <exact-tgz> -- enclavis-connect open" },
+    "public_handoff": { "$ref": "#/$defs/publicHandoff" },
+    "owned_render_observation": { "$ref": "#/$defs/ownedRenderObservation" },
+    "rendered_projection": { "$ref": "#/$defs/renderedProjection" },
+    "rendered_text": { "type": "string", "minLength": 1 },
+    "status_snapshot": { "type": "object" },
+    "owner": { "const": "connectd" }
+  },
+  "$defs": {
+    "publicHandoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "status", "mechanism", "open_exit_status", "target_origin", "target_fragment", "ticket_sha256", "issued_at", "open_returned_at", "redeemed_at", "session_issued", "raw_capability_persisted", "redemption"],
+      "properties": {
+        "schema": { "const": "BrowserOpenReceiptV1" },
+        "status": { "const": "pass" },
+        "mechanism": { "const": "macos-open-command" },
+        "open_exit_status": { "const": 0 },
+        "target_origin": { "type": "string", "pattern": "^http://127\\.0\\.0\\.1:[0-9]+$" },
+        "target_fragment": { "const": "#ticket=<redacted>" },
+        "ticket_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "open_returned_at": { "type": "string", "format": "date-time" },
+        "redeemed_at": { "type": "string", "format": "date-time" },
+        "session_issued": { "const": true },
+        "raw_capability_persisted": { "const": false },
+        "redemption": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["redeemed", "session_issued", "redeemed_at"],
+          "properties": { "redeemed": { "type": "boolean" }, "session_issued": { "type": "boolean" }, "redeemed_at": { "type": "string", "format": "date-time" } }
+        }
+      }
+    },
+    "renderedProjection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["daemon", "connections", "catalogue", "agents", "indicator", "indicator_color", "transport"],
+      "properties": { "daemon": { "type": "string" }, "connections": { "type": "string" }, "catalogue": { "type": "string" }, "agents": { "type": "string" }, "indicator": { "type": "string" }, "indicator_color": { "type": "string" }, "transport": { "type": "string" } }
+    },
+    "ownedRenderObservation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "browser", "ticket_sha256", "isolated_profile", "owned_child", "child_pid", "child_start_identity", "rendered_projection", "rendered_text", "status_snapshot", "owner"],
+      "properties": {
+        "status": { "const": "pass" },
+        "browser": { "enum": ["Chrome", "Brave"] },
+        "ticket_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "isolated_profile": { "const": true },
+        "owned_child": { "const": true },
+        "child_pid": { "type": "integer", "exclusiveMinimum": 0 },
+        "child_start_identity": { "type": "string", "minLength": 1 },
+        "rendered_projection": { "$ref": "#/$defs/renderedProjection" },
+        "rendered_text": { "type": "string", "minLength": 1 },
+        "status_snapshot": { "type": "object" },
+        "owner": { "const": "connectd" }
+      }
+    }
+  }
+}

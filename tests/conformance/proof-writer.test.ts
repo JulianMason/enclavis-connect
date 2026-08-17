@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { currentLiveProofSchema, writeProof } from "../../scripts/c0-live.mjs";
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
 const { makeBlocked, validateBare } = await import("./live-proof.test");
-const { makeCurrentRichPass, makeCurrentV9RichPass, validateSelected } = await import("./live-proof-negatives.test");
+const { makeCurrentRichPass, makeCurrentV10RichPass, validateSelected } = await import("./live-proof-negatives.test");
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 const refreshManifestEvidence = (fixture: { bundle: string }) => {
@@ -16,7 +16,7 @@ const refreshManifestEvidence = (fixture: { bundle: string }) => {
 
 describe("production proof writer", () => {
   it.each(["pass", "fail", "blocked"])("writes and validates a %s staged bundle", (verdict) => {
-    const fixture = verdict === "pass" ? makeCurrentV9RichPass() : makeBlocked();
+    const fixture = verdict === "pass" ? makeCurrentV10RichPass() : makeBlocked();
     const inventoryPath = `${fixture.temp}/inventory-copy.json`;
     copyFileSync(`${fixture.bundle}/artifact_inventory.json`, inventoryPath);
     const manifestPath = `${fixture.bundle}/manifest.json`;

@@ -27,7 +27,7 @@ describe("C0-LIVE bundle negative validation", () => {
       const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
       manifest.verdict = "pass";
       writeFileSync(manifestPath, JSON.stringify(manifest));
-      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" })).toThrow();
+      expect(() => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), fixture.docs, "--artifact-set", JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8")).artifact_set_sha256], { cwd: root, stdio: "pipe" })).toThrow(/manifest schema invalid: (?=[\s\S]*must have required property 'artifacts')/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
   it("rejects the ten-field handwritten pass", () => {
@@ -38,7 +38,7 @@ describe("C0-LIVE bundle negative validation", () => {
       for (const key of ["evidence_files", "blockers", "executed_attempts", "unexecuted_requirements"]) delete manifest[key];
       manifest.verdict = "pass";
       writeFileSync(manifestPath, JSON.stringify(manifest));
-      expect(() => validateSelected(fixture)).toThrow();
+      expect(() => validateSelected(fixture)).toThrow(/manifest schema invalid: (?=[\s\S]*must have required property 'evidence_files')/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
   it("rejects a wrong plan digest", () => {

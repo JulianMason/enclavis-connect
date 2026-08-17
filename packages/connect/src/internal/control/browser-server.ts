@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
@@ -12,10 +12,15 @@ const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 8 * 1024;
 type Capability = { expiresAt: number };
+type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: string; session_issued: boolean };
+export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
+export type BrowserReceiptStatus = { schema: "BrowserReceiptStatusV1"; ticket_sha256: string; state: "pending" | "redeemed" | "expired" | "unknown"; issued_at?: string; redeemed_at?: string; session_issued: boolean };
+const maxTicketReceipts = 1024;
 
 export interface BrowserServer {
   readonly origin: string;
-  issueTicket(): string;
+  issueTicket(): IssuedBrowserTicket;
+  receiptStatus(ticketSha256: string): BrowserReceiptStatus;
   close(): Promise<void>;
 }
 
@@ -50,6 +55,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
 
 export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
+  const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
   let origin = "";
   const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin });
@@ -69,8 +75,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const token = bearer(request);
       if (path === "/v1/ui/session" && request.method === "POST") {
         if (!valid(tickets, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }
+        const ticketSha256 = createHash("sha256").update(token!).digest("hex");
+        const receipt = receipts.get(ticketSha256);
+        if (!receipt || receipt.expiresAt <= Date.now()) { tickets.delete(token!); if (receipt) receipts.delete(ticketSha256); send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }
         tickets.delete(token!);
         const session = randomBytes(32).toString("base64url");
+        receipt.redeemed_at = new Date().toISOString();
+        receipt.session_issued = true;
         sessions.set(session, { expiresAt: Date.now() + sessionTtlMs });
         send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs })); return;
       }
@@ -103,11 +114,26 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("browser server did not expose a loopback port");
   origin = `http://127.0.0.1:${address.port}`;
-  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of sessions) if (value.expiresAt <= now) sessions.delete(key); }, 30_000);
+  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) sessions.delete(key); }, 30_000);
   expiry.unref();
   return {
     origin,
-    issueTicket: () => { const ticket = randomBytes(32).toString("base64url"); tickets.set(ticket, { expiresAt: Date.now() + ticketTtlMs }); return ticket; },
+    issueTicket: () => {
+      const ticket = randomBytes(32).toString("base64url");
+      const ticket_sha256 = createHash("sha256").update(ticket).digest("hex");
+      const issued_at = new Date().toISOString();
+      const expiresAt = Date.now() + ticketTtlMs;
+      tickets.set(ticket, { expiresAt });
+      receipts.set(ticket_sha256, { issued_at, expiresAt, session_issued: false });
+      while (receipts.size > maxTicketReceipts) { const oldest = receipts.keys().next().value; if (oldest === undefined) break; receipts.delete(oldest); }
+      return { ticket, ticket_sha256, issued_at };
+    },
+    receiptStatus: (ticketSha256) => {
+      const receipt = receipts.get(ticketSha256);
+      if (!receipt) return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "unknown", session_issued: false };
+      if (receipt.expiresAt <= Date.now()) { receipts.delete(ticketSha256); return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "expired", session_issued: false }; }
+      return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: receipt.redeemed_at ? "redeemed" : "pending", issued_at: receipt.issued_at, ...(receipt.redeemed_at ? { redeemed_at: receipt.redeemed_at } : {}), session_issued: receipt.session_issued };
+    },
     close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.close((error) => error ? reject(error) : resolve()); }),
   };
 };

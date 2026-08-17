@@ -13,7 +13,7 @@ import { parseC0LifecycleSidecarResult, waitFor, waitForReadyPid, waitForStopped
 import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { containsHostPath, redactHostPaths } from "./host-path.mjs";
 
-export const currentLiveProofSchema = "LiveProofV9";
+export const currentLiveProofSchema = "LiveProofV10";
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
   mkdirSync(activeProofRoot, { recursive: true });
   copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json"));
@@ -79,23 +79,32 @@ export const selectTauriProcessTree = (rows, lease) => {
 
 export const validatePreservedDatabase = async (options) => (await observePreservedDatabase(options)).connect_database_valid;
 
-export const openObservedBrowser = async ({ open, launch, navigate, browserUrl }) => {
+const isBrowserOpenReceipt = (value) => Boolean(value && typeof value === "object" && !Array.isArray(value) && value.schema === "BrowserOpenReceiptV1" && value.status === "pass" && value.mechanism === "macos-open-command" && value.open_exit_status === 0 && /^http:\/\/127\.0\.0\.1:\d+$/.test(value.target_origin) && value.target_fragment === "#ticket=<redacted>" && /^[0-9a-f]{64}$/.test(value.ticket_sha256) && typeof value.issued_at === "string" && typeof value.open_returned_at === "string" && typeof value.redeemed_at === "string" && value.session_issued === true && value.raw_capability_persisted === false && Date.parse(value.issued_at) <= Date.parse(value.open_returned_at) && Date.parse(value.open_returned_at) <= Date.parse(value.redeemed_at));
+
+export const observePublicBrowserHandoff = async ({ open }) => {
   let output;
   try { output = await open(); } catch (error) { throw failedLiveError("public installed CLI failed to open", { cause: error }); }
-  const url = browserUrl(output);
-  if (!url) throw failedLiveError("public installed CLI did not return a capability URL");
+  let receipt;
+  try { receipt = JSON.parse(String(output).trim()); } catch (error) { throw failedLiveError("public installed CLI returned invalid BrowserOpenReceiptV1", { cause: error }); }
+  if (!isBrowserOpenReceipt(receipt)) throw failedLiveError("public installed CLI returned invalid BrowserOpenReceiptV1");
+  return { receipt, output };
+};
+
+export const openOwnedBrowserProjection = async ({ issue, launch, navigate, publicHandoffCompleted }) => {
+  if (publicHandoffCompleted !== true) throw failedLiveError("C0-LIVE owned browser observer existed before public handoff completion");
+  const issued = await issue();
+  if (!issued || typeof issued.origin !== "string" || typeof issued.ticket !== "string" || !/^[0-9a-f]{64}$/.test(issued.ticket_sha256) || typeof issued.issued_at !== "string") throw failedLiveError("owned browser ticket issuance returned an invalid capability");
   let observer;
   try { observer = await launch(); } catch (error) { throw blockedLiveError("Chrome or the CDP endpoint was unavailable", { cause: error }); }
   try {
+    const url = `${issued.origin}/#ticket=${issued.ticket}`;
     const rendered = await navigate(observer, url);
-    return { observer, url, rendered, output };
+    return { observer, rendered, url, owned_ticket: issued, ticket_sha256: issued.ticket_sha256 };
   } catch (error) {
     await observer.close().catch(() => undefined);
     throw error;
   }
 };
-
-export const createGateBrowserOpener = (dependencies) => () => openObservedBrowser(dependencies);
 
 const main = async () => {
 process.on("unhandledRejection", (error) => {
@@ -131,7 +140,7 @@ mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); m
 const npmArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).relative_path);
 const dmgArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).relative_path);
 const socket = join(acceptance, "connectd.sock");
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NO_BROWSER: "1", ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot };
 const productionEnv = { ...process.env, HOME: productionHome };
 const cliPath = join(install, "node_modules/.bin/enclavis-connect");
 const installedApp = join(installedApps, "Enclavis Connect.app");
@@ -153,6 +162,15 @@ const sanitize = (value) => {
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `C0 command ${file} ${args.join(" ")}`, ...options });
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
+const issueOwnedBrowserTicket = async () => {
+  const response = await requestText({ label: "C0 issue owned browser projection ticket", timeoutMs: 2_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } });
+  if (response.status !== 200) throw new Error(`connectd returned HTTP ${response.status}`);
+  try {
+    const value = JSON.parse(response.body);
+    if (typeof value.origin !== "string" || typeof value.ticket !== "string" || !/^[0-9a-f]{64}$/.test(value.ticket_sha256) || typeof value.issued_at !== "string") throw new Error();
+    return value;
+  } catch (error) { throw new Error("connectd returned invalid owned browser ticket", { cause: error }); }
+};
 const launchAgentPlist = join(home, "Library/LaunchAgents", `${productionLaunchLabel.split("/").at(-1)}.plist`);
 const lockPath = join(data, "connectd-owner.sqlite");
 let launchctl;
@@ -191,12 +209,11 @@ const getTauriLease = async (binary, pid) => { let realBinary = binary; try { re
 const getTauriPid = async (binary) => (await getTauriLease(binary))?.pid;
 const record = (name, value) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
 const recordBytes = (name, bytes) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, bytes); return `evidence/${name}`; };
-const browserUrl = (output) => output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
 const productFailure = (message, options) => { throw failedLiveError(message, options); };
 const transcript = [];
 const event = (surface, action, outcome) => transcript.push({ surface, action, outcome });
 let tauriForcedQuit = false;
-const openGateBrowser = createGateBrowserOpener({ open: () => run(cliPath, ["open"]), launch: launchChromeObserver, navigate: (observer, url) => navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]), browserUrl });
+const openOwnedBrowser = (publicHandoffCompleted) => openOwnedBrowserProjection({ issue: issueOwnedBrowserTicket, launch: launchChromeObserver, publicHandoffCompleted, navigate: (observer, url) => navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]) });
  const stopTauri = async (binary) => { const lease = await getTauriLease(binary); if (!lease) return; const matches = async (candidate) => matchesTauriLease(candidate, await getTauriLease(binary)); await signalLeasedProcess(lease, "SIGTERM", matches); try { await waitFor(async () => !(await getTauriPid(binary)), 2_000, "installed Tauri graceful termination"); } catch { const remaining = await getTauriLease(binary); if (!remaining) return; tauriForcedQuit = true; await signalLeasedProcess(remaining, "SIGKILL", matches); await waitFor(async () => !(await getTauriPid(binary)), 3_000, "installed Tauri forced termination"); } };
  const diagnosticError = (error) => sanitize(error instanceof Error ? error.message : String(error));
  const collectTauriFailureDiagnostics = async () => {
@@ -330,6 +347,7 @@ let productionLabelPreflight;
 let acceptanceObservations;
 let browserUnavailableProjection;
 let tauriUnavailableProjection;
+let publicBrowserHandoff;
 try {
   launchctl = requireEvidenceTool("launchctl");
   ps = requireEvidenceTool("ps");
@@ -356,7 +374,10 @@ try {
   const initialDaemonExecutableSha256 = await resolveExecutableSha256(beforePid, { role: "connectd" });
   const initialLockProbe = probeSqliteOwner(lockPath);
   if (initialLockProbe !== "contended") productFailure(`healthy connectd owner probe was ${initialLockProbe}, expected contended`);
-   browser = await openGateBrowser();
+   publicBrowserHandoff = await observePublicBrowserHandoff({ open: () => run(cliPath, ["open"]) });
+   event("browser", "public default-browser handoff and capability redemption", "pass");
+   browser = await openOwnedBrowser(true);
+   if (publicBrowserHandoff.receipt.ticket_sha256 === browser.ticket_sha256) productFailure("public and owned browser tickets were not distinct");
     if (browser.rendered.statusRequests !== 1 || browser.observer.requestTrace.status !== 1 || !browser.rendered.projection?.daemon || !browser.rendered.projection?.connections || !browser.rendered.projection?.catalogue || !browser.rendered.projection?.agents) productFailure("real browser did not render its initial authenticated status projection");
     const browserStatus = await readPublicStatus(browser.observer);
     const initialBrowserStatusRead = browser.observer.lastStatusRead;
@@ -375,8 +396,8 @@ try {
   const replay = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: host, Origin: origin, Authorization: `Bearer ${new URL(browser.url).hash.slice("#ticket=".length)}` } });
   const neverIssued = await publicHttp(`${origin}/v1/ui/session`, { method: "POST", headers: { Host: host, Origin: origin, Authorization: `Bearer ${randomBytes(32).toString("base64url")}` } });
    if (missing.status !== 401 || wrongHost.status !== 400 || wrongOrigin.status !== 403 || getRejected.status !== 405 || replay.status !== 401 || neverIssued.status !== 401) productFailure("browser security-negative result did not fail closed");
-  const expiredUrl = browserUrl(await run(cliPath, ["open"]));
-   if (!expiredUrl) productFailure("expired-ticket setup did not return a capability");
+  const expiredTicket = await issueOwnedBrowserTicket();
+  const expiredUrl = `${expiredTicket.origin}/#ticket=${expiredTicket.ticket}`;
    await wait(60_500);
    const beforeHidden = await waitFor(async () => { const value = await observeUi(browser.observer); return value.statusRequests > visibleCadenceBaselineStatusRequests ? value : undefined; }, 5_000, "browser visible cadence refresh");
   const expiredOrigin = new URL(expiredUrl).origin;
@@ -400,10 +421,11 @@ try {
   event("browser", "render empty projection and authenticated status", "pass");
    event("browser", "hidden for one bounded cadence then foregrounded", { before: { visibility: beforeHidden.visibility, active: beforeHidden.active, status_requests: beforeHidden.statusRequests }, during: { visibility: hiddenState.visibility, active: hiddenState.active, status_requests: hiddenStatusRequests }, after: { visibility: activeState.visibility, active: activeState.active, status_requests: afterForeground.statusRequests }, hidden_events: hiddenEvents.map((entry) => entry.name), max_in_flight: browser.observer.requestTrace.maxInFlight });
   const browserSnapshot = { ...browserStatus, digest: sha(JSON.stringify(browserStatus)) };
+  const ownedBrowserObservation = { status: "pass", browser: browser.observer.browser, ticket_sha256: browser.ticket_sha256, isolated_profile: true, owned_child: true, child_pid: browser.observer.child.pid, child_start_identity: browser.observer.start_identity, rendered_projection: browserRendered.projection, rendered_text: browserRendered.text, status_snapshot: browserStatus, owner: browserStatus.database.owner };
   await browser.observer.close(); browser = undefined;
   const afterBrowserQuitPid = await waitFor(() => getPid(), 10_000, "connectd survival after browser quit");
   if (afterBrowserQuitPid !== beforePid) productFailure("fully quitting the browser control panel changed the connectd owner");
-  const browserEvidence = { host: "browser", status: "pass", observer: "Chrome CDP", rendered_projection: browserRendered.projection, foreground_rendered_projection: afterForeground.projection, rendered_text: browserRendered.text, browser_status_snapshot: browserStatus, browser_status_snapshot_digest: browserSnapshot.digest, foreground_status_snapshot: foregroundBrowserStatus, foreground_status_snapshot_digest: sha(JSON.stringify(foregroundBrowserStatus)), browser_status_owner: browserStatus.database.owner, browser_request_trace: browserRequestTrace, initial_status_requests: initialStatusRequests, initial_status_generation: initialBrowserStatusRead.generation, initial_completed_request_count: initialBrowserStatusRead.completedRequestCount, visible_cadence_baseline_status_requests: visibleCadenceBaselineStatusRequests, before_hidden_status_requests: beforeHidden.statusRequests, hidden_status_requests: hiddenStatusRequests, after_foreground_status_requests: afterForeground.statusRequests, foreground_baseline_status_requests: beforeHidden.statusRequests, foreground_baseline_status_generation: foregroundBaselineStatusRead.generation, foreground_baseline_completed_request_count: foregroundBaselineStatusRead.completedRequestCount, foreground_status_generation: foregroundBrowserStatusRead.generation, foreground_completed_request_count: foregroundBrowserStatusRead.completedRequestCount, exact_ui_build_sha256: browserUiSha, capability_url: "http://127.0.0.1:<port>/#ticket=<redacted>" };
+  const browserEvidence = { host: "browser", status: "pass", observer: "Chrome CDP", public_command: "installed enclavis-connect open", public_handoff: publicBrowserHandoff.receipt, owned_render_observation: ownedBrowserObservation, rendered_projection: browserRendered.projection, foreground_rendered_projection: afterForeground.projection, rendered_text: browserRendered.text, browser_status_snapshot: browserStatus, browser_status_snapshot_digest: browserSnapshot.digest, foreground_status_snapshot: foregroundBrowserStatus, foreground_status_snapshot_digest: sha(JSON.stringify(foregroundBrowserStatus)), browser_status_owner: browserStatus.database.owner, browser_request_trace: browserRequestTrace, initial_status_requests: initialStatusRequests, initial_status_generation: initialBrowserStatusRead.generation, initial_completed_request_count: initialBrowserStatusRead.completedRequestCount, visible_cadence_baseline_status_requests: visibleCadenceBaselineStatusRequests, before_hidden_status_requests: beforeHidden.statusRequests, hidden_status_requests: hiddenStatusRequests, after_foreground_status_requests: afterForeground.statusRequests, foreground_baseline_status_requests: beforeHidden.statusRequests, foreground_baseline_status_generation: foregroundBaselineStatusRead.generation, foreground_baseline_completed_request_count: foregroundBaselineStatusRead.completedRequestCount, foreground_status_generation: foregroundBrowserStatusRead.generation, foreground_completed_request_count: foregroundBrowserStatusRead.completedRequestCount, exact_ui_build_sha256: browserUiSha };
   evidence.push(record("browser-security.json", { missing_capability: missing.status, wrong_host: wrongHost.status, wrong_origin: wrongOrigin.status, get_status_rejected: getRejected.status, replayed_ticket: replay.status, expired_ticket: expired.status, never_issued_capability: neverIssued.status, all_rejected: true }));
 
    let attachOutput;
@@ -480,7 +502,7 @@ try {
   if (recoveryLockProbe !== "contended") productFailure(`recovered connectd owner probe was ${recoveryLockProbe}, expected contended`);
   const recoveryNetwork = await networkConnections([recoveredPid], recoveredPid);
     await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
-   const recoveredBrowser = await openGateBrowser();
+   const recoveredBrowser = await openOwnedBrowser(true);
     let recoveredBrowserStatus;
     let recoveredBrowserRendered;
     let recoveredTauri;
@@ -506,7 +528,7 @@ try {
    evidence.push(record("lifecycle.json", { owner_before_pid: beforePid, owner_after_browser_quit_pid: afterBrowserQuitPid, recovered_pid: recoveredPid, owner_after_tauri_quit_pid: afterTauriQuitPid, daemon_kill_recovery: true, browser_and_tauri_reopened_after_recovery: true, browser_quit_survives: true, tauri_quit_survives: true, tauri_forced_quit_after_grace: tauriForcedQuit, preserved_projection: true, database_owner: "connectd", recovery: recoveryObject }));
 
   await run(cliPath, ["install"]);
-   const browserPreserve = await openGateBrowser();
+   const browserPreserve = await openOwnedBrowser(true);
     let browserPreserveState;
     let browserPreserveFacts;
    try {
@@ -519,7 +541,7 @@ try {
    if (!existsSync(join(data, "connect.sqlite"))) productFailure("browser uninstall-preserve did not preserve state");
   event("browser", "uninstall-preserve via rendered UI", { state_preserved: browserPreserveState });
   await run(cliPath, ["install"]);
-   const browserRemove = await openGateBrowser();
+   const browserRemove = await openOwnedBrowser(true);
     let browserRemoveState;
     let browserRemoveFacts;
    try {

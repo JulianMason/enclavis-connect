@@ -1,7 +1,7 @@
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 
 const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -99,6 +99,13 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
   throw new Error(`Chrome observer timed out: ${String(last).slice(0, 500)}`, { cause: lastError });
 };
 
+const ownedChildStartIdentity = async (pid) => {
+  const output = await runOwnedCommand("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 2_000, label: "Chrome observer start identity" });
+  const identity = output.trim();
+  if (!identity) throw new Error("Chrome observer start identity was empty");
+  return identity;
+};
+
 export const launchChromeObserver = async ({ headless = true } = {}) => {
   const executable = chromeCandidates.find((candidate) => existsSync(candidate));
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
@@ -108,10 +115,12 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { stderr += chunk; });
   let cdp;
+  let startIdentity;
   try {
     const port = await waitFor(() => Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
     const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
+    startIdentity = await ownedChildStartIdentity(child.pid);
     await cdp.send("Page.enable");
     await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
     await cdp.send("Runtime.enable");
@@ -174,7 +183,7 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
   };
-  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, cdp, lifecycleEvents, requestTrace, statusResponses, close };
+  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, requestTrace, statusResponses, close };
 };
 
 export const navigateAndObserve = async (observer, url, expectedText = []) => {

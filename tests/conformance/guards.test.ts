@@ -59,6 +59,11 @@ describe("architecture and source guards", () => {
     writeFileSync(join(foreignLifecycle, "scripts", "foreign-lifecycle.js"), 'const lifecycleCommand = "launchctl";\n');
     try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", foreignLifecycle], { stdio: "pipe" })).toThrow(/scripts\/foreign-lifecycle\.js: host lifecycle ownership must remain in the packaged daemon lifecycle module/); }
     finally { rmSync(foreignLifecycle, { recursive: true, force: true }); }
+    const browserSuppression = makeTree();
+    const suppressionName = ["ENCLAVIS_CONNECT_", "NO_BROWSER"].join("");
+    writeFileSync(join(browserSuppression, "scripts", "fixture.js"), `const disabled = ${JSON.stringify(suppressionName)};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", browserSuppression], { stdio: "pipe" })).toThrow(new RegExp(`browser-open suppression is forbidden: ${suppressionName}`)); }
+    finally { rmSync(browserSuppression, { recursive: true, force: true }); }
     const hostPath = "/" + "Users/someone/x";
     const pathTree = makeSourceTree("path", "fixture.js", `const path = ${JSON.stringify(hostPath)};\n`);
     try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", pathTree], { stdio: "pipe" })).toThrow(); }

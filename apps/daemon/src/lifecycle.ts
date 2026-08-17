@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
-import { requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
+import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
@@ -193,12 +193,36 @@ const start = async (): Promise<void> => {
   await waitForSocket();
 };
 
+export const invokeMacosBrowserOpen = async (url: string, opener = "/usr/bin/open"): Promise<void> => {
+  try { await runOwnedCommand(opener, [url], { timeoutMs: 15_000, label: "daemon lifecycle open browser", stdio: "ignore" }); }
+  catch { throw new Error("Connect browser open failed: /usr/bin/open did not hand off the capability URL"); }
+};
+
+export const waitForBrowserTicketRedemption = async (
+  ticketSha256: string,
+  socket: string,
+  requestReceipt: typeof requestBrowserReceipt = requestBrowserReceipt,
+  timeoutMs = 15_000,
+): Promise<{ redeemed_at: string }> => {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const receipt = await requestReceipt(ticketSha256, socket, Math.max(100, Math.min(2_000, deadline - Date.now())));
+      if (receipt.state === "redeemed" && receipt.session_issued === true && receipt.redeemed_at) return { redeemed_at: receipt.redeemed_at };
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Connect browser open failed: capability ticket was not redeemed within 15000ms");
+};
+
 const openBrowser = async (): Promise<void> => {
   await install();
-  const { origin, ticket } = await requestBrowserTicket(controlSocketPath());
+  const { origin, ticket, ticket_sha256, issued_at } = await requestBrowserTicket(controlSocketPath());
   const url = `${origin}/#ticket=${ticket}`;
-  if (process.env.ENCLAVIS_CONNECT_NO_BROWSER !== "1") await runOwnedCommand("open", [url], { timeoutMs: 15_000, label: "daemon lifecycle open browser", stdio: "ignore" });
-  process.stdout.write(`${url}\n`);
+  await invokeMacosBrowserOpen(url);
+  const open_returned_at = new Date().toISOString();
+  const redeemed = await waitForBrowserTicketRedemption(ticket_sha256, controlSocketPath());
+  process.stdout.write(`${JSON.stringify({ schema: "BrowserOpenReceiptV1", status: "pass", mechanism: "macos-open-command", open_exit_status: 0, target_origin: origin, target_fragment: "#ticket=<redacted>", ticket_sha256, issued_at, open_returned_at, redeemed_at: redeemed.redeemed_at, session_issued: true, raw_capability_persisted: false })}\n`);
 };
 
 const stop = async (ownedData: boolean): Promise<void> => {

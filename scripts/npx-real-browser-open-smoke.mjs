@@ -1,8 +1,10 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { assertOwnedDirectory, removeOwnedDirectory, runOwnedCommand } from "./bounded-io.mjs";
+import { assertOwnedDirectory, removeOwnedDirectory, requestText, runOwnedCommand } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { observePublicBrowserHandoff, openOwnedBrowserProjection } from "./c0-live.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const artifact = realpathSync(process.argv[2]);
@@ -23,14 +25,22 @@ let primaryError;
 try {
   await run("npm", ["install", "--ignore-scripts", "--prefix", install, artifact], { stdio: "pipe" });
   if (!existsSync(cli) || !lstatSync(cli).isSymbolicLink()) throw new Error("exact tarball did not install its public CLI");
-  const output = await run("npx", ["--yes", "--package", artifact, "--", "enclavis-connect", "open"], { env: { ...env, npm_config_cache: join(acceptance, "npx-cache") } });
-  const url = output.match(/https?:\/\/127\.0\.0\.1:\d+\/#ticket=[A-Za-z0-9_-]+/)?.[0];
-  if (!url) throw new Error(`npx did not return a loopback browser capability URL: ${output.trim()}`);
-  observer = await launchChromeObserver();
-  const rendered = await navigateAndObserve(observer, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]);
+  const publicHandoff = await observePublicBrowserHandoff({ open: () => run("npx", ["--yes", "--package", artifact, "--", "enclavis-connect", "open"], { env: { ...env, npm_config_cache: join(acceptance, "npx-cache") } }) });
+  const issueOwnedTicket = async () => {
+    const response = await requestText({ label: "npx issue owned browser projection ticket", timeoutMs: 2_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } });
+    if (response.status !== 200) throw new Error(`connectd returned HTTP ${response.status}`);
+    const value = JSON.parse(response.body);
+    if (typeof value.origin !== "string" || typeof value.ticket !== "string" || !/^[0-9a-f]{64}$/.test(value.ticket_sha256) || typeof value.issued_at !== "string") throw new Error("connectd returned invalid owned browser ticket");
+    return value;
+  };
+  const owned = await openOwnedBrowserProjection({ issue: issueOwnedTicket, launch: async () => { observer = await launchChromeObserver(); return observer; }, publicHandoffCompleted: true, navigate: (observed, url) => navigateAndObserve(observed, url, ["connectd is healthy", "0 models · 0 tool sources", "0 models · 0 tools", "0 attached agents"]) });
+  observer = owned.observer;
+  if (publicHandoff.receipt.ticket_sha256 === owned.ticket_sha256) throw new Error("V10 browser process separation: npx.public_handoff.ticket_sha256 differs from npx.owned_render_observation.ticket_sha256 observed=false expected=true");
+  const rendered = owned.rendered;
   const status = JSON.parse(await run(cli, ["status"]));
   if (status.database?.owner !== "connectd") throw new Error("real npx browser open did not leave the one connectd owner healthy");
-  process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV1", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: process.env.ENCLAVIS_CONNECT_NO_BROWSER === "1", loopback_url_returned: true, browser_observer: observer.browser, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner })}\n`);
+  const ownedRenderObservation = { status: "pass", browser: observer.browser, ticket_sha256: owned.ticket_sha256, isolated_profile: true, owned_child: true, child_pid: observer.child.pid, child_start_identity: observer.start_identity, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner };
+  process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV2", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", public_handoff: { ...publicHandoff.receipt, redemption: { redeemed: true, session_issued: true, redeemed_at: publicHandoff.receipt.redeemed_at } }, owned_render_observation: ownedRenderObservation, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner })}\n`);
 } catch (error) {
   primaryError = error;
 } finally {

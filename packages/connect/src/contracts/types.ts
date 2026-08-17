@@ -238,6 +238,21 @@ export type ProductDaemonV1 =
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1 }
 export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: 1 }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" } }
 
+export interface BrowserOpenReceiptV1 {
+  readonly schema: "BrowserOpenReceiptV1";
+  readonly status: "pass";
+  readonly mechanism: "macos-open-command";
+  readonly open_exit_status: 0;
+  readonly target_origin: string;
+  readonly target_fragment: "#ticket=<redacted>";
+  readonly ticket_sha256: string;
+  readonly issued_at: string;
+  readonly open_returned_at: string;
+  readonly redeemed_at: string;
+  readonly session_issued: true;
+  readonly raw_capability_persisted: false;
+}
+
 export interface LiveEvidenceFileV1 { readonly path: string; readonly sha256: string }
 export type LiveProofVerdictV1 = "pass" | "fail" | "blocked";
 export interface LiveProofBlockerV1 { readonly code: string; readonly detail: string; readonly observedAt: string; readonly executed: boolean }

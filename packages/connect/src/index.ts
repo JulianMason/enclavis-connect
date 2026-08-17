@@ -21,6 +21,7 @@ export type {
   ConnectionModelSummaryV1,
   ToolSourceSummaryV1,
   ControlStatusV1,
+  BrowserOpenReceiptV1,
   ExecutorCapabilityEntryV1,
   ExecutorCapabilityManifestV1,
   InvocationRequestV1,
@@ -49,7 +50,7 @@ export type {
   AuthorizationResumeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
-export { createOwnerConfirmation, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
+export { createOwnerConfirmation, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
 export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";

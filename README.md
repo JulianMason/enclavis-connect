@@ -11,7 +11,7 @@ pnpm test
 pnpm run guard
 ```
 
-The public developer-preview command is `enclavis-connect` (or `npx enclavis-connect` after publication). With no subcommand it ensures the one local `connectd` owner and opens the real Connect UI in the default browser. `status`, `install`, `start`, `stop`, and explicit `uninstall --preserve|--remove` are the supported lifecycle/status commands. The exact packed tarball can be tested without a registry with `npm install ./artifacts/enclavis-connect-0.1.0-c0.0.tgz`.
+The public developer-preview command is `enclavis-connect` (or `npx enclavis-connect` after publication). With no subcommand it ensures the one local `connectd` owner, invokes macOS `/usr/bin/open` for a one-use capability URL, and succeeds only after the shipped page redeems that exact capability. `status`, `install`, `start`, `stop`, and explicit `uninstall --preserve|--remove` are the supported lifecycle/status commands. The exact packed tarball can be tested without a registry with `npm install ./artifacts/enclavis-connect-0.1.0-c0.0.tgz`.
 
 The browser host is served by the same packaged `connectd` on `127.0.0.1`; it is capability-gated and does not expose an unauthenticated localhost admin API. Tauri and browser use the exact same UI source/build and observe the same daemon-owned SQLite projection.
 

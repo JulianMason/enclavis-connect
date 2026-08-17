@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
+import type { BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const canonicalDecision = (planId: string, planDigest: string, decision: OwnerDecisionV1, confirmationContext: string): string =>
@@ -46,4 +46,33 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   if (projection.daemon.status === "healthy" && projection.daemon.mode !== (empty ? "empty" : "active")) return false;
   if (projection.daemon.status === "degraded" && projection.daemon.mode !== "degraded") return false;
   return true;
+};
+
+export const validateBrowserOpenReceipt = (input: unknown): input is BrowserOpenReceiptV1 => {
+  if (!record(input) || input.schema !== "BrowserOpenReceiptV1" || input.status !== "pass" || input.mechanism !== "macos-open-command" || input.open_exit_status !== 0 || input.target_fragment !== "#ticket=<redacted>" || typeof input.target_origin !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(input.target_origin) || typeof input.ticket_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(input.ticket_sha256) || typeof input.issued_at !== "string" || typeof input.open_returned_at !== "string" || typeof input.redeemed_at !== "string" || input.session_issued !== true || input.raw_capability_persisted !== false) return false;
+  const issued = Date.parse(input.issued_at);
+  const opened = Date.parse(input.open_returned_at);
+  const redeemed = Date.parse(input.redeemed_at);
+  return Number.isFinite(issued) && Number.isFinite(opened) && Number.isFinite(redeemed) && issued <= opened && opened <= redeemed;
+};
+
+export const parseBrowserOpenReceiptOutput = (output: string): BrowserOpenReceiptV1 => {
+  let receipt: unknown;
+  try { receipt = JSON.parse(output.trim()); } catch { throw new Error("Connect browser open failed: invalid BrowserOpenReceiptV1"); }
+  if (!validateBrowserOpenReceipt(receipt)) throw new Error("Connect browser open failed: invalid BrowserOpenReceiptV1");
+  const value = receipt as BrowserOpenReceiptV1;
+  return {
+    schema: value.schema,
+    status: value.status,
+    mechanism: value.mechanism,
+    open_exit_status: value.open_exit_status,
+    target_origin: value.target_origin,
+    target_fragment: value.target_fragment,
+    ticket_sha256: value.ticket_sha256,
+    issued_at: value.issued_at,
+    open_returned_at: value.open_returned_at,
+    redeemed_at: value.redeemed_at,
+    session_issued: value.session_issued,
+    raw_capability_persisted: value.raw_capability_persisted,
+  };
 };

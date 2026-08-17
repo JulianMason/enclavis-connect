@@ -683,8 +683,8 @@ if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validati
       manifest.verdict = "fail";      delete manifest.blockers;
       delete manifest.executed_attempts;      delete manifest.unexecuted_requirements;
       const evidencePath = join(fixture.bundle, "evidence/failure.json");      writeFileSync(evidencePath, JSON.stringify({ path: process.env.HOME ?? join("/", "Users", "private") }));
-      manifest.evidence_files[0].sha256 = sha(readFileSync(evidencePath));      writeFileSync(manifestPath, JSON.stringify(manifest));
-      expect(() => validateBare(fixture)).toThrow();
+      manifest.evidence_files.find((entry: { path: string }) => entry.path === "evidence/failure.json").sha256 = sha(readFileSync(evidencePath));      writeFileSync(manifestPath, JSON.stringify(manifest));
+      expect(() => validateBare(fixture)).toThrow(/bundle contains an unredacted host path/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
    it("enumerates every tracked C0 bundle without a handwritten list", () => {

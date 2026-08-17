@@ -7,6 +7,7 @@ const files = [];
 const sourceRoots = ["packages", "apps", "scripts", "tests"];
 const generatedDirectories = new Set(["node_modules", ".git", "dist", "target", "artifacts", ".cache", "gen"]);
 const sourceExtensions = /\.(ts|js|json|rs|toml|html|css|yml|yaml|mjs)$/;
+const browserOpenSuppressionName = "ENCLAVIS_CONNECT_" + "NO_BROWSER";
 const foldStaticLiteralExpressions = (content) => {
   let folded = content;
   let previous;
@@ -28,6 +29,11 @@ const walk = (directory) => {
 for (const directory of sourceRoots) if (readdirSync(root, { withFileTypes: true }).some((entry) => entry.name === directory)) walk(join(root, directory));
 const rel = (path) => relative(root, path);
 const sourceFiles = files.map((path) => ({ path, rel: rel(path), content: foldStaticLiteralExpressions(readFileSync(path, "utf8")) }));
+for (const file of sourceFiles) {
+  if (file.rel === "tests/conformance/guards.test.ts") continue;
+  if (file.rel === "scripts/architecture-guard.mjs") continue;
+  if (file.content.includes(browserOpenSuppressionName)) failures.push(`browser-open suppression is forbidden: ${browserOpenSuppressionName}`);
+}
 const lifecycleOwners = sourceFiles.filter(({ rel: path, content }) => path.startsWith("apps/") && /launchctl|LaunchAgent|plist_for|plist\(/i.test(content));
 if (lifecycleOwners.length !== 1 || lifecycleOwners[0]?.rel !== "apps/daemon/src/lifecycle.ts") failures.push(`expected exactly one production lifecycle owner at apps/daemon/src/lifecycle.ts; found ${lifecycleOwners.map((file) => file.rel).join(", ") || "none"}`);
 const compositionFiles = sourceFiles.filter(({ rel: path, content }) => path !== "tests/conformance/guards.test.ts" && /export const composeProductionHost\s*=/.test(content));

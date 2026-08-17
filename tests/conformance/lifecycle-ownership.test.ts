@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { registrationDirectoryForHome } from "../../apps/daemon/src/lifecycle.ts";
+import { invokeMacosBrowserOpen, registrationDirectoryForHome, waitForBrowserTicketRedemption } from "../../apps/daemon/src/lifecycle.ts";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.ts";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
@@ -90,6 +90,15 @@ describe("lifecycle data-directory ownership", () => {
     daemon = join(daemonBuildRoot, "main.js");
   });
   afterAll(() => { rmSync(daemonBuildRoot, { recursive: true, force: true }); });
+
+  it("fails when /usr/bin/open exits nonzero", async () => {
+    await expect(invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/false")).rejects.toThrow("Connect browser open failed: /usr/bin/open did not hand off the capability URL");
+  });
+
+  it("fails after a successful opener with no capability redemption", async () => {
+    await invokeMacosBrowserOpen("http://127.0.0.1:1/#ticket=<redacted>", "/usr/bin/true");
+    await expect(waitForBrowserTicketRedemption("a".repeat(64), "/tmp/no-connectd-receipt-socket", async () => ({ schema: "BrowserReceiptStatusV1", ticket_sha256: "a".repeat(64), state: "pending", session_issued: false }), 10)).rejects.toThrow("Connect browser open failed: capability ticket was not redeemed within 15000ms");
+  });
 
   it("accepts an in-flight ownership claim and completes the marker claim", async () => {
     await withDataDirectory(async (data) => {
