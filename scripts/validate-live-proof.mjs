@@ -134,26 +134,34 @@ const decodePng = (bytes, rgbColours = []) => {
   if (!width || !height || bitDepth !== 8 || interlace !== 0 || ![0, 2, 3, 4, 6].includes(colourType) || (colourType === 3 && !palette) || !idat.length) fail("PNG format is unsupported or incomplete");
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colourType]; const stride = width * channels; const decoded = inflateSync(Buffer.concat(idat));
   if (decoded.length !== height * (stride + 1)) fail("PNG scanlines are truncated");
-  const coloursToCount = new Set(rgbColours); const rgbCounts = new Map(rgbColours.map((colour) => [colour, 0]));
-  let previous = Buffer.alloc(stride); let cursor = 0; let firstPixel; let nonUniform = false;
+  const coloursToCount = new Map(rgbColours.map((colour) => { const [red, green, blue] = colour.split(",").map(Number); return [(red << 16) | (green << 8) | blue, colour]; })); const rgbCounts = new Map(rgbColours.map((colour) => [colour, 0]));
+  let previous = Buffer.alloc(stride); let cursor = 0; let firstPixelChannels = 0; let firstPixel0; let firstPixel1; let firstPixel2; let firstPixel3; let nonUniform = false;
   for (let row = 0; row < height; row++) { const filter = decoded[cursor++]; const current = Buffer.from(decoded.subarray(cursor, cursor + stride)); cursor += stride;
     for (let i = 0; i < stride; i++) { const left = i >= channels ? current[i - channels] : 0; const up = previous[i] ?? 0; const upperLeft = i >= channels ? previous[i - channels] : 0; if (filter === 1) current[i] = (current[i] + left) & 255; else if (filter === 2) current[i] = (current[i] + up) & 255; else if (filter === 3) current[i] = (current[i] + Math.floor((left + up) / 2)) & 255; else if (filter === 4) { const p = left + up - upperLeft; const pa = Math.abs(p - left); const pb = Math.abs(p - up); const pc = Math.abs(p - upperLeft); current[i] = (current[i] + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upperLeft)) & 255; } else if (filter !== 0) fail("PNG filter is invalid"); }
     for (let column = 0; column < width; column++) {
       const pixelOffset = column * channels;
-      let red; let green; let blue; let pixel;
+      let red; let green; let blue; let alpha;
       if (colourType === 3) {
-        const paletteOffset = current[pixelOffset] * 3;
+        const paletteIndex = current[pixelOffset]; const paletteOffset = paletteIndex * 3;
         if (paletteOffset + 3 > palette.length) fail("PNG palette index is invalid");
         red = palette[paletteOffset]; green = palette[paletteOffset + 1]; blue = palette[paletteOffset + 2];
-        pixel = [red, green, blue, transparency?.[current[pixelOffset]] ?? 255];
+        alpha = transparency?.[paletteIndex] ?? 255;
       } else {
-        pixel = current.subarray(pixelOffset, pixelOffset + channels);
-        if (colourType === 0 || colourType === 4) { red = pixel[0]; green = pixel[0]; blue = pixel[0]; }
-        else { red = pixel[0]; green = pixel[1]; blue = pixel[2]; }
+        red = current[pixelOffset];
+        if (colourType === 0 || colourType === 4) { green = red; blue = red; }
+        else { green = current[pixelOffset + 1]; blue = current[pixelOffset + 2]; }
       }
-      if (coloursToCount.size) { const rgbKey = `${red},${green},${blue}`; if (coloursToCount.has(rgbKey)) rgbCounts.set(rgbKey, rgbCounts.get(rgbKey) + 1); }
-      if (!firstPixel) firstPixel = Buffer.from(pixel);
-      else if (!nonUniform) for (let channel = 0; channel < channels; channel++) if (pixel[channel] !== firstPixel[channel]) { nonUniform = true; break; }
+      if (coloursToCount.size) { const rgbKey = (red << 16) | (green << 8) | blue; const rgbColour = coloursToCount.get(rgbKey); if (rgbColour !== undefined) rgbCounts.set(rgbColour, rgbCounts.get(rgbColour) + 1); }
+      if (firstPixelChannels === 0) {
+        firstPixelChannels = colourType === 3 ? 4 : channels;
+        firstPixel0 = colourType === 3 ? red : current[pixelOffset];
+        firstPixel1 = colourType === 3 ? green : current[pixelOffset + 1];
+        firstPixel2 = colourType === 3 ? blue : current[pixelOffset + 2];
+        firstPixel3 = colourType === 3 ? alpha : current[pixelOffset + 3];
+      } else if (!nonUniform) {
+        if (colourType === 3) nonUniform = red !== firstPixel0 || green !== firstPixel1 || blue !== firstPixel2 || alpha !== firstPixel3;
+        else for (let channel = 0; channel < channels; channel++) { const firstValue = channel === 0 ? firstPixel0 : channel === 1 ? firstPixel1 : channel === 2 ? firstPixel2 : firstPixel3; if (current[pixelOffset + channel] !== firstValue) { nonUniform = true; break; } }
+      }
     }
     previous = current;
   }
