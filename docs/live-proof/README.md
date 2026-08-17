@@ -4,6 +4,14 @@
 
 The C0 release status is honestly `Developer Preview — not notarized` with an ad-hoc signature. This proof cannot satisfy C5's later Developer ID/notarized release gate.
 
+## What this proof shows—and does not show
+
+The proof is produced on one Mac by whoever runs the gate. It shows that the bundle has not been altered since it was written: every evidence file is sealed with a digest, and the directory tree is append only.
+
+It does not show that the person who ran the gate was honest. Someone who runs the gate can rewrite both the recorded observation and the conclusion drawn from it, and hide a process from the resource numbers. This gap is real and demonstrated.
+
+Closing this gap needs a signature from a machine the project does not control. That is deliberately out of scope for C0 and is planned for a later milestone.
+
 The shared UI performs one immediate status refresh, pauses completely while hidden, refreshes on foreground/focus, and uses only a visible 15-second cadence with bounded backoff. C0-LIVE records exact `.app`, `.dmg`, Tauri executable, daemon and five-file UI sizes, then measures a five-second quiescent window across the Tauri parent, WebKit children and `connectd`. Process count, RSS, CPU, network and file activity are compared with `resource-profile-v1.json`; available violations fail the verdict. Privileged wakeup sampling is recorded as unavailable when the unprivileged journey cannot obtain it.
 
 Run:
