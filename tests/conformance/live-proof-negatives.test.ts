@@ -38,21 +38,22 @@ const makeCurrentRichPass = () => {
   Object.assign(owner, { browser: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: digest(lifecycle.recovery) } });
   write("owner-snapshots.json", owner);
   const npx = JSON.parse(readFileSync(join(fixture.bundle, "evidence/npx-real-browser-open.json"), "utf8"));
-  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, owner: "connectd" });
+  const healthyRenderedText = "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents";
+  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, rendered_text: healthyRenderedText, owner: "connectd" });
   write("npx-real-browser-open.json", npx);
   const phaseText = {
-    healthy: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents",
+    healthy: healthyRenderedText,
     unavailable: "connectd is unavailable\nWaiting for the one local owner\nConnections\nUnavailable while connectd is stopped\nCatalogue\nUnavailable while connectd is stopped\nAgents\nUnavailable while connectd is stopped",
   };
   const phaseData = [
-    ["tauri-refresh-proof", phaseText.healthy, "healthy", "rgb(136, 213, 167)"],
-    ["tauri-recovered", phaseText.healthy, "healthy", "rgb(136, 213, 167)"],
-    ["tauri-preserve", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)"],
-    ["tauri-remove", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)"],
+    ["tauri-refresh-proof", phaseText.healthy, "healthy", "rgb(136, 213, 167)", [136, 213, 167]],
+    ["tauri-recovered", phaseText.healthy, "healthy", "rgb(136, 213, 167)", [136, 213, 167]],
+    ["tauri-preserve", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)", [224, 122, 122]],
+    ["tauri-remove", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)", [224, 122, 122]],
   ] as const;
-  for (const [name, rendered_text, indicator_state, indicator_color] of phaseData) {
+  for (const [name, rendered_text, indicator_state, indicator_color, indicatorColour] of phaseData) {
     const screenshotPath = `evidence/${name}.png`;
-    writeFileSync(join(fixture.bundle, screenshotPath), png(200, 100));
+    writeFileSync(join(fixture.bundle, screenshotPath), png(200, 100, false, indicatorColour));
     write(name + ".json", { rendered_text, indicator_state, indicator_color, screenshot_path: screenshotPath });
   }
   tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, "evidence/tauri-refresh-proof.png")));
@@ -121,6 +122,18 @@ describe("C0-LIVE negative evidence validation", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
+  it("rejects npx raw rendered text that contradicts the accepted projection", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/npx-real-browser-open.json");
+      const npx = JSON.parse(readFileSync(path, "utf8"));
+      npx.rendered_text = "connectd is unavailable\nWaiting for the one local owner\n99 models · 88 tool sources\n77 models · 66 tools\n55 attached agents";
+      writeFileSync(path, JSON.stringify(npx));
+      refreshEvidenceHash(fixture, "npx-real-browser-open.json");
+      expect(() => validateSelected(fixture)).toThrow(/npx browser raw rendered observation/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it.each([
     ["refresh-proof", "unavailable", "rgb(224, 122, 122)", /initial Tauri raw rendered observation/],
     ["remove", "healthy", "rgb(136, 213, 167)", /remove Tauri raw rendered observation/],
@@ -139,6 +152,22 @@ describe("C0-LIVE negative evidence validation", () => {
       writeFileSync(path, JSON.stringify(companion));
       refreshEvidenceHash(fixture, `tauri-${phase}.json`);
       expect(() => validateSelected(fixture)).toThrow(errorPattern);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects phase screenshot pixels exchanged between healthy and unavailable states", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      expect(() => validateSelected(fixture)).not.toThrow();
+      const healthyPath = join(fixture.bundle, "evidence/tauri-recovered.png");
+      const unavailablePath = join(fixture.bundle, "evidence/tauri-preserve.png");
+      const healthy = readFileSync(healthyPath);
+      const unavailable = readFileSync(unavailablePath);
+      writeFileSync(healthyPath, unavailable);
+      writeFileSync(unavailablePath, healthy);
+      refreshEvidenceHash(fixture, "tauri-recovered.png");
+      refreshEvidenceHash(fixture, "tauri-preserve.png");
+      expect(() => validateSelected(fixture)).toThrow(/recovery Tauri screenshot pixels/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 

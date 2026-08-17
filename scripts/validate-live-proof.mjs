@@ -104,15 +104,16 @@ const validateWithSchema = (manifest, legacyArchive) => {
 };
 const requiredEvidence = ["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"];
 const readEvidence = (dir, evidence, name) => { const path = `evidence/${name}`; if (!evidence.has(path)) fail(`required evidence is not listed: ${path}`); return parse(join(dir, path)); };
-const checkScreenshot = (dir, evidence, label, path, expectedDigest) => {
+const checkScreenshot = (dir, evidence, label, path, expectedDigest, rgbColours = []) => {
   if (!safe(path) || !evidence.has(path)) fail(`${label} screenshot is not a listed evidence file`);
   const bytes = readFileSync(join(dir, path));
-  const image = decodePng(bytes);
+  const image = decodePng(bytes, rgbColours);
   if (!image.nonUniform) fail(`${label} screenshot pixels are uniform`);
   const digest = fileSha(join(dir, path));
   if (image.width < 200 || image.height < 100 || evidence.get(path)?.sha256 !== digest || (expectedDigest !== undefined && expectedDigest !== digest)) fail(`${label} screenshot digest or dimensions are not content-bound`);
+  return image;
 };
-const decodePng = (bytes) => {
+const decodePng = (bytes, rgbColours = []) => {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   if (!bytes.subarray(0, 8).equals(signature)) fail("PNG signature is invalid");
   let offset = 8; let width; let height; let bitDepth; let colourType; let interlace; let palette; let transparency; const idat = [];
@@ -133,25 +134,30 @@ const decodePng = (bytes) => {
   if (!width || !height || bitDepth !== 8 || interlace !== 0 || ![0, 2, 3, 4, 6].includes(colourType) || (colourType === 3 && !palette) || !idat.length) fail("PNG format is unsupported or incomplete");
   const channels = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 }[colourType]; const stride = width * channels; const decoded = inflateSync(Buffer.concat(idat));
   if (decoded.length !== height * (stride + 1)) fail("PNG scanlines are truncated");
+  const coloursToCount = new Set(rgbColours); const rgbCounts = new Map(rgbColours.map((colour) => [colour, 0]));
   let previous = Buffer.alloc(stride); let cursor = 0; let firstPixel; let nonUniform = false;
   for (let row = 0; row < height; row++) { const filter = decoded[cursor++]; const current = Buffer.from(decoded.subarray(cursor, cursor + stride)); cursor += stride;
     for (let i = 0; i < stride; i++) { const left = i >= channels ? current[i - channels] : 0; const up = previous[i] ?? 0; const upperLeft = i >= channels ? previous[i - channels] : 0; if (filter === 1) current[i] = (current[i] + left) & 255; else if (filter === 2) current[i] = (current[i] + up) & 255; else if (filter === 3) current[i] = (current[i] + Math.floor((left + up) / 2)) & 255; else if (filter === 4) { const p = left + up - upperLeft; const pa = Math.abs(p - left); const pb = Math.abs(p - up); const pc = Math.abs(p - upperLeft); current[i] = (current[i] + (pa <= pb && pa <= pc ? left : pb <= pc ? up : upperLeft)) & 255; } else if (filter !== 0) fail("PNG filter is invalid"); }
     for (let column = 0; column < width; column++) {
       const pixelOffset = column * channels;
+      let red; let green; let blue; let pixel;
       if (colourType === 3) {
         const paletteOffset = current[pixelOffset] * 3;
         if (paletteOffset + 3 > palette.length) fail("PNG palette index is invalid");
-        const pixel = [palette[paletteOffset], palette[paletteOffset + 1], palette[paletteOffset + 2], transparency?.[current[pixelOffset]] ?? 255];
-        if (!firstPixel) firstPixel = pixel;
-        else if (!nonUniform && pixel.some((value, index) => value !== firstPixel[index])) nonUniform = true;
+        red = palette[paletteOffset]; green = palette[paletteOffset + 1]; blue = palette[paletteOffset + 2];
+        pixel = [red, green, blue, transparency?.[current[pixelOffset]] ?? 255];
       } else {
-        if (!firstPixel) firstPixel = Buffer.from(current.subarray(pixelOffset, pixelOffset + channels));
-        else if (!nonUniform) for (let channel = 0; channel < channels; channel++) if (current[pixelOffset + channel] !== firstPixel[channel]) { nonUniform = true; break; }
+        pixel = current.subarray(pixelOffset, pixelOffset + channels);
+        if (colourType === 0 || colourType === 4) { red = pixel[0]; green = pixel[0]; blue = pixel[0]; }
+        else { red = pixel[0]; green = pixel[1]; blue = pixel[2]; }
       }
+      if (coloursToCount.size) { const rgbKey = `${red},${green},${blue}`; if (coloursToCount.has(rgbKey)) rgbCounts.set(rgbKey, rgbCounts.get(rgbKey) + 1); }
+      if (!firstPixel) firstPixel = Buffer.from(pixel);
+      else if (!nonUniform) for (let channel = 0; channel < channels; channel++) if (pixel[channel] !== firstPixel[channel]) { nonUniform = true; break; }
     }
     previous = current;
   }
-  return { width, height, nonUniform };
+  return { width, height, nonUniform, rgbCounts };
 };
 const checkBundle = async (dir, tierB) => {
   const manifestPath = join(dir, "manifest.json"); const inventoryPath = join(dir, "artifact_inventory.json");
@@ -349,6 +355,21 @@ const checkBundle = async (dir, tierB) => {
       checkChecklist(`${label} raw rendered observation`, renderedProjectionFields.map((field) => ({ label: `${label}.${field}`, pass: observed[field] === projection[field], observed: observed[field], expected: projection[field] })));
       checkDerivedProjection(label, snapshot, projection, emptyProduct);
     };
+    const parseRgbColour = (label, value) => {
+      if (typeof value !== "string") fail(`${label} indicator color is missing`);
+      const match = /^rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)$/.exec(value);
+      if (!match || match.slice(1).some((component) => Number(component) > 255)) fail(`${label} indicator color is invalid`);
+      return match.slice(1).join(",");
+    };
+    const checkScreenshotState = (label, image, projection, companion, unavailableProjection) => {
+      if (typeof companion?.indicator_state !== "string" || typeof companion?.indicator_color !== "string") fail(`${label} screenshot companion indicator is incomplete`);
+      if (companion.indicator_state !== projection.indicator || companion.indicator_color !== projection.indicator_color) fail(`${label} screenshot companion indicator disagrees with its rendered projection`);
+      const phaseColour = parseRgbColour(`${label} rendered projection`, projection.indicator_color);
+      const unavailableColour = parseRgbColour(`${label} unavailable rendered projection`, unavailableProjection.indicator_color);
+      if ((image.rgbCounts.get(phaseColour) ?? 0) === 0) fail(`${label} screenshot pixels do not contain its rendered indicator color`);
+      const unavailableColourPresent = (image.rgbCounts.get(unavailableColour) ?? 0) > 0;
+      if (unavailableColourPresent !== (projection.indicator === "unavailable")) fail(`${label} screenshot pixels disagree with its rendered daemon state`);
+    };
     if (version >= 5) {
       const browserProjection = requireRenderedProjection("browser", browser.rendered_projection);
       const tauriProjection = requireRenderedProjection("Tauri", tauri.rendered_projection);
@@ -436,6 +457,7 @@ const checkBundle = async (dir, tierB) => {
       checkDerivedProjection("npx browser", npx.status_snapshot, npx.rendered_projection, true);
       checkRenderedObservation("initial browser", browser.browser_status_snapshot, browser.rendered_projection, browser.rendered_text);
       checkRenderedObservation("initial Tauri", tauri.status_snapshot, tauri.rendered_projection, tauri.rendered_text, tauri.indicator_state);
+      checkRenderedObservation("npx browser", npx.status_snapshot, npx.rendered_projection, npx.rendered_text);
       const tauriPhases = [
         { phase: "initial", companion: "evidence/tauri-refresh-proof.json", screenshot: "evidence/tauri-refresh-proof.png", snapshot: tauri.status_snapshot, projection: tauri.rendered_projection, emptyProduct: true, expectedDigest: tauri.screenshot_sha256 },
         { phase: "recovery", companion: "evidence/tauri-recovered.json", screenshot: "evidence/tauri-recovered.png", snapshot: recoveryObject.tauri_status_snapshot, projection: recoveryObject.tauri_rendered_projection, emptyProduct: true },
@@ -450,8 +472,11 @@ const checkBundle = async (dir, tierB) => {
       for (const phase of tauriPhases) {
         const companion = readEvidence(dir, evidence, phase.companion.replace(/^evidence\//, ""));
         if (companion.screenshot_path !== phase.screenshot) fail(`${phase.phase} Tauri companion is not bound to its exact screenshot`);
-        checkScreenshot(dir, evidence, `${phase.phase} Tauri`, phase.screenshot, phase.expectedDigest);
+        const phaseColour = parseRgbColour(`${phase.phase} Tauri rendered projection`, phase.projection.indicator_color);
+        const unavailableColour = parseRgbColour(`${phase.phase} Tauri unavailable rendered projection`, tauri.unavailable_rendered_projection.indicator_color);
+        const image = checkScreenshot(dir, evidence, `${phase.phase} Tauri`, phase.screenshot, phase.expectedDigest, [phaseColour, unavailableColour]);
         checkRenderedObservation(`${phase.phase} Tauri`, phase.snapshot, phase.projection, companion.rendered_text, companion.indicator_state, companion.indicator_color, phase.emptyProduct);
+        checkScreenshotState(`${phase.phase} Tauri`, image, phase.projection, companion, tauri.unavailable_rendered_projection);
       }
     }
    if (version < 6) checkScreenshot(dir, evidence, "Tauri", tauri.screenshot_evidence, tauri.screenshot_sha256);
