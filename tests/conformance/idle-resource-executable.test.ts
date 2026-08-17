@@ -53,7 +53,7 @@ const disappearingMeasurementAdapters = (disappearingPid: number) => {
     const samples = pids.map((pid) => ({ pid, process_start_identity: "start", executable_sha256: digest, phys_footprint_bytes: 1, disk_read_bytes: 0, disk_write_bytes: 0 }));
     return { processes: pids.map((pid) => ({ pid, rss_bytes: 1, cpu_percent: 0, process_start_identity: "start", executable_sha256: digest })), rusage: { available: true, samples, by_pid: Object.fromEntries(samples.map((entry) => [entry.pid, entry])) } };
   };
-  return { listWebkitPids: async () => [12], processIds: async () => samplePids(), helper: { available: true }, sample, sleep: async (milliseconds: number) => { if (milliseconds === 5) phase = "window"; clock += milliseconds; }, now: () => (clock += 100), networkConnections: async () => ({ available: true, count: 0 }) };
+  return { listGlobalWebkitPids: async () => [12], listClientWebkitServices: async () => [{ pid: 12, role: "WebContent" }], tauriDescendantPids: async () => [], processIds: async () => samplePids(), helper: { available: true }, sample, sleep: async (milliseconds: number) => { if (milliseconds === 5) phase = "window"; clock += milliseconds; }, now: () => (clock += 100), networkConnections: async () => ({ available: true, count: 0 }) };
 };
 
 describe("idle resource executable sampling", () => {
@@ -126,7 +126,9 @@ describe("idle resource executable sampling", () => {
       settlePollMs: 0,
       quiescenceMs: 200,
       adapters: {
-        listWebkitPids: async () => [12],
+        listGlobalWebkitPids: async () => [12],
+        listClientWebkitServices: async () => [{ pid: 12, role: "WebContent" }],
+        tauriDescendantPids: async () => [],
         processIds: async () => [10, 11, 12],
         helper: { available: true },
         sample: async () => { calls += 1; if (calls === 1) throw new OptionalExecutableResolutionError({ pid: 12, role: "webkit", condition: "no-absolute-executable-record" }); return stableSample(); },
@@ -150,7 +152,9 @@ describe("idle resource executable sampling", () => {
       settlePollMs: 0,
       quiescenceMs: 200,
       adapters: {
-        listWebkitPids: async () => [12],
+        listGlobalWebkitPids: async () => [12],
+        listClientWebkitServices: async () => [{ pid: 12, role: "WebContent" }],
+        tauriDescendantPids: async () => [],
         processIds: async () => [10, 11, 12],
         helper: { available: true },
         sample: async () => { throw new OptionalExecutableResolutionError({ pid: 12, role: "webkit", condition: "process-disappeared" }); },
@@ -165,15 +169,16 @@ describe("idle resource executable sampling", () => {
     const missing = [{ pid: 10, process_start_identity: "start" }];
     expect(sameProcessSnapshot(complete, missing)).toBe(false);
     expect(sameProcessSnapshot(missing, missing)).toBe(false);
-    expect(() => validateMeasurementWindow({ samples: missing }, { samples: missing })).toThrow("executable digest missing for pid 10");
-    expect(() => validateMeasurementWindow({ samples: complete }, { samples: missing })).toThrow("executable digest missing for pid 10");
+    expect(() => validateMeasurementWindow({ samples: missing }, { samples: missing })).toThrowError(expect.objectContaining({ violations: [expect.objectContaining({ code: "executable_sha256_missing", pid: 10, field: "executable_sha256", before: null, after: null })] }));
+    expect(() => validateMeasurementWindow({ samples: complete }, { samples: missing })).toThrowError(expect.objectContaining({ violations: [expect.objectContaining({ code: "executable_sha256_missing", pid: 10, field: "executable_sha256", after: null })] }));
   });
 
   it.each([
-    { name: "helper PID", pid: 13, expected: "process set changed" },
-    { name: "Tauri PID", pid: 10, expected: "required process coverage missing (tauri:10)" },
-    { name: "connectd PID", pid: 11, expected: "required process coverage missing (connectd:11)" },
-  ])("routes a vanished $name to its named measurement check", async ({ pid, expected }) => {
-    await expect(measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, quiescenceMs: 500, adapters: disappearingMeasurementAdapters(pid) })).rejects.toThrow(expected);
+    { name: "helper PID", pid: 13 },
+    { name: "Tauri PID", pid: 10 },
+    { name: "connectd PID", pid: 11 },
+  ])("routes a vanished $name to its named measurement check", async ({ pid }) => {
+    const error = await measureIdleResources({ appPid: 10, daemonPid: 11, durationMs: 5, settlePollMs: 0, quiescenceMs: 500, adapters: disappearingMeasurementAdapters(pid) }).catch((value) => value);
+    expect(error.violations).toContainEqual(expect.objectContaining({ code: "process_set_changed", pid, field: "pid_set", before: true, after: false }));
   });
 });

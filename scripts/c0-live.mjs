@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
 import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
-import { listWebkitPids, measureIdleResources, networkConnections, requireEvidenceTool, resolveExecutableSha256 } from "./idle-resource-measure.mjs";
+import { listClientWebkitServices, listWebkitPids, measureIdleResources, networkConnections, requireEvidenceTool, resolveExecutableSha256 } from "./idle-resource-measure.mjs";
 import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof, serializeLiveFailure } from "./c0-live-blocked.mjs";
@@ -13,7 +13,7 @@ import { parseC0LifecycleSidecarResult, waitFor, waitForReadyPid, waitForStopped
 import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { containsHostPath, redactHostPaths } from "./host-path.mjs";
 
-export const currentLiveProofSchema = "LiveProofV7";
+export const currentLiveProofSchema = "LiveProofV8";
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
   mkdirSync(activeProofRoot, { recursive: true });
   copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json"));
@@ -282,7 +282,15 @@ const cleanupDiscriminatorFacts = async () => {
   };
 };
   const launchTauri = async ({ instrumented = true, args = [] } = {}) => { if (args.some((argument) => argument.startsWith("--c0-lifecycle="))) { rmSync(tauriObservationPath, { force: true }); lastLifecycleOutcome = undefined; } try { return await runOwnedCommand("open", tauriLaunchArguments({ installedApp, instrumented, observationPath: tauriObservationPath, screenshotPath: join(acceptance, tauriScreenshotName), dataDir: data, socket, args }), { cwd: root, env, stdio: "ignore", timeoutMs: 15_000, label: `C0 Tauri ${instrumented ? "evidence" : "measurement"} launch` }); } catch (error) { throw blockedLiveError("installed Tauri app could not launch through Launch Services", { cause: error }); } };
-const waitForOwnedWebkitToDisappear = async (baselinePids) => await waitFor(async () => (await listWebkitPids()).every((pid) => baselinePids.includes(pid)), 5_000, "owned WebKit process termination");
+const attributedWebkitPids = async (appPid) => {
+  try {
+    return (await listClientWebkitServices(appPid)).map(({ pid }) => pid).sort((left, right) => left - right);
+  } catch (error) {
+    if (error?.name === "WebkitAttributionError") throw blockedLiveError(error.message, { cause: error });
+    throw error;
+  }
+};
+const waitForOwnedWebkitToDisappear = async (ownedPids) => await waitFor(async () => !(await listWebkitPids()).some((pid) => ownedPids.includes(pid)), 5_000, "owned WebKit process termination");
 const observeInstalledTauri = async (name, expectedWindowTitle, options = {}) => {
    const temporaryScreenshot = tauriScreenshot(name);
    let observed;
@@ -315,6 +323,7 @@ let recoveryTauriExecutableSha256;
 let mount;
 let journeyCompleted = false;
 let evidence = [];
+let resourceMeasurementDiagnostic;
 let productionLabelPreflight;
 let acceptanceObservations;
 let browserUnavailableProjection;
@@ -408,8 +417,7 @@ try {
     const installedSizes = { app_bytes: fileSize(installedApp), tauri_executable_bytes: fileSize(tauriBinary), daemon_sidecar_bytes: fileSize(installedSidecar) };
     if (installedSizes.app_bytes !== inventory.sizes.app_bytes || installedSizes.tauri_executable_bytes !== inventory.sizes.tauri_executable_bytes || installedSizes.daemon_sidecar_bytes !== inventory.sizes.daemon_sidecar_bytes) productFailure("installed Tauri application sizes differ from inventory");
    if (fileSha(installedSidecar) !== inventory.daemon_sidecar_sha256) productFailure("installed DMG sidecar digest differs from inventory");
-    const webkitBaselinePids = await listWebkitPids();
-    tauriScreenshotName = "tauri-refresh-proof.png"; await launchTauri();
+   tauriScreenshotName = "tauri-refresh-proof.png"; await launchTauri();
   tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "initial installed Tauri process");
   tauriLease = await getTauriLease(tauriBinary, tauriPid);
   const tauriRendered = await observeInstalledTauri(tauriScreenshotName);
@@ -421,23 +429,24 @@ try {
    assertEmptyProduct("initial Tauri", tauriStatus);
    assertProjection("initial Tauri", initialTauriRenderedProjection);
     if (!tauriStatus?.database || tauriStatus.database.owner !== "connectd") productFailure("installed Launch Services Tauri app did not observe the one connectd owner");
+   const instrumentedOwnedWebkitPids = await attributedWebkitPids(tauriPid);
    await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
-   await waitForOwnedWebkitToDisappear(webkitBaselinePids);
-   const measurementWebkitBaselinePids = await listWebkitPids();
+   await waitForOwnedWebkitToDisappear(instrumentedOwnedWebkitPids);
    await launchTauri({ instrumented: false });
    tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "measurement installed Tauri process");
    let integratedResourceMeasurement;
-   try {
-      integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid, webkitBaselinePids: measurementWebkitBaselinePids });
-   } catch (error) {
-     if (error?.report) {
-       evidence.push(record("resource-measurement.json", error.report));
-      }
+    try {
+      integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid });
+    } catch (error) {
+     if (!error?.report || !error?.diagnostic) throw failedLiveError("idle resource measurement exited without a validator-reconciled report", { cause: error });
+     resourceMeasurementDiagnostic = error.diagnostic;
+     evidence.push(record("resource-measurement.json", resourceMeasurementDiagnostic));
        throw error;
     }
    evidence.push(record("resource-measurement.json", integratedResourceMeasurement));
+   const measurementOwnedWebkitPids = await attributedWebkitPids(tauriPid);
    await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
-    await waitForOwnedWebkitToDisappear(measurementWebkitBaselinePids);
+    await waitForOwnedWebkitToDisappear(measurementOwnedWebkitPids);
     await launchTauri();
     tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "evidence installed Tauri process");
     tauriLease = await getTauriLease(tauriBinary, tauriPid);
@@ -570,7 +579,7 @@ try {
        verdict,
        evidence,
         recordFailure: () => record("failure.json", { error: detail, serialized_error: serializeLiveFailure(classifiedError), last_observed_cleanup_facts: lastCleanupFacts ?? null, discriminator_facts: discriminatorFacts, tauri_failure_diagnostics: lastTauriFailureDiagnostics ?? null, artifact_set_sha256: inventory.artifact_set_sha256, production_label_preflight: { observed: productionLabelPreflight ?? null, label: productionLaunchLabel }, executed_at: now() }),
-        writeProof: (attemptEvidence) => writeActiveProof({ milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict, blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: attemptEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, attemptEvidence),
+        writeProof: (attemptEvidence) => writeActiveProof({ milestone: "C0-LIVE", commit_sha: inventory.source_commit, plan_sha256: fileSha(join(root, "docs/PLAN.md")), artifact_set_sha256: inventory.artifact_set_sha256, expires_at: new Date(Date.now() + 30 * 86400000).toISOString(), operator: process.env.C0_LIVE_OPERATOR ?? "implementation-worker", started_at: startedAt, finished_at: now(), verdict, ...(resourceMeasurementDiagnostic ? { resource_measurement_diagnostic: resourceMeasurementDiagnostic } : {}), blockers: [{ code: journeyCompleted ? "LIVE_PROOF_VALIDATION" : "LIVE_EXECUTION", detail: journeyCompleted ? `C0-LIVE journey completed, but post-journey proof validation failed: ${detail}` : `C0-LIVE journey failed: ${detail}`, observedAt: now(), executed: true }], executed_attempts: attemptEvidence, unexecuted_requirements: journeyCompleted ? ["produce a valid C0-LIVE proof bundle"] : ["complete corrected integrated C0-LIVE journey"] }, attemptEvidence),
        validate: () => runOwnedCommand(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(root, "docs/live-proof"), "--bundle-root", activeProofRoot], { cwd: root, stdio: "inherit", timeoutMs: 120_000, label: `C0 validate staged ${verdict} proof` }),
         publish: () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); if (verdict !== "pass") { mkdirSync(join(root, "docs/live-proof/C0/attempts", inventory.artifact_set_sha256), { recursive: true }); renameSync(activeProofRoot, attemptRoot); } else renameSync(activeProofRoot, proofRoot); published = true; },
      });

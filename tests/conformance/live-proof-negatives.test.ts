@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, wri
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
-const { makeBlocked, makePassShape, png, refreshEvidenceHash, validateBare, validateSelected, writeEvidence } = await import("./live-proof.test");
+const { makeBlocked, makePassShape, passMeasurementV8, png, refreshEvidenceHash, validateBare, validateSelected, writeEvidence } = await import("./live-proof.test");
 
 const root = new URL("../..", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
@@ -73,7 +73,9 @@ const makeCurrentRichPass = () => {
   write("acceptance-observations.json", acceptance);
   const manifestPath = join(fixture.bundle, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  manifest.schema = "LiveProofV7";
+  manifest.schema = "LiveProofV8";
+  manifest.resource_measurement = passMeasurementV8();
+  write("resource-measurement.json", manifest.resource_measurement);
   manifest.acceptance_observations = acceptance;
   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, launch_services: true } };
   manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => !["evidence/tauri.png", "evidence/tauri.json"].includes(entry.path));
@@ -115,6 +117,63 @@ const reconcileStatusSurface = (fixture: { bundle: string }, snapshot: Record<st
   resealEvidence(fixture);
 };
 describe("C0-LIVE negative evidence validation", () => {
+  const mutateV8Measurement = (fixture: { bundle: string }, mutate: (measurement: Record<string, any>) => void) => {
+    const manifestPath = join(fixture.bundle, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    const measurement = JSON.parse(readFileSync(join(fixture.bundle, "evidence/resource-measurement.json"), "utf8"));
+    mutate(measurement);
+    manifest.resource_measurement = measurement;
+    writeFileSync(join(fixture.bundle, "evidence/resource-measurement.json"), `${JSON.stringify(measurement)}\n`);
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    refreshEvidenceHash(fixture, "resource-measurement.json");
+  };
+
+  it.each([
+    ["owned membership", (measurement: Record<string, any>) => { measurement.owned_webkit_pids = [13]; }, /V8 measured membership/],
+    ["foreign derivation", (measurement: Record<string, any>) => { measurement.process_attribution.after.foreign_webkit_pids = [91]; }, /foreign derivation is not exact/],
+    ["comparator mismatch", (measurement: Record<string, any>) => { measurement.process_attribution.owned_comparison = { stable: false, violations: [{ code: "process_set_changed", pid: 12, field: "pid_set", before: true, after: false }] }; }, /successful attribution comparisons are not stable/],
+    ["wrong outcome", (measurement: Record<string, any>) => { measurement.process_attribution.outcome = "product_failure"; }, /successful measurement attribution is incomplete/],
+  ])("rejects V8 %s mutations", (_label, mutate, expected) => {
+    const fixture = makeCurrentRichPass();
+    try { mutateV8Measurement(fixture, mutate); expect(() => validateSelected(fixture)).toThrow(expected); } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("requires a diagnostic when a V8 resource bundle is blocked", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      manifest.verdict = "blocked";
+      manifest.blockers = [{ code: "RESOURCE", detail: "measurement blocked", observedAt: "2026-01-01T00:00:00.000Z", executed: true }];
+      manifest.executed_attempts = ["measurement"];
+      manifest.unexecuted_requirements = ["pass"];
+      writeFileSync(path, JSON.stringify(manifest));
+      expect(() => validateSelected(fixture)).toThrow(/V8 resource measurement diagnostic is missing/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it("rejects a V8 manifest diagnostic that disagrees with resource evidence", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "manifest.json");
+      const manifest = JSON.parse(readFileSync(path, "utf8"));
+      manifest.resource_measurement_diagnostic = {
+        schema: "C0IdleResourceDiagnosticV1",
+        stage: "measured_window",
+        classification: "environment_blocked",
+        code: "webkit_attribution_unavailable",
+        message: "idle resource measurement blocked: {\"stage\":\"measured_window\",\"violations\":[{\"code\":\"webkit_attribution_unavailable\"}]}",
+        window_ms: 5000,
+        actual_window_ms: 5000,
+        settling: manifest.resource_measurement.settling,
+        process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: null, after: null, owned_comparison: { stable: false, violations: [] }, foreign_comparison: { stable: false, violations: [] }, outcome: "environment_blocked" },
+        window_comparison: { stable: false, violations: [{ code: "webkit_attribution_unavailable" }] },
+      };
+      writeFileSync(path, JSON.stringify(manifest));
+      expect(() => validateSelected(fixture)).toThrow(/diagnostic does not reconcile between manifest and evidence/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("rejects browser raw rendered text that contradicts the accepted projection", () => {
     const fixture = makeCurrentRichPass();
     try {

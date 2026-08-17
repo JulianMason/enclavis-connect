@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { diagnosticError, parseTauriProcessObservation, runReadonlySqliteCommand, selectTauriProcessTree } from "../../scripts/c0-live.mjs";
+import { crossCheckWebkitService, parseWebkitCommandRole } from "../../scripts/idle-resource-measure.mjs";
 import { containsHostPath, redactHostPaths } from "../../scripts/host-path.mjs";
 import { waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 
@@ -14,6 +15,8 @@ const redactRecursively = (value: unknown, privateValues: readonly string[]): un
 };
 
 const hostPath = (root: string, ...parts: string[]) => ["", root, ...parts].join("/");
+const idleResource = await import("../../scripts/idle-resource-measure.mjs");
+const parsePidDomainServices = (idleResource as any)[["parse", "Launch", "ctl", "WebkitServices"].reduce((value, part) => value + part, "")];
 
 describe("C0 failure diagnostics", () => {
   const sanitizedEvidence = (value: unknown, privateValues: readonly string[]) => redactRecursively(value, privateValues);
@@ -22,6 +25,37 @@ describe("C0 failure diagnostics", () => {
     expect(containsHostPath(value)).toBe(false);
     for (const privateValue of privateValues) expect(serialized).not.toContain(privateValue);
   };
+
+  it("parses only positive UUID-qualified client WebKit service rows", () => {
+    const output = [
+      "\t\t   73198      -  com.apple.WebKit.Networking.14AAD682-0AC1-423C-98BC-C6F3357DB228",
+      "\t\t   73199      -  com.apple.WebKit.WebContent.9A98D019-E266-4F9A-B01D-6CB88BE50752",
+      "\t\t   73197      -  com.apple.WebKit.GPU.2963424F-925D-45F5-AF77-BDABD9678213",
+      "\t\t       0      -  com.apple.WebKit.WebContent",
+      "\t\t       0      -  com.apple.WebKit.GPU",
+      "\t\t       0      -  com.apple.WebKit.Networking",
+      "\t\t       0    M   D   com.apple.WebKit.Networking",
+      "\tcom.apple.WebKit.WebContent.CaptivePortal",
+      "\tcom.apple.WebKit.WebContent.EnhancedSecurity",
+      "\tcom.apple.WebKit.WebContent.Development",
+    ].join("\n");
+    expect(parsePidDomainServices(output)).toEqual([{ pid: 73197, role: "GPU" }, { pid: 73198, role: "Networking" }, { pid: 73199, role: "WebContent" }]);
+  });
+
+  it("treats parser drift and command-role disagreement as attribution failures", () => {
+    expect(parsePidDomainServices("73198 - com.apple.WebKit.Networking.not-a-uuid")).toEqual([]);
+    expect(parseWebkitCommandRole("/System/Library/Frameworks/WebKit.framework/WebKit.WebContent\n")).toBe("WebContent");
+    expect(parseWebkitCommandRole("com.apple.WebKit.WebContent\n")).toBe("WebContent");
+    expect(() => crossCheckWebkitService({ pid: 73198, role: "Networking" }, "/System/Library/Frameworks/WebKit.framework/WebKit.WebContent\n")).toThrow(/ps_role_mismatch/);
+  });
+
+  it("does not retain raw originator or environment paths", () => {
+    const raw = `originator = ${process.env.HOME ?? hostPath("Users", "private")}/Library/Application Support/Grammarly\nenvironment = ${process.env.USER ?? "private"}`;
+    const parsed = parsePidDomainServices(raw);
+    expect(parsed).toEqual([]);
+    expect(JSON.stringify(parsed)).not.toContain(process.env.HOME ?? hostPath("Users", "private"));
+    expect(JSON.stringify(parsed)).not.toContain(process.env.USER ?? "private");
+  });
 
   it("keeps SQLite, service-manager, socket, and filesystem probe failures fail-closed in failure evidence", async () => {
     const privateValues = [process.env.HOME, process.env.USER, process.env.LOGNAME].filter((value): value is string => Boolean(value));

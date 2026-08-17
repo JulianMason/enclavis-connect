@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
-import { listWebkitPids, measureIdleResources } from "./idle-resource-measure.mjs";
+import { measureIdleResources } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
@@ -37,7 +37,6 @@ const status = () => new Promise((resolve, reject) => {
   req.on("error", reject);
   req.end();
 });
-const webkitBaselinePids = await listWebkitPids();
 const appProcess = spawn(binary, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 try {
   let observed;
@@ -54,9 +53,10 @@ try {
   }
   let idleResources;
   try {
-    idleResources = await measureIdleResources({ appPid: appProcess.pid, daemonLaunchLabel: launchLabel, webkitBaselinePids });
+    idleResources = await measureIdleResources({ appPid: appProcess.pid, daemonLaunchLabel: launchLabel });
   } catch (error) {
-    if (error?.report) writeFileSync(join(root, "artifacts/desktop-smoke.json"), `${JSON.stringify({ schema: "DesktopArtifactSmokeV2", status: "desktop-artifact-smoke-fail", startup_ms: startupMs, idle_resources: error.report, error: { name: error.name, message: error.message } }, null, 2)}\n`);
+    if (!error?.report || !error?.diagnostic) throw new Error("desktop smoke idle resource measurement exited without a typed report");
+    writeFileSync(join(root, "artifacts/desktop-smoke.json"), `${JSON.stringify({ schema: "DesktopArtifactSmokeV2", status: "desktop-artifact-smoke-fail", startup_ms: startupMs, idle_resources: error.diagnostic, error: { name: error.name, message: error.message, verdict: error.verdict } }, null, 2)}\n`);
     throw error;
   }
   const report = { schema: "DesktopArtifactSmokeV2", status: "desktop-artifact-smoke-pass", app_sha256: hash(app), sidecar_sha256: hash(sidecar), daemon_owner: observed.database.owner, startup_ms: startupMs, sqlite_control_contract: observed.database.schemaVersion === 1, credential_adapter_bundled: observed.credentialStore.secretMaterialRead === false, startup_under_two_seconds: startupMs < 2_000, idle_resources: idleResources };

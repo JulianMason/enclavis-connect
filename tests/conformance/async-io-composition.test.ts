@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ExecutableResolutionError, processIds } from "../../scripts/idle-resource-measure.mjs";
+import { ExecutableResolutionError, processIds, roleMap } from "../../scripts/idle-resource-measure.mjs";
 import { parseC0LifecycleSidecarResult, waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
@@ -34,6 +34,16 @@ describe("async I/O composition", () => {
       return [11, 10];
     });
     expect(pids).toEqual([10, 11, 12, 13]);
+  });
+
+  it("keeps Tauri descendants distinct from attributed WebKit services in the process union", () => {
+    const membership = { tauri_descendant_pids: [13], owned_webkit_services: [{ pid: 12, role: "WebContent" }] };
+    expect(roleMap([10, 11, 12, 13], [
+      { pid: 10, command: "enclavis-connect-desktop" },
+      { pid: 11, command: "connectd" },
+      { pid: 12, command: "WebKit.WebContent" },
+      { pid: 13, command: "helper" },
+    ], 10, 11, membership)).toEqual({ 10: "tauri", 11: "connectd", 12: "webkit-webcontent", 13: "tauri-child" });
   });
 
   it.each([

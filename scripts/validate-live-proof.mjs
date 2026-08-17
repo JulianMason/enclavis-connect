@@ -8,7 +8,7 @@ import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { containsHostPath } from "./host-path.mjs";
-import { isAllowedLoopbackListener, parseNetworkConnection } from "./idle-resource-measure.mjs";
+import { isAllowedLoopbackListener, parseNetworkConnection, processMembershipComparison, processSnapshotComparison } from "./idle-resource-measure.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -31,6 +31,7 @@ const schemas = new Map([
   ["LiveProofV5", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v5.schema.json"), "utf8"))],
   ["LiveProofV6", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v6.schema.json"), "utf8"))],
   ["LiveProofV7", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v7.schema.json"), "utf8"))],
+  ["LiveProofV8", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v8.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -52,7 +53,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 7;
+const currentLiveProofVersion = 8;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -109,12 +110,101 @@ const validateWithSchema = (manifest, legacyArchive) => {
   if (!schema) fail(`unsupported live proof schema ${manifest.schema}`);
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
-  if (manifest.schema === "LiveProofV7") ajv.addSchema(schemas.get("LiveProofV6"));
+  if (manifest.schema === "LiveProofV7" || manifest.schema === "LiveProofV8") ajv.addSchema(schemas.get("LiveProofV6"));
   const validate = ajv.compile(schema);
   if (!validate(manifest)) fail(`manifest schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
 const requiredEvidence = ["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"];
 const readEvidence = (dir, evidence, name) => { const path = `evidence/${name}`; if (!evidence.has(path)) fail(`required evidence is not listed: ${path}`); return parse(join(dir, path)); };
+const sortedPids = (values) => [...new Set((values ?? []).filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
+const exactSortedPids = (values, label) => { const expected = sortedPids(values); if (JSON.stringify(values) !== JSON.stringify(expected)) fail(`${label} is not a unique PID-sorted set`); return expected; };
+const endpointOwnedPids = (endpoint, appPid, daemonPid) => sortedPids([appPid, daemonPid, ...(endpoint?.tauri_descendant_pids ?? []), ...(endpoint?.owned_webkit_services ?? []).map((service) => service.pid)]);
+const validateV8Diagnostic = (dir, evidence, manifest) => {
+  const listed = evidence.has("evidence/resource-measurement.json");
+  const hasDiagnostic = manifest.resource_measurement_diagnostic !== undefined;
+  if (!hasDiagnostic && !listed) return;
+  if (!hasDiagnostic) fail("V8 resource measurement diagnostic is missing from the manifest");
+  if (!listed) fail("V8 resource measurement diagnostic evidence is missing");
+  const diagnostic = readEvidence(dir, evidence, "resource-measurement.json");
+  if (!equal(manifest.resource_measurement_diagnostic, diagnostic)) fail("V8 resource measurement diagnostic does not reconcile between manifest and evidence");
+  if (diagnostic.schema !== "C0IdleResourceDiagnosticV1") fail("V8 resource measurement diagnostic schema is invalid");
+  if (diagnostic.classification === "product_failure" && manifest.verdict !== "fail") fail("V8 product resource failure has a non-fail manifest verdict");
+  if (diagnostic.classification === "environment_blocked" && manifest.verdict !== "blocked") fail("V8 environment resource condition has a non-blocked manifest verdict");
+  const attribution = diagnostic.process_attribution;
+  const appPid = diagnostic.app_pid;
+  const daemonPid = diagnostic.daemon_pid;
+  const endpointChecks = [];
+  if ((attribution?.before || attribution?.after) && (![appPid, daemonPid].every((pid) => Number.isInteger(pid) && pid > 0))) fail("V8 resource diagnostic attribution endpoints require app and daemon PIDs");
+  for (const [label, endpoint] of [["before", attribution?.before], ["after", attribution?.after]]) {
+    if (!endpoint) continue;
+    exactSortedPids(endpoint.global_before, `V8 ${label}.global_before`);
+    exactSortedPids(endpoint.global_after, `V8 ${label}.global_after`);
+    exactSortedPids(endpoint.tauri_descendant_pids, `V8 ${label}.tauri_descendant_pids`);
+    exactSortedPids(endpoint.foreign_webkit_pids, `V8 ${label}.foreign_webkit_pids`);
+    if (!Array.isArray(endpoint.owned_webkit_services) || endpoint.owned_webkit_services.some((service, index) => !Number.isInteger(service.pid) || service.pid <= 0 || !["WebContent", "Networking", "GPU"].includes(service.role) || (index > 0 && endpoint.owned_webkit_services[index - 1].pid >= service.pid))) fail(`V8 ${label}.owned_webkit_services is not canonical`);
+    const capture = processMembershipComparison(endpoint.global_before, endpoint.global_after, "global_webkit_capture_changed");
+    if (!equal(endpoint.capture_comparison, capture)) fail(`V8 ${label}.capture_comparison does not match the canonical comparator`);
+    const foreign = sortedPids(endpoint.global_after.filter((pid) => !endpoint.owned_webkit_services.some((service) => service.pid === pid)));
+    if (!equal(endpoint.foreign_webkit_pids, foreign)) fail(`V8 ${label}.foreign_webkit_pids is not the exact global-minus-owned derivation`);
+    endpointChecks.push({ label, endpoint, owned: endpointOwnedPids(endpoint, appPid, daemonPid), foreign });
+  }
+  if (endpointChecks.length === 2) {
+    const owned = processMembershipComparison(endpointChecks[0].owned, endpointChecks[1].owned, "process_set_changed");
+    const foreign = processMembershipComparison(endpointChecks[0].foreign, endpointChecks[1].foreign, "foreign_webkit_process_set_changed");
+    if (!equal(attribution.owned_comparison, owned)) fail("V8 owned attribution comparison does not match the canonical comparator");
+    if (!equal(attribution.foreign_comparison, foreign)) fail("V8 foreign attribution comparison does not match the canonical comparator");
+  } else if (attribution.status === "attributed" && diagnostic.stage === "measured_window") fail("V8 measured-window diagnostic does not contain both attribution endpoints");
+  let window = attribution.status === "unavailable" ? { stable: false, violations: diagnostic.window_comparison?.violations ?? [] } : diagnostic.window_comparison;
+  if (Array.isArray(diagnostic.before) && Array.isArray(diagnostic.after)) {
+    const recomputed = processSnapshotComparison(diagnostic.before, diagnostic.after);
+    if (!equal(window, recomputed)) fail("V8 measured-window comparison does not match the canonical comparator");
+    window = recomputed;
+  }
+  const settlingViolations = (diagnostic.settling?.snapshots ?? []).flatMap((snapshot) => snapshot.violations ?? []);
+  const ownedSettlingViolations = settlingViolations.filter((entry) => !["foreign_webkit_process_set_changed", "global_webkit_capture_changed", "webkit_attribution_unavailable"].includes(entry.code));
+  const ownedViolations = [...(attribution.owned_comparison?.violations ?? []), ...(window?.violations ?? []), ...ownedSettlingViolations];
+  const foreignViolations = attribution.foreign_comparison?.violations ?? [];
+  const attributionViolations = attribution.status === "unavailable" ? [{ code: diagnostic.code, field: "process_attribution", before: true, after: false }] : [];
+  const environmentCodes = ["foreign_webkit_process_set_changed", "global_webkit_capture_changed", "webkit_attribution_unavailable", "rusage_unavailable", "measurement_observation_unavailable", "quiescence_not_reached"];
+  const expectedClassification = attribution.status === "unavailable" || environmentCodes.includes(diagnostic.code) || (!ownedViolations.length && (foreignViolations.length > 0 || endpointChecks.some(({ endpoint }) => endpoint.capture_comparison?.violations?.length) || settlingViolations.some((entry) => environmentCodes.includes(entry.code)))) ? "environment_blocked" : ownedViolations.length || diagnostic.code === "resource_budget_exceeded" ? "product_failure" : undefined;
+  if (!expectedClassification) fail("V8 resource diagnostic has stable owned and foreign comparisons but reports a failure or block");
+  if (diagnostic.classification !== expectedClassification) fail(`V8 resource diagnostic classification is ${diagnostic.classification}, expected ${expectedClassification}`);
+  const expectedOutcome = expectedClassification === "product_failure" ? "product_failure" : "environment_blocked";
+  if (attribution.outcome !== expectedOutcome) fail(`V8 resource diagnostic attribution outcome is ${attribution.outcome}, expected ${expectedOutcome}`);
+  const derivedViolations = [...attributionViolations, ...ownedViolations, ...foreignViolations, ...endpointChecks.flatMap(({ endpoint }) => endpoint.capture_comparison.violations)];
+  if (diagnostic.violations?.length && derivedViolations.length && !equal(diagnostic.violations, derivedViolations)) fail("V8 recorded resource violations do not reconcile with canonical comparisons");
+  const expectedViolations = (diagnostic.violations?.length ? diagnostic.violations : derivedViolations).sort((left, right) => (left.pid ?? Number.MAX_SAFE_INTEGER) - (right.pid ?? Number.MAX_SAFE_INTEGER) || String(left.code).localeCompare(String(right.code)) || String(left.field ?? "").localeCompare(String(right.field ?? "")));
+  const expectedMessage = `idle resource measurement ${expectedClassification === "product_failure" ? "failed" : "blocked"}: ${JSON.stringify({ stage: diagnostic.stage, violations: expectedViolations })}`;
+  if (diagnostic.message !== expectedMessage) fail("V8 resource diagnostic message does not reconcile with canonical violations");
+};
+const validateV8SuccessMeasurement = (measurement) => {
+  if (measurement.schema !== "C0IdleResourceMeasurementV2") fail("V8 resource measurement schema is not V2");
+  const attribution = measurement.process_attribution;
+  if (attribution?.status !== "attributed" || attribution.outcome !== "accepted" || !attribution.before || !attribution.after) fail("V8 successful measurement attribution is incomplete");
+  const endpoints = [attribution.before, attribution.after];
+  for (const [index, endpoint] of endpoints.entries()) {
+    exactSortedPids(endpoint.global_before, `V8 endpoint ${index}.global_before`);
+    exactSortedPids(endpoint.global_after, `V8 endpoint ${index}.global_after`);
+    exactSortedPids(endpoint.tauri_descendant_pids, `V8 endpoint ${index}.tauri_descendant_pids`);
+    exactSortedPids(endpoint.foreign_webkit_pids, `V8 endpoint ${index}.foreign_webkit_pids`);
+    if (endpoint.capture_comparison.stable !== true || endpoint.capture_comparison.violations.length) fail(`V8 endpoint ${index} global capture is not stable`);
+    const missingOwned = endpoint.owned_webkit_services.map((service) => service.pid).filter((pid) => !endpoint.global_after.includes(pid));
+    if (missingOwned.length) fail(`V8 endpoint ${index} contains owned WebKit PIDs outside the global witness: ${missingOwned.join(",")}`);
+    const derivedForeign = sortedPids(endpoint.global_after.filter((pid) => !endpoint.owned_webkit_services.some((service) => service.pid === pid)));
+    if (JSON.stringify(endpoint.foreign_webkit_pids) !== JSON.stringify(derivedForeign)) fail(`V8 endpoint ${index} foreign derivation is not exact`);
+    if (endpoint.owned_webkit_services.some((service, serviceIndex) => !["WebContent", "Networking", "GPU"].includes(service.role) || service.pid <= 0 || (serviceIndex > 0 && endpoint.owned_webkit_services[serviceIndex - 1].pid >= service.pid))) fail(`V8 endpoint ${index} WebKit services are not canonical`);
+  }
+  const ownedBefore = endpointOwnedPids(attribution.before, measurement.app_pid, measurement.daemon_pid);
+  const ownedAfter = endpointOwnedPids(attribution.after, measurement.app_pid, measurement.daemon_pid);
+  const owned = processMembershipComparison(ownedBefore, ownedAfter, "process_set_changed");
+  const foreign = processMembershipComparison(attribution.before.foreign_webkit_pids, attribution.after.foreign_webkit_pids, "foreign_webkit_process_set_changed");
+  if (!equal(attribution.owned_comparison, owned) || !equal(attribution.foreign_comparison, foreign) || !owned.stable || !foreign.stable) fail("V8 successful attribution comparisons are not stable canonical comparisons");
+  const expectedPids = ownedAfter;
+  if (JSON.stringify(measurement.pids) !== JSON.stringify(expectedPids)) fail("V8 measured PID union is not app plus daemon plus descendants plus attributed WebKit");
+  if (JSON.stringify(measurement.owned_webkit_pids) !== JSON.stringify(attribution.after.owned_webkit_services.map((service) => service.pid)) || JSON.stringify(measurement.tauri_descendant_pids) !== JSON.stringify(attribution.after.tauri_descendant_pids)) fail("V8 measured membership does not match the after attribution endpoint");
+  const window = processSnapshotComparison(measurement.before, measurement.after);
+  if (!equal(measurement.window_comparison, window) || !window.stable) fail("V8 measured-window comparison is not stable and canonical");
+};
 const checkScreenshot = (dir, evidence, label, path, expectedDigest, rgbColours = []) => {
   if (!safe(path) || !evidence.has(path)) fail(`${label} screenshot is not a listed evidence file`);
   const bytes = readFileSync(join(dir, path));
@@ -244,6 +334,7 @@ const checkBundle = async (dir, tierB) => {
        { label: "preflight.configured_data_location_exists", pass: preflight.configured_data_location_exists === false, observed: preflight.configured_data_location_exists, expected: false },
      ]);
    }
+   if (version === 8 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV8Diagnostic(dir, evidence, manifest);
    if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
@@ -278,7 +369,8 @@ const checkBundle = async (dir, tierB) => {
       { label: "release.resource_profile_sha256", pass: manifest.artifacts.resource_profile_sha256 === release.resource_profile_sha256, observed: release.resource_profile_sha256, expected: manifest.artifacts.resource_profile_sha256 },
     ]);
   if (!equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
-  if (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
+  if (version === 8) validateV8SuccessMeasurement(measurement);
+  if (version < 8 && (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid)))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
     if (measurement.actual_window_ms < measurement.window_ms) fail("idle resource window is invalid");
      if (version >= 3 && measurement.window_ms !== resourceProfile.idle_window_ms) fail("idle resource window is not bound to the resource profile");
     if (!measurement.budgets || typeof measurement.budgets !== "object") fail("idle resource budgets are missing from the bundle");
@@ -286,7 +378,7 @@ const checkBundle = async (dir, tierB) => {
     const measuredPids = new Set(measurement.pids);
     const beforePids = new Set(measurement.before.map((sample) => sample.pid));
     const afterPids = new Set(measurement.after.map((sample) => sample.pid));
-    if (measurement.before.length !== beforePids.size || measurement.after.length !== afterPids.size || beforePids.size !== afterPids.size || beforePids.size !== measuredPids.size || [...beforePids].some((pid) => !afterPids.has(pid) || !measuredPids.has(pid))) fail("idle resource process set changed during the measured window");
+    if (version < 8 && (measurement.before.length !== beforePids.size || measurement.after.length !== afterPids.size || beforePids.size !== afterPids.size || beforePids.size !== measuredPids.size || [...beforePids].some((pid) => !afterPids.has(pid) || !measuredPids.has(pid)))) fail("idle resource process set changed during the measured window");
     const beforeByPid = Object.fromEntries(measurement.before.map((sample) => [sample.pid, sample]));
     const afterByPid = Object.fromEntries(measurement.after.map((sample) => [sample.pid, sample]));
     for (const pid of measuredPids) if (beforeByPid[pid].process_start_identity !== afterByPid[pid].process_start_identity) fail(`idle resource process identity changed for pid ${pid}`);
