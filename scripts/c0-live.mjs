@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { clickUi, launchChromeObserver, navigateAndObserve, observeUi, readPublicStatus, setActive, setHidden } from "./observe-public-ui.mjs";
 import { backgroundTauriUi, observeTauriUi } from "./observe-tauri-ui.mjs";
 import { removeOwnedDirectory, requestText, runOwnedCommand, signalLeasedProcess } from "./bounded-io.mjs";
-import { listWebkitPids, measureIdleResources, networkConnections, resolveExecutableSha256 } from "./idle-resource-measure.mjs";
+import { listWebkitPids, measureIdleResources, networkConnections, requireEvidenceTool, resolveExecutableSha256 } from "./idle-resource-measure.mjs";
 import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof, serializeLiveFailure } from "./c0-live-blocked.mjs";
@@ -108,15 +108,17 @@ const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mill
 const publicHttp = (url, options = {}) => { const parsed = new URL(url); return requestText({ label: `public HTTP ${options.method ?? "GET"} ${parsed.pathname}`, timeoutMs: 5_000, requestOptions: { hostname: parsed.hostname, port: parsed.port, path: `${parsed.pathname}${parsed.search}`, method: options.method ?? "GET", headers: options.headers ?? {} }, body: options.body }); };
 const launchAgentPlist = join(home, "Library/LaunchAgents", `${productionLaunchLabel.split("/").at(-1)}.plist`);
 const lockPath = join(data, "connectd-owner.sqlite");
-const launchAgentLoaded = async () => { try { await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe terminal LaunchAgent state" }); return true; } catch { return false; } };
-const productionLaunchAgentLoaded = async () => { try { await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env: productionEnv, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent state" }); return true; } catch { return false; } };
+let launchctl;
+let ps;
+const launchAgentLoaded = async () => { try { await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe terminal LaunchAgent state" }); return true; } catch { return false; } };
+const productionLaunchAgentLoaded = async () => { try { await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env: productionEnv, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent state" }); return true; } catch { return false; } };
 const validPreservedDatabase = async () => { if (!existsSync(join(data, "connect.sqlite"))) return false; try { return (await runOwnedCommand("sqlite3", [join(data, "connect.sqlite"), "PRAGMA integrity_check;"], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 validate preserved database" })).trim() === "ok"; } catch { return false; } };
 const cleanupFacts = async () => ({ launch_agent_loaded: await launchAgentLoaded(), launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(join(data, "connect.sqlite")), connect_database_valid: await validPreservedDatabase() });
 const preserveCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && facts.data_directory_exists && facts.connect_database_exists && facts.connect_database_valid;
 const removeCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && !facts.data_directory_exists;
-const getPid = async () => { try { const text = await runOwnedCommand("launchctl", ["print", productionLaunchLabel], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
-const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand("launchctl", ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
-const processTable = async () => { try { return await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
+const getPid = async () => { try { const text = await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
+const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand(launchctl, ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
+const processTable = async () => { try { return await runOwnedCommand(ps, ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
 const getTauriLease = async (binary) => { let realBinary = binary; try { realBinary = realpathSync(binary); } catch {} return findTauriLease(await processTable(), binary, realBinary); };
 const getTauriPid = async (binary) => (await getTauriLease(binary))?.pid;
 const record = (name, value) => { const path = join(activeProofRoot, "evidence", name); mkdirSync(join(activeProofRoot, "evidence"), { recursive: true }); writeFileSync(path, `${JSON.stringify(sanitize(value), null, 2)}\n`); return `evidence/${name}`; };
@@ -167,6 +169,10 @@ let acceptanceObservations;
 let browserUnavailableProjection;
 let tauriUnavailableProjection;
 try {
+  launchctl = requireEvidenceTool("launchctl");
+  ps = requireEvidenceTool("ps");
+  requireEvidenceTool("pgrep");
+  requireEvidenceTool("lsof");
   productionLabelPreflight = {
     production: { label_loaded: await productionLaunchAgentLoaded(), plist_exists: existsSync(productionLaunchAgentPlist), control_socket_exists: existsSync(productionSocket), data_directory_exists: existsSync(productionData), launch_agent_plist_path: productionLaunchAgentPlist, control_socket_path: productionSocket, data_directory_path: productionData, install_destination: { path: productionInstallDestination, exists: existsSync(productionInstallDestination) } },
     sandbox: { label_loaded: await launchAgentLoaded(), plist_exists: existsSync(launchAgentPlist), control_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), install_destination: { path: installedApp, exists: existsSync(installedApp) } },

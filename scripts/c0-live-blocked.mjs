@@ -17,6 +17,7 @@ export const serializeLiveFailure = (error) => {
     if (typeof current.condition === "string") entry.condition = current.condition;
     if (typeof current.resolver === "string") entry.resolver = current.resolver;
     if (typeof current.required === "boolean") entry.required = current.required;
+    if (current.diagnostic && typeof current.diagnostic === "object") entry.diagnostic = current.diagnostic;
     chain.push(entry);
     current = current.cause;
   }

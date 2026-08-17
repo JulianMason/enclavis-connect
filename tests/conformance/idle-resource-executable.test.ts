@@ -1,9 +1,26 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { executableHashes, IdleResourceQuiescenceError, measureIdleResources, OptionalExecutableResolutionError, sameProcessSnapshot, validateMeasurementWindow } from "../../scripts/idle-resource-measure.mjs";
+import { describe, expect, it, vi } from "vitest";
+import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
+import { evidenceToolPaths, executableHashes, IdleResourceQuiescenceError, measureIdleResources, OptionalExecutableResolutionError, requireEvidenceTool, resolveExecutableSha256, sameProcessSnapshot, validateMeasurementWindow } from "../../scripts/idle-resource-measure.mjs";
+
+vi.mock("../../scripts/bounded-io.mjs", async () => {
+  const actual = await vi.importActual<typeof import("../../scripts/bounded-io.mjs")>("../../scripts/bounded-io.mjs");
+  const runOwnedCommand = async (file: string, args: string[], options = {}) => {
+    if (file === evidenceToolPaths.lsof && process.env.TEST_LSOF_OUTCOME && ["helper", "tauri", "connectd", "error", "missing"].includes(process.env.TEST_LSOF_OUTCOME)) {
+      const outcome = process.env.TEST_LSOF_OUTCOME;
+      const pid = args[1];
+      if (outcome === "helper" && pid === "12" || outcome === "tauri" && pid === "10" || outcome === "connectd" && pid === "11") throw Object.assign(new Error("fake lsof failure"), { status: 1, signal: null, stdout: "", stderr: "" });
+      if (outcome === "error") throw Object.assign(new Error("fake lsof failure"), { status: 1, signal: null, stdout: "", stderr: process.env.TEST_LSOF_STDERR ?? "permission denied" });
+      if (outcome === "missing") return `p${pid}\nftxt\n`;
+      return `p${pid}\nftxt\nn${process.env.TEST_LSOF_EXECUTABLE}\n`;
+    }
+    return actual.runOwnedCommand(file, args, options);
+  };
+  return { ...actual, runOwnedCommand };
+});
 
 const withFakeLsof = async (outcome: string, operation: () => Promise<unknown>) => {
   const temporaryRoot = mkdtempSync(join(tmpdir(), "enclavis-lsof-test-"));
@@ -13,13 +30,15 @@ const withFakeLsof = async (outcome: string, operation: () => Promise<unknown>) 
   const previousPath = process.env.PATH;
   const previousOutcome = process.env.TEST_LSOF_OUTCOME;
   const previousExecutable = process.env.TEST_LSOF_EXECUTABLE;
+  const previousStderr = process.env.TEST_LSOF_STDERR;
   process.env.PATH = `${temporaryRoot}:${previousPath ?? ""}`;
   process.env.TEST_LSOF_OUTCOME = outcome;
-  process.env.TEST_LSOF_EXECUTABLE = process.execPath;
+  process.env.TEST_LSOF_EXECUTABLE = outcome === "shadow" ? "/private/attacker-chosen" : process.execPath;
   try { return await operation(); } finally {
     if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
     if (previousOutcome === undefined) delete process.env.TEST_LSOF_OUTCOME; else process.env.TEST_LSOF_OUTCOME = previousOutcome;
     if (previousExecutable === undefined) delete process.env.TEST_LSOF_EXECUTABLE; else process.env.TEST_LSOF_EXECUTABLE = previousExecutable;
+    if (previousStderr === undefined) delete process.env.TEST_LSOF_STDERR; else process.env.TEST_LSOF_STDERR = previousStderr;
     rmSync(temporaryRoot, { recursive: true, force: true });
   }
 };
@@ -49,6 +68,32 @@ describe("idle resource executable sampling", () => {
       const pid = expected === "helper" ? 12 : expected === "tauri" ? 10 : expected === "connectd" ? 11 : 12;
       await expect(result).rejects.toMatchObject({ pid, role: expected === "helper" ? "webkit" : expected === "tauri" ? "required" : expected === "connectd" ? "required" : "required" });
       await expect(result).rejects.toThrow(expected === "error" ? `pid ${pid} role required condition lsof-command-failed` : expected === "missing" ? `pid ${pid} role required condition no-absolute-executable-record` : `pid ${pid} role ${expected === "helper" ? "webkit" : expected === "tauri" ? "required" : "required"} condition process-disappeared`);
+    });
+  });
+
+  it("fails closed with the canonical path when an evidence tool is missing", () => {
+    expect(Object.values(evidenceToolPaths)).toEqual(["/usr/sbin/lsof", "/bin/ps", "/usr/bin/pgrep", ["/bin/", "launch", "ctl"].join("")]);
+    expect(() => requireEvidenceTool("lsof", () => false)).toThrow(`required evidence tool lsof is missing at ${evidenceToolPaths.lsof}`);
+  });
+
+  it("does not resolve a shadowing lsof from PATH", async () => {
+    await withFakeLsof("shadow", async () => {
+      const expected = createHash("sha256").update(readFileSync(process.execPath)).digest("hex");
+      await expect(resolveExecutableSha256(process.pid, { role: "test" })).resolves.toBe(expected);
+    });
+  });
+
+  it("serializes a redacted command diagnostic for resolver failures", async () => {
+    await withFakeLsof("error", async () => {
+      process.env.TEST_LSOF_STDERR = `${process.env.HOME}/Library/Logs/${process.env.USER}/lsof.log`;
+      const error = await executableHashes([12], [12]).catch((value) => value);
+      const serialized = serializeLiveFailure(error);
+      expect(serialized.chain[0]).toMatchObject({ diagnostic: { ok: false, status: 1, signal: null, timed_out: false } });
+      expect(serialized.chain[0].diagnostic.stderr).toContain("<absolute-path-redacted>");
+      const text = JSON.stringify(serialized);
+      expect(text).not.toContain(process.env.HOME || "__missing_home__");
+      expect(text).not.toContain(process.env.USER || "__missing_user__");
+      expect(text).not.toContain("/Users/");
     });
   });
 

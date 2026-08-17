@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { runOwnedCommand } from "./bounded-io.mjs";
@@ -10,6 +10,21 @@ const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 const maxPlausibleFootprintBytes = 1 * 1024 ** 4;
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const redactText = (value) => redactHostPaths(privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), value));
+export const evidenceToolPaths = Object.freeze({ lsof: "/usr/sbin/lsof", ps: "/bin/ps", pgrep: "/usr/bin/pgrep", launchctl: "/bin/launchctl" });
+export class EvidenceToolMissingError extends Error {
+  constructor(name, path) {
+    super(`required evidence tool ${name} is missing at ${path}`);
+    this.name = "EvidenceToolMissingError";
+    this.tool = name;
+    this.expected_path = path;
+  }
+}
+export const requireEvidenceTool = (name, isPresent = existsSync) => {
+  const path = evidenceToolPaths[name];
+  if (!path) throw new Error(`unknown evidence tool: ${name}`);
+  if (!isPresent(path)) throw new EvidenceToolMissingError(name, path);
+  return path;
+};
 
 export const command = async (file, args, options = {}) => {
   try {
@@ -31,12 +46,12 @@ const output = async (file, args, options = {}) => {
 };
 
 const childPids = async (pid) => {
-  const result = await command("pgrep", ["-P", String(pid)]);
+  const result = await command(requireEvidenceTool("pgrep"), ["-P", String(pid)]);
   if (!result.ok && result.status !== 1) throw new Error(`command failed: pgrep -P ${pid}: ${JSON.stringify(diagnostic(result))}`);
   const children = result.stdout.split(/\s+/).filter(Boolean).map(Number);
   return (await Promise.all(children.map(async (child) => [child, ...(await childPids(child))]))).flat();
 };
-const allWebkitPids = async () => (await output("ps", ["-axo", "pid=,comm="])).trim().split("\n").map((line) => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).filter(([, , commandName]) => /WebKit\.(WebContent|Networking|GPU)/.test(commandName)).map(([, pid]) => Number(pid));
+const allWebkitPids = async () => (await output(requireEvidenceTool("ps"), ["-axo", "pid=,comm="])).trim().split("\n").map((line) => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).filter(([, , commandName]) => /WebKit\.(WebContent|Networking|GPU)/.test(commandName)).map(([, pid]) => Number(pid));
 export const listWebkitPids = async () => await allWebkitPids();
 export const validateRequiredCoverage = ({ appPid, daemonPid, webkitPids, observedPids }) => {
   if (!webkitPids.length) throw new Error("idle resource measurement blocked: newly owned WebKit process set is empty");
@@ -46,13 +61,13 @@ export const validateRequiredCoverage = ({ appPid, daemonPid, webkitPids, observ
 export const processIds = async (appPid, daemonPid, webkitPids = [], childPidLookup = childPids) => [...new Set([appPid, ...(await childPidLookup(appPid)), daemonPid, ...webkitPids].filter((pid) => Number.isInteger(pid) && pid > 0))];
 const psSnapshot = async (pids) => {
   if (!pids.length) return [];
-  return (await output("ps", ["-o", "pid=,ppid=,rss=,%cpu=,lstart=,comm=", "-p", pids.join(",")])).trim().split("\n").filter(Boolean).map((line) => {
+  return (await output(requireEvidenceTool("ps"), ["-o", "pid=,ppid=,rss=,%cpu=,lstart=,comm=", "-p", pids.join(",")])).trim().split("\n").filter(Boolean).map((line) => {
     const match = line.trim().match(/^(\d+)\s+(\d+)\s+(\d+)\s+([\d.]+)\s+(.{24})\s+(.+)$/);
     return match ? { pid: Number(match[1]), ppid: Number(match[2]), rss_bytes: Number(match[3]) * 1024, cpu_percent: Number(match[4]), process_start_identity: match[5].trim(), command: redactText(match[6].trim()) } : undefined;
   }).filter(Boolean);
 };
 export class ExecutableResolutionError extends Error {
-  constructor({ pid, role, condition, optional = false }) {
+  constructor({ pid, role, condition, diagnostic: commandDiagnostic, optional = false }) {
     super(`idle resource executable resolution failed: pid ${pid} role ${role} condition ${condition}`);
     this.name = optional ? "OptionalExecutableResolutionError" : "ExecutableResolutionError";
     this.pid = pid;
@@ -60,6 +75,7 @@ export class ExecutableResolutionError extends Error {
     this.condition = condition;
     this.required = !optional;
     this.resolver = "lsof";
+    if (commandDiagnostic !== undefined) this.diagnostic = commandDiagnostic;
   }
 }
 
@@ -68,11 +84,11 @@ export class OptionalExecutableResolutionError extends ExecutableResolutionError
 }
 
 const executablePathForPid = async (pid, { role = "unknown" } = {}) => {
-  const result = await command("lsof", ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
+  const result = await command(requireEvidenceTool("lsof"), ["-p", String(pid), "-a", "-d", "txt", "-Fn"]);
   const processGone = !result.ok && result.status === 1 && result.signal === null && !result.timed_out && result.stdout === "" && result.stderr === "";
   if (!result.ok) {
-    if (processGone) return { path: undefined, condition: "process-disappeared" };
-    throw new ExecutableResolutionError({ pid, role, condition: "lsof-command-failed" });
+    if (processGone) return { path: undefined, condition: "process-disappeared", diagnostic: redactedDiagnostic(result) };
+    throw new ExecutableResolutionError({ pid, role, condition: "lsof-command-failed", diagnostic: redactedDiagnostic(result) });
   }
   const text = result.stdout;
   const path = text.split("\n").find((line) => line.startsWith("n"))?.slice(1);
@@ -81,17 +97,18 @@ const executablePathForPid = async (pid, { role = "unknown" } = {}) => {
 };
 export const resolveExecutableSha256 = async (pid, { required = true, role = "unknown" } = {}) => {
   try {
-    const { path, condition } = await executablePathForPid(pid, { role });
-    if (!path) throw new ExecutableResolutionError({ pid, role, condition });
+    const { path, condition, diagnostic: commandDiagnostic } = await executablePathForPid(pid, { role });
+    if (!path) throw new ExecutableResolutionError({ pid, role, condition, diagnostic: commandDiagnostic });
     try {
       return createHash("sha256").update(readFileSync(path)).digest("hex");
     } catch {
       throw new ExecutableResolutionError({ pid, role, condition: "executable-read-failed" });
     }
   } catch (error) {
+    if (error instanceof EvidenceToolMissingError) throw error;
     if (!(error instanceof ExecutableResolutionError)) throw new ExecutableResolutionError({ pid, role, condition: "resolution-failed", optional: !required });
     if (required || error instanceof OptionalExecutableResolutionError) throw error;
-    throw new OptionalExecutableResolutionError({ pid: error.pid, role: error.role, condition: error.condition });
+    throw new OptionalExecutableResolutionError({ pid: error.pid, role: error.role, condition: error.condition, diagnostic: error.diagnostic });
   }
 };
 export const executableHashes = async (pids, requiredPids = [], roles = {}) => {
@@ -106,12 +123,12 @@ const roleMap = (pids, processes, appPid, daemonPid) => Object.fromEntries(pids.
   return [pid, role];
 }));
 const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
-const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
+const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output(requireEvidenceTool("launchctl"), ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
 export const parseNetworkConnection = (line) => ({ pid: Number(line.trim().match(/^\S+\s+(\d+)\s+/)?.[1] ?? 0), loopback: /127\.0\.0\.1|\[?::1\]?/.test(line), listening: /\(LISTEN\)/.test(line) });
 export const isAllowedLoopbackListener = (observation, daemonPid) => observation.loopback && observation.listening && observation.pid === daemonPid;
 export const networkConnections = async (pids, daemonPid) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
-  const result = await command("lsof", ["-nP", "-a", "-p", pids.join(","), "-i"]);
+  const result = await command(requireEvidenceTool("lsof"), ["-nP", "-a", "-p", pids.join(","), "-i"]);
   const lines = result.stdout.split("\n").filter((line) => line && !/^COMMAND\s/.test(line));
   const observations = lines.map(parseNetworkConnection);
   const allowed = observations.filter((observation) => isAllowedLoopbackListener(observation, daemonPid));
