@@ -19,6 +19,7 @@ const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLA
 const cli = join(install, "node_modules/.bin/enclavis-connect");
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 15_000, gracefulMs: 1_000, hardMs: 1_000, label: `npx smoke command ${file} ${args.join(" ")}`, ...options });
 let observer;
+let primaryError;
 try {
   await run("npm", ["install", "--ignore-scripts", "--prefix", install, artifact], { stdio: "pipe" });
   if (!existsSync(cli) || !lstatSync(cli).isSymbolicLink()) throw new Error("exact tarball did not install its public CLI");
@@ -30,8 +31,17 @@ try {
   const status = JSON.parse(await run(cli, ["status"]));
   if (status.database?.owner !== "connectd") throw new Error("real npx browser open did not leave the one connectd owner healthy");
   process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV1", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: process.env.ENCLAVIS_CONNECT_NO_BROWSER === "1", loopback_url_returned: true, browser_observer: observer.browser, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner })}\n`);
+} catch (error) {
+  primaryError = error;
 } finally {
-  if (observer) await observer.close().catch(() => undefined);
-  if (existsSync(cli)) { try { await run(cli, ["uninstall", "--remove"]); } catch {} }
-  if (ownsAcceptance) removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
+  const cleanupErrors = [];
+  if (observer) { try { await observer.close(); } catch (error) { cleanupErrors.push(error); } }
+  if (existsSync(cli)) { try { await run(cli, ["uninstall", "--remove"]); } catch (error) { cleanupErrors.push(error); } }
+  if (ownsAcceptance) { try { removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-"); } catch (error) { cleanupErrors.push(error); } }
+  if (cleanupErrors.length) {
+    const cleanupError = cleanupErrors.length === 1 ? cleanupErrors[0] : new AggregateError(cleanupErrors, "npx browser smoke cleanup failed");
+    if (primaryError && typeof primaryError === "object") primaryError.cleanup_error = cleanupError;
+    else throw new Error("npx browser smoke cleanup failed", { cause: cleanupError });
+  }
 }
+if (primaryError) throw primaryError;

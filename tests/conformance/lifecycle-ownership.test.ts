@@ -1,10 +1,15 @@
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { registrationDirectoryForHome } from "../../apps/daemon/src/lifecycle.ts";
+import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.ts";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
+import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
+import { readonlySqliteArguments } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 let daemon: string;
@@ -149,7 +154,7 @@ describe("lifecycle data-directory ownership", () => {
     await withDataDirectory(async (data) => {
       const suffix = "deregister-before-refuse";
       const home = join(data, "home");
-      const registrations = join(home, "Library", ["Launch", "Agents"].join(""));
+      const registrations = registrationDirectoryForHome(home);
       mkdirSync(registrations, { recursive: true });
       const canonical = join(registrations, `com.enclavis.connect.test.guard-${suffix}.plist`);
       const temporary = `${canonical}.tmp-12345`;
@@ -237,6 +242,59 @@ describe("lifecycle data-directory ownership", () => {
       expect(code).not.toBe(0);
       expect(stderr).toContain(refusal);
       expect(snapshotDirectory(data)).toEqual(before);
+    });
+  });
+
+  it("normalises a closed last-writer database through public preserve", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      const database = join(data, "connect.sqlite");
+      const owner = openOwnerDatabase(database);
+      const writer = new DatabaseSync(database);
+      writer.exec("CREATE TABLE model_connections (value TEXT); INSERT INTO model_connections VALUES ('closed-last-writer');");
+      writer.close();
+      owner.close();
+      const before = readFileSync(database);
+      expect(before[18]).toBe(2);
+      expect(before[19]).toBe(2);
+      expect(existsSync(`${database}-wal`)).toBe(false);
+      expect(existsSync(`${database}-shm`)).toBe(false);
+
+      const result = await runLifecycle(data, ["uninstall", "--preserve"], "closed-last-writer");
+      expect(result.code, result.stderr).toBe(0);
+      const after = readFileSync(database);
+      expect(after[18]).toBe(1);
+      expect(after[19]).toBe(1);
+      expect(existsSync(`${database}-wal`)).toBe(false);
+      expect(existsSync(`${database}-shm`)).toBe(false);
+      const readOnly = () => execFileSync(evidenceToolPaths.sqlite3, readonlySqliteArguments(database, "PRAGMA application_id; PRAGMA user_version; PRAGMA integrity_check; SELECT value FROM model_connections;"), { encoding: "utf8" }).trim().split(/\s+/);
+      expect(readOnly()).toEqual([String(0x45434f4e), "1", "ok", "closed-last-writer"]);
+      const first = { hash: createHash("sha256").update(readFileSync(database)).digest("hex"), mtimeMs: lstatSync(database).mtimeMs };
+      expect(readOnly()).toEqual([String(0x45434f4e), "1", "ok", "closed-last-writer"]);
+      const second = { hash: createHash("sha256").update(readFileSync(database)).digest("hex"), mtimeMs: lstatSync(database).mtimeMs };
+      expect(second).toEqual(first);
+    });
+  });
+
+  it("leaves a foreign directory byte-for-byte untouched on preserve", async () => {
+    await withDataDirectory(async (data) => {
+      mkdirSync(join(data, "foreign"), { recursive: true });
+      writeFileSync(join(data, "foreign", "sentinel.txt"), "foreign bytes\n");
+      const before = snapshotDirectory(data);
+      const result = await runLifecycle(data, ["uninstall", "--preserve"], "foreign-preserve");
+      expect(result.code, result.stderr).toBe(0);
+      expect(snapshotDirectory(data)).toEqual(before);
+    });
+  });
+
+  it("succeeds as a no-op when an owned directory has no database", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      const before = snapshotDirectory(data);
+      const result = await runLifecycle(data, ["uninstall", "--preserve"], "no-database-preserve");
+      expect(result.code, result.stderr).toBe(0);
+      expect(snapshotDirectory(data)).toEqual(before);
+      expect(existsSync(join(data, "connect.sqlite"))).toBe(false);
     });
   });
 

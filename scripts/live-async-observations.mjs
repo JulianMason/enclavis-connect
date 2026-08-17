@@ -1,4 +1,5 @@
 import { createConnection } from "node:net";
+import { redactHostPaths } from "./host-path.mjs";
 
 const requiredLifecycleFields = ["schema", "stage", "action", "status", "signal", "stderr", "stderr_truncated", "deadline_fired"];
 
@@ -19,13 +20,26 @@ export const parseC0LifecycleSidecarResult = (value, expectedAction) => {
 
 export const waitFor = async (predicate, timeoutMs = 10_000, label = "live acceptance state", wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
   const deadline = Date.now() + timeoutMs;
+  let lastProbeCause;
+  let lastObservedValue;
   while (Date.now() < deadline) {
-    const value = await predicate();
-    if (value) return value;
+    try {
+      const value = await predicate();
+      lastObservedValue = value;
+      if (value?.status === "probe_error") lastProbeCause = value;
+      else if (value) return value;
+    } catch (error) { lastProbeCause = probeDiagnostic(error); }
     await wait(50);
   }
-  throw new Error(`timed out waiting for ${label}`);
+  const error = new Error(`timed out waiting for ${label}; last_probe_cause=${JSON.stringify(lastProbeCause ?? { status: "none" })}; last_observed_state=${JSON.stringify(lastObservedValue ?? null)}`);
+  error.last_probe_cause = lastProbeCause;
+  error.last_observed_state = lastObservedValue;
+  throw error;
 };
+
+const probeDiagnostic = (error) => ({ status: "probe_error", message: redactHostPaths(String(error?.message ?? error)).slice(0, 400), code: error?.code ?? null, signal: error?.signal ?? null });
+const probeObservationFor = (source, value) => source?.probeObservation ?? (value === undefined ? { status: "expected_absence" } : { status: "observed", value });
+const nestedProbeError = (value) => value && typeof value === "object" ? value.status === "probe_error" ? value : Object.values(value).map(nestedProbeError).find(Boolean) : undefined;
 
 const connectControlSocket = (socketPath) => new Promise((resolve, reject) => {
   const socket = createConnection(socketPath);
@@ -36,8 +50,12 @@ const connectControlSocket = (socketPath) => new Promise((resolve, reject) => {
 export const waitForReadyPid = async (getPid, beforePid, socketPath, timeoutMs, label, connect = connectControlSocket, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) => {
   const deadline = Date.now() + timeoutMs;
   let lastObservedPid;
+  let lastPidObservation;
+  let lastConnectionObservation;
   while (Date.now() < deadline) {
-    const candidate = await getPid();
+    let candidate;
+    try { candidate = await getPid(); } catch (error) { getPid.probeObservation = probeDiagnostic(error); }
+    lastPidObservation = getPid.probeObservation ?? probeObservationFor(getPid, candidate);
     if (candidate && candidate !== beforePid) {
       lastObservedPid = candidate;
       try {
@@ -45,14 +63,17 @@ export const waitForReadyPid = async (getPid, beforePid, socketPath, timeoutMs, 
         const confirmedPid = await getPid();
         lastObservedPid = confirmedPid;
         if (confirmedPid === candidate) return candidate;
-      } catch {
+      } catch (error) {
+        lastConnectionObservation = probeDiagnostic(error);
         // The candidate is not ready yet. Re-read the candidate on the next poll.
       }
     }
     await wait(50);
   }
-  const error = new Error(`timed out waiting for ${label}`);
+  const lastProbeCause = lastConnectionObservation ?? lastPidObservation;
+  const error = new Error(`timed out waiting for ${label}; last_probe_cause=${JSON.stringify(lastProbeCause ?? { status: "none" })}; last_observed_pid=${lastObservedPid ?? null}`);
   error.last_observed_pid = lastObservedPid;
+  error.last_probe_cause = lastProbeCause;
   throw error;
 };
 
@@ -60,9 +81,15 @@ export const waitForStoppedWithState = async (getPid, observeState, completionPr
   const deadline = Date.now() + timeoutMs;
   let lastObservedState;
   let lastLifecycleOutcome;
+  let lastProbeCause;
   while (Date.now() < deadline) {
-    const processPresent = Boolean(await getPid());
-    lastObservedState = await observeState();
+    let observedPid;
+    try { observedPid = await getPid(); } catch (error) { getPid.probeObservation = probeDiagnostic(error); }
+    const pidObservation = getPid.probeObservation ?? probeObservationFor(getPid, observedPid);
+    const processPresent = Boolean(observedPid);
+    try { lastObservedState = await observeState(); } catch (error) { lastObservedState = probeDiagnostic(error); }
+    const stateProbeError = nestedProbeError(lastObservedState);
+    lastProbeCause = pidObservation.status === "probe_error" ? pidObservation : stateProbeError;
     const observedLifecycle = await observeLifecycle();
     lastLifecycleOutcome = observedLifecycle === undefined ? undefined : parseC0LifecycleSidecarResult(observedLifecycle, lifecycleAction);
     if (lastLifecycleOutcome && (lastLifecycleOutcome.status !== 0 || lastLifecycleOutcome.signal !== null || lastLifecycleOutcome.deadline_fired === true)) {
@@ -71,11 +98,12 @@ export const waitForStoppedWithState = async (getPid, observeState, completionPr
       error.last_lifecycle_outcome = lastLifecycleOutcome;
       throw error;
     }
-    if (!processPresent && (!lifecycleAction || lastLifecycleOutcome) && completionPredicate(lastObservedState)) return lastObservedState;
+    if (!lastProbeCause && !processPresent && (!lifecycleAction || lastLifecycleOutcome) && completionPredicate(lastObservedState)) return lastObservedState;
     await wait(50);
   }
-  const error = new Error(`timed out waiting for ${label}`);
+  const error = new Error(`timed out waiting for ${label}; last_probe_cause=${JSON.stringify(lastProbeCause ?? { status: "none" })}; last_observed_state=${JSON.stringify(lastObservedState ?? null)}`);
   error.last_observed_state = lastObservedState;
   error.last_lifecycle_outcome = lastLifecycleOutcome;
+  error.last_probe_cause = lastProbeCause;
   throw error;
 };

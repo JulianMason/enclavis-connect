@@ -1,6 +1,10 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseTauriProcessObservation, selectTauriProcessTree } from "../../scripts/c0-live.mjs";
+import { diagnosticError, parseTauriProcessObservation, runReadonlySqliteCommand, selectTauriProcessTree } from "../../scripts/c0-live.mjs";
 import { containsHostPath, redactHostPaths } from "../../scripts/host-path.mjs";
+import { waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 
 const redactRecursively = (value: unknown, privateValues: readonly string[]): unknown => {
   if (typeof value === "string") return redactHostPaths(privateValues.reduce((current, privateValue) => current.replaceAll(privateValue, "<private-redacted>"), value));
@@ -12,6 +16,50 @@ const redactRecursively = (value: unknown, privateValues: readonly string[]): un
 const hostPath = (root: string, ...parts: string[]) => ["", root, ...parts].join("/");
 
 describe("C0 failure diagnostics", () => {
+  const sanitizedEvidence = (value: unknown, privateValues: readonly string[]) => redactRecursively(value, privateValues);
+  const assertNoPrivateData = (value: unknown, privateValues: readonly string[]) => {
+    const serialized = JSON.stringify(value);
+    expect(containsHostPath(value)).toBe(false);
+    for (const privateValue of privateValues) expect(serialized).not.toContain(privateValue);
+  };
+
+  it("keeps SQLite, service-manager, socket, and filesystem probe failures fail-closed in failure evidence", async () => {
+    const privateValues = [process.env.HOME, process.env.USER, process.env.LOGNAME].filter((value): value is string => Boolean(value));
+    const sqliteFailure = Object.assign(new Error(`sqlite failed for ${process.env.USER ?? "private"} at ${process.env.HOME ?? hostPath("Users", "private")}/Library/Application Support/Enclavis/connect.sqlite`), { status: 14, stderr: `unable to open ${process.env.HOME ?? hostPath("Users", "private")}/connect.sqlite` });
+    const sqliteProbe = await runReadonlySqliteCommand({ database: hostPath("tmp", "connect.sqlite"), sqlite3Path: "/usr/bin/sqlite3", query: "PRAGMA integrity_check;", label: "diagnostic SQLite failure", execute: async () => { throw sqliteFailure; }, sanitize: (value) => redactHostPaths(privateValues.reduce((current, privateValue) => current.replaceAll(privateValue, "<private-redacted>"), String(value))) });
+    expect(sqliteProbe).toMatchObject({ status: "probe_error", probe_label: "diagnostic SQLite failure", exit_status: 14, timeout: false });
+
+    const serviceManagerFailure = async () => { serviceManagerFailure.probeObservation = { status: "probe_error", probe_label: "service-manager", probe_error: "operation not permitted" }; return undefined; };
+    const serviceManagerTimeout = await waitForStoppedWithState(serviceManagerFailure, async () => ({ launch_agent_loaded: null, launch_agent_observation: serviceManagerFailure.probeObservation }), () => true, 1, "service-manager failure", async () => undefined).catch((error) => error);
+    expect(serviceManagerTimeout.message).toContain("probe_error");
+
+    const socketTimeout = await waitForReadyPid(async () => 42, undefined, hostPath("tmp", "connectd.sock"), 1, "socket failure", async () => { throw new Error(`socket unavailable at ${hostPath("tmp", "connectd.sock")}`); }, async () => undefined).catch((error) => error);
+    expect(socketTimeout.message).toContain("last_probe_cause");
+    expect(socketTimeout.message).not.toContain(hostPath("tmp", "connectd.sock"));
+
+    const filesystemFailure = { status: "probe_error", probe_label: "filesystem", probe_error: `permission denied for ${hostPath("private", "var", "folders", "state")}` };
+    const filesystemTimeout = await waitForStoppedWithState(async () => undefined, async () => filesystemFailure, () => true, 1, "filesystem failure", async () => undefined).catch((error) => error);
+    expect(filesystemTimeout.message).toContain("filesystem");
+
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c0-diagnostics-test-"));
+    try {
+      const failure = sanitizedEvidence({ error: socketTimeout.message, discriminator_facts: { sqlite_probe: sqliteProbe, service_manager: serviceManagerFailure.probeObservation, filesystem: filesystemFailure } }, privateValues);
+      const path = join(root, "failure.json");
+      writeFileSync(path, `${JSON.stringify(failure)}\n`);
+      assertNoPrivateData(JSON.parse(readFileSync(path, "utf8")), privateValues);
+      expect(readFileSync(path, "utf8").length).toBeLessThan(4_096);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("redacts username, home, and absolute path diagnostics", () => {
+    const raw = new Error(`user=${process.env.USER ?? "private"} home=${process.env.HOME ?? hostPath("Users", "private")} path=${hostPath("private", "var", "folders", "secret")}`);
+    const sanitized = diagnosticError(raw);
+    expect(sanitized).not.toContain(process.env.USER ?? "private");
+    expect(sanitized).not.toContain(process.env.HOME ?? hostPath("Users", "private"));
+    expect(sanitized).not.toContain(hostPath("private", "var", "folders", "secret"));
+    expect(sanitized.length).toBeLessThanOrEqual(500);
+  });
+
   it("selects only a matching leased Tauri process and its descendants", () => {
     const rows = parseTauriProcessObservation([
       `101 1 101 0 S Mon Aug 17 08:00:00 2026 ${hostPath("Users", "private", "Enclavis Connect.app", "Contents", "MacOS", "enclavis-connect-desktop")}`,

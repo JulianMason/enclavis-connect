@@ -85,7 +85,7 @@ describe("async I/O composition", () => {
   it("keeps a zero lifecycle result insufficient and retains it on timeout", async () => {
     const outcome = lifecycleOutcome();
     const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 1, "Tauri uninstall-remove", async () => undefined, async () => outcome, "uninstall --remove").catch((value) => value);
-    expect(error.message).toBe("timed out waiting for Tauri uninstall-remove");
+    expect(error.message).toContain("timed out waiting for Tauri uninstall-remove");
     expect(error.last_observed_state).toEqual({ data_directory_exists: true });
     expect(error.last_lifecycle_outcome).toBe(outcome);
   });
@@ -102,7 +102,7 @@ describe("async I/O composition", () => {
   it("does not treat a stale socket refusal as readiness", async () => {
     const refusal = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
     const error = await waitForReadyPid(async () => 42, undefined, "stale.sock", 10, "control socket", async () => { throw refusal; }, async () => undefined).catch((value) => value);
-    expect(error.message).toBe("timed out waiting for control socket");
+    expect(error.message).toContain("timed out waiting for control socket");
     expect(error.last_observed_pid).toBe(42);
   });
 
@@ -121,7 +121,7 @@ describe("async I/O composition", () => {
     const error = await waitForReadyPid(async () => 42, undefined, "missing.sock", 10, "control socket", async () => {
       throw Object.assign(new Error("socket absent"), { code: "ENOENT" });
     }, async () => undefined).catch((value) => value);
-    expect(error.message).toBe("timed out waiting for control socket");
+    expect(error.message).toContain("timed out waiting for control socket");
     expect(error.last_observed_pid).toBe(42);
   });
 

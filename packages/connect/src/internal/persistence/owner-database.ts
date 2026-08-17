@@ -76,3 +76,27 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     close: () => db.close(),
   };
 };
+
+export const prepareOwnerDatabaseForPreservation = (path: string): void => {
+  if (!existsSync(path)) throw new Error("cannot prepare a missing Connect owner database for preservation");
+  if (!isConnectDatabase(path)) throw new Error("cannot prepare a foreign or invalid Connect database for preservation");
+  const db = new DatabaseSync(path, { readOnly: false });
+  try {
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number; log?: number; checkpointed?: number };
+    const busy = Number(checkpoint.busy);
+    const log = Number(checkpoint.log);
+    const checkpointed = Number(checkpoint.checkpointed);
+    if (busy !== 0 || !((log === 0 && checkpointed === 0) || (log === -1 && checkpointed === -1))) throw new Error("Connect owner database WAL checkpoint did not complete");
+    const mode = String((db.prepare("PRAGMA journal_mode=DELETE").get() as { journal_mode?: string }).journal_mode ?? "").toLowerCase();
+    if (mode !== "delete") throw new Error(`Connect owner database journal conversion returned ${mode || "no mode"}`);
+    const version = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
+    const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
+    const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+    const planned = new Set<string>(plannedTableNames);
+    const integrity = String((db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "");
+    if (actualApplicationId !== applicationId || version !== 1 || userTables.some((table) => !planned.has(table.name)) || integrity !== "ok") throw new Error("Connect owner database preservation validation failed");
+  } finally {
+    db.close();
+  }
+  if (existsSync(`${path}-wal`) || existsSync(`${path}-shm`)) throw new Error("Connect owner database preservation left SQLite sidecars present");
+};

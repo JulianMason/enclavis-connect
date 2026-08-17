@@ -37,6 +37,12 @@ export const tauriLaunchArguments = ({ installedApp, instrumented = true, observ
 
 export const readonlySqliteArguments = (database, query) => ["-readonly", database, query];
 
+const diagnosticPrivateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username, homedir()].filter(Boolean))];
+export const diagnosticError = (error) => diagnosticPrivateValues.reduce((value, privateValue) => value.replaceAll(privateValue, "<private-redacted>"), redactHostPaths(error instanceof Error ? error.message : String(error))).slice(0, 500);
+const sqliteProbeDiagnostic = (label, error, sanitize = diagnosticError) => ({ status: "probe_error", probe_label: label, exit_status: Number.isInteger(error?.status) ? error.status : null, signal: error?.signal ?? null, timeout: error?.code === "ERR_BOUNDED_TIMEOUT" || error?.signal === "SIGKILL", stderr: String(sanitize(error?.stderr ?? error?.message ?? "")).slice(0, 512) });
+export const runReadonlySqliteCommand = async ({ database, sqlite3Path, query, label, parse, execute = runOwnedCommand, sanitize = diagnosticError }) => { try { return { status: "observed", value: await parse(await execute(sqlite3Path, readonlySqliteArguments(database, query), { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 5_000, label })) }; } catch (error) { return sqliteProbeDiagnostic(label, error, sanitize); } };
+export const observePreservedDatabase = async ({ database, sqlite3Path, exists = existsSync, execute = runOwnedCommand, sanitize = diagnosticError }) => { if (!exists(database)) return { status: "expected_absence", connect_database_valid: false }; const probe = await runReadonlySqliteCommand({ database, sqlite3Path, query: "PRAGMA integrity_check;", label: "C0 validate preserved database", execute, sanitize, parse: (output) => { if (output.trim() !== "ok") throw new Error("integrity_check did not return ok"); return true; } }); return probe.status === "observed" ? { status: "observed", connect_database_valid: probe.value === true } : { status: "probe_error", connect_database_valid: false, probe_error: probe }; };
+
 export const parseTauriProcessObservation = (text) => text.split("\n").map((line) => {
   const fields = line.trim().split(/\s+/);
   if (fields.length < 11 || fields.slice(0, 4).some((field) => !/^\d+$/.test(field))) return undefined;
@@ -69,14 +75,7 @@ export const selectTauriProcessTree = (rows, lease) => {
   return { status: "matched", process_tree: selected.sort((left, right) => left.pid - right.pid) };
 };
 
-export const validatePreservedDatabase = async ({ database, sqlite3Path, exists = existsSync, execute = runOwnedCommand }) => {
-  if (!exists(database)) return false;
-  try {
-    return (await execute(sqlite3Path, readonlySqliteArguments(database, "PRAGMA integrity_check;"), { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 validate preserved database" })).trim() === "ok";
-  } catch {
-    return false;
-  }
-};
+export const validatePreservedDatabase = async (options) => (await observePreservedDatabase(options)).connect_database_valid;
 
 export const openObservedBrowser = async ({ open, launch, navigate, browserUrl }) => {
   let output;
@@ -161,23 +160,29 @@ let sqlite3;
 let daemonSidecar;
 let lastCleanupFacts;
 let lastLifecycleOutcome;
-const launchAgentLoaded = async () => { try { await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe terminal LaunchAgent state" }); return true; } catch { return false; } };
-const productionLaunchAgentLoaded = async () => { try { await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env: productionEnv, stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent state" }); return true; } catch { return false; } };
+const launchctlAbsence = (error) => error?.signal == null && /could not find (?:service|specified service)|no such service|service .*not found|unknown service/i.test(String(error?.stderr ?? error?.message ?? ""));
+const observeLaunchctl = async (environment, label) => { try { return { status: "observed", stdout: await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 5_000, label }) }; } catch (error) { return launchctlAbsence(error) ? { status: "expected_absence", stdout: "" } : { status: "probe_error", probe_error: diagnosticError(error) }; } };
+const launchAgentObservation = async (environment, label) => { const observation = await observeLaunchctl(environment, label); return { ...observation, loaded: observation.status === "observed" ? true : observation.status === "expected_absence" ? false : null }; };
+const launchAgentLoaded = async () => launchAgentObservation(env, "C0 observe terminal LaunchAgent state");
+const productionLaunchAgentLoaded = async () => launchAgentObservation(productionEnv, "C0 observe production LaunchAgent state");
 const databasePath = () => join(data, "connect.sqlite");
-const validPreservedDatabase = async () => validatePreservedDatabase({ database: databasePath(), sqlite3Path: sqlite3, execute: (file, args, options) => runOwnedCommand(file, args, { cwd: root, env, ...options }) });
+const preservedDatabaseObservation = async () => observePreservedDatabase({ database: databasePath(), sqlite3Path: sqlite3, sanitize, execute: (file, args, options) => runOwnedCommand(file, args, { cwd: root, env, ...options }) });
 const preserveCleanupFacts = async () => {
-  const facts = { launch_agent_loaded: await launchAgentLoaded(), launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(databasePath()), connect_database_valid: await validPreservedDatabase() };
+  const launchAgent = await launchAgentLoaded();
+  const databaseObservation = existsSync(databasePath()) ? await preservedDatabaseObservation() : { status: "expected_absence", connect_database_valid: false };
+  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(databasePath()), connect_database_valid: databaseObservation.connect_database_valid, connect_database_observation: databaseObservation };
   lastCleanupFacts = facts;
   return facts;
 };
 const removeCleanupFacts = async () => {
-  const facts = { launch_agent_loaded: await launchAgentLoaded(), launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data) };
+  const launchAgent = await launchAgentLoaded();
+  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data) };
   lastCleanupFacts = facts;
   return facts;
 };
-const preserveCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && facts.data_directory_exists && facts.connect_database_exists && facts.connect_database_valid;
-const removeCleanupComplete = (facts) => !facts.launch_agent_loaded && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && !facts.data_directory_exists;
-const getPid = async () => { try { const text = await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe production LaunchAgent" }); return Number(text.match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined; } catch { return undefined; } };
+const preserveCleanupComplete = (facts) => facts.launch_agent_loaded === false && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && facts.data_directory_exists && facts.connect_database_exists && facts.connect_database_valid;
+const removeCleanupComplete = (facts) => facts.launch_agent_loaded === false && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && !facts.data_directory_exists;
+const getPid = async () => { const observation = await observeLaunchctl(env, "C0 observe production LaunchAgent"); if (observation.status !== "observed") { getPid.probeObservation = { ...observation, pid: null }; return undefined; } const match = observation.stdout.match(/\bpid = (\d+)\b/); if (!match) { getPid.probeObservation = { status: "probe_error", probe_label: "C0 observe production LaunchAgent", probe_error: "launchctl output did not contain a pid", pid: null }; return undefined; } const pid = Number(match[1]); getPid.probeObservation = { status: "observed", pid }; return pid; };
 const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand(launchctl, ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
 const processTable = async () => { try { return await runOwnedCommand(ps, ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
 const getTauriLease = async (binary, pid) => { let realBinary = binary; try { realBinary = realpathSync(binary); } catch {} return findTauriLease(await processTable(), binary, realBinary, pid); };
@@ -245,15 +250,9 @@ const readTauriLifecycleOutcome = async (action) => {
   return result;
 };
 const readOnlyDatabasePragmas = async () => {
-  if (!existsSync(databasePath())) return { application_id: null, user_version: null };
-  try {
-    const output = await runOwnedCommand(sqlite3, readonlySqliteArguments(databasePath(), "PRAGMA application_id; PRAGMA user_version;"), { cwd: root, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeoutMs: 5_000, label: "C0 observe database pragmas" });
-    const values = output.trim().split(/\s+/).map(Number);
-    return { application_id: Number.isInteger(values[0]) ? values[0] : null, user_version: Number.isInteger(values[1]) ? values[1] : null };
-  } catch {
-    return { application_id: null, user_version: null };
-  }
-};
+  if (!existsSync(databasePath())) return { status: "expected_absence", application_id: null, user_version: null };
+  const probe = await runReadonlySqliteCommand({ database: databasePath(), sqlite3Path: sqlite3, query: "PRAGMA application_id; PRAGMA user_version;", label: "C0 observe database pragmas", sanitize, execute: (file, args, options) => runOwnedCommand(file, args, { cwd: root, env, ...options }), parse: (output) => { const values = output.trim().split(/\s+/).map(Number); if (!Number.isInteger(values[0]) || !Number.isInteger(values[1])) throw new Error("database pragma output was malformed"); return { application_id: values[0], user_version: values[1] }; } });
+  return probe.status === "observed" ? { status: "observed", ...probe.value } : { status: "probe_error", application_id: null, user_version: null, probe_error: probe }; };
 const canonicalCleanupStatus = async () => {
   if (!daemonSidecar) return { connect_database_identity: null, remaining_entries: null };
   try {
@@ -268,16 +267,15 @@ const cleanupDiscriminatorFacts = async () => {
   const markerPath = join(data, ".connect-owner");
   const database = databasePath();
   const markerPresent = existsSync(markerPath);
-  let markerCanonicalValid = false;
-  if (markerPresent) {
-    try { markerCanonicalValid = readFileSync(markerPath, "utf8") === ownershipMarker; } catch {}
-  }
-  const databaseSize = existsSync(database) ? (() => { try { return lstatSync(database).size; } catch { return null; } })() : null;
+  const markerObservation = !markerPresent ? { status: "expected_absence" } : (() => { try { return { status: "observed", canonical: readFileSync(markerPath, "utf8") === ownershipMarker }; } catch (error) { return { status: "probe_error", probe_error: diagnosticError(error) }; } })();
+  const databaseSizeObservation = !existsSync(database) ? { status: "expected_absence", size_bytes: null } : (() => { try { return { status: "observed", size_bytes: lstatSync(database).size }; } catch (error) { return { status: "probe_error", size_bytes: null, probe_error: diagnosticError(error) }; } })();
   return {
     marker_present: markerPresent,
-    marker_canonical_valid: markerCanonicalValid,
+    marker_canonical_valid: markerObservation.status === "observed" && markerObservation.canonical === true,
+    marker_observation: markerObservation,
     database_exists: existsSync(database),
-    database_size_bytes: databaseSize,
+    database_size_bytes: databaseSizeObservation.size_bytes,
+    database_size_observation: databaseSizeObservation,
     read_only_pragmas: await readOnlyDatabasePragmas(),
     ...await canonicalCleanupStatus(),
     tauri_sidecar_result: lastLifecycleOutcome,
@@ -328,9 +326,11 @@ try {
   requireEvidenceTool("pgrep");
   requireEvidenceTool("lsof");
   sqlite3 = requireEvidenceTool("sqlite3");
+  const productionLabelObservation = await productionLaunchAgentLoaded();
+  const sandboxLabelObservation = await launchAgentLoaded();
   productionLabelPreflight = {
-    production: { label_loaded: await productionLaunchAgentLoaded(), plist_exists: existsSync(productionLaunchAgentPlist), control_socket_exists: existsSync(productionSocket), data_directory_exists: existsSync(productionData), launch_agent_plist_path: productionLaunchAgentPlist, control_socket_path: productionSocket, data_directory_path: productionData, install_destination: { path: productionInstallDestination, exists: existsSync(productionInstallDestination) } },
-    sandbox: { label_loaded: await launchAgentLoaded(), plist_exists: existsSync(launchAgentPlist), control_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), install_destination: { path: installedApp, exists: existsSync(installedApp) } },
+    production: { label_loaded: productionLabelObservation.loaded, label_observation: productionLabelObservation, plist_exists: existsSync(productionLaunchAgentPlist), control_socket_exists: existsSync(productionSocket), data_directory_exists: existsSync(productionData), launch_agent_plist_path: productionLaunchAgentPlist, control_socket_path: productionSocket, data_directory_path: productionData, install_destination: { path: productionInstallDestination, exists: existsSync(productionInstallDestination) } },
+    sandbox: { label_loaded: sandboxLabelObservation.loaded, label_observation: sandboxLabelObservation, plist_exists: existsSync(launchAgentPlist), control_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), install_destination: { path: installedApp, exists: existsSync(installedApp) } },
   };
   evidence.push(record("preflight.json", productionLabelPreflight));
   if ([productionLabelPreflight.production.label_loaded, productionLabelPreflight.production.plist_exists, productionLabelPreflight.production.control_socket_exists, productionLabelPreflight.production.data_directory_exists, productionLabelPreflight.production.install_destination.exists].some(Boolean)) productFailure("C0-LIVE did not begin from clean production launchd, plist, socket, data, and install-destination state");
@@ -556,7 +556,7 @@ try {
      const detail = error instanceof Error ? error.message : String(error);
       if (error?.last_observed_state !== undefined) lastCleanupFacts = error.last_observed_state;
       if (error?.last_lifecycle_outcome !== undefined) lastLifecycleOutcome = error.last_lifecycle_outcome;
-      const discriminatorFacts = await cleanupDiscriminatorFacts().catch((diagnosticError) => ({ probe_error: diagnosticError instanceof Error ? diagnosticError.message : String(diagnosticError), tauri_sidecar_result: lastLifecycleOutcome }));
+      const discriminatorFacts = await cleanupDiscriminatorFacts().catch((discriminatorError) => ({ probe_error: diagnosticError(discriminatorError), tauri_sidecar_result: lastLifecycleOutcome }));
       const classifiedError = error?.verdict ? error : failedLiveError(detail, { cause: error });
       const verdict = classifiedError.verdict === "blocked" ? "blocked" : "fail";
      await finalizeBlockedProof({

@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { isConnectDatabase, dataDirectory } from "../../../packages/connect/src/internal/persistence/owner-database.js";
+import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
@@ -17,8 +17,9 @@ const launchAgentLabel = (() => {
   if (!/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate)) throw new Error("test launch label must be com.enclavis.connect.test.<suffix>");
   return candidate;
 })();
+export const registrationDirectoryForHome = (home: string): string => join(home, "Library", "LaunchAgents");
 const socketPath = (): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
-const launchAgentPath = (): string => join(homedir(), "Library", "LaunchAgents", `${launchAgentLabel}.plist`);
+const launchAgentPath = (): string => join(registrationDirectoryForHome(homedir()), `${launchAgentLabel}.plist`);
 const launchDomain = (): string => `gui/${process.getuid?.() ?? ""}`;
 const sidecarPath = (): string => {
   if (process.env.ENCLAVIS_CONNECT_SIDECAR) return process.env.ENCLAVIS_CONNECT_SIDECAR;
@@ -147,7 +148,7 @@ const install = async (): Promise<void> => {
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
   const sidecarChanged = await installStableSidecar(sidecar);
-  mkdirSync(join(homedir(), "Library", "LaunchAgents"), { recursive: true, mode: 0o700 });
+  mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
   const changed = sidecarChanged || current !== desired;
@@ -210,7 +211,7 @@ const stop = async (ownedData: boolean): Promise<void> => {
 };
 
 const removeLaunchAgentRegistration = (): void => {
-  const directory = join(homedir(), "Library", "LaunchAgents");
+  const directory = registrationDirectoryForHome(homedir());
   if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return;
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry);
@@ -273,11 +274,19 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const preserve = args.includes("--preserve");
     if (remove === preserve) throw new Error("usage: connectd lifecycle uninstall --preserve | --remove");
     const owned = inspectConnectDataDirectory() === "owned";
-    await stop(owned);
-    // Registration cleanup is safe even when the data directory is corrupt or
-    // foreign; no data-local lock, socket cleanup, or directory mutation occurs
-    // on that path.
-    removeLaunchAgentRegistration();
+    if (preserve && owned && existsSync(databasePath())) {
+      await withLifecycleLock(async () => {
+        await stop(true);
+        removeLaunchAgentRegistration();
+        prepareOwnerDatabaseForPreservation(databasePath());
+      });
+    } else {
+      await stop(owned);
+      // Registration cleanup is safe even when the data directory is corrupt or
+      // foreign; no data-local lock, socket cleanup, or directory mutation occurs
+      // on that path.
+      removeLaunchAgentRegistration();
+    }
     if (remove) {
       if (!owned) {
         if (!existsSync(dataDirectory())) return true;
