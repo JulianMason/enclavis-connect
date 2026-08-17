@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
 const { makeBlocked, makePassShape, passMeasurementV8, png, refreshEvidenceHash, validateBare, validateSelected, writeEvidence } = await import("./live-proof.test");
+const { makeCurrentV9RichPass: makeCurrentV9Fixture } = await import("./live-proof-v9-fixture");
 
 const root = new URL("../..", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
@@ -84,6 +85,7 @@ const makeCurrentRichPass = () => {
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return fixture;
 };
+const makeCurrentV9RichPass = () => makeCurrentV9Fixture(makeCurrentRichPass);
 const readEvidence = (fixture: { bundle: string }, name: string) => JSON.parse(readFileSync(join(fixture.bundle, `evidence/${name}`), "utf8"));
 const writeEvidenceJson = (fixture: { bundle: string }, name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
 const resealEvidence = (fixture: { bundle: string }) => {
@@ -332,7 +334,7 @@ describe("C0-LIVE negative evidence validation", () => {
   });
 
   it("proves the current-schema acceptance path with real temporary artifacts", () => {
-    const fixture = makeCurrentRichPass();
+    const fixture = makeCurrentV9RichPass();
     try {
       writeArtifacts(fixture);
       const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
@@ -791,4 +793,4 @@ describe("C0-LIVE negative evidence validation", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 });
-export { makeCurrentRichPass, makeRichPass, validateSelected };
+export { makeCurrentRichPass, makeCurrentV9RichPass, makeRichPass, validateSelected };

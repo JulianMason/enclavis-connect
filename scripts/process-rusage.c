@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <inttypes.h>
 #include <libproc.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,8 +20,17 @@ int main(int argc, char **argv) {
             fprintf(stderr, "proc_pid_rusage(%ld) failed: errno=%d\n", parsed, errno);
             return 1;
         }
-        printf("{\"pid\":%ld,\"phys_footprint_bytes\":%llu,\"disk_read_bytes\":%llu,\"disk_write_bytes\":%llu}\n",
+        struct proc_bsdinfo info;
+        int identity_result = proc_pidinfo((int) parsed, PROC_PIDTBSDINFO, 0, &info, sizeof(info));
+        if (identity_result != (int) sizeof(info)) {
+            fprintf(stderr, "proc_pidinfo(%ld) failed: errno=%d\n", parsed, errno);
+            return 1;
+        }
+        uint64_t process_start_identity = ((uint64_t) info.pbi_start_tvsec * 1000000ULL) + (uint64_t) info.pbi_start_tvusec;
+        if (process_start_identity == 0) return 1;
+        printf("{\"pid\":%ld,\"process_start_identity\":%" PRIu64 ",\"phys_footprint_bytes\":%llu,\"disk_read_bytes\":%llu,\"disk_write_bytes\":%llu}\n",
             parsed,
+            process_start_identity,
             (unsigned long long) usage.ri_phys_footprint,
             (unsigned long long) usage.ri_diskio_bytesread,
             (unsigned long long) usage.ri_diskio_byteswritten);

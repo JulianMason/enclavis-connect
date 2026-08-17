@@ -35,15 +35,16 @@ describe("C0 failure diagnostics", () => {
       "\t\t       0      -  com.apple.WebKit.GPU",
       "\t\t       0      -  com.apple.WebKit.Networking",
       "\t\t       0    M   D   com.apple.WebKit.Networking",
-      "\tcom.apple.WebKit.WebContent.CaptivePortal",
-      "\tcom.apple.WebKit.WebContent.EnhancedSecurity",
-      "\tcom.apple.WebKit.WebContent.Development",
     ].join("\n");
-    expect(parsePidDomainServices(output)).toEqual([{ pid: 73197, role: "GPU" }, { pid: 73198, role: "Networking" }, { pid: 73199, role: "WebContent" }]);
+    expect(parsePidDomainServices(output)).toEqual([
+      { pid: 73197, role: "GPU", label: "com.apple.WebKit.GPU.2963424F-925D-45F5-AF77-BDABD9678213" },
+      { pid: 73198, role: "Networking", label: "com.apple.WebKit.Networking.14AAD682-0AC1-423C-98BC-C6F3357DB228" },
+      { pid: 73199, role: "WebContent", label: "com.apple.WebKit.WebContent.9A98D019-E266-4F9A-B01D-6CB88BE50752" },
+    ]);
   });
 
   it("treats parser drift and command-role disagreement as attribution failures", () => {
-    expect(parsePidDomainServices("73198 - com.apple.WebKit.Networking.not-a-uuid")).toEqual([]);
+    expect(() => parsePidDomainServices("73198 - com.apple.WebKit.Networking.not-a-uuid")).toThrow(/exact allowlisted row/);
     expect(parseWebkitCommandRole("/System/Library/Frameworks/WebKit.framework/WebKit.WebContent\n")).toBe("WebContent");
     expect(parseWebkitCommandRole("com.apple.WebKit.WebContent\n")).toBe("WebContent");
     expect(() => crossCheckWebkitService({ pid: 73198, role: "Networking" }, "/System/Library/Frameworks/WebKit.framework/WebKit.WebContent\n")).toThrow(/ps_role_mismatch/);

@@ -73,8 +73,8 @@ describe("idle resource executable sampling", () => {
   });
 
   it("fails closed with the canonical path when an evidence tool is missing", () => {
-    const [lsof, ps, pgrep, serviceTool, sqlite3, sample] = Object.values(evidenceToolPaths);
-    expect(Object.values(evidenceToolPaths)).toEqual([lsof, ps, pgrep, serviceTool, sqlite3, sample]);
+    const [lsof, ps, pgrep, serviceTool, sqlite3, sample, swVers] = Object.values(evidenceToolPaths);
+    expect(Object.values(evidenceToolPaths)).toEqual([lsof, ps, pgrep, serviceTool, sqlite3, sample, swVers]);
     expect(() => requireEvidenceTool("lsof", () => false)).toThrow(`required evidence tool lsof is missing at ${evidenceToolPaths.lsof}`);
   });
 

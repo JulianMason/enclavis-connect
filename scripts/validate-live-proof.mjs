@@ -8,7 +8,9 @@ import Ajv from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { containsHostPath } from "./host-path.mjs";
+import { parseJsonWithoutDuplicateKeys } from "./strict-json.mjs";
 import { isAllowedLoopbackListener, parseNetworkConnection, processMembershipComparison, processSnapshotComparison } from "./idle-resource-measure.mjs";
+import { validateV9Diagnostic, validateV9SuccessMeasurement } from "./live-proof-v9-validation.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -32,6 +34,7 @@ const schemas = new Map([
   ["LiveProofV6", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v6.schema.json"), "utf8"))],
   ["LiveProofV7", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v7.schema.json"), "utf8"))],
   ["LiveProofV8", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v8.schema.json"), "utf8"))],
+  ["LiveProofV9", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-v9.schema.json"), "utf8"), "live-proof-v9.schema.json")],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -53,7 +56,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 8;
+const currentLiveProofVersion = 9;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -110,7 +113,7 @@ const validateWithSchema = (manifest, legacyArchive) => {
   if (!schema) fail(`unsupported live proof schema ${manifest.schema}`);
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
-  if (manifest.schema === "LiveProofV7" || manifest.schema === "LiveProofV8") ajv.addSchema(schemas.get("LiveProofV6"));
+  if (["LiveProofV7", "LiveProofV8", "LiveProofV9"].includes(manifest.schema)) ajv.addSchema(schemas.get("LiveProofV6"));
   const validate = ajv.compile(schema);
   if (!validate(manifest)) fail(`manifest schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
@@ -334,7 +337,8 @@ const checkBundle = async (dir, tierB) => {
        { label: "preflight.configured_data_location_exists", pass: preflight.configured_data_location_exists === false, observed: preflight.configured_data_location_exists, expected: false },
      ]);
    }
-   if (version === 8 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV8Diagnostic(dir, evidence, manifest);
+  if (version === 8 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV8Diagnostic(dir, evidence, manifest);
+  if (version === 9 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV9Diagnostic(dir, evidence, manifest, fail);
    if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);
@@ -368,8 +372,9 @@ const checkBundle = async (dir, tierB) => {
       { label: "release.ui_build_sha256", pass: manifest.artifacts.ui_build_sha256 === release.ui_build_sha256, observed: release.ui_build_sha256, expected: manifest.artifacts.ui_build_sha256 },
       { label: "release.resource_profile_sha256", pass: manifest.artifacts.resource_profile_sha256 === release.resource_profile_sha256, observed: release.resource_profile_sha256, expected: manifest.artifacts.resource_profile_sha256 },
     ]);
-  if (!equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
+  if (version === 8 && !equal(manifest.resource_measurement, measurement)) fail("resource measurement evidence does not reconcile with the manifest");
   if (version === 8) validateV8SuccessMeasurement(measurement);
+  if (version === 9) validateV9SuccessMeasurement(measurement, fail);
   if (version < 8 && (measurement.app_pid <= 0 || measurement.daemon_pid <= 0 || !measurement.webkit_child_pids?.length || new Set(measurement.pids).size !== measurement.pids.length || ![measurement.app_pid, measurement.daemon_pid, ...measurement.webkit_child_pids].every((pid) => measurement.pids.includes(pid)))) fail("resource evidence does not cover the app, connectd, and WebKit processes");
     if (measurement.actual_window_ms < measurement.window_ms) fail("idle resource window is invalid");
      if (version >= 3 && measurement.window_ms !== resourceProfile.idle_window_ms) fail("idle resource window is not bound to the resource profile");

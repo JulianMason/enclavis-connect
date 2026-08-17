@@ -1,16 +1,17 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { redactHostPaths } from "./host-path.mjs";
+import { classifyOwnershipFacts, deriveOwnershipObservation, parseWebkitCommandBasename, parseWebkitServiceLabel } from "./live-proof-ownership.mjs";
 
 const profilePath = new URL("../docs/live-proof/resource-profile-v1.json", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
 const maxPlausibleFootprintBytes = 1 * 1024 ** 4;
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 export const redactText = (value) => redactHostPaths(privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), String(value)).slice(0, 2000));
-export const evidenceToolPaths = Object.freeze({ lsof: "/usr/sbin/lsof", ps: "/bin/ps", pgrep: "/usr/bin/pgrep", launchctl: "/bin/launchctl", sqlite3: "/usr/bin/sqlite3", sample: "/usr/bin/sample" });
+export const evidenceToolPaths = Object.freeze({ lsof: "/usr/sbin/lsof", ps: "/bin/ps", pgrep: "/usr/bin/pgrep", launchctl: "/bin/launchctl", sqlite3: "/usr/bin/sqlite3", sample: "/usr/bin/sample", sw_vers: "/usr/bin/sw_vers" });
 export class EvidenceToolMissingError extends Error {
   constructor(name, path) {
     super(`required evidence tool ${name} is missing at ${path}`);
@@ -51,17 +52,21 @@ const childPids = async (pid) => {
   const children = result.stdout.split(/\s+/).filter(Boolean).map(Number);
   return (await Promise.all(children.map(async (child) => [child, ...(await childPids(child))]))).flat();
 };
-const allWebkitPids = async () => (await output(requireEvidenceTool("ps"), ["-axo", "pid=,comm="])).trim().split("\n").map((line) => line.trim().match(/^(\d+)\s+(.+)$/)).filter(Boolean).filter(([, , commandName]) => /WebKit\.(WebContent|Networking|GPU)/.test(commandName)).map(([, pid]) => Number(pid));
-export const listWebkitPids = async () => await allWebkitPids();
-const webkitServicePattern = /^\s*(\d+)\s+-\s+com\.apple\.WebKit\.(WebContent|Networking|GPU)\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$/i;
+const processStartIdentitySource = new URL("./process-start-identity.c", import.meta.url).pathname;
+const webkitServicePattern = /^\s*(\d+)\s+-\s+(com\.apple\.WebKit\.(WebContent|Networking|GPU)\.[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*$/;
 export const parseLaunchctlWebkitServices = (text) => {
   const services = [];
   for (const line of String(text).split(/\r?\n/)) {
     const match = line.match(webkitServicePattern);
-    if (!match) continue;
+    if (!match) {
+      if (/^\s*0\s+(?:[-M D]+\s+)?com\.apple\.WebKit\.(?:WebContent|Networking|GPU)\s*$/.test(line)) continue;
+      if (/WebKit\./.test(line)) throw new Error("launchctl WebKit service candidate is not an exact allowlisted row");
+      continue;
+    }
     const pid = Number(match[1]);
     if (!Number.isInteger(pid) || pid <= 0) continue;
-    services.push({ pid, role: match[2] });
+    const role = parseWebkitServiceLabel(match[2]).role;
+    services.push({ pid, role, label: match[2] });
   }
   const byPid = new Map();
   for (const service of services) {
@@ -105,6 +110,74 @@ export const listClientWebkitServices = async (appPid) => {
     checked.push(service);
   }
   return checked;
+};
+const captureClientWebkitServices = async (appPid) => {
+  if (!Number.isInteger(appPid) || appPid <= 0) throw new WebkitAttributionError("invalid_app_pid", { app_pid: appPid });
+  const launchctlResult = await command(requireEvidenceTool("launchctl"), ["print", `pid/${appPid}`]);
+  if (!launchctlResult.ok) throw new WebkitAttributionError("launchctl_print_failed", { app_pid: appPid, diagnostic: redactedDiagnostic(launchctlResult) });
+  let services;
+  try { services = parseLaunchctlWebkitServices(launchctlResult.stdout); } catch (error) { throw new WebkitAttributionError("parser_ambiguity", { app_pid: appPid, error: error instanceof Error ? error.message : String(error) }); }
+  if (!services.length) throw new WebkitAttributionError("parser_drift_or_empty_domain", { app_pid: appPid });
+  const checked = [];
+  for (const service of services) {
+    const psResult = await command(requireEvidenceTool("ps"), ["-o", "comm=", "-p", String(service.pid)]);
+    if (!psResult.ok) throw new WebkitAttributionError("ps_cross_check_failed", { pid: service.pid, role: service.role, diagnostic: redactedDiagnostic(psResult) });
+    crossCheckWebkitService(service, psResult.stdout);
+    checked.push(service);
+  }
+  return { services: checked, command_exit_status: 0 };
+};
+const startIdentityHelper = async () => {
+  const directory = mkdtempSync(join(tmpdir(), "enclavis-process-identity-"));
+  const binary = join(directory, "process-start-identity");
+  const result = await command("clang", ["-O2", processStartIdentitySource, "-o", binary]);
+  if (!result.ok) throw new WebkitAttributionError("process_identity_helper_unavailable", { diagnostic: redactedDiagnostic(result) });
+  return binary;
+};
+const captureGlobalWebkit = async () => {
+  const psResult = await command(requireEvidenceTool("ps"), ["-axo", "pid=,comm="]);
+  if (!psResult.ok) throw new WebkitAttributionError("global_capture_failed", { diagnostic: redactedDiagnostic(psResult) });
+  const candidates = [];
+  for (const line of psResult.stdout.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)) {
+    const match = line.match(/^(\d+)\s+(.+)$/);
+    if (!match) continue;
+    const pid = Number(match[1]);
+    const commandBasename = match[2].split("/").at(-1);
+    if (!commandBasename.includes("WebKit.")) continue;
+    try { parseWebkitCommandBasename(commandBasename); } catch (error) { throw new WebkitAttributionError("global_process_candidate_unparseable", { pid, error: error instanceof Error ? error.message : String(error) }); }
+    candidates.push({ pid, command_basename: commandBasename });
+  }
+  const helper = await startIdentityHelper();
+  const identityResult = await command(helper, candidates.map(({ pid }) => String(pid)));
+  if (!identityResult.ok) throw new WebkitAttributionError("global_process_identity_unavailable", { diagnostic: redactedDiagnostic(identityResult) });
+  let identities;
+  try { identities = identityResult.stdout.trim() ? identityResult.stdout.trim().split("\n").map(JSON.parse) : []; } catch (error) { throw new WebkitAttributionError("global_process_identity_unparseable", { error: error instanceof Error ? error.message : String(error) }); }
+  const byPidIdentity = new Map(identities.map((entry) => [entry.pid, entry.process_start_identity]));
+  const processes = candidates.map((candidate) => ({ ...candidate, process_start_identity: byPidIdentity.get(candidate.pid) }));
+  if (processes.some((process) => !Number.isInteger(process.process_start_identity) || process.process_start_identity <= 0)) throw new WebkitAttributionError("global_process_identity_incomplete");
+  return { processes: processes.sort((left, right) => left.pid - right.pid), command_exit_status: 0 };
+};
+export const listWebkitPids = async () => (await captureGlobalWebkit()).processes.map(({ pid }) => pid);
+const macOsVersion = async () => {
+  const product = await command(requireEvidenceTool("sw_vers"), ["-productVersion"]);
+  const build = await command(requireEvidenceTool("sw_vers"), ["-buildVersion"]);
+  if (!product.ok || !build.ok) throw new WebkitAttributionError("macos_version_unavailable");
+  const productVersion = product.stdout.trim();
+  const buildVersion = build.stdout.trim();
+  if (!/^\d+(?:\.\d+){1,2}$/.test(productVersion) || !/^[A-Za-z0-9.()-]+$/.test(buildVersion)) throw new WebkitAttributionError("macos_version_unparseable");
+  return { product_version: productVersion, build: buildVersion };
+};
+const syntheticGlobalObservation = (pids) => sortedPids(pids).map((pid) => ({ pid, command_basename: "WebKit.WebContent", process_start_identity: 1 }));
+const syntheticServiceLabel = ({ pid, role }) => `com.apple.WebKit.${role}.${String(pid).padStart(8, "0")}-0000-0000-0000-000000000000`;
+const globalCapture = async (adapters) => {
+  if (adapters.captureGlobalWebkit) return await adapters.captureGlobalWebkit();
+  if (adapters.listGlobalWebkitPids || adapters.listWebkitPids) return { processes: syntheticGlobalObservation(await (adapters.listGlobalWebkitPids ?? adapters.listWebkitPids)()), command_exit_status: 0, synthetic: true };
+  return await captureGlobalWebkit();
+};
+const captureClient = async (appPid, adapters) => {
+  if (adapters.captureClientWebkitServices) return await adapters.captureClientWebkitServices(appPid);
+  if (adapters.listClientWebkitServices) return { services: await adapters.listClientWebkitServices(appPid), command_exit_status: 0 };
+  return await captureClientWebkitServices(appPid);
 };
 export const validateRequiredCoverage = ({ appPid, daemonPid, webkitPids, observedPids }) => {
   if (!webkitPids.length) throw new Error("idle resource measurement blocked: newly owned WebKit process set is empty");
@@ -178,7 +251,11 @@ export const roleMap = (pids, processes, appPid, daemonPid, membership = {}) => 
 }));
 const launchLabel = () => process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL ?? "com.enclavis.connect.connectd";
 const daemonPidFromLaunchd = async (label = launchLabel()) => Number((await output(requireEvidenceTool("launchctl"), ["print", `gui/${process.getuid?.() ?? ""}/${label}`])).match(/\bpid = (\d+)\b/)?.[1] ?? 0) || undefined;
-export const parseNetworkConnection = (line) => ({ pid: Number(line.trim().match(/^\S+\s+(\d+)\s+/)?.[1] ?? 0), loopback: /127\.0\.0\.1|\[?::1\]?/.test(line), listening: /\(LISTEN\)/.test(line) });
+export const parseNetworkConnection = (line) => {
+  const canonical = String(line).match(/^pid=(\d+)\s+loopback=(true|false)\s+listening=(true|false)$/);
+  if (canonical) return { pid: Number(canonical[1]), loopback: canonical[2] === "true", listening: canonical[3] === "true" };
+  return { pid: Number(String(line).trim().match(/^\S+\s+(\d+)\s+/)?.[1] ?? 0), loopback: /127\.0\.0\.1|\[?::1\]?/.test(line), listening: /\(LISTEN\)/.test(line) };
+};
 export const isAllowedLoopbackListener = (observation, daemonPid) => observation.loopback && observation.listening && observation.pid === daemonPid;
 export const networkConnections = async (pids, daemonPid) => {
   if (!pids.length) return { available: true, count: 0, lines: [] };
@@ -187,7 +264,7 @@ export const networkConnections = async (pids, daemonPid) => {
   const observations = lines.map(parseNetworkConnection);
   const allowed = observations.filter((observation) => isAllowedLoopbackListener(observation, daemonPid));
   const unexpected = observations.filter((observation) => !isAllowedLoopbackListener(observation, daemonPid));
-  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: allowed.length, connections: lines.map(redactText), observations, command: redactedDiagnostic(result) };
+  return { available: result.ok, count: unexpected.length, observed_count: lines.length, allowed_loopback_count: allowed.length, connections: observations.map(({ pid, loopback, listening }) => `pid=${pid} loopback=${loopback} listening=${listening}`), observations };
 };
 export const fileActivity = (before, after) => {
   if (!before.available || !after.available) return { available: false, count: 0, reason: "proc_pid_rusage unavailable", before: before.error ?? null, after: after.error ?? null };
@@ -330,7 +407,8 @@ const budgetViolations = ({ processCount, totalRss, footprint, cpuSum, network, 
   file_activity_events: !files.available || files.count > profile.budgets.max_file_activity_events,
 });
 const hasViolations = (violations) => Object.values(violations).some(Boolean);
-const membershipEndpoint = (membership) => ({ global_before: sortedPids(membership.global_before), global_after: sortedPids(membership.global_after), owned_webkit_services: membership.owned_webkit_services.map((service) => ({ pid: service.pid, role: service.role })), tauri_descendant_pids: sortedPids(membership.tauri_descendant_pids), foreign_webkit_pids: sortedPids(membership.foreign_webkit_pids), capture_comparison: membership.capture_comparison });
+const membershipEndpoint = (membership) => ({ observation: membership.observation, global_before: sortedPids(membership.global_before), global_after: sortedPids(membership.global_after), owned_webkit_services: membership.owned_webkit_services.map((service) => ({ pid: service.pid, role: service.role })), tauri_descendant_pids: sortedPids(membership.tauri_descendant_pids), foreign_webkit_pids: sortedPids(membership.foreign_webkit_pids), capture_comparison: membership.capture_comparison });
+const globalRowsWithRoles = (membership) => membership?.observation?.global_after?.map((row) => ({ ...row, role: parseWebkitCommandBasename(row.command_basename) })) ?? [];
 const ownedMembershipPids = (membership, appPid, daemonPid) => sortedPids([appPid, daemonPid, ...membership.tauri_descendant_pids, ...membership.owned_webkit_services.map(({ pid }) => pid)]);
 const membershipViolations = (before, after, appPid, daemonPid) => ({
   owned: processMembershipComparison(ownedMembershipPids(before, appPid, daemonPid), ownedMembershipPids(after, appPid, daemonPid)),
@@ -339,7 +417,7 @@ const membershipViolations = (before, after, appPid, daemonPid) => ({
 const emptyComparison = (stable = false, violations = []) => ({ stable, violations });
 const initialMeasurementReport = ({ appPid, daemonPid, durationMs, settleTimeoutMs, settlePollMs, quiescenceMs }) => ({ schema: "C0IdleResourceMeasurementV2", window_ms: durationMs, actual_window_ms: 0, app_pid: appPid, ...(Number.isInteger(daemonPid) && daemonPid > 0 ? { daemon_pid: daemonPid } : {}), pids: [], owned_webkit_pids: [], tauri_descendant_pids: [], roles: {}, settling: { timeout_ms: settleTimeoutMs, poll_ms: settlePollMs, quiescence_ms: quiescenceMs, snapshots: [], readiness: { pids: [appPid, daemonPid].filter((pid) => Number.isInteger(pid) && pid > 0), roles: { ...(Number.isInteger(appPid) && appPid > 0 ? { [appPid]: "tauri" } : {}), ...(Number.isInteger(daemonPid) && daemonPid > 0 ? { [daemonPid]: "connectd" } : {}) } }, longest_stable_streak_ms: 0, outcome: "blocked" }, process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: null, after: null, owned_comparison: emptyComparison(), foreign_comparison: emptyComparison(), outcome: "environment_blocked" }, window_comparison: emptyComparison() });
 const measurementViolationList = (values) => values.flat().filter(Boolean).sort((left, right) => (left.pid ?? Number.MAX_SAFE_INTEGER) - (right.pid ?? Number.MAX_SAFE_INTEGER) || String(left.code).localeCompare(String(right.code)) || String(left.field ?? "").localeCompare(String(right.field ?? "")));
-const diagnosticForReport = ({ report, verdict, stage, code, message, violations }) => ({ schema: "C0IdleResourceDiagnosticV1", stage, classification: verdict === "fail" ? "product_failure" : "environment_blocked", code, message, window_ms: report.window_ms, actual_window_ms: report.actual_window_ms ?? 0, ...(Number.isInteger(report.app_pid) && report.app_pid > 0 ? { app_pid: report.app_pid } : {}), ...(Number.isInteger(report.daemon_pid) && report.daemon_pid > 0 ? { daemon_pid: report.daemon_pid } : {}), ...(Array.isArray(report.pids) ? { pids: report.pids } : {}), ...(Array.isArray(report.before) ? { before: report.before } : {}), ...(Array.isArray(report.after) ? { after: report.after } : {}), violations, settling: report.settling, process_attribution: report.process_attribution, window_comparison: report.window_comparison ?? { stable: false, violations } });
+const diagnosticForReport = ({ report, verdict, stage, code, message, violations }) => ({ schema: "C0IdleResourceDiagnosticV2", stage, classification: verdict === "fail" ? "product_failure" : "environment_blocked", code, message, window_ms: report.window_ms, actual_window_ms: report.actual_window_ms ?? 0, ...(Number.isInteger(report.app_pid) && report.app_pid > 0 ? { app_pid: report.app_pid } : {}), ...(Number.isInteger(report.daemon_pid) && report.daemon_pid > 0 ? { daemon_pid: report.daemon_pid } : {}), ...(Array.isArray(report.pids) ? { pids: report.pids } : {}), ...(Array.isArray(report.before) ? { before: report.before } : {}), ...(Array.isArray(report.after) ? { after: report.after } : {}), violations, settling: report.settling, process_attribution: report.process_attribution, window_comparison: report.window_comparison ?? { stable: false, violations } });
 export class IdleResourceMeasurementError extends Error {
   constructor({ verdict, stage, code, violations, report }) {
     const orderedViolations = measurementViolationList([violations]);
@@ -367,36 +445,46 @@ export class IdleResourceQuiescenceError extends IdleResourceMeasurementError {
     this.name = "IdleResourceQuiescenceError";
   }
 }
-const isForeignOnlyCode = (code) => code === "foreign_webkit_process_set_changed" || code === "global_webkit_capture_changed" || code === "webkit_attribution_unavailable" || code === "rusage_unavailable" || code === "measurement_observation_unavailable" || code === "optional_executable_resolution_failed" || code === "quiescence_not_reached";
 const measurementMembership = async (appPid, adapters) => {
-  const listGlobal = adapters.listGlobalWebkitPids ?? adapters.listWebkitPids ?? allWebkitPids;
-  const listClient = adapters.listClientWebkitServices ?? listClientWebkitServices;
   const listDescendants = adapters.tauriDescendantPids ?? childPids;
-  let globalBefore;
-  try { globalBefore = sortedPids(await listGlobal()); } catch (error) { throw new WebkitAttributionError("global_capture_before_failed", { error: error instanceof Error ? error.message : String(error) }); }
-  let services;
+  let globalBeforeCapture;
+  try { globalBeforeCapture = await globalCapture(adapters); } catch (error) { throw error instanceof WebkitAttributionError ? error : new WebkitAttributionError("global_capture_before_failed", { error: error instanceof Error ? error.message : String(error) }); }
+  let clientObservation;
   let attributionError;
-  try { services = await listClient(appPid); } catch (error) {
+  try { clientObservation = await captureClient(appPid, adapters); } catch (error) {
     attributionError = error instanceof WebkitAttributionError ? error : new WebkitAttributionError("client_domain_lookup_failed", { error: error instanceof Error ? error.message : String(error) });
-    services = [];
+    clientObservation = { services: [], command_exit_status: null };
   }
+  const services = clientObservation?.services ?? [];
   if (!attributionError && (!Array.isArray(services) || services.some((service) => !service || !Number.isInteger(service.pid) || service.pid <= 0 || !["WebContent", "Networking", "GPU"].includes(service.role)))) {
     attributionError = new WebkitAttributionError("client_domain_shape_invalid");
-    services = [];
+    clientObservation = { services: [], command_exit_status: null };
   }
-  const owned_webkit_services = [...new Map(services.map((service) => [service.pid, { pid: service.pid, role: service.role }])).values()].sort((left, right) => left.pid - right.pid);
   let tauri_descendant_pids;
   let descendantError;
   try { tauri_descendant_pids = sortedPids(await listDescendants(appPid)); } catch (error) {
     descendantError = error instanceof WebkitAttributionError ? error : new WebkitAttributionError("tauri_descendant_lookup_failed", { error: error instanceof Error ? error.message : String(error) });
     tauri_descendant_pids = [];
   }
-  let globalAfter;
-  try { globalAfter = sortedPids(await listGlobal()); } catch (error) { throw new WebkitAttributionError("global_capture_after_failed", { error: error instanceof Error ? error.message : String(error) }); }
-  const capture_comparison = processMembershipComparison(globalBefore, globalAfter, "global_webkit_capture_changed");
-  const foreign_webkit_pids = sortedPids(globalAfter.filter((pid) => !owned_webkit_services.some((service) => service.pid === pid)));
-  const membership = { global_before: globalBefore, global_after: globalAfter, owned_webkit_services, tauri_descendant_pids, foreign_webkit_pids, capture_comparison };
-  if (!attributionError && !owned_webkit_services.length) attributionError = new WebkitAttributionError("parser_drift_or_empty_domain");
+  let globalAfterCapture;
+  try { globalAfterCapture = await globalCapture(adapters); } catch (error) { throw error instanceof WebkitAttributionError ? error : new WebkitAttributionError("global_capture_after_failed", { error: error instanceof Error ? error.message : String(error) }); }
+  let macos;
+  try {
+    const versionAdapter = adapters.macOsVersion ?? adapters.macosVersion;
+    macos = versionAdapter ? await versionAdapter() : (adapters.listGlobalWebkitPids || adapters.listWebkitPids || adapters.listClientWebkitServices || adapters.captureGlobalWebkit || adapters.captureClientWebkitServices ? { product_version: "14.0", build: "test" } : await macOsVersion());
+  } catch (error) { throw error instanceof WebkitAttributionError ? error : new WebkitAttributionError("macos_version_unavailable", { error: error instanceof Error ? error.message : String(error) }); }
+  const serviceRoles = new Map(services.map((service) => [service.pid, service.role]));
+  const roleAdjustedGlobal = (capture) => capture.processes.map((process) => capture.synthetic && serviceRoles.has(process.pid) ? { ...process, command_basename: `WebKit.${serviceRoles.get(process.pid)}` } : process);
+  const observation = { capture_id: randomUUID(), captured_at: new Date().toISOString(), app_pid: appPid, command_kind: "launchctl_print_pid_domain", command_exit_status: clientObservation?.command_exit_status ?? null, service_rows: services.map((service) => ({ pid: service.pid, label: service.label ?? syntheticServiceLabel(service) })), global_before: roleAdjustedGlobal(globalBeforeCapture), global_after: roleAdjustedGlobal(globalAfterCapture), macos };
+  let derived;
+  try { derived = deriveOwnershipObservation({ ...observation, command_exit_status: observation.command_exit_status ?? 0 }); } catch (error) {
+    const invalidError = new WebkitAttributionError("observation_unparseable", { error: error instanceof Error ? error.message : String(error) });
+    invalidError.membership = { observation: { ...observation, command_exit_status: null }, global_before: sortedPids(globalBeforeCapture.processes?.map(({ pid }) => pid) ?? []), global_after: sortedPids(globalAfterCapture.processes?.map(({ pid }) => pid) ?? []), owned_webkit_services: [], tauri_descendant_pids, foreign_webkit_pids: [], capture_comparison: { stable: false, violations: [] }, owned_details: [] };
+    throw invalidError;
+  }
+  const membership = { ...derived, observation: { ...observation, service_rows: observation.service_rows, command_exit_status: observation.command_exit_status }, tauri_descendant_pids };
+  const capture_comparison = membership.capture_comparison;
+  if (!attributionError && !membership.owned_webkit_services.length) attributionError = new WebkitAttributionError("parser_drift_or_empty_domain");
   if (attributionError) { attributionError.membership = membership; throw attributionError; }
   if (descendantError) { descendantError.membership = membership; throw descendantError; }
   if (!capture_comparison.stable) {
@@ -404,7 +492,7 @@ const measurementMembership = async (appPid, adapters) => {
     error.membership = membership;
     throw error;
   }
-  const missingOwned = owned_webkit_services.map(({ pid }) => pid).filter((pid) => !globalAfter.includes(pid));
+  const missingOwned = membership.owned_webkit_services.map(({ pid }) => pid).filter((pid) => !membership.global_after.includes(pid));
   if (missingOwned.length) {
     const error = new WebkitAttributionError("owned_pid_missing_from_global_set", { pids: missingOwned });
     error.membership = membership;
@@ -446,8 +534,8 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
     const rusage = await rusageSnapshot(samplePids, helper);
     const starts = Object.fromEntries(processes.map((process) => [process.pid, process.process_start_identity]));
     const hashes = await executableHashes(samplePids, [appPid, daemonPid], roleMap(samplePids, processes, appPid, daemonPid, membership));
-    const samples = rusage.samples.map((entry) => ({ ...entry, process_start_identity: starts[entry.pid] ?? null }));
-    const observedProcesses = processes.map((process) => ({ ...process, executable_sha256: hashes[process.pid] }));
+    const samples = rusage.samples.map((entry) => ({ ...entry, process_start_identity: entry.process_start_identity ?? null }));
+    const observedProcesses = processes.map((process) => ({ ...process, process_start_identity: rusage.by_pid?.[process.pid]?.process_start_identity ?? process.process_start_identity, executable_sha256: hashes[process.pid] }));
     const observedSamples = samples.map((entry) => ({ ...entry, executable_sha256: hashes[entry.pid] }));
     return { processes: observedProcesses, rusage: { ...rusage, samples: observedSamples, by_pid: Object.fromEntries(observedSamples.map((entry) => [entry.pid, entry])) } };
   });
@@ -465,18 +553,19 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
   let currentPids = [];
   const readinessPids = new Set([appPid, daemonPid]);
   const readiness = { pids: [...readinessPids].filter((pid) => Number.isInteger(pid) && pid > 0), roles: { ...(Number.isInteger(appPid) ? { [appPid]: "tauri" } : {}), ...(Number.isInteger(daemonPid) ? { [daemonPid]: "connectd" } : {}) } };
-  const recordSettlingSnapshot = ({ current, membership, completedAt, violations, streakMsAfterSample = 0, executableResolution, attributionError }) => {
-    settling.push({ at: new Date().toISOString(), elapsed_ms: Math.max(0, completedAt - settleStartedAt), streak_ms_after_sample: Math.max(0, streakMsAfterSample), ...(current ? { processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } } : {}), ...(membership ? { membership: membershipEndpoint(membership) } : {}), ...(executableResolution ? { executable_resolution: executableResolution } : {}), ...(attributionError ? { attribution: { code: attributionError.code, details: attributionError.details } } : {}), violations: measurementViolationList([violations]) });
+  const recordSettlingSnapshot = ({ current, membership, completedAt, violations, streakMsAfterSample = 0, executableResolution, attributionError, classification }) => {
+    settling.push({ at: new Date().toISOString(), elapsed_ms: Math.max(0, completedAt - settleStartedAt), streak_ms_after_sample: Math.max(0, streakMsAfterSample), ...(current ? { processes: publicProcesses(current.processes), rusage: { available: current.rusage.available, samples: current.rusage.samples } } : {}), ...(membership ? { membership: membershipEndpoint(membership) } : {}), ...(executableResolution ? { executable_resolution: executableResolution } : {}), ...(attributionError ? { attribution: { code: attributionError.code } } : {}), ...(classification ? { classification: classification.classification } : {}), violations: measurementViolationList([violations]) });
   };
   while (monotonicNow() - settleStartedAt < settleTimeoutMs) {
     let membership;
     try { membership = await measurementMembership(appPid, adapters); currentMembership = membership; } catch (error) {
       const attributionError = error instanceof WebkitAttributionError ? error : new WebkitAttributionError("client_domain_lookup_failed", { error: error instanceof Error ? error.message : String(error) });
       currentMembership = attributionError.membership;
-      const code = attributionError.code === "global_capture_changed" ? "global_webkit_capture_changed" : "webkit_attribution_unavailable";
-      const details = attributionError.membership?.capture_comparison?.violations?.length ? attributionError.membership.capture_comparison.violations : [violation(code, { field: "process_attribution", before: null, after: false })];
+      const current = attributionError.membership;
+      const classification = classifyOwnershipFacts({ baselineOwned: previousMembership?.owned_details ?? [], baselineGlobal: previousMembership?.observation?.global_after ?? [], currentGlobal: current?.observation?.global_after ?? [], currentOwned: current?.owned_details ?? [], globalAvailable: Boolean(current), clientAvailable: false });
+      const details = classification.violations.length ? classification.violations : [violation(classification.code ?? "webkit_attribution_unavailable", { field: "process_attribution", before: null, after: false })];
       previous = undefined; previousMembership = undefined; stableStartedAt = undefined;
-      recordSettlingSnapshot({ completedAt: monotonicNow(), membership: attributionError.membership, violations: details, attributionError });
+      recordSettlingSnapshot({ completedAt: monotonicNow(), membership: attributionError.membership, violations: details, attributionError, classification });
       if (monotonicNow() - settleStartedAt >= settleTimeoutMs) break;
       await sleep(settlePollMs);
       continue;
@@ -484,7 +573,9 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
     const webkitPids = membership.owned_webkit_services.map(({ pid }) => pid);
     if (!webkitPids.length) {
       previous = undefined; previousMembership = undefined; stableStartedAt = undefined;
-      recordSettlingSnapshot({ completedAt: monotonicNow(), membership, violations: [violation("webkit_attribution_unavailable", { field: "owned_webkit_services", before: true, after: false })] });
+      const classification = classifyOwnershipFacts({ baselineOwned: previousMembership?.owned_details ?? [], baselineGlobal: previousMembership?.observation?.global_after ?? [], currentGlobal: globalRowsWithRoles(membership), currentOwned: membership.owned_details, globalAvailable: true, clientAvailable: true });
+      const details = classification.violations.length ? classification.violations : [violation("webkit_attribution_unavailable", { field: "owned_webkit_services", before: true, after: false })];
+      recordSettlingSnapshot({ completedAt: monotonicNow(), membership, violations: details, classification });
       await sleep(settlePollMs);
       continue;
     }
@@ -504,6 +595,7 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
     const completedAt = monotonicNow();
     const transition = evaluateQuiescenceTransition({ previous, current, readinessPids, appPid, daemonPid });
     const membershipComparison = previousMembership ? membershipViolations(previousMembership, membership, appPid, daemonPid) : { owned: emptyComparison(true), foreign: emptyComparison(true) };
+    const ownershipClassification = classifyOwnershipFacts({ baselineOwned: previousMembership?.owned_details ?? [], baselineGlobal: previousMembership?.observation?.global_after ?? [], currentGlobal: globalRowsWithRoles(membership), currentOwned: membership.owned_details, globalAvailable: true, clientAvailable: true, productViolations: transition.violations });
     const violations = [...transition.violations, ...membershipComparison.owned.violations, ...membershipComparison.foreign.violations];
     let streakMsAfterSample = 0;
     if (violations.length === 0) {
@@ -511,7 +603,7 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
       streakMsAfterSample = completedAt - stableStartedAt;
       longestStableStreakMs = Math.max(longestStableStreakMs, streakMsAfterSample);
     } else stableStartedAt = undefined;
-    recordSettlingSnapshot({ current, membership, completedAt, violations, streakMsAfterSample });
+    recordSettlingSnapshot({ current, membership, completedAt, violations, streakMsAfterSample, classification: ownershipClassification });
     const deadlineReached = completedAt - settleStartedAt >= settleTimeoutMs;
     if (!deadlineReached && stableStartedAt !== undefined && streakMsAfterSample >= quiescenceMs) { observedQuiescenceMs = streakMsAfterSample; baseline = current; baselineMembership = membership; break; }
     previous = current; previousMembership = membership;
@@ -522,13 +614,13 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
   if (!baseline) {
     readiness.missing_pids = [...readinessPids].filter((pid) => !previous?.rusage?.samples.some((entry) => entry.pid === pid));
     const violations = measurementViolationList([settling.flatMap((snapshot) => snapshot.violations ?? [])]);
-    const owned = violations.filter((entry) => !isForeignOnlyCode(entry.code));
-    const verdict = owned.length ? "fail" : "blocked";
+    const failedClassification = settling.findLast((snapshot) => snapshot.classification === "product_failure");
+    const verdict = failedClassification ? "fail" : "blocked";
     settlingReport.quiescence = { outcome: "blocked" };
     settlingReport.budget_pass = false;
     settlingReport.settling.readiness = readiness;
     settlingReport.process_attribution.outcome = verdict === "fail" ? "product_failure" : "environment_blocked";
-    throw new IdleResourceQuiescenceError(settlingReport, { verdict, code: owned[0]?.code ?? violations[0]?.code ?? "webkit_attribution_unavailable", violations: violations.length ? violations : [violation("webkit_attribution_unavailable")] });
+    throw new IdleResourceQuiescenceError(settlingReport, { verdict, code: failedClassification?.violations?.[0]?.code ?? violations[0]?.code ?? "webkit_attribution_unavailable", violations: violations.length ? violations : [violation("webkit_attribution_unavailable")] });
   }
   const before = baseline.processes;
   const rusageBefore = baseline.rusage;
@@ -545,10 +637,10 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
     const attributionError = error instanceof WebkitAttributionError ? error : new WebkitAttributionError("client_domain_lookup_failed", { error: error instanceof Error ? error.message : String(error) });
     const failedMembership = attributionError.membership;
     const attributionComparisons = failedMembership ? membershipViolations(baselineMembership, failedMembership, appPid, daemonPid) : { owned: emptyComparison(), foreign: emptyComparison() };
-    const attributionViolation = violation(attributionError.code === "global_capture_changed" ? "global_webkit_capture_changed" : "webkit_attribution_unavailable", { field: "process_attribution", before: true, after: false });
-    const report = { ...settlingReport, actual_window_ms: Date.now() - windowStartedAt, process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: membershipEndpoint(baselineMembership), ...(failedMembership ? { after: membershipEndpoint(failedMembership) } : {}), owned_comparison: attributionComparisons.owned, foreign_comparison: attributionComparisons.foreign, outcome: "environment_blocked" }, window_comparison: emptyComparison() };
-    const code = attributionError.code === "global_capture_changed" ? "global_webkit_capture_changed" : "webkit_attribution_unavailable";
-    throwMeasurementError({ verdict: "blocked", stage: "measured_window", code, violations: [attributionViolation, ...attributionComparisons.owned.violations, ...attributionComparisons.foreign.violations, ...(failedMembership?.capture_comparison?.violations ?? [])], report });
+    const classification = classifyOwnershipFacts({ baselineOwned: baselineMembership.owned_details, baselineGlobal: baselineMembership.observation.global_after, currentGlobal: globalRowsWithRoles(failedMembership), currentOwned: failedMembership?.owned_details ?? [], globalAvailable: Boolean(failedMembership), clientAvailable: false });
+    const attributionViolation = violation(classification.code ?? "webkit_attribution_unavailable", { field: "process_attribution", before: true, after: false });
+    const report = { ...settlingReport, actual_window_ms: Date.now() - windowStartedAt, process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: membershipEndpoint(baselineMembership), ...(failedMembership ? { after: membershipEndpoint(failedMembership) } : {}), owned_comparison: attributionComparisons.owned, foreign_comparison: attributionComparisons.foreign, outcome: classification.outcome }, window_comparison: emptyComparison() };
+    throwMeasurementError({ verdict: classification.verdict, stage: "measured_window", code: classification.code ?? attributionViolation.code, violations: [attributionViolation, ...classification.violations, ...attributionComparisons.foreign.violations, ...(failedMembership?.capture_comparison?.violations ?? [])], report });
   }
   const measuredPids = sortedPids(await ids(appPid, daemonPid, afterMembership.owned_webkit_services.map(({ pid }) => pid), async () => afterMembership.tauri_descendant_pids));
   let measured;
@@ -568,11 +660,11 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
   const foreignComparison = membershipViolations(baselineMembership, afterMembership, appPid, daemonPid).foreign;
   let windowComparison;
   try { windowComparison = processSnapshotComparison(before, after); } catch (error) { windowComparison = { stable: false, violations: [violation("process_set_changed", { field: "pid_set", before: true, after: false })] }; }
-  const processAttribution = { method: "launchd_pid_domain", status: "attributed", before: membershipEndpoint(baselineMembership), after: membershipEndpoint(afterMembership), owned_comparison: ownedComparison, foreign_comparison: foreignComparison, outcome: ownedComparison.stable && windowComparison.stable ? foreignComparison.stable ? "accepted" : "environment_blocked" : "product_failure" };
+  const ownershipClassification = classifyOwnershipFacts({ baselineOwned: baselineMembership.owned_details, baselineGlobal: baselineMembership.observation.global_after, currentGlobal: globalRowsWithRoles(afterMembership), currentOwned: afterMembership.owned_details, globalAvailable: true, clientAvailable: true, productViolations: windowComparison.violations });
+  const processAttribution = { method: "launchd_pid_domain", status: "attributed", before: membershipEndpoint(baselineMembership), after: membershipEndpoint(afterMembership), owned_comparison: ownedComparison, foreign_comparison: foreignComparison, outcome: ownershipClassification.outcome };
   const partialReport = { ...settlingReport, actual_window_ms: Date.now() - windowStartedAt, app_pid: appPid, daemon_pid: daemonPid, pids: measuredPids, owned_webkit_pids: afterMembership.owned_webkit_services.map(({ pid }) => pid), tauri_descendant_pids: afterMembership.tauri_descendant_pids, roles: roleMap(measuredPids, before, appPid, daemonPid, afterMembership), process_attribution: processAttribution, window_comparison: windowComparison, process_count: after.length, before: publicProcesses(before), after: publicProcesses(after), quiescence: { baseline_processes: publicProcesses(before), baseline_rusage: rusageBefore, streak_ms: observedQuiescenceMs, outcome: "accepted" } };
-  const ownedViolations = measurementViolationList([ownedComparison.violations, windowComparison.violations]);
-  if (ownedViolations.length) throwMeasurementError({ verdict: "fail", stage: "measured_window", code: ownedViolations[0].code, violations: [...ownedViolations, ...foreignComparison.violations], report: partialReport });
-  if (!foreignComparison.stable) throwMeasurementError({ verdict: "blocked", stage: "measured_window", code: "foreign_webkit_process_set_changed", violations: foreignComparison.violations, report: partialReport });
+  if (ownershipClassification.verdict === "fail") throwMeasurementError({ verdict: "fail", stage: "measured_window", code: ownershipClassification.code, violations: [...ownershipClassification.violations, ...foreignComparison.violations], report: partialReport });
+  if (ownershipClassification.verdict === "blocked") throwMeasurementError({ verdict: "blocked", stage: "measured_window", code: ownershipClassification.code, violations: [...ownershipClassification.violations, ...foreignComparison.violations], report: partialReport });
   if (!rusageBefore.available || !rusageAfter.available) throwMeasurementError({ verdict: "blocked", stage: "measured_window", code: "rusage_unavailable", violations: [violation("rusage_unavailable", { field: "rusage.available", before: Boolean(rusageBefore.available), after: Boolean(rusageAfter.available) })], report: partialReport });
   try { validateMeasurementWindow(rusageBefore, rusageAfter); } catch (error) {
     const violations = error instanceof MeasurementWindowError ? error.violations : [violation("measurement_observation_unavailable", { field: "rusage", before: true, after: false })];
@@ -580,7 +672,7 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
   }
   const totalRss = after.reduce((sum, entry) => sum + entry.rss_bytes, 0);
   const cpuSum = after.reduce((sum, entry) => sum + entry.cpu_percent, 0);
-  const footprintReport = { available: true, total_phys_footprint_bytes: rusageAfter.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0), samples: rusageAfter.samples.map(({ pid, phys_footprint_bytes }) => ({ pid, phys_footprint_bytes })) };
+  const footprintReport = { available: true, total_phys_footprint_bytes: rusageAfter.samples.reduce((sum, entry) => sum + entry.phys_footprint_bytes, 0), samples: rusageAfter.samples.map(({ pid, process_start_identity, phys_footprint_bytes }) => ({ pid, process_start_identity, phys_footprint_bytes })) };
   let network;
   try { network = await (adapters.networkConnections ?? networkConnections)(measuredPids, daemonPid); } catch (error) {
     throwMeasurementError({ verdict: "blocked", stage: "measured_window", code: "measurement_observation_unavailable", violations: [violation("measurement_observation_unavailable", { field: "network", before: true, after: false })], report: partialReport });
@@ -590,7 +682,8 @@ const measureIdleResourcesInternal = async ({ appPid, daemonPid, daemonLaunchLab
     const violations = error instanceof MeasurementWindowError ? error.violations : [violation("measurement_observation_unavailable", { field: "file_activity", before: true, after: false })];
     throwMeasurementError({ verdict: "fail", stage: "measured_window", code: violations[0]?.code ?? "process_set_changed", violations, report: { ...partialReport, window_comparison: { stable: false, violations } } });
   }
-  const report = { ...partialReport, actual_window_ms: Date.now() - windowStartedAt, per_pid_deltas: resourceDeltas(rusageBefore, rusageAfter), total_rss_bytes: totalRss, cpu_percent_sum_sample: cpuSum, cpu_samples: after.map(({ pid, cpu_percent }) => ({ pid, cpu_percent })), footprint: footprintReport, network: { available: network.available, count: network.count, observed_count: network.observed_count ?? 0, allowed_loopback_count: network.allowed_loopback_count ?? 0, connections: network.connections ?? [], observations: network.observations ?? [] }, file_activity: files, budgets: profile.budgets, budget_pass: !hasViolations(budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files })), wakeups: { available: false, reason: "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey" } };
+  const reportNetwork = { available: network.available, count: network.count, observed_count: network.observed_count ?? 0, allowed_loopback_count: network.allowed_loopback_count ?? 0, connections: (network.connections ?? []).map((line) => { const parsed = parseNetworkConnection(line); return `pid=${parsed.pid} loopback=${parsed.loopback} listening=${parsed.listening}`; }), observations: network.observations ?? [] };
+  const report = { ...partialReport, actual_window_ms: Date.now() - windowStartedAt, per_pid_deltas: resourceDeltas(rusageBefore, rusageAfter), total_rss_bytes: totalRss, cpu_percent_sum_sample: cpuSum, cpu_samples: after.map(({ pid, cpu_percent }) => ({ pid, cpu_percent })), footprint: footprintReport, network: reportNetwork, file_activity: files, budgets: profile.budgets, budget_pass: !hasViolations(budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network: reportNetwork, files })), wakeups: { available: false, reason: "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey" } };
   const budgetResult = budgetViolations({ processCount: after.length, totalRss, footprint: footprintReport.total_phys_footprint_bytes, cpuSum, network, files });
   if (!report.budget_pass) throw new IdleResourceBudgetError({ ...report, stage: "measured_window", violations: budgetResult });
   return report;
@@ -603,9 +696,10 @@ export const measureIdleResources = async (options) => {
   try { return await measureIdleResourcesInternal(options); } catch (error) {
     if (error instanceof IdleResourceMeasurementError) throw error;
     const report = error?.report ?? initialMeasurementReport({ appPid: options.appPid, daemonPid: options.daemonPid, durationMs, settleTimeoutMs, settlePollMs, quiescenceMs });
-    const violationCode = error instanceof MeasurementWindowError ? error.code : error instanceof WebkitAttributionError ? "webkit_attribution_unavailable" : "measurement_observation_unavailable";
+    const fallbackClassification = error instanceof WebkitAttributionError ? classifyOwnershipFacts({ baselineOwned: report.process_attribution?.before?.owned_webkit_services ?? [], baselineGlobal: report.process_attribution?.before?.observation?.global_after ?? [], currentGlobal: error.membership?.observation?.global_after ?? [], currentOwned: error.membership?.owned_details ?? [], globalAvailable: Boolean(error.membership), clientAvailable: false }) : undefined;
+    const violationCode = error instanceof MeasurementWindowError ? error.code : fallbackClassification?.code ?? (error instanceof WebkitAttributionError ? "webkit_attribution_unavailable" : "measurement_observation_unavailable");
     const violations = error instanceof MeasurementWindowError ? error.violations : [violation(violationCode, { field: "measurement", before: null, after: false })];
-    throw new IdleResourceMeasurementError({ verdict: "blocked", stage: report.before ? "measured_window" : "settling", code: violationCode, violations, report });
+    throw new IdleResourceMeasurementError({ verdict: fallbackClassification?.verdict ?? "blocked", stage: report.before ? "measured_window" : "settling", code: violationCode, violations: fallbackClassification?.violations?.length ? fallbackClassification.violations : violations, report });
   }
 };
 
