@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { basename } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 describe("architecture and source guards", () => {
@@ -30,26 +29,35 @@ describe("architecture and source guards", () => {
   it("fails closed when the sole composition path is deleted or duplicated", () => {
     const makeTree = () => {
       const tree = mkdtempSync(join(tmpdir(), "enclavis-connect-guard-"));
-      const generated = new Set(["node_modules", "dist", "target", "artifacts", ".cache", "gen"]);
-      for (const directory of ["packages", "apps", "scripts"]) cpSync(directory, join(tree, directory), { recursive: true, filter: (path) => !generated.has(basename(path)) });
+      const files = execFileSync("git", ["ls-files", "-z", "--", "packages", "apps", "scripts"], { encoding: "utf8" }).split("\0").filter(Boolean);
+      for (const file of files) {
+        const destination = join(tree, file);
+        mkdirSync(dirname(destination), { recursive: true });
+        cpSync(file, destination);
+      }
       return tree;
     };
+    const clean = makeTree();
+    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", clean], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(clean, { recursive: true, force: true }); }
     const deleted = makeTree();
-    rmSync(join(deleted, "packages/connect/src/internal/composition/compose.ts"));
-    expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", deleted], { stdio: "pipe" })).toThrow();
-    rmSync(deleted, { recursive: true, force: true });
+    try {
+      rmSync(join(deleted, "packages/connect/src/internal/composition/compose.ts"));
+      expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", deleted], { stdio: "pipe" })).toThrow(/expected exactly one composition definition at packages\/connect\/src\/internal\/composition\/compose\.ts; found none/);
+    } finally { rmSync(deleted, { recursive: true, force: true }); }
     const duplicated = makeTree();
-    mkdirSync(join(duplicated, "packages/connect/src/internal/composition-copy"), { recursive: true });
-    writeFileSync(join(duplicated, "packages/connect/src/internal/composition-copy/compose.ts"), "export const composeProductionHost = async () => { throw new Error('duplicate'); };\n");
-    expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", duplicated], { stdio: "pipe" })).toThrow();
-    rmSync(duplicated, { recursive: true, force: true });
+    try {
+      mkdirSync(join(duplicated, "packages/connect/src/internal/composition-copy"), { recursive: true });
+      writeFileSync(join(duplicated, "packages/connect/src/internal/composition-copy/compose.ts"), "export const composeProductionHost = async () => { throw new Error('duplicate'); };\n");
+      expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", duplicated], { stdio: "pipe" })).toThrow(/expected exactly one composition definition at packages\/connect\/src\/internal\/composition\/compose\.ts; found packages\/connect\/src\/internal\/composition\/compose\.ts, packages\/connect\/src\/internal\/composition-copy\/compose\.ts/);
+    } finally { rmSync(duplicated, { recursive: true, force: true }); }
     const evasion = makeTree();
     writeFileSync(join(evasion, "scripts", "guard-evasion.js"), 'const registrations = join(home, "Library", ["Launch", "Agents"].join(""));\n');
-    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", evasion], { stdio: "pipe" })).toThrow(); }
+    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", evasion], { stdio: "pipe" })).toThrow(/scripts\/guard-evasion\.js: host lifecycle ownership must remain in the packaged daemon lifecycle module/); }
     finally { rmSync(evasion, { recursive: true, force: true }); }
     const foreignLifecycle = makeTree();
     writeFileSync(join(foreignLifecycle, "scripts", "foreign-lifecycle.js"), 'const lifecycleCommand = "launchctl";\n');
-    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", foreignLifecycle], { stdio: "pipe" })).toThrow(/foreign-lifecycle\.js/); }
+    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", foreignLifecycle], { stdio: "pipe" })).toThrow(/scripts\/foreign-lifecycle\.js: host lifecycle ownership must remain in the packaged daemon lifecycle module/); }
     finally { rmSync(foreignLifecycle, { recursive: true, force: true }); }
     const hostPath = "/" + "Users/someone/x";
     const pathTree = makeSourceTree("path", "fixture.js", `const path = ${JSON.stringify(hostPath)};\n`);
