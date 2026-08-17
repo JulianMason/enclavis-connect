@@ -25,10 +25,10 @@ const makeCurrentRichPass = () => {
   const digest = (value: unknown) => sha(JSON.stringify(value));
   const write = (name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
-  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\n0 models · 0 tool sources\n0 models · 0 tools\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256 });
+  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256 });
   write("public-browser.json", browser);
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
-  Object.assign(tauri, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\n0 models · 0 tool sources\n0 models · 0 tools\n0 attached agents", status_snapshot: healthyStatus, foreground_status_snapshot: healthyStatus, foreground_status_snapshot_present: true, foreground_status_snapshot_digest: digest(healthyStatus), tauri_status_snapshot_digest: digest(healthyStatus), exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, screenshot_evidence: "evidence/tauri.png", screenshot_sha256: sha(readFileSync(join(fixture.bundle, "evidence/tauri.png"))), foreground_indicator_state: "healthy", indicator_state: "healthy" });
+  Object.assign(tauri, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", status_snapshot: healthyStatus, foreground_status_snapshot: healthyStatus, foreground_status_snapshot_present: true, foreground_status_snapshot_digest: digest(healthyStatus), tauri_status_snapshot_digest: digest(healthyStatus), exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, screenshot_evidence: "evidence/tauri-refresh-proof.png", screenshot_sha256: sha("phase-initial"), foreground_indicator_state: "healthy", indicator_state: "healthy" });
   write("tauri-ui.json", tauri);
   const lifecycle = JSON.parse(readFileSync(join(fixture.bundle, "evidence/lifecycle.json"), "utf8"));
   lifecycle.recovery = { browser_status_snapshot: healthyStatus, browser_rendered_projection: healthyProjection, tauri_status_snapshot: healthyStatus, tauri_rendered_projection: healthyProjection };
@@ -40,6 +40,25 @@ const makeCurrentRichPass = () => {
   const npx = JSON.parse(readFileSync(join(fixture.bundle, "evidence/npx-real-browser-open.json"), "utf8"));
   Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, owner: "connectd" });
   write("npx-real-browser-open.json", npx);
+  const phaseText = {
+    healthy: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents",
+    unavailable: "connectd is unavailable\nWaiting for the one local owner\nConnections\nUnavailable while connectd is stopped\nCatalogue\nUnavailable while connectd is stopped\nAgents\nUnavailable while connectd is stopped",
+  };
+  const phaseData = [
+    ["tauri-refresh-proof", phaseText.healthy, "healthy", "rgb(136, 213, 167)"],
+    ["tauri-recovered", phaseText.healthy, "healthy", "rgb(136, 213, 167)"],
+    ["tauri-preserve", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)"],
+    ["tauri-remove", phaseText.unavailable, "unavailable", "rgb(224, 122, 122)"],
+  ] as const;
+  for (const [name, rendered_text, indicator_state, indicator_color] of phaseData) {
+    const screenshotPath = `evidence/${name}.png`;
+    writeFileSync(join(fixture.bundle, screenshotPath), png(200, 100));
+    write(name + ".json", { rendered_text, indicator_state, indicator_color, screenshot_path: screenshotPath });
+  }
+  tauri.screenshot_sha256 = sha(readFileSync(join(fixture.bundle, "evidence/tauri-refresh-proof.png")));
+  write("tauri-ui.json", tauri);
+  rmSync(join(fixture.bundle, "evidence/tauri.png"));
+  rmSync(join(fixture.bundle, "evidence/tauri.json"));
   const preflight = { production: { label_loaded: false, plist_exists: false, control_socket_exists: false, data_directory_exists: false, launch_agent_plist_path: "<private-redacted>", control_socket_path: "<private-redacted>", data_directory_path: "<private-redacted>", install_destination: { path: "<production-app-destination>", exists: false } }, sandbox: { label_loaded: false, plist_exists: false, control_socket_exists: false, data_directory_exists: false, install_destination: { path: "<acceptance-app-destination>", exists: false } } };
   write("preflight.json", preflight);
   const acceptancePath = join(fixture.bundle, "evidence/acceptance-observations.json");
@@ -51,6 +70,8 @@ const makeCurrentRichPass = () => {
   manifest.schema = "LiveProofV6";
   manifest.acceptance_observations.preflight = preflight;
   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, launch_services: true } };
+  manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => !["evidence/tauri.png", "evidence/tauri.json"].includes(entry.path));
+  for (const [name] of phaseData) manifest.evidence_files.push({ path: `evidence/${name}.json`, sha256: sha(readFileSync(join(fixture.bundle, `evidence/${name}.json`))) }, { path: `evidence/${name}.png`, sha256: sha(readFileSync(join(fixture.bundle, `evidence/${name}.png`))) });
   manifest.evidence_files = manifest.evidence_files.map((entry: { path: string }) => ({ ...entry, sha256: sha(readFileSync(join(fixture.bundle, entry.path))) }));
   writeFileSync(manifestPath, JSON.stringify(manifest));
   return fixture;
@@ -88,6 +109,39 @@ const reconcileStatusSurface = (fixture: { bundle: string }, snapshot: Record<st
   resealEvidence(fixture);
 };
 describe("C0-LIVE negative evidence validation", () => {
+  it("rejects browser raw rendered text that contradicts the accepted projection", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, "evidence/public-browser.json");
+      const browser = JSON.parse(readFileSync(path, "utf8"));
+      browser.rendered_text = "connectd is unavailable\nWaiting for the one local owner\n99 models · 88 tool sources\n77 models · 66 tools\n55 attached agents";
+      writeFileSync(path, JSON.stringify(browser));
+      refreshEvidenceHash(fixture, "public-browser.json");
+      expect(() => validateSelected(fixture)).toThrow(/initial browser raw rendered observation/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    ["refresh-proof", "unavailable", "rgb(224, 122, 122)", /initial Tauri raw rendered observation/],
+    ["remove", "healthy", "rgb(136, 213, 167)", /remove Tauri raw rendered observation/],
+    ["recovered", "unavailable", "rgb(224, 122, 122)", /recovery Tauri raw rendered observation/],
+    ["preserve", "healthy", "rgb(136, 213, 167)", /preserve Tauri raw rendered observation/],
+  ])("rejects a %s screenshot companion observation that contradicts its phase", (phase, state, color, errorPattern) => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const path = join(fixture.bundle, `evidence/tauri-${phase}.json`);
+      const companion = JSON.parse(readFileSync(path, "utf8"));
+      companion.rendered_text = state === "healthy"
+        ? "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents"
+        : "connectd is unavailable\nWaiting for the one local owner\nConnections\nUnavailable while connectd is stopped\nCatalogue\nUnavailable while connectd is stopped\nAgents\nUnavailable while connectd is stopped";
+      companion.indicator_state = state;
+      companion.indicator_color = color;
+      writeFileSync(path, JSON.stringify(companion));
+      refreshEvidenceHash(fixture, `tauri-${phase}.json`);
+      expect(() => validateSelected(fixture)).toThrow(errorPattern);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("rejects rendered projection text forged away from an empty status snapshot", () => {
     const fixture = makeCurrentRichPass();
     try {

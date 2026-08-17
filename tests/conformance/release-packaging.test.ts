@@ -1,0 +1,31 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { assertCleanTrackedTree } from "../../scripts/release-source.mjs";
+
+const temporaryRepositories: string[] = [];
+
+afterEach(() => {
+  for (const directory of temporaryRepositories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+describe("preview release source binding", () => {
+  it("fails closed on tracked worktree edits while ignoring untracked evidence", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-release-source-"));
+    temporaryRepositories.push(directory);
+    execFileSync("git", ["init", "-q"], { cwd: directory });
+    execFileSync("git", ["config", "user.name", "test"], { cwd: directory });
+    execFileSync("git", ["config", "user.email", "test@example.invalid"], { cwd: directory });
+    writeFileSync(join(directory, "source.txt"), "clean\n");
+    execFileSync("git", ["add", "source.txt"], { cwd: directory });
+    execFileSync("git", ["commit", "-qm", "initial"], { cwd: directory });
+
+    expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
+    writeFileSync(join(directory, "untracked-evidence.json"), "allowed\n");
+    expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
+    writeFileSync(join(directory, "source.txt"), "tampered\n");
+    expect(() => assertCleanTrackedTree(directory, "before generation")).toThrow(/clean tracked worktree/);
+  });
+});

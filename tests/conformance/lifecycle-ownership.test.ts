@@ -1,21 +1,20 @@
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
 
 const root = new URL("../..", import.meta.url).pathname;
-const builtDaemon = join(root, "apps/daemon/dist/main.js");
 let daemon: string;
-let daemonRoot: string;
+let daemonBuildRoot: string;
 const ownershipMarker = "Enclavis Connect owned data directory v1\n";
 const refusal = "refusing unowned non-empty Connect data directory";
 
 type LifecycleResult = { code: number; stderr: string };
 
-const runInstall = (data: string, suffix: string): Promise<LifecycleResult> => new Promise((resolve, reject) => {
-  const home = join(data, "home");
-  const child = spawn(process.execPath, [daemon, "lifecycle", "install"], {
+const runLifecycle = (data: string, args: readonly string[], suffix: string, sidecar = join(data, "missing-sidecar"), home = join(data, "home")): Promise<LifecycleResult> => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [daemon, "lifecycle", ...args], {
     cwd: root,
     env: {
       ...process.env,
@@ -23,7 +22,7 @@ const runInstall = (data: string, suffix: string): Promise<LifecycleResult> => n
       ENCLAVIS_CONNECT_DATA_DIR: data,
       ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock"),
       ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.guard-${suffix}`,
-      ENCLAVIS_CONNECT_SIDECAR: join(data, "missing-sidecar"),
+      ENCLAVIS_CONNECT_SIDECAR: sidecar,
     },
     stdio: ["ignore", "ignore", "pipe"],
   });
@@ -32,6 +31,22 @@ const runInstall = (data: string, suffix: string): Promise<LifecycleResult> => n
   child.on("error", reject);
   child.on("close", (code) => resolve({ code: code ?? 1, stderr }));
 });
+
+const runInstall = (data: string, suffix: string, sidecar?: string, home?: string): Promise<LifecycleResult> => runLifecycle(data, ["install"], suffix, sidecar, home);
+
+const snapshotDirectory = (directory: string): Record<string, string> => {
+  const snapshot: Record<string, string> = {};
+  const walk = (path: string, prefix: string): void => {
+    for (const entry of readdirSync(path, { withFileTypes: true })) {
+      const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+      const child = join(path, entry.name);
+      if (entry.isDirectory()) walk(child, relative);
+      else snapshot[relative] = readFileSync(child).toString("base64");
+    }
+  };
+  walk(directory, "");
+  return snapshot;
+};
 
 const withDataDirectory = async (test: (data: string) => Promise<void>): Promise<void> => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-ownership-"));
@@ -42,12 +57,15 @@ const withDataDirectory = async (test: (data: string) => Promise<void>): Promise
 
 describe("lifecycle data-directory ownership", () => {
   beforeAll(() => {
-    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, stdio: "pipe" });
-    daemonRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-daemon-"));
-    daemon = join(daemonRoot, "main.mjs");
-    copyFileSync(builtDaemon, daemon);
+    daemonBuildRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-daemon-build-"));
+    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], {
+      cwd: root,
+      env: { ...process.env, ENCLAVIS_CONNECT_DAEMON_OUTDIR: daemonBuildRoot },
+      stdio: "pipe",
+    });
+    daemon = join(daemonBuildRoot, "main.js");
   });
-  afterAll(() => { rmSync(daemonRoot, { recursive: true, force: true }); });
+  afterAll(() => { rmSync(daemonBuildRoot, { recursive: true, force: true }); });
 
   it("accepts an in-flight ownership claim and completes the marker claim", async () => {
     await withDataDirectory(async (data) => {
@@ -118,6 +136,88 @@ describe("lifecycle data-directory ownership", () => {
         expect(result.stderr).toContain(`${refusal}: ${data}`);
       }
       expect(existsSync(join(data, ".connect-owner"))).toBe(false);
+    });
+  });
+
+  it("keeps the writer output inventory inside the shared ownership policy", () => {
+    const lifecycleSource = readFileSync(join(root, "apps/daemon/src/lifecycle.ts"), "utf8");
+    const policySource = readFileSync(join(root, "packages/connect/src", "internal", "lifecycle", "data-directory.ts"), "utf8");
+    expect(lifecycleSource).toContain("`${destination}.tmp-${process.pid}`");
+    expect(lifecycleSource).toContain("`${path}.tmp-${process.pid}`");
+    expect(policySource).toContain('value === "runtime" || value.startsWith(`runtime${sep}`)');
+    expect(policySource).toContain("ownershipClaimPattern");
+    expect(policySource).toContain("listExistingConnectOwnedDataPaths");
+  });
+
+  it("discovers every path produced by an install through the shared policy", async () => {
+    await withDataDirectory(async (data) => {
+      const sidecar = join(data, "..", "packaged-sidecar");
+      writeFileSync(sidecar, "packaged sidecar\n", { mode: 0o700 });
+      const result = await runInstall(data, "writer-inventory", sidecar, join(data, "..", "home"));
+      const produced: string[] = [];
+      const walk = (directory: string): void => {
+        for (const entry of readdirSync(directory, { withFileTypes: true })) {
+          const path = join(directory, entry.name);
+          if (entry.isDirectory()) walk(path);
+          else produced.push(path);
+        }
+      };
+      walk(data);
+      expect(result.stderr).not.toContain("packaged connectd sidecar is missing");
+      expect(produced.length).toBeGreaterThan(2);
+      for (const path of produced) expect(isConnectOwnedDataPath(path, data), path).toBe(true);
+    });
+  }, 15_000);
+
+  it("does not mutate an unowned directory for stop, refused remove, or direct daemon startup", async () => {
+    await withDataDirectory(async (data) => {
+      mkdirSync(join(data, "Some Other App"), { recursive: true });
+      writeFileSync(join(data, "my-important-notes.txt"), "keep exactly\n");
+      writeFileSync(join(data, "Some Other App", "state.db"), "foreign\n");
+      const before = snapshotDirectory(data);
+
+      const stop = await runLifecycle(data, ["stop"], "foreign-stop");
+      expect(stop.code).toBe(0);
+      expect(snapshotDirectory(data)).toEqual(before);
+
+      const remove = await runLifecycle(data, ["uninstall", "--remove"], "foreign-remove");
+      expect(remove.code).not.toBe(0);
+      expect(remove.stderr).toContain("state removal refused");
+      expect(snapshotDirectory(data)).toEqual(before);
+
+      const child = spawn(process.execPath, [daemon], {
+        cwd: root,
+        env: { ...process.env, HOME: join(data, "home"), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") },
+        stdio: ["ignore", "ignore", "pipe"],
+      });
+      let stderr = "";
+      child.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
+      const code = await new Promise<number>((resolve) => child.on("close", (value) => resolve(value ?? 1)));
+      expect(code).not.toBe(0);
+      expect(stderr).toContain(refusal);
+      expect(snapshotDirectory(data)).toEqual(before);
+    });
+  });
+
+  it("removes every runtime generation and interrupted sidecar copy before releasing ownership", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      for (const version of ["0.1.0-c0.0", "0.2.0"]) {
+        const runtime = join(data, "runtime", version);
+        mkdirSync(runtime, { recursive: true });
+        writeFileSync(join(runtime, "connectd-macos-arm64"), `${version}\n`);
+        writeFileSync(join(runtime, "runtime-manifest.json"), `${version}\n`);
+        writeFileSync(join(runtime, `connectd-macos-arm64.tmp-${version === "0.2.0" ? 22 : 11}`), "interrupted\n");
+      }
+      const removed = await runLifecycle(data, ["uninstall", "--remove"], "runtime-upgrade-remove");
+      expect(removed.code).toBe(0);
+      expect(existsSync(data)).toBe(false);
+
+      const reinstalled = await runInstall(data, "runtime-upgrade-reinstall");
+      expect(reinstalled.code).not.toBe(0);
+      expect(reinstalled.stderr).toContain("packaged connectd sidecar is missing");
+      expect(reinstalled.stderr).not.toContain(refusal);
+      expect(readFileSync(join(data, ".connect-owner"), "utf8")).toBe(ownershipMarker);
     });
   });
 });

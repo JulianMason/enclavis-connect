@@ -9,6 +9,7 @@ import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
+import { ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 
 export interface ProductionHost {
@@ -24,6 +25,9 @@ export interface ProductionHost {
 }
 
 export const composeProductionHost = async (): Promise<ProductionHost> => {
+  // This is the serving boundary. It must run before the owner lock, database
+  // or socket can create anything in a data directory being judged.
+  ensureOwnedDataDirectory();
   const lock = acquireOwnerLock(dataDirectory());
   let database: OwnerDatabase;
   try {

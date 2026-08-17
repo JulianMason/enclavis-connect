@@ -104,13 +104,13 @@ const validateWithSchema = (manifest, legacyArchive) => {
 };
 const requiredEvidence = ["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"];
 const readEvidence = (dir, evidence, name) => { const path = `evidence/${name}`; if (!evidence.has(path)) fail(`required evidence is not listed: ${path}`); return parse(join(dir, path)); };
-const checkScreenshot = (dir, evidence, tauri) => {
-  const path = tauri.screenshot_evidence;
-  if (!safe(path) || !evidence.has(path)) fail("Tauri screenshot is not a listed evidence file");
+const checkScreenshot = (dir, evidence, label, path, expectedDigest) => {
+  if (!safe(path) || !evidence.has(path)) fail(`${label} screenshot is not a listed evidence file`);
   const bytes = readFileSync(join(dir, path));
   const image = decodePng(bytes);
-  if (!image.nonUniform) fail("Tauri screenshot pixels are uniform");
-  if (image.width < 200 || image.height < 100 || tauri.screenshot_sha256 !== fileSha(join(dir, path))) fail("Tauri screenshot digest or dimensions are not content-bound");
+  if (!image.nonUniform) fail(`${label} screenshot pixels are uniform`);
+  const digest = fileSha(join(dir, path));
+  if (image.width < 200 || image.height < 100 || evidence.get(path)?.sha256 !== digest || (expectedDigest !== undefined && expectedDigest !== digest)) fail(`${label} screenshot digest or dimensions are not content-bound`);
 };
 const decodePng = (bytes) => {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -293,6 +293,35 @@ const checkBundle = async (dir, tierB) => {
     const foregroundStatusSnapshotPresent = tauri.foreground_status_snapshot !== null && typeof tauri.foreground_status_snapshot === "object" && !Array.isArray(tauri.foreground_status_snapshot);
     const foregroundStatusSnapshotDigest = foregroundStatusSnapshotPresent ? sha(JSON.stringify(tauri.foreground_status_snapshot)) : null;
     const unavailableProjection = { daemon: "connectd is unavailable", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", transport: "Waiting for the one local owner" };
+    const parseRenderedTextProjection = (text, label, observedIndicator, observedColor) => {
+      if (typeof text !== "string") fail(`${label} raw rendered text is missing`);
+      const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+      const find = (field, pattern) => {
+        const matches = lines.filter((line) => pattern.test(line));
+        if (matches.length !== 1) fail(`${label} raw rendered observation does not contain exactly one ${field} line`);
+        return matches[0];
+      };
+      const sectionValue = (field, pattern) => {
+        const sectionIndex = lines.findIndex((line) => line === field);
+        const value = sectionIndex >= 0 ? lines[sectionIndex + 1] : undefined;
+        if (value === undefined || !pattern.test(value)) fail(`${label} raw rendered observation does not contain a valid ${field} line`);
+        return value;
+      };
+      const daemon = find("daemon", /^connectd is (?:healthy|unavailable)$/);
+      const healthy = daemon === "connectd is healthy";
+      const projection = {
+        daemon,
+        connections: sectionValue("Connections", /^(?:Unavailable while connectd is stopped|\d+ models · \d+ tool sources)$/),
+        catalogue: sectionValue("Catalogue", /^(?:Unavailable while connectd is stopped|\d+ models · \d+ tools)$/),
+        agents: sectionValue("Agents", /^(?:Unavailable while connectd is stopped|\d+ attached agents)$/),
+        indicator: healthy ? "healthy" : "unavailable",
+        indicator_color: healthy ? "rgb(136, 213, 167)" : "rgb(224, 122, 122)",
+        transport: find("transport", /^(?:Waiting for the one local owner|.+ · database owner .+)$/),
+      };
+      if (observedIndicator !== undefined && observedIndicator !== projection.indicator) fail(`${label} raw rendered indicator disagrees with rendered text`);
+      if (observedColor !== undefined && observedColor !== projection.indicator_color) fail(`${label} raw rendered indicator color disagrees with rendered text`);
+      return projection;
+    };
     const deriveRenderedProjection = (snapshot, label) => {
       if (snapshot === null) return unavailableProjection;
       if (!snapshot || typeof snapshot !== "object" || Array.isArray(snapshot) || !snapshot.product || !snapshot.database || !snapshot.product.daemon || !snapshot.product.connections || !snapshot.product.catalogue || !snapshot.product.agentAccess || !Array.isArray(snapshot.product.connections.models) || !Array.isArray(snapshot.product.connections.toolSources) || !Array.isArray(snapshot.product.catalogue.models) || !Array.isArray(snapshot.product.catalogue.tools) || !Array.isArray(snapshot.product.agentAccess.agents) || typeof snapshot.product.daemon.status !== "string" || typeof snapshot.product.daemon.socketTransport !== "string" || typeof snapshot.database.owner !== "string") fail(`${label} raw status snapshot is incomplete`);
@@ -314,6 +343,11 @@ const checkBundle = async (dir, tierB) => {
       const expected = deriveRenderedProjection(snapshot, label);
       checkChecklist(`${label} projection derivation`, renderedProjectionFields.map((field) => ({ label: `${label}.${field}`, pass: actual[field] === expected[field], observed: actual[field], expected: expected[field] })));
       if (emptyProduct) checkEmptyProduct(label, snapshot);
+    };
+    const checkRenderedObservation = (label, snapshot, projection, renderedText, indicator, indicatorColor, emptyProduct) => {
+      const observed = parseRenderedTextProjection(renderedText, label, indicator, indicatorColor);
+      checkChecklist(`${label} raw rendered observation`, renderedProjectionFields.map((field) => ({ label: `${label}.${field}`, pass: observed[field] === projection[field], observed: observed[field], expected: projection[field] })));
+      checkDerivedProjection(label, snapshot, projection, emptyProduct);
     };
     if (version >= 5) {
       const browserProjection = requireRenderedProjection("browser", browser.rendered_projection);
@@ -400,8 +434,27 @@ const checkBundle = async (dir, tierB) => {
       checkDerivedProjection("recovery browser", recoveryObject.browser_status_snapshot, recoveryObject.browser_rendered_projection, true);
       checkDerivedProjection("recovery Tauri", recoveryObject.tauri_status_snapshot, recoveryObject.tauri_rendered_projection, true);
       checkDerivedProjection("npx browser", npx.status_snapshot, npx.rendered_projection, true);
+      checkRenderedObservation("initial browser", browser.browser_status_snapshot, browser.rendered_projection, browser.rendered_text);
+      checkRenderedObservation("initial Tauri", tauri.status_snapshot, tauri.rendered_projection, tauri.rendered_text, tauri.indicator_state);
+      const tauriPhases = [
+        { phase: "initial", companion: "evidence/tauri-refresh-proof.json", screenshot: "evidence/tauri-refresh-proof.png", snapshot: tauri.status_snapshot, projection: tauri.rendered_projection, emptyProduct: true, expectedDigest: tauri.screenshot_sha256 },
+        { phase: "recovery", companion: "evidence/tauri-recovered.json", screenshot: "evidence/tauri-recovered.png", snapshot: recoveryObject.tauri_status_snapshot, projection: recoveryObject.tauri_rendered_projection, emptyProduct: true },
+        { phase: "preserve", companion: "evidence/tauri-preserve.json", screenshot: "evidence/tauri-preserve.png", snapshot: tauri.unavailable_status_snapshot, projection: tauri.unavailable_rendered_projection, emptyProduct: false },
+        { phase: "remove", companion: "evidence/tauri-remove.json", screenshot: "evidence/tauri-remove.png", snapshot: tauri.unavailable_status_snapshot, projection: tauri.unavailable_rendered_projection, emptyProduct: false },
+      ];
+      if (tauri.screenshot_evidence !== "evidence/tauri-refresh-proof.png") fail("V6 initial Tauri screenshot is not bound to tauri-refresh-proof.png");
+      const expectedTauriEvidence = new Set(tauriPhases.flatMap((phase) => [phase.companion, phase.screenshot]));
+      const actualTauriScreenshots = new Set([...evidence.keys()].filter((path) => path.endsWith(".png")));
+      const actualTauriCompanions = new Set([...evidence.keys()].filter((path) => path.startsWith("evidence/tauri-") && path.endsWith(".json") && path !== "evidence/tauri-ui.json"));
+      if (actualTauriScreenshots.size !== 4 || actualTauriCompanions.size !== 4 || [...expectedTauriEvidence].some((path) => !(path.endsWith(".png") ? actualTauriScreenshots : actualTauriCompanions).has(path)) || [...actualTauriScreenshots].some((path) => !expectedTauriEvidence.has(path)) || [...actualTauriCompanions].some((path) => !expectedTauriEvidence.has(path))) fail("V6 Tauri phase evidence must be exactly the four bound companions and screenshots");
+      for (const phase of tauriPhases) {
+        const companion = readEvidence(dir, evidence, phase.companion.replace(/^evidence\//, ""));
+        if (companion.screenshot_path !== phase.screenshot) fail(`${phase.phase} Tauri companion is not bound to its exact screenshot`);
+        checkScreenshot(dir, evidence, `${phase.phase} Tauri`, phase.screenshot, phase.expectedDigest);
+        checkRenderedObservation(`${phase.phase} Tauri`, phase.snapshot, phase.projection, companion.rendered_text, companion.indicator_state, companion.indicator_color, phase.emptyProduct);
+      }
     }
-   checkScreenshot(dir, evidence, tauri);
+   if (version < 6) checkScreenshot(dir, evidence, "Tauri", tauri.screenshot_evidence, tauri.screenshot_sha256);
   if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
     const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
     const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));

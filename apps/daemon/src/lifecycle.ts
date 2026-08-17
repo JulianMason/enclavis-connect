@@ -1,11 +1,12 @@
 import { isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, normalize } from "node:path";
-import { isConnectDatabase } from "../../../packages/connect/src/internal/persistence/owner-database.js";
+import { join } from "node:path";
+import { isConnectDatabase, dataDirectory } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 
@@ -16,9 +17,6 @@ const launchAgentLabel = (() => {
   if (!/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate)) throw new Error("test launch label must be com.enclavis.connect.test.<suffix>");
   return candidate;
 })();
-const ownershipMarkerName = ".connect-owner";
-const ownershipMarker = "Enclavis Connect owned data directory v1\n";
-const dataDirectory = (): string => process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect");
 const socketPath = (): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
 const launchAgentPath = (): string => join(homedir(), "Library", "LaunchAgents", `${launchAgentLabel}.plist`);
 const launchDomain = (): string => `gui/${process.getuid?.() ?? ""}`;
@@ -29,73 +27,17 @@ const sidecarPath = (): string => {
 };
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const lockPath = () => ownerLockPath(dataDirectory());
-const markerPath = () => join(dataDirectory(), ownershipMarkerName);
 const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c0.0";
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
 // Short-lived installer serialization only; daemon ownership remains the
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
-const lifecycleLockPath = () => join(dataDirectory(), "connectd-lifecycle.sqlite");
-const ownershipClaimName = (pid: number): string => `${ownershipMarkerName}.tmp-${pid}`;
-const isOwnershipClaimName = (name: string): boolean => /^\.connect-owner\.tmp-\d+$/.test(name);
-const ownedStatePaths = (directoryEntries: readonly string[] = []): readonly string[] => {
-  const data = dataDirectory();
-  return [
-    markerPath(),
-    ...directoryEntries.filter(isOwnershipClaimName).map((entry) => join(data, entry)),
-    join(data, "connect.sqlite"),
-    join(data, "connect.sqlite-wal"),
-    join(data, "connect.sqlite-shm"),
-    join(data, "connect.sqlite-journal"),
-    socketPath(),
-    lockPath(),
-    lifecycleLockPath(),
-    join(data, "connectd-lifecycle.sqlite-wal"),
-    join(data, "connectd-lifecycle.sqlite-shm"),
-    join(data, "connectd-lifecycle.sqlite-journal"),
-    join(data, "connectd-owner.sqlite-wal"),
-    join(data, "connectd-owner.sqlite-shm"),
-    join(data, "connectd-owner.sqlite-journal"),
-    installedSidecarPath(),
-    runtimeManifestPath(),
-    join(data, "connectd.log"),
-    join(data, "connectd.error.log"),
-  ];
-};
-
-const assertNarrowDataDirectory = (): string => {
-  const path = normalize(dataDirectory());
-  if (!isAbsolute(path)) throw new Error("Connect data directory must be absolute");
-  const broad = new Set([normalize("/"), normalize(homedir()), normalize(join(homedir(), "Library")), normalize(join(homedir(), "Library", "Application Support")), normalize("/tmp")]);
-  if (broad.has(path)) throw new Error(`refusing broad Connect data directory ${path}`);
-  return path;
-};
-
-const ensureOwnedDataDirectory = (): void => {
-  const path = assertNarrowDataDirectory();
-  if (existsSync(path) && !lstatSync(path).isDirectory()) throw new Error(`Connect data path is not a directory: ${path}`);
-  mkdirSync(path, { recursive: true, mode: 0o700 });
-  const marker = markerPath();
-  if (existsSync(marker)) {
-    if (readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
-    return;
-  }
-  const entries = readdirSync(path);
-  const ownedPaths = new Set(ownedStatePaths(entries));
-  // Finder metadata is harmless but not Connect-owned, so tolerate only this exact entry.
-  const foreignEntries = entries.filter((entry) => entry !== ".DS_Store" && !ownedPaths.has(join(path, entry)));
-  if (foreignEntries.length !== 0) throw new Error(`refusing unowned non-empty Connect data directory: ${path}`);
-  const temporary = join(path, ownershipClaimName(process.pid));
-  writeFileSync(temporary, ownershipMarker, { mode: 0o600, flag: "wx" });
-  try {
-    try { linkSync(temporary, marker); }
-    catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
-  } finally {
-    try { unlinkSync(temporary); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  }
-  if (!existsSync(marker) || readFileSync(marker, "utf8") !== ownershipMarker) throw new Error(`Connect data directory marker is invalid: ${marker}`);
-};
+const markerPath = () => connectDataMarkerPath(dataDirectory());
+const lifecycleLockPath = () => connectDataLifecycleLockPath(dataDirectory());
+export const launchAgentTemporaryPath = (path: string): string => `${path}.tmp-${process.pid}`;
+const launchAgentTemporaryPattern = (): RegExp => new RegExp(`^${launchAgentPath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.tmp-\\d+$`);
+export const isConnectOwnedLaunchAgentPath = (path: string): boolean => path === launchAgentPath() || launchAgentTemporaryPattern().test(path);
 
 const launchctl = async (args: readonly string[], allowFailure = false): Promise<string> => {
   try { return await runOwnedCommand("launchctl", [...args], { encoding: "utf8", timeoutMs: 5_000, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
@@ -139,7 +81,7 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
 };
 
 const writeValidatedPlist = async (path: string, content: string): Promise<void> => {
-  const temporary = `${path}.tmp-${process.pid}`;
+  const temporary = launchAgentTemporaryPath(path);
   writeFileSync(temporary, content, { mode: 0o600, flag: "wx" });
   try {
     await runOwnedCommand("plutil", ["-lint", temporary], { timeoutMs: 5_000, label: "daemon lifecycle plist validation", stdio: "ignore" });
@@ -150,7 +92,8 @@ const writeValidatedPlist = async (path: string, content: string): Promise<void>
   }
 };
 
-const waitForSettlement = async (timeout = 5_000, requireUnloaded = true): Promise<void> => {
+const waitForSettlement = async (timeout = 5_000, requireUnloaded = true, allowDataCleanup = true): Promise<void> => {
+  if (!allowDataCleanup) return;
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     if ((!requireUnloaded || !(await loaded())) && !existsSync(socketPath()) && !ownerLockIsHeld(dataDirectory())) return;
@@ -183,8 +126,8 @@ const waitForSocket = async (timeout = 5_000): Promise<void> => {
 };
 
 const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => {
-  assertNarrowDataDirectory();
-  const path = lifecycleLockPath(); mkdirSync(dataDirectory(), { recursive: true, mode: 0o700 });
+  assertOwnedDataDirectory();
+  const path = lifecycleLockPath();
   const deadline = Date.now() + 5_000; let database: DatabaseSync | undefined;
   while (Date.now() < deadline) {
     try { database = new DatabaseSync(path); chmodSync(path, 0o600); database.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); break; }
@@ -257,44 +200,61 @@ const openBrowser = async (): Promise<void> => {
   process.stdout.write(`${url}\n`);
 };
 
-const stop = async (): Promise<void> => {
+const stop = async (ownedData: boolean): Promise<void> => {
+  if (ownedData) assertOwnedDataDirectory();
   if (await loaded()) {
     await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
     await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   }
-  await waitForSettlement(15_000, true);
+  await waitForSettlement(15_000, true, ownedData);
 };
 
-const uninstall = async (removeState: boolean): Promise<void> => {
-  await stop();
-  // Remove the desired KeepAlive registration before waiting; otherwise
-  // launchd may immediately re-adopt the process while it is settling.
-  if (existsSync(launchAgentPath())) unlinkSync(launchAgentPath());
-  let settlementError: unknown;
-  try { await waitForSettlement(15_000, true); } catch (error) { settlementError = error; }
-  // Uninstall owns the registration independently of database validity. A
-  // corrupt/missing DB must not strand a LaunchAgent even when the failed
-  // process leaves a bounded stale owner record behind.
-  if (settlementError) throw settlementError;
-  if (removeState) {
-    assertNarrowDataDirectory();
-    const data = dataDirectory();
-    if (!existsSync(data)) return;
-    const database = join(data, "connect.sqlite");
-    const owned = existsSync(markerPath()) && readFileSync(markerPath(), "utf8") === ownershipMarker;
-    const validDatabase = !existsSync(database) || isConnectDatabase(database);
-    if (!owned || !validDatabase) throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
-    // The marker is the authority for a retry, so it is deliberately deleted
-    // last. A failed exact-path deletion leaves the marker and permits a safe
-    // retry without ever broad-recursing through user data.
-    for (const path of ownedStatePaths(readdirSync(data)).filter((path) => path !== markerPath() && path !== lifecycleLockPath())) {
-      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    }
-    try { unlinkSync(markerPath()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    try { rmdirSync(runtimeDirectory()); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
-    try { rmdirSync(join(data, "runtime")); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT" && (error as NodeJS.ErrnoException).code !== "ENOTEMPTY") throw error; }
-    if (existsSync(data) && readdirSync(data).length === 0) rmdirSync(data);
+const removeLaunchAgentRegistration = (): void => {
+  const directory = join(homedir(), "Library", "LaunchAgents");
+  if (!existsSync(directory) || !lstatSync(directory).isDirectory()) return;
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry);
+    if (!isConnectOwnedLaunchAgentPath(path)) continue;
+    try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
   }
+};
+
+const removePath = (path: string): void => {
+  try {
+    const stat = lstatSync(path);
+    if (stat.isDirectory() && !stat.isSymbolicLink()) rmdirSync(path);
+    else unlinkSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+};
+
+const lifecycleLockPaths = (): readonly string[] => [lifecycleLockPath(), `${lifecycleLockPath()}-wal`, `${lifecycleLockPath()}-shm`, `${lifecycleLockPath()}-journal`];
+
+const removeOwnedState = async (): Promise<void> => {
+  const data = dataDirectory();
+  if (!existsSync(data)) return;
+  const database = join(data, "connect.sqlite");
+  if (!existsSync(markerPath()) || readFileSync(markerPath(), "utf8") !== ownershipMarker || (existsSync(database) && !isConnectDatabase(database))) {
+    throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
+  }
+  const deferred = new Set(lifecycleLockPaths());
+  for (const path of listExistingConnectOwnedDataPaths(data)) {
+    if (path === markerPath() || deferred.has(path)) continue;
+    removePath(path);
+  }
+  // The marker is intentionally retained until the lifecycle lease files have
+  // been released and every other policy-owned path has disappeared.
+};
+
+const finishOwnedStateRemoval = (): void => {
+  const data = dataDirectory();
+  for (const path of lifecycleLockPaths()) removePath(path);
+  if (!existsSync(data)) return;
+  const remaining = listExistingConnectOwnedDataPaths(data).filter((path) => path !== markerPath());
+  if (remaining.length !== 0) throw new Error(`Connect state removal incomplete; ownership marker retained with owned paths: ${remaining.join(", ")}`);
+  removePath(markerPath());
+  if (existsSync(data) && readdirSync(data).length === 0) removePath(data);
 };
 
 /** The only host lifecycle interface. */
@@ -304,16 +264,28 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
-  else if (command === "stop") { if (existsSync(dataDirectory())) await withLifecycleLock(stop); else await stop(); }
+  else if (command === "stop") {
+    const owned = inspectConnectDataDirectory() === "owned";
+    if (owned) await withLifecycleLock(() => stop(true)); else await stop(false);
+  }
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
     if (remove === preserve) throw new Error("usage: connectd lifecycle uninstall --preserve | --remove");
-    if (existsSync(dataDirectory())) await withLifecycleLock(() => uninstall(remove)); else await uninstall(remove);
-    if (remove) for (const path of [lifecycleLockPath(), `${lifecycleLockPath()}-wal`, `${lifecycleLockPath()}-shm`, `${lifecycleLockPath()}-journal`]) {
-      try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const owned = inspectConnectDataDirectory() === "owned";
+    await stop(owned);
+    // Registration cleanup is safe even when the data directory is corrupt or
+    // foreign; no data-local lock, socket cleanup, or directory mutation occurs
+    // on that path.
+    removeLaunchAgentRegistration();
+    if (remove) {
+      if (!owned) {
+        if (!existsSync(dataDirectory())) return true;
+        throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
+      }
+      await withLifecycleLock(removeOwnedState);
+      finishOwnedStateRemoval();
     }
-    if (remove && existsSync(dataDirectory()) && readdirSync(dataDirectory()).length === 0) rmdirSync(dataDirectory());
   } else if (command === "status") {
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: dataDirectory() })}\n`);
   } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
