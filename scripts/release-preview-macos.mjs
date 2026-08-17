@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { digestUiFiles } from "./ui-build-digest.mjs";
+import { homedir } from "node:os";
+import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { assertCleanTrackedTree } from "./release-source.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -13,11 +14,27 @@ const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavi
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
-const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 const resourceProfilePath = join(root, "docs/live-proof/resource-profile-v1.json");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return hash(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`cannot hash non-file artifact ${path}`); return hash(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
 const fileSize = (path) => { const stat = lstatSync(path); if (stat.isFile()) return stat.size; if (!stat.isDirectory()) throw new Error(`cannot size non-file artifact ${path}`); return readdirSync(path).reduce((sum, name) => sum + fileSize(join(path, name)), 0); };
+const regularFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => { const path = join(directory, entry.name); const relativePath = prefix ? join(prefix, entry.name) : entry.name; return entry.isDirectory() ? regularFiles(path, relativePath) : entry.isFile() ? [{ path, relativePath }] : []; });
+const countMatches = (value, pattern) => [...value.matchAll(pattern)].length;
+const assertPrivatePathsAbsent = () => {
+  const homeBytes = Buffer.from(homedir());
+  const homeRule = "exact os.homedir() bytes";
+  const shapedRule = "private cargo or rustup path";
+  const findings = [];
+  for (const { path, relativePath } of regularFiles(app)) {
+    const bytes = readFileSync(path);
+    const latin1 = bytes.toString("latin1");
+    const homeCount = homeBytes.length === 0 ? 0 : countMatches(latin1, new RegExp(homedir().replace(/[.*+?^${}()|[\\]\\]/g, "\\$&"), "g"));
+    if (homeCount) findings.push(`${relativePath}: ${homeRule} (matches=${homeCount})`);
+    const shapedCount = countMatches(latin1, /(?:Users|home)\/[^/]+\/\.(?:cargo|rustup)\//g);
+    if (shapedCount) findings.push(`${relativePath}: ${shapedRule} (matches=${shapedCount})`);
+  }
+  if (findings.length) throw new Error(`preview app contains private build paths:\n${findings.join("\n")}`);
+};
 const run = (file, args) => execFileSync(file, args, { cwd: root, stdio: "inherit" });
 const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
@@ -33,6 +50,7 @@ assertCleanTrackedTree(root, "after desktop compilation");
 run("cargo", ["test", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml", "--locked", "--lib", "--features", "tauri/custom-protocol", "tests::production_context_embeds_exact_ui_source_bytes", "--", "--ignored", "--exact"]);
 assertCleanTrackedTree(root, "after release compilation");
 if (!existsSync(appSidecar) || !existsSync(dmg)) throw new Error("Tauri preview build did not produce both the app sidecar and DMG");
+assertPrivatePathsAbsent();
 copyFileSync(appSidecar, canonicalSidecar);
 copyFileSync(appSidecar, join(root, "packages/connect/dist/runtime/connectd-macos-arm64"));
 run("pnpm", ["--filter", "enclavis-connect", "pack", "--pack-destination", "artifacts"]);

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 describe("preview release source binding", () => {
-  it("fails closed on tracked worktree edits while ignoring untracked evidence", () => {
+  it("fails closed on tracked edits and untracked release inputs while allowing proof evidence", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-release-source-"));
     temporaryRepositories.push(directory);
     execFileSync("git", ["init", "-q"], { cwd: directory });
@@ -23,8 +23,11 @@ describe("preview release source binding", () => {
     execFileSync("git", ["commit", "-qm", "initial"], { cwd: directory });
 
     expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
-    writeFileSync(join(directory, "untracked-evidence.json"), "allowed\n");
+    mkdirSync(join(directory, "docs/live-proof/C0/new-proof"), { recursive: true });
+    writeFileSync(join(directory, "docs/live-proof/C0/new-proof/manifest.json"), "allowed\n");
     expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
+    writeFileSync(join(directory, "untracked-source.txt"), "must be rejected\n");
+    expect(() => assertCleanTrackedTree(directory, "before generation")).toThrow(/untracked non-ignored files:[\s\S]*untracked-source\.txt/);
     writeFileSync(join(directory, "source.txt"), "tampered\n");
     expect(() => assertCleanTrackedTree(directory, "before generation")).toThrow(/clean tracked worktree/);
   });

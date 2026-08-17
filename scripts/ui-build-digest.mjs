@@ -1,3 +1,4 @@
 import { createHash } from "node:crypto";
 
+export const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 export const digestUiFiles = (files) => createHash("sha256").update(files.map(({ name, content }) => `${name}\0${content}`).join("\0")).digest("hex");

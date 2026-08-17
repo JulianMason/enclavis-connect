@@ -399,7 +399,6 @@ fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
 
 #[tauri::command]
 fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
-    if action == "install" || action == "start" { return invoke_sidecar(&app, &[action.as_str()]); }
     let args = lifecycle_args(&action).ok_or_else(|| "unsupported Connect lifecycle action".to_string())?;
     invoke_sidecar(&app, args)
 }
@@ -578,6 +577,16 @@ mod tests {
         assert_eq!(last, 1);
         assert!(accept_reported_generation(&mut last, 3).is_ok());
         assert_eq!(last, 3);
+    }
+
+    #[test]
+    fn webview_lifecycle_actions_are_exactly_the_generated_contract() {
+        for (action, expected) in [("stop", vec!["stop"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
+            assert_eq!(super::lifecycle_args(action).map(|args| args.to_vec()), Some(expected));
+        }
+        for action in ["install", "start", "unknown"] {
+            assert!(super::lifecycle_args(action).is_none(), "webview action {action} must be rejected");
+        }
     }
 
     #[test]

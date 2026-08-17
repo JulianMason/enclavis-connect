@@ -19,28 +19,31 @@ const makeRichPass = () => { const fixture = makePassShape(); const inventory = 
 const makeCurrentRichPass = () => {
   const fixture = makeRichPass();
   const inventory = JSON.parse(readFileSync(join(fixture.bundle, "artifact_inventory.json"), "utf8"));
-  const healthyStatus = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: [], toolSources: [] }, catalogue: { models: [], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" } };
+  const healthyStatus = { schema: "ControlStatusV1", product: { schema: "ProductProjectionV1", daemon: { status: "healthy", mode: "empty", socketTransport: "unix-domain" }, connections: { schema: "ConnectionSnapshotV1", authorityId: "local", status: "empty", generation: 0, models: [], toolSources: [] }, catalogue: { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] }, agentAccess: { schema: "AgentSnapshotV1", status: "empty", agents: [] } }, database: { owner: "connectd", schemaVersion: 1 }, credentialStore: { mode: "os-credential-store", available: true, secretMaterialRead: false }, browser: { origin: "http://127.0.0.1:12345", transport: "authenticated-same-origin" } };
   const healthyProjection = { daemon: "connectd is healthy", connections: "0 models · 0 tool sources", catalogue: "0 models · 0 tools", agents: "0 attached agents", indicator: "healthy", indicator_color: "rgb(136, 213, 167)", transport: "unix-domain · database owner connectd" };
   const unavailableProjection = { daemon: "connectd is unavailable", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", transport: "Waiting for the one local owner" };
   const digest = (value: unknown) => sha(JSON.stringify(value));
   const write = (name: string, value: unknown) => writeFileSync(join(fixture.bundle, `evidence/${name}`), `${JSON.stringify(value)}\n`);
   const browser = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-browser.json"), "utf8"));
-  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256 });
+  Object.assign(browser, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", browser_status_snapshot: healthyStatus, browser_status_snapshot_digest: digest(healthyStatus), foreground_status_snapshot: healthyStatus, foreground_status_snapshot_digest: digest(healthyStatus), exact_ui_build_sha256: inventory.ui_build_sha256, initial_status_generation: 1, initial_completed_request_count: 1, foreground_baseline_status_generation: 2, foreground_baseline_completed_request_count: 2, foreground_status_generation: 3, foreground_completed_request_count: 3, browser_request_trace: { status: 3, inFlight: 0, maxInFlight: 1, completedRequestCount: 3, completedGeneration: 3, requests: [1, 2, 3].map((generation) => ({ request_id: `request-${generation}`, generation, outcome: "finished", http_status: 200, body: healthyStatus })) } });
   write("public-browser.json", browser);
   const tauri = JSON.parse(readFileSync(join(fixture.bundle, "evidence/tauri-ui.json"), "utf8"));
   Object.assign(tauri, { rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, unavailable_status_snapshot: null, rendered_text: "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents", status_snapshot: healthyStatus, foreground_status_snapshot: healthyStatus, foreground_status_snapshot_present: true, foreground_status_snapshot_digest: digest(healthyStatus), tauri_status_snapshot_digest: digest(healthyStatus), exact_app_executable_sha256: inventory.app_executable_sha256, exact_sidecar_sha256: inventory.daemon_sidecar_sha256, exact_ui_build_sha256: inventory.ui_build_sha256, screenshot_evidence: "evidence/tauri-refresh-proof.png", screenshot_sha256: sha("phase-initial"), foreground_indicator_state: "healthy", indicator_state: "healthy" });
   write("tauri-ui.json", tauri);
   const lifecycle = JSON.parse(readFileSync(join(fixture.bundle, "evidence/lifecycle.json"), "utf8"));
   lifecycle.recovery = { browser_status_snapshot: healthyStatus, browser_rendered_projection: healthyProjection, tauri_status_snapshot: healthyStatus, tauri_rendered_projection: healthyProjection };
-  Object.assign(lifecycle, { owner_before_pid: 10, owner_after_browser_quit_pid: 10, recovered_pid: 11, owner_after_tauri_quit_pid: 11 });
+  Object.assign(lifecycle, { owner_before_pid: 11, owner_after_browser_quit_pid: 11, recovered_pid: 12, owner_after_tauri_quit_pid: 12 });
   write("lifecycle.json", lifecycle);
   const owner = JSON.parse(readFileSync(join(fixture.bundle, "evidence/owner-snapshots.json"), "utf8"));
   Object.assign(owner, { browser: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, tauri: { digest: digest(healthyStatus), daemon_status: "healthy", indicator_state: "healthy" }, recovery: { digest: digest(lifecycle.recovery) } });
   write("owner-snapshots.json", owner);
   const npx = JSON.parse(readFileSync(join(fixture.bundle, "evidence/npx-real-browser-open.json"), "utf8"));
   const healthyRenderedText = "connectd is healthy\nunix-domain · database owner connectd\nConnections\n0 models · 0 tool sources\nCatalogue\n0 models · 0 tools\nAgents\n0 attached agents";
-  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, rendered_text: healthyRenderedText, owner: "connectd" });
+  Object.assign(npx, { status_snapshot: healthyStatus, rendered_projection: healthyProjection, rendered_text: healthyRenderedText, owner: "connectd", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", default_browser_open_suppressed: true, loopback_url_returned: true, browser_observer: "Chrome" });
   write("npx-real-browser-open.json", npx);
+  const transcript = JSON.parse(readFileSync(join(fixture.bundle, "evidence/public-transcript.json"), "utf8"));
+  transcript.command_forms = ["npm install <exact-tgz>", "installed enclavis-connect open", "npx --yes --package <exact-tgz> -- enclavis-connect open", "open -na <installed-app>"];
+  write("public-transcript.json", transcript);
   const phaseText = {
     healthy: healthyRenderedText,
     unavailable: "connectd is unavailable\nWaiting for the one local owner\nConnections\nUnavailable while connectd is stopped\nCatalogue\nUnavailable while connectd is stopped\nAgents\nUnavailable while connectd is stopped",
@@ -65,11 +68,13 @@ const makeCurrentRichPass = () => {
   const acceptancePath = join(fixture.bundle, "evidence/acceptance-observations.json");
   const acceptance = JSON.parse(readFileSync(acceptancePath, "utf8"));
   acceptance.preflight = preflight;
+  acceptance.process_executable_hashes.recovery.daemon.pid = 12;
+  acceptance.listener_observations.recovery = { ...acceptance.listener_observations.recovery, daemon_pid: 12, connections: ["connectd 12 user 9u IPv4 0 0 TCP 127.0.0.1:12345 (LISTEN)"], observations: [{ pid: 12, loopback: true, listening: true }] };
   write("acceptance-observations.json", acceptance);
   const manifestPath = join(fixture.bundle, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-  manifest.schema = "LiveProofV6";
-  manifest.acceptance_observations.preflight = preflight;
+  manifest.schema = "LiveProofV7";
+  manifest.acceptance_observations = acceptance;
   manifest.host_adapters = { browser: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, real_browser_observer: "Chrome CDP" }, tauri: { status: "pass", database_owner: "connectd", ui_build_sha256: inventory.ui_build_sha256, rendered_projection: healthyProjection, foreground_rendered_projection: healthyProjection, unavailable_rendered_projection: unavailableProjection, launch_services: true } };
   manifest.evidence_files = manifest.evidence_files.filter((entry: { path: string }) => !["evidence/tauri.png", "evidence/tauri.json"].includes(entry.path));
   for (const [name] of phaseData) manifest.evidence_files.push({ path: `evidence/${name}.json`, sha256: sha(readFileSync(join(fixture.bundle, `evidence/${name}.json`))) }, { path: `evidence/${name}.png`, sha256: sha(readFileSync(join(fixture.bundle, `evidence/${name}.png`))) });

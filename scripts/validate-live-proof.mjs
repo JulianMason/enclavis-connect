@@ -30,6 +30,7 @@ const schemas = new Map([
   ["LiveProofV4", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v4.schema.json"), "utf8"))],
   ["LiveProofV5", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v5.schema.json"), "utf8"))],
   ["LiveProofV6", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v6.schema.json"), "utf8"))],
+  ["LiveProofV7", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v7.schema.json"), "utf8"))],
 ]);
 const safe = (path) => typeof path === "string" && path.length > 0 && !path.startsWith("/") && !path.includes("\\") && !path.split("/").includes("..") && !path.split("/").includes("");
 const within = (base, path) => { const resolved = resolve(base, path); return resolved === resolve(base) || resolved.startsWith(`${resolve(base)}${sep}`); };
@@ -51,7 +52,7 @@ const contains = (value, predicate) => Array.isArray(value) ? value.some((entry)
 const indicatorForStatus = (status) => status === "healthy" ? "healthy" : "unavailable";
 const currentTranscriptVersion = 3;
 const transcriptVersion = (schema) => typeof schema === "string" ? Number(schema.match(/^C0PublicTranscriptV(\d+)$/)?.[1] ?? 0) : 0;
-const currentLiveProofVersion = 6;
+const currentLiveProofVersion = 7;
 const liveProofVersion = (schema) => Number(schema.match(/^LiveProofV(\d+)$/)?.[1] ?? 0);
 const checkIndicator = (value, status, label, required) => { if (required && value === undefined) fail(`${label} indicator is missing`); if (value !== undefined && value !== indicatorForStatus(status)) fail(`${label} indicator disagrees with daemon status`); };
 const observedValue = (value) => value === undefined ? "<missing>" : value;
@@ -95,6 +96,8 @@ const checkCrossHostAgreement = (label, browserSnapshot, tauriSnapshot, browserP
   { label: `${label}.product_snapshot`, pass: equal(browserSnapshot?.product, tauriSnapshot?.product), observed: equal(browserSnapshot?.product, tauriSnapshot?.product), expected: true },
   { label: `${label}.rendered_projection`, pass: equal(full ? browserProjection : legacyRenderedAgreement(browserProjection), full ? tauriProjection : legacyRenderedAgreement(tauriProjection)), observed: equal(full ? browserProjection : legacyRenderedAgreement(browserProjection), full ? tauriProjection : legacyRenderedAgreement(tauriProjection)), expected: true },
 ]);
+const exactNpxCommand = "npx --yes --package <exact-tgz> -- enclavis-connect open";
+const exactTranscriptCommandForms = ["npm install <exact-tgz>", "installed enclavis-connect open", exactNpxCommand, "open -na <installed-app>"];
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 const rejectPrivateData = (value, label) => {
   const text = typeof value === "string" ? value : JSON.stringify(value);
@@ -102,10 +105,11 @@ const rejectPrivateData = (value, label) => {
 };
 const validateWithSchema = (manifest, legacyArchive) => {
   if (legacyArchive) return;
-   const schema = schemas.get(manifest.schema);
+  const schema = schemas.get(manifest.schema);
   if (!schema) fail(`unsupported live proof schema ${manifest.schema}`);
   const ajv = new Ajv({ allErrors: true, strict: false });
   addFormats(ajv);
+  if (manifest.schema === "LiveProofV7") ajv.addSchema(schemas.get("LiveProofV6"));
   const validate = ajv.compile(schema);
   if (!validate(manifest)) fail(`manifest schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
@@ -359,6 +363,17 @@ const checkBundle = async (dir, tierB) => {
       { label: `${label}.daemon.socketTransport`, pass: snapshot?.product?.daemon?.socketTransport === "unix-domain", observed: snapshot?.product?.daemon?.socketTransport, expected: "unix-domain" },
       { label: `${label}.database.owner`, pass: snapshot?.database?.owner === "connectd", observed: snapshot?.database?.owner, expected: "connectd" },
     ]);
+    const checkControlStatus = (label, snapshot) => checkChecklist(`${label} ControlStatusV1`, [
+      { label: `${label}.schema`, pass: snapshot?.schema === "ControlStatusV1", observed: snapshot?.schema, expected: "ControlStatusV1" },
+      { label: `${label}.product.schema`, pass: snapshot?.product?.schema === "ProductProjectionV1", observed: snapshot?.product?.schema, expected: "ProductProjectionV1" },
+      { label: `${label}.product.daemon`, pass: snapshot?.product?.daemon?.status === "healthy" && snapshot.product.daemon.mode === "empty" && snapshot.product.daemon.socketTransport === "unix-domain", observed: snapshot?.product?.daemon, expected: { status: "healthy", mode: "empty", socketTransport: "unix-domain" } },
+      { label: `${label}.product.connections`, pass: snapshot?.product?.connections?.schema === "ConnectionSnapshotV1" && snapshot.product.connections.authorityId === "local" && snapshot.product.connections.status === "empty" && snapshot.product.connections.generation === 0 && Array.isArray(snapshot.product.connections.models) && snapshot.product.connections.models.length === 0 && Array.isArray(snapshot.product.connections.toolSources) && snapshot.product.connections.toolSources.length === 0, observed: snapshot?.product?.connections, expected: "empty local connection snapshot at generation 0" },
+      { label: `${label}.product.catalogue`, pass: snapshot?.product?.catalogue?.schema === "CatalogueSnapshotV1" && snapshot.product.catalogue.status === "empty" && snapshot.product.catalogue.authorityRevision === 0 && Array.isArray(snapshot.product.catalogue.models) && snapshot.product.catalogue.models.length === 0 && Array.isArray(snapshot.product.catalogue.tools) && snapshot.product.catalogue.tools.length === 0, observed: snapshot?.product?.catalogue, expected: "empty catalogue snapshot at revision 0" },
+      { label: `${label}.product.agentAccess`, pass: snapshot?.product?.agentAccess?.schema === "AgentSnapshotV1" && snapshot.product.agentAccess.status === "empty" && Array.isArray(snapshot.product.agentAccess.agents) && snapshot.product.agentAccess.agents.length === 0, observed: snapshot?.product?.agentAccess, expected: "empty agent snapshot" },
+      { label: `${label}.database`, pass: snapshot?.database?.owner === "connectd" && snapshot.database.schemaVersion === 1, observed: snapshot?.database, expected: { owner: "connectd", schemaVersion: 1 } },
+      { label: `${label}.credentialStore`, pass: snapshot?.credentialStore?.mode === "os-credential-store" && snapshot.credentialStore.available === true && snapshot.credentialStore.secretMaterialRead === false, observed: snapshot?.credentialStore, expected: { mode: "os-credential-store", available: true, secretMaterialRead: false } },
+      { label: `${label}.browser`, pass: /^http:\/\/127\.0\.0\.1:\d+$/.test(snapshot?.browser?.origin ?? "") && snapshot.browser.transport === "authenticated-same-origin", observed: snapshot?.browser, expected: "authenticated same-origin loopback browser" },
+    ]);
     const checkDerivedProjection = (label, snapshot, projection, emptyProduct) => {
       const actual = requireRenderedProjection(label, projection);
       const expected = deriveRenderedProjection(snapshot, label);
@@ -493,6 +508,55 @@ const checkBundle = async (dir, tierB) => {
         checkRenderedObservation(`${phase.phase} Tauri`, phase.snapshot, phase.projection, companion.rendered_text, companion.indicator_state, companion.indicator_color, phase.emptyProduct);
         checkScreenshotState(`${phase.phase} Tauri`, image, phase.projection, companion, tauri.unavailable_rendered_projection);
       }
+    }
+    if (version >= 7) {
+      const trace = browser.browser_request_trace;
+      const requests = Array.isArray(trace?.requests) ? trace.requests : [];
+      const foregroundBrowserDigest = sha(JSON.stringify(browser.foreground_status_snapshot));
+      const foregroundTauriDigest = sha(JSON.stringify(tauri.foreground_status_snapshot));
+      checkChecklist("V7 browser generation and terminal trace", [
+        { label: "browser.browser_request_trace.status", pass: Number.isInteger(trace?.status) && trace.status > 0, observed: trace?.status, expected: "positive integer" },
+        { label: "browser.browser_request_trace.inFlight", pass: trace?.inFlight === 0, observed: trace?.inFlight, expected: 0 },
+        { label: "browser.browser_request_trace.maxInFlight", pass: trace?.maxInFlight === 1, observed: trace?.maxInFlight, expected: 1 },
+        { label: "browser.browser_request_trace.completedRequestCount", pass: trace?.completedRequestCount === trace?.status, observed: trace?.completedRequestCount, expected: trace?.status },
+        { label: "browser.browser_request_trace.requests", pass: requests.length === trace?.status, observed: requests.length, expected: trace?.status },
+        { label: "browser.initial_status_generation", pass: browser.initial_status_generation === 1 && browser.initial_completed_request_count === 1, observed: { generation: browser.initial_status_generation, completed_request_count: browser.initial_completed_request_count }, expected: { generation: 1, completed_request_count: 1 } },
+        { label: "browser.foreground_baseline_generation", pass: Number.isInteger(browser.foreground_baseline_status_generation) && browser.foreground_baseline_status_generation > browser.initial_status_generation && browser.foreground_baseline_completed_request_count === browser.foreground_baseline_status_generation, observed: { generation: browser.foreground_baseline_status_generation, completed_request_count: browser.foreground_baseline_completed_request_count }, expected: "completed baseline after initial response" },
+        { label: "browser.foreground_generation", pass: browser.foreground_status_generation === browser.foreground_baseline_status_generation + 1, observed: browser.foreground_status_generation, expected: browser.foreground_baseline_status_generation + 1 },
+        { label: "browser.foreground_completed_request_count", pass: browser.foreground_completed_request_count === browser.foreground_baseline_completed_request_count + 1, observed: browser.foreground_completed_request_count, expected: browser.foreground_baseline_completed_request_count + 1 },
+        { label: "browser.completed_generation", pass: trace?.completedGeneration === browser.foreground_status_generation, observed: trace?.completedGeneration, expected: browser.foreground_status_generation },
+        { label: "browser.foreground_status_snapshot_digest", pass: browser.foreground_status_snapshot_digest === foregroundBrowserDigest, observed: browser.foreground_status_snapshot_digest, expected: foregroundBrowserDigest },
+        { label: "Tauri.foreground_status_snapshot_digest", pass: tauri.foreground_status_snapshot_digest === foregroundTauriDigest, observed: tauri.foreground_status_snapshot_digest, expected: foregroundTauriDigest },
+      ]);
+      checkChecklist("V7 browser request terminal states", requests.map((request, index) => ({
+        label: `browser.browser_request_trace.requests[${index}]`,
+        pass: request?.generation === index + 1 && request?.outcome === "finished" && request?.http_status === 200 && request?.body !== undefined && request?.probe_error === undefined,
+        observed: { generation: request?.generation, outcome: request?.outcome, http_status: request?.http_status, has_body: request?.body !== undefined, probe_error: request?.probe_error },
+        expected: { generation: index + 1, outcome: "finished", http_status: 200, parsed_body: true, probe_error: undefined },
+      })));
+      checkChecklist("V7 npx facts", [
+        { label: "npx.public_command", pass: npx.public_command === exactNpxCommand, observed: npx.public_command, expected: exactNpxCommand },
+        { label: "npx.default_browser_open_suppressed", pass: npx.default_browser_open_suppressed === true, observed: npx.default_browser_open_suppressed, expected: true },
+        { label: "npx.loopback_url_returned", pass: npx.loopback_url_returned === true, observed: npx.loopback_url_returned, expected: true },
+        { label: "npx.browser_observer", pass: ["Chrome", "Brave"].includes(npx.browser_observer), observed: npx.browser_observer, expected: "Chrome or Brave" },
+      ]);
+      checkChecklist("V7 cleanup raw probes", [
+        { label: "cleanup.probe_errors", pass: !contains(cleanup, (key, value) => key === "status" && value === "probe_error"), observed: contains(cleanup, (key, value) => key === "status" && value === "probe_error"), expected: false },
+      ]);
+      for (const [label, snapshot] of [["initial browser", browser.browser_status_snapshot], ["foreground browser", browser.foreground_status_snapshot], ["initial Tauri", tauri.status_snapshot], ["foreground Tauri", tauri.foreground_status_snapshot], ["recovery browser", recoveryObject.browser_status_snapshot], ["recovery Tauri", recoveryObject.tauri_status_snapshot], ["npx browser", npx.status_snapshot]]) checkControlStatus(label, snapshot);
+      const initialHashes = acceptance?.process_executable_hashes?.initial;
+      const recoveryHashes = acceptance?.process_executable_hashes?.recovery;
+      checkChecklist("V7 process executable PID joins", [
+        { label: "initial.tauri_pid_measured", pass: initialHashes?.tauri?.pid === measurement.app_pid, observed: initialHashes?.tauri?.pid, expected: measurement.app_pid },
+        { label: "initial.daemon_pid_measured", pass: initialHashes?.daemon?.pid === measurement.daemon_pid, observed: initialHashes?.daemon?.pid, expected: measurement.daemon_pid },
+        { label: "initial.daemon_pid_listener", pass: initialHashes?.daemon?.pid === acceptance.listener_observations.initial.daemon_pid, observed: initialHashes?.daemon?.pid, expected: acceptance.listener_observations.initial.daemon_pid },
+        { label: "initial.daemon_pid_lifecycle", pass: initialHashes?.daemon?.pid === lifecycle.owner_before_pid && lifecycle.owner_before_pid === lifecycle.owner_after_browser_quit_pid, observed: { executable: initialHashes?.daemon?.pid, lifecycle: [lifecycle.owner_before_pid, lifecycle.owner_after_browser_quit_pid] }, expected: "one initial daemon PID" },
+        { label: "recovery.daemon_pid_listener", pass: recoveryHashes?.daemon?.pid === acceptance.listener_observations.recovery.daemon_pid, observed: recoveryHashes?.daemon?.pid, expected: acceptance.listener_observations.recovery.daemon_pid },
+        { label: "recovery.daemon_pid_lifecycle", pass: recoveryHashes?.daemon?.pid === lifecycle.recovered_pid && lifecycle.recovered_pid === lifecycle.owner_after_tauri_quit_pid, observed: { executable: recoveryHashes?.daemon?.pid, lifecycle: [lifecycle.recovered_pid, lifecycle.owner_after_tauri_quit_pid] }, expected: "one recovery daemon PID" },
+      ]);
+      checkChecklist("V7 transcript command forms", [
+        { label: "transcript.command_forms", pass: JSON.stringify(transcript.command_forms) === JSON.stringify(exactTranscriptCommandForms), observed: transcript.command_forms, expected: exactTranscriptCommandForms },
+      ]);
     }
    if (version < 6) checkScreenshot(dir, evidence, "Tauri", tauri.screenshot_evidence, tauri.screenshot_sha256);
   if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");

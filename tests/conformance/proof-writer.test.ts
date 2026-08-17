@@ -25,7 +25,7 @@ describe("production proof writer", () => {
     manifest.verdict = verdict;
     if (verdict === "pass") { delete manifest.blockers; delete manifest.executed_attempts; delete manifest.unexecuted_requirements; }
     writeProof({ activeProofRoot: fixture.bundle, inventoryPath, evidence: manifest.evidence_files.map((entry: { path: string }) => entry.path), manifest });
-    expect(JSON.parse(readFileSync(manifestPath, "utf8")).schema).toBe("LiveProofV6");
+    expect(JSON.parse(readFileSync(manifestPath, "utf8")).schema).toBe(currentLiveProofSchema);
     try {
       if (verdict === "pass") expect(() => validateSelected(fixture)).not.toThrow();
       else if (verdict === "blocked") expect(() => validateBare(fixture)).not.toThrow();

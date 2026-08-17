@@ -123,13 +123,52 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     throw new Error("Chrome observer startup failed", { cause: error });
   }
   const lifecycleEvents = [];
-  const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0 };
+  const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0, completedRequestCount: 0, completedGeneration: 0 };
   const statusResponses = [];
-  const statusRequestIds = new Set();
+  const statusRequestIds = new Map();
+  let nextGeneration = 0;
+  const completeStatusResponse = (response) => {
+    requestTrace.completedRequestCount += 1;
+    requestTrace.completedGeneration = Math.max(requestTrace.completedGeneration, response.generation);
+  };
   cdp.on("Page.lifecycleEvent", (event) => lifecycleEvents.push({ name: event.name, timestamp: event.timestamp }));
-  cdp.on("Network.requestWillBeSent", (event) => { if (event.request.url.endsWith("/v1/ui/status")) { statusRequestIds.add(event.requestId); requestTrace.status += 1; requestTrace.inFlight += 1; requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight); } });
-  cdp.on("Network.loadingFinished", (event) => { if (statusRequestIds.delete(event.requestId)) { requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); void cdp.send("Network.getResponseBody", { requestId: event.requestId }).then(({ body }) => { const snapshot = JSON.parse(body); statusResponses.push(snapshot); }).catch(() => undefined); } });
-  cdp.on("Network.loadingFailed", (event) => { if (statusRequestIds.delete(event.requestId)) requestTrace.inFlight = Math.max(0, requestTrace.inFlight - 1); });
+  cdp.on("Network.requestWillBeSent", (event) => {
+    if (!event.request.url.endsWith("/v1/ui/status")) return;
+    const response = { requestId: event.requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
+    statusRequestIds.set(event.requestId, response);
+    statusResponses.push(response);
+    requestTrace.status += 1;
+    requestTrace.inFlight += 1;
+    requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight);
+  });
+  cdp.on("Network.responseReceived", (event) => {
+    const response = statusRequestIds.get(event.requestId);
+    if (response) response.httpStatus = event.response.status;
+  });
+  cdp.on("Network.loadingFinished", async (event) => {
+    const response = statusRequestIds.get(event.requestId);
+    if (!response) return;
+    statusRequestIds.delete(event.requestId);
+    requestTrace.inFlight -= 1;
+    response.outcome = "finished";
+    try {
+      if (response.httpStatus !== 200) throw new Error(`HTTP status ${response.httpStatus ?? "missing"}`);
+      const body = await cdp.send("Network.getResponseBody", { requestId: event.requestId });
+      response.body = JSON.parse(body.body);
+    } catch (error) {
+      response.probeError = error instanceof Error ? error.message : String(error);
+    }
+    completeStatusResponse(response);
+  });
+  cdp.on("Network.loadingFailed", (event) => {
+    const response = statusRequestIds.get(event.requestId);
+    if (!response) return;
+    statusRequestIds.delete(event.requestId);
+    requestTrace.inFlight -= 1;
+    response.outcome = "failed";
+    response.probeError = `Network.loadingFailed: ${event.errorText ?? "unknown error"}`;
+    completeStatusResponse(response);
+  });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {
     cdp.close();
@@ -145,7 +184,22 @@ export const navigateAndObserve = async (observer, url, expectedText = []) => {
 };
 
 export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);
-export const readPublicStatus = async (observer) => waitFor(() => observer.statusResponses.at(-1), 2_000);
+export const readPublicStatus = async (observer, { afterGeneration = 0, afterCompletedRequestCount = 0 } = {}) => {
+  const response = await waitFor(() => {
+    const later = observer.statusResponses.filter((entry) => entry.generation > afterGeneration);
+    if (afterGeneration > 0 && later.length > 1) throw new Error(`status refresh overlapped acceptance window: ${later.length} later requests`);
+    const candidate = afterGeneration > 0 ? later[0] : observer.statusResponses.at(-1);
+    if (!candidate || candidate.outcome === undefined) return undefined;
+    if (candidate.outcome !== "finished") throw new Error(`status request generation ${candidate.generation} terminated with ${candidate.outcome}`);
+    if (candidate.probeError) throw new Error(`status request generation ${candidate.generation} probe failed: ${candidate.probeError}`);
+    if (candidate.body === undefined) return undefined;
+    if (observer.requestTrace.inFlight !== 0) return undefined;
+    if (afterGeneration > 0 && observer.requestTrace.completedRequestCount !== afterCompletedRequestCount + 1) throw new Error("status refresh completion count did not advance by exactly one");
+    return candidate;
+  }, 2_000);
+  observer.lastStatusRead = { generation: response.generation, completedRequestCount: observer.requestTrace.completedRequestCount };
+  return response.body;
+};
  export const observeUi = async (observer) => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); return JSON.stringify({url:location.href,visibility:document.visibilityState,active:document.hasFocus(),text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator:dot?.dataset.indicatorState ?? "",indicator_color:dot ? getComputedStyle(dot).backgroundColor : "",connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => JSON.parse(value));
 export const setHidden = async (observer) => {
   await observer.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });

@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { uiFiles } from "./ui-build-digest.mjs";
 
 const root = process.argv[2] ?? new URL("..", import.meta.url).pathname;
 const failures = [];
@@ -82,7 +83,6 @@ for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/render.js", "ap
   if (/setTimeout\s*\([^,]+,\s*(?:[0-9]{1,3}|[1-9][0-9]{0,2})\s*\)/.test(content)) fail(`${path}: sub-second polling is forbidden`);
 }
 
-const uiFiles = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
 const source = Object.fromEntries(uiFiles.map((name) => [name, read(`apps/desktop/src/${name}`)]));
 for (const destination of ["packages/connect/dist/ui", "apps/desktop/dist"]) {
   if (!existsSync(join(root, destination))) continue;
