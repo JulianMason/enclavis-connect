@@ -1,0 +1,40 @@
+{
+  "schema": "ReleaseArtifactInventoryV3",
+  "platform": "darwin-arm64",
+  "source_commit": "2ed6ecd693b22a0f3de3963b108ae9a82603dfff",
+  "release_status": "Developer Preview — not notarized",
+  "signing": "ad-hoc",
+  "notarization": "not_run",
+  "resource_profile_sha256": "7732908d1bc80927beb1dbd521edc6e2ad9db260e3ba8c27534ba0a4ef03b380",
+  "artifacts": [
+    {
+      "name": "Enclavis Connect macOS arm64 DMG",
+      "relative_path": "artifacts/Enclavis-Connect-0.1.0-c0.0-macos-arm64.dmg",
+      "sha256": "a50d4be4488a8e07a705c538a6c68cffb852ee9dd8ebc3faa5334835c76484d1"
+    },
+    {
+      "name": "enclavis-connect npm tarball",
+      "relative_path": "artifacts/enclavis-connect-0.1.0-c0.0.tgz",
+      "sha256": "619b3300678610a2448be65bd0eb18836dfb3a543d09375a307875f9a428c149"
+    }
+  ],
+  "app_executable_sha256": "bae8006f92562a063d6f6a459881ed41020bc4fea9ac895efc29774910695382",
+  "daemon_sidecar_sha256": "70e4fae498f642a495111058f6ca537f0e25cfb2d629ca9ac972282314d77d5f",
+  "ui_build_sha256": "4df5627849c304146a65b39fe53c93d1dcca68e4a84b15cc84a69a6390035e83",
+  "sizes": {
+    "app_bytes": 127926298,
+    "dmg_bytes": 39673535,
+    "npm_bytes": 39533371,
+    "tauri_executable_bytes": 3260320,
+    "daemon_sidecar_bytes": 120434304,
+    "shared_ui_bytes": 10954,
+    "ui_file_bytes": {
+      "index.html": 1632,
+      "app.js": 4164,
+      "render.js": 1431,
+      "styles.css": 1742,
+      "refresh-controller.js": 1985
+    }
+  },
+  "artifact_set_sha256": "98ec7ab8afc0632755e40096248d85613d8df229f0f897fe297a79c12ec386f0"
+}
