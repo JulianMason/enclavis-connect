@@ -1,0 +1,4377 @@
+{
+  "milestone": "C0-LIVE",
+  "commit_sha": "ee2ab002e23e90ac619f7463c5f5da64880497d4",
+  "plan_sha256": "b5e61a4424c62fc9751a2001e638e266288d1e63b3f0b11520e35cea88c4c208",
+  "artifact_set_sha256": "f58e79795d138f2f9132daaee9db319084027af41588dd67b941da22e5cc6a21",
+  "expires_at": "2026-09-16T10:11:37.685Z",
+  "operator": "implementation-worker",
+  "started_at": "2026-08-17T10:09:03.605Z",
+  "finished_at": "2026-08-17T10:11:37.690Z",
+  "verdict": "pass",
+  "artifacts": {
+    "dmg_sha256": "c9a38054ba9da4366ee38e8c39b93a1af231e869d81815eb62d311149d45c7ca",
+    "npm_sha256": "c10e1d40bcf822ea9ea5363750d4e999be9f2cad1d6937b01c854544b1c90869",
+    "daemon_sidecar_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f",
+    "ui_build_sha256": "4df5627849c304146a65b39fe53c93d1dcca68e4a84b15cc84a69a6390035e83",
+    "resource_profile_sha256": "7732908d1bc80927beb1dbd521edc6e2ad9db260e3ba8c27534ba0a4ef03b380"
+  },
+  "artifact_sizes": {
+    "app_bytes": 127942746,
+    "dmg_bytes": 39679085,
+    "npm_bytes": 38397130,
+    "tauri_executable_bytes": 3260352,
+    "daemon_sidecar_bytes": 120450720,
+    "shared_ui_bytes": 10954,
+    "ui_file_bytes": {
+      "index.html": 1632,
+      "app.js": 4164,
+      "render.js": 1431,
+      "styles.css": 1742,
+      "refresh-controller.js": 1985
+    }
+  },
+  "resource_measurement": {
+    "schema": "C0IdleResourceMeasurementV1",
+    "window_ms": 5000,
+    "actual_window_ms": 5305,
+    "app_pid": 38617,
+    "daemon_pid": 36782,
+    "pids": [
+      38617,
+      36782,
+      38652,
+      38653,
+      38655
+    ],
+    "webkit_child_pids": [
+      38652,
+      38653,
+      38655
+    ],
+    "roles": {
+      "36782": "connectd",
+      "38617": "tauri",
+      "38652": "webkit",
+      "38653": "webkit",
+      "38655": "webkit"
+    },
+    "settling": {
+      "timeout_ms": 30000,
+      "poll_ms": 100,
+      "quiescence_ms": 5000,
+      "snapshots": [
+        {
+          "at": "2026-08-17T10:10:34.488Z",
+          "elapsed_ms": 55.03987500000221,
+          "streak_ms_after_sample": 0,
+          "violations": [
+            {
+              "code": "newly_owned_webkit_missing"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:35.023Z",
+          "elapsed_ms": 589.8424170000071,
+          "streak_ms_after_sample": 0,
+          "executable_resolution": {
+            "resolver": "lsof",
+            "pid": 38656,
+            "role": "webkit",
+            "condition": "process-disappeared"
+          },
+          "violations": [
+            {
+              "code": "optional_executable_resolution_failed",
+              "role": "webkit",
+              "pid": 38656,
+              "field": "condition",
+              "before": null,
+              "after": "process-disappeared"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:35.393Z",
+          "elapsed_ms": 959.7809589999961,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0.3,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120668160,
+              "cpu_percent": 17.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33800192,
+              "cpu_percent": 10.6,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 1.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35291136,
+              "cpu_percent": 6,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 300483640,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 261931608,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 7176720,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 43205280,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "previous_snapshot_missing"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:35.741Z",
+          "elapsed_ms": 1307.539459000007,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120668160,
+              "cpu_percent": 4.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33800192,
+              "cpu_percent": 2.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35307520,
+              "cpu_percent": 1.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 300041272,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 261636696,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 7045648,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 42959520,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:36.091Z",
+          "elapsed_ms": 1657.661791999999,
+          "streak_ms_after_sample": 350.12233299999207,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120700928,
+              "cpu_percent": 1.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33800192,
+              "cpu_percent": 0.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35471360,
+              "cpu_percent": 0.9,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 300041272,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 261554776,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 7045648,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 42713760,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:36.441Z",
+          "elapsed_ms": 2007.6339169999992,
+          "streak_ms_after_sample": 700.0944579999923,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38274104,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14910040,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28344992,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:36.787Z",
+          "elapsed_ms": 2353.9578750000073,
+          "streak_ms_after_sample": 1046.4184160000004,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38274104,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14893656,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28312224,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:37.144Z",
+          "elapsed_ms": 2710.511500000008,
+          "streak_ms_after_sample": 1402.972041000001,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38208568,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14893656,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28295840,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:37.488Z",
+          "elapsed_ms": 3055.1645839999983,
+          "streak_ms_after_sample": 1747.6251249999914,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38159416,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28164768,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:37.834Z",
+          "elapsed_ms": 3400.5987500000047,
+          "streak_ms_after_sample": 2093.0592909999978,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38159416,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28132000,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:38.186Z",
+          "elapsed_ms": 3752.7362500000017,
+          "streak_ms_after_sample": 2445.196790999995,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120684544,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35684352,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38159416,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28132000,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:38.533Z",
+          "elapsed_ms": 4099.41575,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120799232,
+              "cpu_percent": 1.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38257720,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28213920,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "phys_footprint_bytes_grew",
+              "pid": 38617,
+              "field": "phys_footprint_bytes",
+              "before": 38159416,
+              "after": 38257720,
+              "role": "tauri"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:38.880Z",
+          "elapsed_ms": 4446.427250000008,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120832000,
+              "cpu_percent": 2.7,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.8,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38274104,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28213920,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "phys_footprint_bytes_grew",
+              "pid": 38617,
+              "field": "phys_footprint_bytes",
+              "before": 38257720,
+              "after": 38274104,
+              "role": "tauri"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:39.231Z",
+          "elapsed_ms": 4797.9752089999965,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120832000,
+              "cpu_percent": 0.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33832960,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38274104,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14877272,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28164768,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:39.579Z",
+          "elapsed_ms": 5146.1449589999975,
+          "streak_ms_after_sample": 348.16975000000093,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120848384,
+              "cpu_percent": 2.7,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33914880,
+              "cpu_percent": 1.9,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15597568,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.8,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38241336,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 255705688,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5980688,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 4096,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 33784480,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:39.928Z",
+          "elapsed_ms": 5494.521208999999,
+          "streak_ms_after_sample": 696.5460000000021,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120750080,
+              "cpu_percent": 2.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33914880,
+              "cpu_percent": 0.4,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15679488,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38143032,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 255705688,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5964304,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 33784480,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:40.270Z",
+          "elapsed_ms": 5836.684000000008,
+          "streak_ms_after_sample": 1038.7087910000118,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120700928,
+              "cpu_percent": 3.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33914880,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15630336,
+              "cpu_percent": 0.2,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38126648,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 255705688,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5964304,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 33784480,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:40.612Z",
+          "elapsed_ms": 6178.9906670000055,
+          "streak_ms_after_sample": 1381.015458000009,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120700928,
+              "cpu_percent": 1.6,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33914880,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15630336,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38011960,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14942808,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5816848,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28164768,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:40.959Z",
+          "elapsed_ms": 6525.527375000005,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 120733696,
+              "cpu_percent": 2.8,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33914880,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38044728,
+                "disk_read_bytes": 188416,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14942808,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28164768,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "phys_footprint_bytes_grew",
+              "pid": 38617,
+              "field": "phys_footprint_bytes",
+              "before": 38011960,
+              "after": 38044728,
+              "role": "tauri"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:41.321Z",
+          "elapsed_ms": 6887.882584000006,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 121241600,
+              "cpu_percent": 2.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 33931264,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35782656,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38569016,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14942808,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28164768,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "disk_read_bytes_changed",
+              "pid": 38617,
+              "field": "disk_read_bytes",
+              "before": 188416,
+              "after": 192512,
+              "role": "tauri"
+            },
+            {
+              "code": "phys_footprint_bytes_grew",
+              "pid": 38617,
+              "field": "phys_footprint_bytes",
+              "before": 38044728,
+              "after": 38569016,
+              "role": "tauri"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:41.680Z",
+          "elapsed_ms": 7246.3712499999965,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 2.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 3.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0.3,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 261063280,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 41992864,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:42.036Z",
+          "elapsed_ms": 7602.459209000008,
+          "streak_ms_after_sample": 356.0879590000113,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112918528,
+              "cpu_percent": 0.5,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0.6,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38093880,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 260932208,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 41992864,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:42.383Z",
+          "elapsed_ms": 7949.429459000006,
+          "streak_ms_after_sample": 703.0582090000098,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112918528,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38093880,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 260915824,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:42.729Z",
+          "elapsed_ms": 8295.333625,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15646720,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14795376,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": [
+            {
+              "code": "phys_footprint_bytes_grew",
+              "pid": 38617,
+              "field": "phys_footprint_bytes",
+              "before": 38093880,
+              "after": 38110264,
+              "role": "tauri"
+            }
+          ]
+        },
+        {
+          "at": "2026-08-17T10:10:43.085Z",
+          "elapsed_ms": 8651.598083999997,
+          "streak_ms_after_sample": 0,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:43.438Z",
+          "elapsed_ms": 9004.362334000005,
+          "streak_ms_after_sample": 352.76425000000745,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:43.789Z",
+          "elapsed_ms": 9355.591417000003,
+          "streak_ms_after_sample": 703.9933330000058,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:44.133Z",
+          "elapsed_ms": 9699.661042000007,
+          "streak_ms_after_sample": 1048.0629580000095,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:44.476Z",
+          "elapsed_ms": 10043.254209000006,
+          "streak_ms_after_sample": 1391.6561250000086,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:44.845Z",
+          "elapsed_ms": 10411.646208999999,
+          "streak_ms_after_sample": 1760.0481250000012,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112934912,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35815424,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28230304,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:45.198Z",
+          "elapsed_ms": 10764.723666999998,
+          "streak_ms_after_sample": 2113.125583000001,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112852992,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15663104,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35799040,
+              "cpu_percent": 0.1,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5833232,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28181152,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:45.545Z",
+          "elapsed_ms": 11112.268167000002,
+          "streak_ms_after_sample": 2460.6700830000045,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35799040,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28181152,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:45.890Z",
+          "elapsed_ms": 11456.959749999995,
+          "streak_ms_after_sample": 2805.361665999997,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35799040,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28033696,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:46.232Z",
+          "elapsed_ms": 11798.677167000002,
+          "streak_ms_after_sample": 3147.079083000004,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35799040,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28033696,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:46.578Z",
+          "elapsed_ms": 12144.574667000008,
+          "streak_ms_after_sample": 3492.9765830000106,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35799040,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 28033696,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:46.921Z",
+          "elapsed_ms": 12487.745374999999,
+          "streak_ms_after_sample": 3836.147291000001,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35700736,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 27935392,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:47.269Z",
+          "elapsed_ms": 12835.488291999995,
+          "streak_ms_after_sample": 4183.890207999997,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112820224,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35700736,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 38110264,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 27935392,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:47.614Z",
+          "elapsed_ms": 13180.990124999997,
+          "streak_ms_after_sample": 4529.392040999999,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112345088,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34177024,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35700736,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 37635128,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14778992,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 27804320,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:47.960Z",
+          "elapsed_ms": 13527.173125000001,
+          "streak_ms_after_sample": 4875.575041000004,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112345088,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34127872,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35700736,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 37635128,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14729840,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 27804320,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        },
+        {
+          "at": "2026-08-17T10:10:48.301Z",
+          "elapsed_ms": 13868.229166999998,
+          "streak_ms_after_sample": 5216.631083,
+          "processes": [
+            {
+              "pid": 36782,
+              "ppid": 1,
+              "rss_bytes": 55902208,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:09:07 2026",
+              "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+            },
+            {
+              "pid": 38617,
+              "ppid": 1,
+              "rss_bytes": 112345088,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+            },
+            {
+              "pid": 38652,
+              "ppid": 1,
+              "rss_bytes": 34127872,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+            },
+            {
+              "pid": 38653,
+              "ppid": 1,
+              "rss_bytes": 15613952,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+            },
+            {
+              "pid": 38655,
+              "ppid": 1,
+              "rss_bytes": 35700736,
+              "cpu_percent": 0,
+              "process_start_identity": "Mon Aug 17 11:10:34 2026",
+              "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+            }
+          ],
+          "rusage": {
+            "available": true,
+            "samples": [
+              {
+                "pid": 38617,
+                "phys_footprint_bytes": 37635128,
+                "disk_read_bytes": 192512,
+                "disk_write_bytes": 65536,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+              },
+              {
+                "pid": 36782,
+                "phys_footprint_bytes": 19499120,
+                "disk_read_bytes": 49152,
+                "disk_write_bytes": 36864,
+                "process_start_identity": "Mon Aug 17 11:09:07 2026",
+                "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+              },
+              {
+                "pid": 38652,
+                "phys_footprint_bytes": 14729840,
+                "disk_read_bytes": 0,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+              },
+              {
+                "pid": 38653,
+                "phys_footprint_bytes": 5784080,
+                "disk_read_bytes": 57344,
+                "disk_write_bytes": 8192,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+              },
+              {
+                "pid": 38655,
+                "phys_footprint_bytes": 27804320,
+                "disk_read_bytes": 4096,
+                "disk_write_bytes": 0,
+                "process_start_identity": "Mon Aug 17 11:10:34 2026",
+                "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+              }
+            ]
+          },
+          "violations": []
+        }
+      ],
+      "readiness": {
+        "pids": [
+          38617,
+          36782
+        ],
+        "roles": {
+          "36782": "connectd",
+          "38617": "tauri"
+        }
+      },
+      "longest_stable_streak_ms": 5216.631083,
+      "outcome": "quiescent"
+    },
+    "quiescence": {
+      "baseline_processes": [
+        {
+          "pid": 36782,
+          "ppid": 1,
+          "rss_bytes": 55902208,
+          "cpu_percent": 0,
+          "process_start_identity": "Mon Aug 17 11:09:07 2026",
+          "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+        },
+        {
+          "pid": 38617,
+          "ppid": 1,
+          "rss_bytes": 112345088,
+          "cpu_percent": 0,
+          "process_start_identity": "Mon Aug 17 11:10:34 2026",
+          "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+        },
+        {
+          "pid": 38652,
+          "ppid": 1,
+          "rss_bytes": 34127872,
+          "cpu_percent": 0,
+          "process_start_identity": "Mon Aug 17 11:10:34 2026",
+          "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+        },
+        {
+          "pid": 38653,
+          "ppid": 1,
+          "rss_bytes": 15613952,
+          "cpu_percent": 0,
+          "process_start_identity": "Mon Aug 17 11:10:34 2026",
+          "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+        },
+        {
+          "pid": 38655,
+          "ppid": 1,
+          "rss_bytes": 35700736,
+          "cpu_percent": 0,
+          "process_start_identity": "Mon Aug 17 11:10:34 2026",
+          "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+        }
+      ],
+      "baseline_rusage": {
+        "available": true,
+        "samples": [
+          {
+            "pid": 38617,
+            "phys_footprint_bytes": 37635128,
+            "disk_read_bytes": 192512,
+            "disk_write_bytes": 65536,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+          },
+          {
+            "pid": 36782,
+            "phys_footprint_bytes": 19499120,
+            "disk_read_bytes": 49152,
+            "disk_write_bytes": 36864,
+            "process_start_identity": "Mon Aug 17 11:09:07 2026",
+            "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+          },
+          {
+            "pid": 38652,
+            "phys_footprint_bytes": 14729840,
+            "disk_read_bytes": 0,
+            "disk_write_bytes": 0,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+          },
+          {
+            "pid": 38653,
+            "phys_footprint_bytes": 5784080,
+            "disk_read_bytes": 57344,
+            "disk_write_bytes": 8192,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+          },
+          {
+            "pid": 38655,
+            "phys_footprint_bytes": 27804320,
+            "disk_read_bytes": 4096,
+            "disk_write_bytes": 0,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+          }
+        ],
+        "by_pid": {
+          "36782": {
+            "pid": 36782,
+            "phys_footprint_bytes": 19499120,
+            "disk_read_bytes": 49152,
+            "disk_write_bytes": 36864,
+            "process_start_identity": "Mon Aug 17 11:09:07 2026",
+            "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+          },
+          "38617": {
+            "pid": 38617,
+            "phys_footprint_bytes": 37635128,
+            "disk_read_bytes": 192512,
+            "disk_write_bytes": 65536,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+          },
+          "38652": {
+            "pid": 38652,
+            "phys_footprint_bytes": 14729840,
+            "disk_read_bytes": 0,
+            "disk_write_bytes": 0,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+          },
+          "38653": {
+            "pid": 38653,
+            "phys_footprint_bytes": 5784080,
+            "disk_read_bytes": 57344,
+            "disk_write_bytes": 8192,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+          },
+          "38655": {
+            "pid": 38655,
+            "phys_footprint_bytes": 27804320,
+            "disk_read_bytes": 4096,
+            "disk_write_bytes": 0,
+            "process_start_identity": "Mon Aug 17 11:10:34 2026",
+            "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+          }
+        }
+      },
+      "streak_ms": 5216.631083,
+      "outcome": "accepted"
+    },
+    "process_count": 5,
+    "before": [
+      {
+        "pid": 36782,
+        "ppid": 1,
+        "rss_bytes": 55902208,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:09:07 2026",
+        "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+      },
+      {
+        "pid": 38617,
+        "ppid": 1,
+        "rss_bytes": 112345088,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+      },
+      {
+        "pid": 38652,
+        "ppid": 1,
+        "rss_bytes": 34127872,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+      },
+      {
+        "pid": 38653,
+        "ppid": 1,
+        "rss_bytes": 15613952,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+      },
+      {
+        "pid": 38655,
+        "ppid": 1,
+        "rss_bytes": 35700736,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+      }
+    ],
+    "after": [
+      {
+        "pid": 36782,
+        "ppid": 1,
+        "rss_bytes": 55902208,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:09:07 2026",
+        "executable_sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+      },
+      {
+        "pid": 38617,
+        "ppid": 1,
+        "rss_bytes": 112295936,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+      },
+      {
+        "pid": 38652,
+        "ppid": 1,
+        "rss_bytes": 34127872,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9"
+      },
+      {
+        "pid": 38653,
+        "ppid": 1,
+        "rss_bytes": 15597568,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b"
+      },
+      {
+        "pid": 38655,
+        "ppid": 1,
+        "rss_bytes": 35700736,
+        "cpu_percent": 0,
+        "process_start_identity": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2"
+      }
+    ],
+    "per_pid_deltas": [
+      {
+        "pid": 38617,
+        "process_start_identity_before": "Mon Aug 17 11:10:34 2026",
+        "process_start_identity_after": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256_before": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb",
+        "executable_sha256_after": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb",
+        "disk_read_bytes_before": 192512,
+        "disk_read_bytes_after": 192512,
+        "disk_read_bytes_delta": 0,
+        "disk_write_bytes_before": 65536,
+        "disk_write_bytes_after": 65536,
+        "disk_write_bytes_delta": 0
+      },
+      {
+        "pid": 36782,
+        "process_start_identity_before": "Mon Aug 17 11:09:07 2026",
+        "process_start_identity_after": "Mon Aug 17 11:09:07 2026",
+        "executable_sha256_before": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f",
+        "executable_sha256_after": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f",
+        "disk_read_bytes_before": 49152,
+        "disk_read_bytes_after": 49152,
+        "disk_read_bytes_delta": 0,
+        "disk_write_bytes_before": 36864,
+        "disk_write_bytes_after": 36864,
+        "disk_write_bytes_delta": 0
+      },
+      {
+        "pid": 38652,
+        "process_start_identity_before": "Mon Aug 17 11:10:34 2026",
+        "process_start_identity_after": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256_before": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9",
+        "executable_sha256_after": "eb19b2d6ca77e478411e9c8182b5958f34801bf24f1856b4ccc0fc051b65dbd9",
+        "disk_read_bytes_before": 0,
+        "disk_read_bytes_after": 0,
+        "disk_read_bytes_delta": 0,
+        "disk_write_bytes_before": 0,
+        "disk_write_bytes_after": 0,
+        "disk_write_bytes_delta": 0
+      },
+      {
+        "pid": 38653,
+        "process_start_identity_before": "Mon Aug 17 11:10:34 2026",
+        "process_start_identity_after": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256_before": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b",
+        "executable_sha256_after": "5e88dc865479f3a38c76154c3d19eb72ff87ac09716d9db8df6756ab7e91362b",
+        "disk_read_bytes_before": 57344,
+        "disk_read_bytes_after": 57344,
+        "disk_read_bytes_delta": 0,
+        "disk_write_bytes_before": 8192,
+        "disk_write_bytes_after": 8192,
+        "disk_write_bytes_delta": 0
+      },
+      {
+        "pid": 38655,
+        "process_start_identity_before": "Mon Aug 17 11:10:34 2026",
+        "process_start_identity_after": "Mon Aug 17 11:10:34 2026",
+        "executable_sha256_before": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2",
+        "executable_sha256_after": "fbef9158fc23186e14eb58b6e727c0ce50cd1d3f561f9937f1bfabbe976f8ef2",
+        "disk_read_bytes_before": 4096,
+        "disk_read_bytes_after": 4096,
+        "disk_read_bytes_delta": 0,
+        "disk_write_bytes_before": 0,
+        "disk_write_bytes_after": 0,
+        "disk_write_bytes_delta": 0
+      }
+    ],
+    "total_rss_bytes": 253624320,
+    "cpu_percent_sum_sample": 0,
+    "cpu_samples": [
+      {
+        "pid": 36782,
+        "cpu_percent": 0
+      },
+      {
+        "pid": 38617,
+        "cpu_percent": 0
+      },
+      {
+        "pid": 38652,
+        "cpu_percent": 0
+      },
+      {
+        "pid": 38653,
+        "cpu_percent": 0
+      },
+      {
+        "pid": 38655,
+        "cpu_percent": 0
+      }
+    ],
+    "footprint": {
+      "available": true,
+      "total_phys_footprint_bytes": 105403336,
+      "samples": [
+        {
+          "pid": 38617,
+          "phys_footprint_bytes": 37618744
+        },
+        {
+          "pid": 36782,
+          "phys_footprint_bytes": 19499120
+        },
+        {
+          "pid": 38652,
+          "phys_footprint_bytes": 14729840
+        },
+        {
+          "pid": 38653,
+          "phys_footprint_bytes": 5767696
+        },
+        {
+          "pid": 38655,
+          "phys_footprint_bytes": 27787936
+        }
+      ]
+    },
+    "network": {
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "connectd- 36782  <private-redacted>   17u  IPv4 0x7bbf33948014ae10      0t0  TCP 127.0.0.1:56446 (LISTEN)"
+      ],
+      "observations": [
+        {
+          "pid": 36782,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    },
+    "file_activity": {
+      "available": true,
+      "count": 0,
+      "disk_read_bytes": 0,
+      "disk_write_bytes": 0,
+      "samples": [
+        {
+          "pid": 38617,
+          "disk_read_bytes": 192512,
+          "disk_write_bytes": 65536
+        },
+        {
+          "pid": 36782,
+          "disk_read_bytes": 49152,
+          "disk_write_bytes": 36864
+        },
+        {
+          "pid": 38652,
+          "disk_read_bytes": 0,
+          "disk_write_bytes": 0
+        },
+        {
+          "pid": 38653,
+          "disk_read_bytes": 57344,
+          "disk_write_bytes": 8192
+        },
+        {
+          "pid": 38655,
+          "disk_read_bytes": 4096,
+          "disk_write_bytes": 0
+        }
+      ]
+    },
+    "budgets": {
+      "app_bytes": 170000000,
+      "dmg_bytes": 55000000,
+      "tauri_executable_bytes": 5000000,
+      "daemon_sidecar_bytes": 150000000,
+      "shared_ui_bytes": 16384,
+      "max_process_count": 7,
+      "max_total_rss_bytes": 336000000,
+      "max_total_footprint_bytes": 128000000,
+      "max_cpu_percent_sum": 3,
+      "max_network_connections": 0,
+      "max_file_activity_events": 0
+    },
+    "budget_pass": true,
+    "wakeups": {
+      "available": false,
+      "reason": "powermetrics requires privileged sampling and is not run by the unprivileged C0 journey"
+    }
+  },
+  "idle_behavior": {
+    "schema": "C0IdleRefreshBehaviorV1",
+    "status": "pass",
+    "hidden_periodic_calls": 0,
+    "overlap_calls": 1
+  },
+  "release": {
+    "status": "Developer Preview — not notarized",
+    "signing": "ad-hoc",
+    "notarization": "not_run",
+    "c5_claim_eligible": false
+  },
+  "host_adapters": {
+    "browser": {
+      "status": "pass",
+      "database_owner": "connectd",
+      "ui_build_sha256": "4df5627849c304146a65b39fe53c93d1dcca68e4a84b15cc84a69a6390035e83",
+      "rendered_projection": {
+        "daemon": "connectd is healthy",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "foreground_rendered_projection": {
+        "daemon": "connectd is healthy",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "unavailable_rendered_projection": {
+        "daemon": "connectd is unavailable",
+        "indicator": "unavailable",
+        "indicator_color": "rgb(224, 122, 122)",
+        "connections": "Unavailable while connectd is stopped",
+        "catalogue": "Unavailable while connectd is stopped",
+        "agents": "Unavailable while connectd is stopped",
+        "transport": "Waiting for the one local owner"
+      },
+      "real_browser_observer": "Chrome CDP"
+    },
+    "tauri": {
+      "status": "pass",
+      "database_owner": "connectd",
+      "ui_build_sha256": "4df5627849c304146a65b39fe53c93d1dcca68e4a84b15cc84a69a6390035e83",
+      "rendered_projection": {
+        "daemon": "connectd is healthy",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "foreground_rendered_projection": {
+        "daemon": "connectd is healthy",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "unavailable_rendered_projection": {
+        "daemon": "connectd is unavailable",
+        "connections": "Unavailable while connectd is stopped",
+        "catalogue": "Unavailable while connectd is stopped",
+        "agents": "Unavailable while connectd is stopped",
+        "indicator": "unavailable",
+        "indicator_color": "rgb(224, 122, 122)",
+        "transport": "Waiting for the one local owner"
+      },
+      "launch_services": true
+    }
+  },
+  "security_negative": {
+    "missing_capability": "rejected",
+    "wrong_host": "rejected",
+    "wrong_origin": "rejected",
+    "expired_ticket": "rejected",
+    "replayed_ticket": "rejected",
+    "get_status": "rejected",
+    "never_issued_capability": "rejected"
+  },
+  "lifecycle": {
+    "single_owner": true,
+    "recovery": true,
+    "reload_preserves_state": true,
+    "state_preserved": true,
+    "cleanup_preserve": true,
+    "cleanup_remove": true,
+    "command_exit_no_second_owner": true,
+    "daemon_survived_browser_quit": true,
+    "daemon_survived_tauri_quit": true,
+    "browser_hidden_no_periodic": true,
+    "tauri_background_no_periodic": true
+  },
+  "acceptance_observations": {
+    "preflight": {
+      "production": {
+        "label_loaded": false,
+        "plist_exists": false,
+        "control_socket_exists": false,
+        "data_directory_exists": false,
+        "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+        "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+        "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+        "install_destination": {
+          "path": "<absolute-path-redacted> Connect.app",
+          "exists": false
+        }
+      },
+      "sandbox": {
+        "label_loaded": false,
+        "plist_exists": false,
+        "control_socket_exists": false,
+        "data_directory_exists": false,
+        "install_destination": {
+          "path": "<private-redacted><absolute-path-redacted> Connect.app",
+          "exists": false
+        }
+      }
+    },
+    "lock_probes": {
+      "initial": "contended",
+      "recovery": "contended",
+      "terminal": "acquired"
+    },
+    "listener_observations": {
+      "initial": {
+        "daemon_pid": 36782,
+        "available": true,
+        "count": 0,
+        "observed_count": 1,
+        "allowed_loopback_count": 1,
+        "connections": [
+          "connectd- 36782  <private-redacted>   17u  IPv4 0x7bbf33948014ae10      0t0  TCP 127.0.0.1:56446 (LISTEN)"
+        ],
+        "observations": [
+          {
+            "pid": 36782,
+            "loopback": true,
+            "listening": true
+          }
+        ]
+      },
+      "recovery": {
+        "daemon_pid": 40358,
+        "available": true,
+        "count": 0,
+        "observed_count": 1,
+        "allowed_loopback_count": 1,
+        "connections": [
+          "connectd- 40358  <private-redacted>   17u  IPv4 0x79869076b4c22801      0t0  TCP 127.0.0.1:56712 (LISTEN)"
+        ],
+        "observations": [
+          {
+            "pid": 40358,
+            "loopback": true,
+            "listening": true
+          }
+        ]
+      }
+    },
+    "process_executable_hashes": {
+      "initial": {
+        "tauri": {
+          "pid": 38488,
+          "sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+        },
+        "daemon": {
+          "pid": 36782,
+          "sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+        }
+      },
+      "recovery": {
+        "tauri": {
+          "pid": 40639,
+          "sha256": "44f38aba85b5e63594c171a3abca3ffd74d293451bf08724cc461b7b0d4f62bb"
+        },
+        "daemon": {
+          "pid": 40358,
+          "sha256": "71f6cfd62a77ae4b79abd4974fe439eadb761a9cff04a7c03bf767165c696c2f"
+        }
+      }
+    }
+  },
+  "schema": "LiveProofV6",
+  "evidence_files": [
+    {
+      "path": "evidence/preflight.json",
+      "sha256": "e2d1d0e49fba1c16ea15de146ede67bcbda35d034bfca62896de5ad883ce1be4"
+    },
+    {
+      "path": "evidence/browser-security.json",
+      "sha256": "9df0670a7153c7e62a6020d8794ab8688bbd57ff939782041c2104e3cf607ca7"
+    },
+    {
+      "path": "evidence/tauri-refresh-proof.png",
+      "sha256": "8a2e8e098fc3224eb48f49c789f3333aff3b0d7a2fad80024b14cb2a0e6afc5a"
+    },
+    {
+      "path": "evidence/tauri-refresh-proof.json",
+      "sha256": "991778f9fae4553b011c0cd940c460dd46566e0d0a3be6696933bd27639cf996"
+    },
+    {
+      "path": "evidence/resource-measurement.json",
+      "sha256": "965acbb94a88169f56afe45f65b5daeeaeb87ec6400702eb63eb7246f9a9e139"
+    },
+    {
+      "path": "evidence/tauri-ui.json",
+      "sha256": "19cb52add5cce14aa0eec9b35345f67f858644a2266e6ed90c3c82e027f1b8f2"
+    },
+    {
+      "path": "evidence/tauri-recovered.png",
+      "sha256": "8a2e8e098fc3224eb48f49c789f3333aff3b0d7a2fad80024b14cb2a0e6afc5a"
+    },
+    {
+      "path": "evidence/tauri-recovered.json",
+      "sha256": "a4087393d5a52b2c40b94e46ffbee9ed0a7d3e32688987f8723074b6b4f97172"
+    },
+    {
+      "path": "evidence/lifecycle.json",
+      "sha256": "11c279094f54fe3b6ed236309940933de8b675cca4be6dbb5e7ca06444b0fc50"
+    },
+    {
+      "path": "evidence/public-browser.json",
+      "sha256": "5d452f8191bb046d85f47f3fd88dcc2a9d1071285887994d3f7c2415eafa205d"
+    },
+    {
+      "path": "evidence/tauri-preserve.png",
+      "sha256": "9f3ace17116525bedbaec9120f53e59c75ac0af0233f73a834c0ecef359c4bdc"
+    },
+    {
+      "path": "evidence/tauri-preserve.json",
+      "sha256": "abac6a8114f605d7e403d8af6fa6e526159a7d02c8c6e17b3a2fcdb975756d26"
+    },
+    {
+      "path": "evidence/tauri-remove.png",
+      "sha256": "9f3ace17116525bedbaec9120f53e59c75ac0af0233f73a834c0ecef359c4bdc"
+    },
+    {
+      "path": "evidence/tauri-remove.json",
+      "sha256": "8fb531e517642f40913caf08f669d0b950fd64de308cc00f20972e16fc475c89"
+    },
+    {
+      "path": "evidence/npx-real-browser-open.json",
+      "sha256": "e84071a8194c88c3ec2dae1559919038f00f1e3c5d92e7b6587cc17a20cc42d7"
+    },
+    {
+      "path": "evidence/cleanup.json",
+      "sha256": "c3f70be609bbe2297fc031bf2ad7bfef3395276b5f1406801ec11687289d4e65"
+    },
+    {
+      "path": "evidence/acceptance-observations.json",
+      "sha256": "2ae7abcb1510904d4f23f4b6abe68441dc32e0f07e5f9eae5e38072c22c983f9"
+    },
+    {
+      "path": "evidence/owner-snapshots.json",
+      "sha256": "2c5301aa95046be87ad7541e609d3fb88b3cd521abc64ffbdb9de104bada1a43"
+    },
+    {
+      "path": "evidence/public-transcript.json",
+      "sha256": "7f0cff5bb83f01bac51752dd71fb947224cdb3c5e59ca59607280d681a312780"
+    },
+    {
+      "path": "evidence/release.json",
+      "sha256": "4e7a37aeaefba81cc8223fbf89ddc5d2f8b4b0af8840e7494a853ceba28e2d3f"
+    }
+  ]
+}
