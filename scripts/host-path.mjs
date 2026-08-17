@@ -1,4 +1,4 @@
-const hostPathPattern = /\/(?:Users|private|var|tmp|Volumes|Applications|Library|System|opt)\S*/g;
+const hostPathPattern = /\/(?:Users|private|var|tmp|Volumes|Applications|Library|System|opt|usr|bin|sbin)\S*/g;
 
 export const containsHostPath = (value) => {
   hostPathPattern.lastIndex = 0;

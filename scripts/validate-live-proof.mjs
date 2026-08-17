@@ -37,6 +37,13 @@ const inventoryDigest = (inventory) => sha(JSON.stringify({ schema: inventory.sc
 const failures = [];
 const bundles = [];
 const fail = (message) => { throw new Error(message); };
+const repositoryProofRoot = resolve(join(root, "docs/live-proof"));
+const trackedProofFiles = !explicitBundle && !selectedSet && proofRoot === repositoryProofRoot ? new Set(execFileSync("git", ["ls-files", "--", relative(root, proofRoot)], { cwd: root, encoding: "utf8" }).split(/\r?\n/).filter(Boolean)) : undefined;
+const trackedBundle = (directory) => {
+  if (!trackedProofFiles) return true;
+  const relativeDirectory = relative(root, directory).split(sep).join("/");
+  return [...trackedProofFiles].some((path) => path === relativeDirectory || path.startsWith(`${relativeDirectory}/`));
+};
 const parse = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch (error) { fail(`invalid JSON ${relative(root, path)}: ${error.message}`); } };
 const canonical = (value) => { if (Array.isArray(value)) return value.map(canonical).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; };
 const equal = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
@@ -555,8 +562,8 @@ if (artifactRoot && !selectedSet && !explicitBundle) failures.push("--artifact-r
 let selectedDir = explicitBundle ? resolve(explicitBundle) : selectedSet ? join(c0Root, selectedSet) : undefined;
 if (explicitBundle && !/^[0-9a-f]{64}$/.test(selectedDir.split(sep).at(-1) ?? "")) failures.push("--bundle-root must name its artifact set directory");
 if (!selectedDir && requirePass) failures.push("--artifact-set or --bundle-root is required for pass acceptance");
-const candidates = selectedDir ? [selectedDir] : existsSync(c0Root) ? readdirSync(c0Root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(c0Root, entry.name)).sort() : [];
-if (!selectedDir && existsSync(join(c0Root, "attempts"))) for (const artifactDir of readdirSync(join(c0Root, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(c0Root, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) candidates.push(join(c0Root, "attempts", artifactDir.name, attemptDir.name));
+const candidates = selectedDir ? [selectedDir] : existsSync(c0Root) ? readdirSync(c0Root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(c0Root, entry.name)).filter(trackedBundle).sort() : [];
+if (!selectedDir && existsSync(join(c0Root, "attempts"))) for (const artifactDir of readdirSync(join(c0Root, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(c0Root, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) { const candidate = join(c0Root, "attempts", artifactDir.name, attemptDir.name); if (trackedBundle(candidate)) candidates.push(candidate); }
 if (!candidates.length && !failures.length) failures.push(`${proofRoot}: evidence root does not exist`);
 for (const dir of candidates) {
   try {

@@ -38,7 +38,7 @@ const status = () => new Promise((resolve, reject) => {
   req.end();
 });
 const webkitBaselinePids = await listWebkitPids();
-const appProcess = spawn(binary, [], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
+const appProcess = spawn(binary, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
 try {
   let observed;
   const startedAt = Date.now();

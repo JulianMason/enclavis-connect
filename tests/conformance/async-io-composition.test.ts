@@ -1,10 +1,33 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { ExecutableResolutionError, processIds } from "../../scripts/idle-resource-measure.mjs";
-import { waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
+import { parseC0LifecycleSidecarResult, waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
 describe("async I/O composition", () => {
+  const lifecycleOutcome = (overrides: Record<string, unknown> = {}) => ({ schema: "C0LifecycleSidecarResultV1", stage: "lifecycle", action: "uninstall --remove", status: 0, signal: null, stderr: "", stderr_truncated: false, deadline_fired: false, ...overrides });
+
+  it.each([
+    ["missing schema", { stage: "lifecycle" }],
+    ["wrong schema", lifecycleOutcome({ schema: "Other" })],
+    ["wrong stage", lifecycleOutcome({ stage: "render" })],
+    ["wrong action", lifecycleOutcome({ action: "uninstall --preserve" })],
+    ["wrong status type", lifecycleOutcome({ status: "0" })],
+    ["wrong signal type", lifecycleOutcome({ signal: "none" })],
+    ["wrong stderr type", lifecycleOutcome({ stderr: null })],
+    ["wrong truncation type", lifecycleOutcome({ stderr_truncated: 0 })],
+    ["wrong deadline type", lifecycleOutcome({ deadline_fired: "false" })],
+  ])("rejects %s lifecycle envelopes", (_label, value) => {
+    expect(() => parseC0LifecycleSidecarResult(value, "uninstall --remove")).toThrow();
+  });
+
+  it("accepts null terminal fields structurally but the waiter fails them closed", async () => {
+    const result = parseC0LifecycleSidecarResult(lifecycleOutcome({ status: null }), "uninstall --remove");
+    expect(result.status).toBeNull();
+    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: false }), () => true, 100, "Tauri uninstall-remove", async () => undefined, async () => result, "uninstall --remove").catch((value) => value);
+    expect(error.message).toBe("lifecycle action failed while waiting for Tauri uninstall-remove");
+  });
+
   it("awaits the real process tree lookup at the command boundary", async () => {
     const pids = await processIds(10, 12, [13], async (pid) => {
       expect(pid).toBe(10);
@@ -52,19 +75,28 @@ describe("async I/O composition", () => {
   });
 
   it("rejects a non-zero lifecycle result before the filesystem deadline", async () => {
-    const outcome = { stage: "lifecycle", action: "uninstall --remove", status: 1, signal: null, stderr: "refused", deadline_fired: false };
-    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 10_000, "Tauri uninstall-remove", async () => undefined, async () => outcome).catch((value) => value);
+    const outcome = lifecycleOutcome({ status: 1, stderr: "refused" });
+    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 10_000, "Tauri uninstall-remove", async () => undefined, async () => outcome, "uninstall --remove").catch((value) => value);
     expect(error.message).toBe("lifecycle action failed while waiting for Tauri uninstall-remove");
     expect(error.last_observed_state).toEqual({ data_directory_exists: true });
     expect(error.last_lifecycle_outcome).toBe(outcome);
   });
 
   it("keeps a zero lifecycle result insufficient and retains it on timeout", async () => {
-    const outcome = { stage: "lifecycle", action: "uninstall --remove", status: 0, signal: null, stderr: "", deadline_fired: false };
-    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 1, "Tauri uninstall-remove", async () => undefined, async () => outcome).catch((value) => value);
+    const outcome = lifecycleOutcome();
+    const error = await waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: true }), () => false, 1, "Tauri uninstall-remove", async () => undefined, async () => outcome, "uninstall --remove").catch((value) => value);
     expect(error.message).toBe("timed out waiting for Tauri uninstall-remove");
     expect(error.last_observed_state).toEqual({ data_directory_exists: true });
     expect(error.last_lifecycle_outcome).toBe(outcome);
+  });
+
+  it("completes only when the current zero envelope and cleanup predicate both hold", async () => {
+    const outcome = lifecycleOutcome();
+    await expect(waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: false }), () => true, 100, "Tauri uninstall-remove", async () => undefined, async () => outcome, "uninstall --remove")).resolves.toEqual({ data_directory_exists: false });
+  });
+
+  it("times out when no valid current lifecycle envelope arrives", async () => {
+    await expect(waitForStoppedWithState(async () => undefined, async () => ({ data_directory_exists: false }), () => true, 1, "Tauri uninstall-remove", async () => undefined, async () => undefined, "uninstall --remove")).rejects.toThrow("timed out waiting for Tauri uninstall-remove");
   });
 
   it("does not treat a stale socket refusal as readiness", async () => {

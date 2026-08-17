@@ -1,7 +1,9 @@
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
+#[cfg(unix)]
+use std::os::fd::AsRawFd;
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
-use std::process::{ChildStderr, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -71,6 +73,8 @@ struct BoundedStderr {
     truncated: bool,
 }
 
+const SIDECAR_STDERR_DRAIN_PER_PASS: usize = 64 * 1024;
+
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 enum RenderedFrameStatus {
@@ -97,19 +101,61 @@ fn bounded_stderr_append(capture: &mut BoundedStderr, bytes: &[u8]) {
     if retained < bytes.len() { capture.truncated = true; }
 }
 
-fn drain_stderr(mut stderr: ChildStderr) -> std::thread::JoinHandle<BoundedStderr> {
-    std::thread::spawn(move || {
-        let mut capture = BoundedStderr { bytes: Vec::with_capacity(SIDECAR_STDERR_LIMIT), truncated: false };
-        let mut buffer = [0_u8; 8 * 1024];
-        loop {
-            match stderr.read(&mut buffer) {
-                Ok(0) => break,
-                Ok(count) => bounded_stderr_append(&mut capture, &buffer[..count]),
-                Err(_) => break,
+#[cfg(unix)]
+fn set_nonblocking(stderr: &ChildStderr) -> Result<(), std::io::Error> {
+    let fd = stderr.as_raw_fd();
+    unsafe {
+        let flags = libc::fcntl(fd, libc::F_GETFL);
+        if flags == -1 { return Err(std::io::Error::last_os_error()); }
+        if libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) == -1 { return Err(std::io::Error::last_os_error()); }
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn set_nonblocking(_: &ChildStderr) -> Result<(), std::io::Error> { Ok(()) }
+
+fn drain_stderr(stderr: &mut ChildStderr, capture: &mut BoundedStderr) -> Result<(), std::io::Error> {
+    let mut drained = 0;
+    let mut buffer = [0_u8; 8 * 1024];
+    while drained < SIDECAR_STDERR_DRAIN_PER_PASS {
+        match stderr.read(&mut buffer) {
+            Ok(0) => return Ok(()),
+            Ok(count) => {
+                bounded_stderr_append(capture, &buffer[..count]);
+                drained += count;
             }
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) if error.kind() == ErrorKind::WouldBlock => return Ok(()),
+            Err(error) => return Err(error),
         }
-        capture
-    })
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn process_group_exists(pid: libc::pid_t) -> bool {
+    let result = unsafe { libc::killpg(pid, 0) };
+    result == 0 || std::io::Error::last_os_error().kind() == ErrorKind::PermissionDenied
+}
+
+#[cfg(not(unix))]
+fn process_group_exists(_: libc::pid_t) -> bool { false }
+
+fn terminate_owned_process_group(child: &mut Child, pid: libc::pid_t) -> Option<ExitStatus> {
+    #[cfg(unix)] unsafe { libc::killpg(pid, libc::SIGTERM); }
+    let grace_deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < grace_deadline {
+        if child.try_wait().ok().flatten().is_some() && !process_group_exists(pid) { break; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    #[cfg(unix)] if process_group_exists(pid) { unsafe { libc::killpg(pid, libc::SIGKILL); } }
+    let hard_deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < hard_deadline {
+        if child.try_wait().ok().flatten().is_some() && !process_group_exists(pid) { break; }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    child.try_wait().ok().flatten()
 }
 
 fn lifecycle_result(action: &str, status: Option<ExitStatus>, stderr: BoundedStderr, deadline_fired: bool) -> LifecycleSidecarResult {
@@ -249,9 +295,6 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
 
 fn publish_lifecycle_observation(result: LifecycleSidecarResult) {
     remember_lifecycle_result(result.clone());
-    if let Some(path) = C0_OBSERVATION_PATH.get() {
-        if let Ok(bytes) = serde_json::to_vec(&result) { let _ = atomic_write(path, &bytes, "lifecycle observation"); }
-    }
 }
 
 fn sidecar_failure_message(args: &[&str], result: &LifecycleSidecarResult) -> String {
@@ -274,7 +317,7 @@ fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket
         .env("ENCLAVIS_CONNECT_SOCKET", socket)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     #[cfg(unix)]
-    unsafe { command.pre_exec(|| { if libc::setsid() == -1 { return Err(std::io::Error::last_os_error()); } Ok(()) }); }
+    command.process_group(0);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
@@ -283,31 +326,65 @@ fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket
             return Err(format!("connectd lifecycle {:?} could not start: {error}", args));
         }
     };
-    let stderr = child.stderr.take().ok_or_else(|| format!("connectd lifecycle {:?} did not expose stderr", args))?;
-    let stderr_reader = drain_stderr(stderr);
+    let mut stderr = match child.stderr.take() {
+        Some(stderr) => stderr,
+        None => {
+            let pid = child.id() as libc::pid_t;
+            let _ = terminate_owned_process_group(&mut child, pid);
+            let result = lifecycle_result(&args.join(" "), None, BoundedStderr { bytes: Vec::new(), truncated: false }, false);
+            publish_lifecycle_observation(result);
+            return Err(format!("connectd lifecycle {:?} did not expose stderr", args));
+        }
+    };
+    if let Err(error) = set_nonblocking(&stderr) {
+        let pid = child.id() as libc::pid_t;
+        let _ = terminate_owned_process_group(&mut child, pid);
+        let result = lifecycle_result(&args.join(" "), None, BoundedStderr { bytes: Vec::new(), truncated: false }, false);
+        publish_lifecycle_observation(result);
+        return Err(format!("connectd lifecycle {:?} stderr capture setup failed: {error}", args));
+    }
+    let mut capture = BoundedStderr { bytes: Vec::with_capacity(SIDECAR_STDERR_LIMIT), truncated: false };
     let pid = child.id() as libc::pid_t;
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
-        if let Some(status) = child.try_wait().map_err(|error| format!("connectd lifecycle {:?} wait failed: {error}", args))? {
-            let result = lifecycle_result(&args.join(" "), Some(status), stderr_reader.join().unwrap_or(BoundedStderr { bytes: Vec::new(), truncated: false }), false);
+        if let Err(error) = drain_stderr(&mut stderr, &mut capture) {
+            let _ = terminate_owned_process_group(&mut child, pid);
+            let _ = drain_stderr(&mut stderr, &mut capture);
+            let result = lifecycle_result(&args.join(" "), None, capture, false);
+            publish_lifecycle_observation(result);
+            return Err(format!("connectd lifecycle {:?} stderr capture failed: {error}", args));
+        }
+        let status = match child.try_wait() {
+            Ok(status) => status,
+            Err(error) => {
+                let _ = terminate_owned_process_group(&mut child, pid);
+                let _ = drain_stderr(&mut stderr, &mut capture);
+                let result = lifecycle_result(&args.join(" "), None, capture, false);
+                publish_lifecycle_observation(result);
+                return Err(format!("connectd lifecycle {:?} wait failed: {error}", args));
+            }
+        };
+        if let Some(status) = status {
+            let capture_error = drain_stderr(&mut stderr, &mut capture).err();
+            if let Some(error) = capture_error {
+                let _ = terminate_owned_process_group(&mut child, pid);
+                let result = lifecycle_result(&args.join(" "), None, capture, false);
+                publish_lifecycle_observation(result);
+                return Err(format!("connectd lifecycle {:?} stderr capture failed: {error}", args));
+            }
+            let result = lifecycle_result(&args.join(" "), Some(status), capture, false);
             let success = result.status == Some(0);
             publish_lifecycle_observation(result.clone());
             if !success { return Err(sidecar_failure_message(args, &result)); }
             return Ok(());
         }
         if Instant::now() >= deadline {
-            #[cfg(unix)] unsafe { libc::killpg(pid, libc::SIGTERM); }
-            let grace_deadline = Instant::now() + Duration::from_secs(1);
-            while Instant::now() < grace_deadline && child.try_wait().ok().flatten().is_none() { std::thread::sleep(Duration::from_millis(10)); }
-            if child.try_wait().ok().flatten().is_none() {
-                #[cfg(unix)] unsafe { libc::killpg(pid, libc::SIGKILL); }
-                let hard_deadline = Instant::now() + Duration::from_secs(1);
-                while Instant::now() < hard_deadline && child.try_wait().ok().flatten().is_none() { std::thread::sleep(Duration::from_millis(10)); }
-            }
-            let status = child.try_wait().ok().flatten();
-            let result = lifecycle_result(&args.join(" "), status, stderr_reader.join().unwrap_or(BoundedStderr { bytes: Vec::new(), truncated: false }), true);
+            let status = terminate_owned_process_group(&mut child, pid);
+            let capture_error = drain_stderr(&mut stderr, &mut capture).err();
+            let result = lifecycle_result(&args.join(" "), if capture_error.is_some() { None } else { status }, capture, true);
             let exited = result.status.is_some() || result.signal.is_some();
             publish_lifecycle_observation(result.clone());
+            if let Some(error) = capture_error { return Err(format!("connectd lifecycle {:?} stderr capture failed after deadline: {error}", args)); }
             if !exited { return Err(format!("connectd lifecycle {:?} blocked: sidecar exceeded 30s deadline and did not exit after SIGTERM/SIGKILL", args)); }
             return Err(sidecar_failure_message(args, &result));
         }
@@ -522,11 +599,32 @@ mod tests {
             .stderr(std::process::Stdio::piped())
             .spawn()
             .expect("shell should start");
-        let reader = super::drain_stderr(child.stderr.take().expect("stderr should be piped"));
-        assert!(child.wait().expect("shell should exit").success());
-        let capture = reader.join().expect("stderr reader should finish");
+        let mut stderr = child.stderr.take().expect("stderr should be piped");
+        super::set_nonblocking(&stderr).expect("stderr should support nonblocking capture");
+        let mut capture = super::BoundedStderr { bytes: Vec::new(), truncated: false };
+        loop {
+            super::drain_stderr(&mut stderr, &mut capture).expect("stderr drain should succeed");
+            if child.try_wait().expect("shell should be waitable").is_some() { break; }
+        }
+        super::drain_stderr(&mut stderr, &mut capture).expect("final stderr drain should succeed");
         assert_eq!(capture.bytes.len(), super::SIDECAR_STDERR_LIMIT);
         assert!(capture.truncated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn configured_sidecar_process_is_its_own_process_group_leader() {
+        let directory = std::env::temp_dir().join(format!("enclavis-connect-sidecar-group-{}", std::process::id()));
+        let sidecar = directory.join("helper.sh");
+        std::fs::create_dir_all(&directory).expect("test directory should be created");
+        std::fs::write(&sidecar, b"#!/bin/sh\ntest \"$(ps -o pgid= -p $$ | tr -d ' ')\" = \"$$\"\n").expect("helper should be written");
+        let mut permissions = std::fs::metadata(&sidecar).expect("helper metadata should be readable").permissions();
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(0o700);
+        std::fs::set_permissions(&sidecar, permissions).expect("helper should be executable");
+        let result = super::invoke_sidecar_process(sidecar, &[], directory.clone(), directory.join("connectd.sock"));
+        std::fs::remove_dir_all(&directory).expect("test directory should be removed");
+        assert!(result.is_ok(), "sidecar should observe a PGID equal to its PID: {result:?}");
     }
 
     #[test]

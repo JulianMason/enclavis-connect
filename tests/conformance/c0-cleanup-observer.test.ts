@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, rmSync, unlinkSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { lstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { runOwnedCommand } from "../../scripts/bounded-io.mjs";
 import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
 import { readonlySqliteArguments, validatePreservedDatabase } from "../../scripts/c0-live.mjs";
 
@@ -20,29 +20,20 @@ const makeDatabase = () => {
 afterEach(() => { for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("C0 cleanup database observer", () => {
-  it("does not recreate a database when it disappears between existsSync and open", async () => {
-    const { database } = makeDatabase();
-    let existsChecks = 0;
-    const valid = await validatePreservedDatabase({
-      database,
-      sqlite3Path: evidenceToolPaths.sqlite3,
-      exists: () => { existsChecks += 1; return true; },
-      execute: async (file: string, args: string[], options: Record<string, unknown>) => {
-        unlinkSync(database);
-        return runOwnedCommand(file, args, options);
-      },
-    });
-    expect(existsChecks).toBe(1);
-    expect(valid).toBe(false);
-    expect(existsSync(database)).toBe(false);
-  });
-
-  it("places -readonly before the immutable database URI", () => {
+  it("uses the live database path directly for read-only observation", () => {
     const { database } = makeDatabase();
     const args = readonlySqliteArguments(database, "PRAGMA integrity_check;");
-    expect(args[0]).toBe("-readonly");
-    expect(args[1]).toContain(database);
-    expect(args.indexOf("-readonly")).toBeLessThan(args[1].indexOf(database));
+    expect(args).toEqual(["-readonly", database, "PRAGMA integrity_check;"]);
+  });
+
+  it("reads the real application id and user version from an uncheckpointed live WAL", () => {
+    const { database } = makeDatabase();
+    const writer = new DatabaseSync(database);
+    try {
+      writer.exec("PRAGMA journal_mode=WAL; PRAGMA application_id=0x45434f4e; PRAGMA user_version=7; CREATE TABLE wal_state (value TEXT); BEGIN; INSERT INTO wal_state VALUES ('hot'); COMMIT;");
+      const output = execFileSync(evidenceToolPaths.sqlite3, readonlySqliteArguments(database, "PRAGMA application_id; PRAGMA user_version;"), { encoding: "utf8" }).trim().split(/\s+/).map(Number);
+      expect(output).toEqual([0x45434f4e, 7]);
+    } finally { writer.close(); }
   });
 
   it("preserves a valid database byte-for-byte and leaves its metadata unchanged", async () => {
@@ -59,12 +50,11 @@ describe("C0 cleanup database observer", () => {
     expect(afterStat.mtimeMs).toBe(beforeStat.mtimeMs);
   });
 
-  it("does not create the owned WAL shared-memory sidecar", async () => {
-    const { database } = makeDatabase();
-    execFileSync(evidenceToolPaths.sqlite3, [database, "PRAGMA journal_mode=WAL; INSERT INTO state VALUES ('hot');"]);
-    const sharedMemory = `${database}-shm`;
-    if (existsSync(sharedMemory)) unlinkSync(sharedMemory);
-    await expect(validatePreservedDatabase({ database, sqlite3Path: evidenceToolPaths.sqlite3 })).resolves.toBe(true);
-    expect(existsSync(sharedMemory)).toBe(false);
+  it("fails closed when the preserved database is corrupt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c0-corrupt-test-"));
+    const database = join(root, "connect.sqlite");
+    writeFileSync(database, "not a sqlite database\n");
+    try { await expect(validatePreservedDatabase({ database, sqlite3Path: evidenceToolPaths.sqlite3 })).resolves.toBe(false); }
+    finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

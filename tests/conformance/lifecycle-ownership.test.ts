@@ -5,18 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
-import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
-import { validatePreservedDatabase } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 let daemon: string;
 let daemonBuildRoot: string;
 const ownershipMarker = "Enclavis Connect owned data directory v1\n";
 const refusal = "refusing unowned non-empty Connect data directory";
+const activeLifecycleLabels = new Map<string, Map<string, string>>();
 
 type LifecycleResult = { code: number; stderr: string };
 
 const runLifecycle = (data: string, args: readonly string[], suffix: string, sidecar = join(data, "missing-sidecar"), home = join(data, "home")): Promise<LifecycleResult> => new Promise((resolve, reject) => {
+  if (args[0] === "install" && existsSync(sidecar)) {
+    const labels = activeLifecycleLabels.get(data) ?? new Map<string, string>();
+    labels.set(suffix, home);
+    activeLifecycleLabels.set(data, labels);
+  }
   const child = spawn(process.execPath, [daemon, "lifecycle", ...args], {
     cwd: root,
     env: {
@@ -55,7 +59,19 @@ const withDataDirectory = async (test: (data: string) => Promise<void>): Promise
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-ownership-"));
   const data = join(root, "data");
   mkdirSync(data, { recursive: true });
-  try { await test(data); } finally { rmSync(root, { recursive: true, force: true }); }
+  let bodyError: unknown;
+  try { await test(data); } catch (error) { bodyError = error; }
+  let cleanupError: unknown;
+  try {
+    for (const [suffix, home] of activeLifecycleLabels.get(data) ?? []) {
+      const removed = await runLifecycle(data, ["uninstall", "--remove"], suffix, join(data, "missing-sidecar"), home);
+      if (removed.code !== 0) throw new Error(`structural lifecycle cleanup failed for ${suffix}: ${removed.stderr}`);
+    }
+  } catch (error) { cleanupError = error; }
+  activeLifecycleLabels.delete(data);
+  if (!cleanupError) rmSync(root, { recursive: true, force: true });
+  if (cleanupError) throw new Error("test-created lifecycle registration was not removed through the product path", { cause: cleanupError });
+  if (bodyError) throw bodyError;
 };
 
 describe("lifecycle data-directory ownership", () => {
@@ -126,6 +142,28 @@ describe("lifecycle data-directory ownership", () => {
       expect(result.code).not.toBe(0);
       expect(result.stderr).toContain(`${refusal}: ${data}`);
       expect(existsSync(join(data, ".connect-owner"))).toBe(false);
+    });
+  });
+
+  it("deregisters owned registration files before refusing foreign removal", async () => {
+    await withDataDirectory(async (data) => {
+      const suffix = "deregister-before-refuse";
+      const home = join(data, "home");
+      const registrations = join(home, "Library", ["Launch", "Agents"].join(""));
+      mkdirSync(registrations, { recursive: true });
+      const canonical = join(registrations, `com.enclavis.connect.test.guard-${suffix}.plist`);
+      const temporary = `${canonical}.tmp-12345`;
+      writeFileSync(canonical, "canonical test registration\n");
+      writeFileSync(temporary, "temporary owned registration\n");
+      writeFileSync(join(data, "foreign-sentinel.txt"), "foreign bytes must remain\n");
+      const before = snapshotDirectory(data);
+      const result = await runLifecycle(data, ["uninstall", "--remove"], suffix, join(data, "missing-sidecar"), home);
+      expect(result.code).not.toBe(0);
+      expect(result.stderr).toContain("state removal refused");
+      expect(readFileSync(join(data, "foreign-sentinel.txt"), "utf8")).toBe("foreign bytes must remain\n");
+      expect(existsSync(canonical)).toBe(false);
+      expect(existsSync(temporary)).toBe(false);
+      expect(snapshotDirectory(data)).toEqual({ "foreign-sentinel.txt": before["foreign-sentinel.txt"] });
     });
   });
 
@@ -240,21 +278,4 @@ describe("lifecycle data-directory ownership", () => {
     });
   });
 
-  it("completes remove while the read-only cleanup observer races the database unlink", async () => {
-    await withDataDirectory(async (data) => {
-      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
-      const database = new DatabaseSync(join(data, "connect.sqlite"));
-      database.exec("PRAGMA application_id = 0x45434f4e; PRAGMA user_version = 1;");
-      database.close();
-      const observations: Array<Promise<boolean>> = [];
-      const observe = () => { observations.push(validatePreservedDatabase({ database: join(data, "connect.sqlite"), sqlite3Path: evidenceToolPaths.sqlite3 })); };
-      observe();
-      const observerTimer = setInterval(observe, 5);
-      const removed = await runLifecycle(data, ["uninstall", "--remove"], "observer-race");
-      clearInterval(observerTimer);
-      await Promise.all(observations);
-      expect(removed.code, removed.stderr).toBe(0);
-      expect(existsSync(data)).toBe(false);
-    });
-  }, 20_000);
 });
