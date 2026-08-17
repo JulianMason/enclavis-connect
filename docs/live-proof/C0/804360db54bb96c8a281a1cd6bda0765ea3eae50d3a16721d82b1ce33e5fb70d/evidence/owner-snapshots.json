@@ -1,0 +1,15 @@
+{
+  "browser": {
+    "digest": "9b5398b8458c4a0454013f25b7a0eb2409bc239edb62dddcf03235cd4c4eff12",
+    "daemon_status": "healthy",
+    "indicator_state": "healthy"
+  },
+  "tauri": {
+    "digest": "434e183edf8342e52aaebf2a78f026d4eb64f2e070a10b6272f405d762a9dd38",
+    "daemon_status": "healthy",
+    "indicator_state": "healthy"
+  },
+  "recovery": {
+    "digest": "746db76c62a391feb2a795c6cf54f48126d203b8667e4d75c290cd75c5021537"
+  }
+}
