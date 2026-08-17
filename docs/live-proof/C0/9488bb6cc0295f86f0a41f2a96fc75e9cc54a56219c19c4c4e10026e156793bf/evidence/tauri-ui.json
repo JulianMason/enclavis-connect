@@ -1,0 +1,142 @@
+{
+  "host": "tauri",
+  "status": "pass",
+  "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is healthy\nunix-domain · database owner connectd\n01\nConnections\n0 models · 0 tool sources\n\n02\nCatalogue\n0 models · 0 tools\n\n03\nAgents\n0 attached agents\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
+  "launch_services": "open -na <installed-app>",
+  "rendered_projection": {
+    "daemon": "connectd is healthy",
+    "connections": "0 models · 0 tool sources",
+    "catalogue": "0 models · 0 tools",
+    "agents": "0 attached agents",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)",
+    "transport": "unix-domain · database owner connectd"
+  },
+  "foreground_rendered_projection": {
+    "daemon": "connectd is healthy",
+    "connections": "0 models · 0 tool sources",
+    "catalogue": "0 models · 0 tools",
+    "agents": "0 attached agents",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)",
+    "transport": "unix-domain · database owner connectd"
+  },
+  "rendered_window_title": "Enclavis Connect",
+  "status_snapshot": {
+    "browser": {
+      "origin": "http://127.0.0.1:55993",
+      "transport": "authenticated-same-origin"
+    },
+    "credentialStore": {
+      "available": true,
+      "mode": "os-credential-store",
+      "secretMaterialRead": false
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 1
+    },
+    "product": {
+      "agentAccess": {
+        "agents": [],
+        "schema": "AgentSnapshotV1",
+        "status": "empty"
+      },
+      "catalogue": {
+        "authorityRevision": 0,
+        "models": [],
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "tools": []
+      },
+      "connections": {
+        "authorityId": "local",
+        "generation": 0,
+        "models": [],
+        "schema": "ConnectionSnapshotV1",
+        "status": "empty",
+        "toolSources": []
+      },
+      "daemon": {
+        "mode": "empty",
+        "socketTransport": "unix-domain",
+        "status": "healthy"
+      },
+      "schema": "ProductProjectionV1"
+    },
+    "schema": "ControlStatusV1"
+  },
+  "refresh_process_id": 99209,
+  "refresh_process_id_after_hidden": 99209,
+  "refresh_process_id_after_foreground": 99209,
+  "refresh_count_before_background": 1,
+  "refresh_count_after_hidden": 1,
+  "refresh_count_after_foreground": 2,
+  "screenshot_refresh_count": 1,
+  "screenshot_captured_at_refresh_count": 1,
+  "foreground_screenshot_captured_at_refresh_count": 2,
+  "foreground_indicator_state": "healthy",
+  "foreground_status_snapshot_present": true,
+  "foreground_status_snapshot": {
+    "browser": {
+      "origin": "http://127.0.0.1:55993",
+      "transport": "authenticated-same-origin"
+    },
+    "credentialStore": {
+      "available": true,
+      "mode": "os-credential-store",
+      "secretMaterialRead": false
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 1
+    },
+    "product": {
+      "agentAccess": {
+        "agents": [],
+        "schema": "AgentSnapshotV1",
+        "status": "empty"
+      },
+      "catalogue": {
+        "authorityRevision": 0,
+        "models": [],
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "tools": []
+      },
+      "connections": {
+        "authorityId": "local",
+        "generation": 0,
+        "models": [],
+        "schema": "ConnectionSnapshotV1",
+        "status": "empty",
+        "toolSources": []
+      },
+      "daemon": {
+        "mode": "empty",
+        "socketTransport": "unix-domain",
+        "status": "healthy"
+      },
+      "schema": "ProductProjectionV1"
+    },
+    "schema": "ControlStatusV1"
+  },
+  "foreground_status_snapshot_digest": "657738fa7681805550efb402171c46d10b3746a7a50beba290c460888c5573be",
+  "screenshot_evidence": "evidence/tauri-refresh-proof.png",
+  "screenshot_sha256": "8a2e8e098fc3224eb48f49c789f3333aff3b0d7a2fad80024b14cb2a0e6afc5a",
+  "exact_app_executable_sha256": "d80e99c4c7f190af33132d84041cedb7fcf98095dbd3944892fd46917bf84cd0",
+  "exact_sidecar_sha256": "5a3a8086637d9aef05d02b40dd32f526ff32a03030af0c6d68073086e7544189",
+  "exact_ui_build_sha256": "4df5627849c304146a65b39fe53c93d1dcca68e4a84b15cc84a69a6390035e83",
+  "tauri_status_snapshot_digest": "657738fa7681805550efb402171c46d10b3746a7a50beba290c460888c5573be",
+  "indicator_state": "healthy",
+  "unavailable_status_snapshot": null,
+  "unavailable_rendered_projection": {
+    "daemon": "connectd is unavailable",
+    "connections": "Unavailable while connectd is stopped",
+    "catalogue": "Unavailable while connectd is stopped",
+    "agents": "Unavailable while connectd is stopped",
+    "indicator": "unavailable",
+    "indicator_color": "rgb(224, 122, 122)",
+    "transport": "Waiting for the one local owner"
+  }
+}
