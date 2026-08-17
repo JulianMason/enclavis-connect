@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ExecutableResolutionError, processIds, roleMap } from "../../scripts/idle-resource-measure.mjs";
+import { ExecutableResolutionError, processIds, roleMap, WebkitAttributionError } from "../../scripts/idle-resource-measure.mjs";
 import { parseC0LifecycleSidecarResult, waitForReadyPid, waitForStoppedWithState } from "../../scripts/live-async-observations.mjs";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 
@@ -148,6 +148,38 @@ describe("async I/O composition", () => {
   it("serializes executable resolver attribution without retaining host paths", () => {
     const error = new ExecutableResolutionError({ pid: 73441, role: "connectd", condition: "no-absolute-executable-record" });
     expect(serializeLiveFailure(error)).toEqual({ chain: [{ name: "ExecutableResolutionError", message: "idle resource executable resolution failed: pid 73441 role connectd condition no-absolute-executable-record", pid: 73441, role: "connectd", condition: "no-absolute-executable-record", resolver: "lsof", required: true }] });
+  });
+
+  it("retains redacted WebKit attribution details and bounded membership evidence", () => {
+    const privateHome = process.env.HOME ?? ["/", "Users", "private"].join("");
+    const privateUser = process.env.USER ?? "private";
+    const privatePath = `${privateHome}/Library/Logs/${privateUser}/webkit.log`;
+    const error = new WebkitAttributionError("ps_role_mismatch", { pid: 24300, expected_role: "WebContent", observed_role: "Networking", diagnostic_path: privatePath });
+    error.membership = {
+      global_before: [24300, 73186],
+      global_after: [24300, 73186, 73197],
+      owned_webkit_services: [{ pid: 24300, role: "WebContent" }],
+      tauri_descendant_pids: [73186],
+      foreign_webkit_pids: Array.from({ length: 257 }, (_, index) => index + 90000),
+      capture_comparison: { stable: false, violations: [{ code: "foreign_webkit_pid_set_changed", pid: 90000, path: privatePath }] },
+    };
+
+    const serialized = serializeLiveFailure(error);
+    const entry = serialized.chain[0];
+    expect(entry).toMatchObject({
+      details: { pid: 24300, expected_role: "WebContent", observed_role: "Networking" },
+      membership: {
+        global_before: [24300, 73186],
+        global_after: [24300, 73186, 73197],
+        foreign_webkit_pids: expect.arrayContaining([90000, 90255]),
+        membership_capped: true,
+        membership_pid_array_limit: 256,
+      },
+    });
+    expect(entry.membership.foreign_webkit_pids).toHaveLength(256);
+    const text = JSON.stringify(serialized);
+    expect(text).not.toContain(privateHome);
+    expect(text).not.toContain(privateUser);
   });
 
 });
