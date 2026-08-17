@@ -651,7 +651,7 @@ const checkBundle = async (dir, tierB) => {
         checkScreenshotState(`${phase.phase} Tauri`, image, phase.projection, companion, tauri.unavailable_rendered_projection);
       }
     }
-    if (version >= 7 && version <= 9) {
+    if (version >= 7) {
       const trace = browser.browser_request_trace;
       const requests = Array.isArray(trace?.requests) ? trace.requests : [];
       const foregroundBrowserDigest = sha(JSON.stringify(browser.foreground_status_snapshot));
@@ -678,9 +678,11 @@ const checkBundle = async (dir, tierB) => {
       })));
       checkChecklist("V7 npx facts", [
         { label: "npx.public_command", pass: npx.public_command === exactNpxCommand, observed: npx.public_command, expected: exactNpxCommand },
-        { label: "npx.default_browser_open_suppressed", pass: npx.default_browser_open_suppressed === true, observed: npx.default_browser_open_suppressed, expected: true },
-        { label: "npx.loopback_url_returned", pass: npx.loopback_url_returned === true, observed: npx.loopback_url_returned, expected: true },
-        { label: "npx.browser_observer", pass: ["Chrome", "Brave"].includes(npx.browser_observer), observed: npx.browser_observer, expected: "Chrome or Brave" },
+        ...(version <= 9 ? [
+          { label: "npx.default_browser_open_suppressed", pass: npx.default_browser_open_suppressed === true, observed: npx.default_browser_open_suppressed, expected: true },
+          { label: "npx.loopback_url_returned", pass: npx.loopback_url_returned === true, observed: npx.loopback_url_returned, expected: true },
+          { label: "npx.browser_observer", pass: ["Chrome", "Brave"].includes(npx.browser_observer), observed: npx.browser_observer, expected: "Chrome or Brave" },
+        ] : []),
       ]);
       checkChecklist("V7 cleanup raw probes", [
         { label: "cleanup.probe_errors", pass: !contains(cleanup, (key, value) => key === "status" && value === "probe_error"), observed: contains(cleanup, (key, value) => key === "status" && value === "probe_error"), expected: false },
