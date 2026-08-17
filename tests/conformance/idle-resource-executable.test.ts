@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { serializeLiveFailure } from "../../scripts/c0-live-blocked.mjs";
 import { evidenceToolPaths, executableHashes, IdleResourceQuiescenceError, measureIdleResources, OptionalExecutableResolutionError, requireEvidenceTool, resolveExecutableSha256, sameProcessSnapshot, validateMeasurementWindow } from "../../scripts/idle-resource-measure.mjs";
+import { containsHostPath } from "../../scripts/host-path.mjs";
 
 vi.mock("../../scripts/bounded-io.mjs", async () => {
   const actual = await vi.importActual<typeof import("../../scripts/bounded-io.mjs")>("../../scripts/bounded-io.mjs");
@@ -93,7 +94,7 @@ describe("idle resource executable sampling", () => {
       const text = JSON.stringify(serialized);
       expect(text).not.toContain(process.env.HOME || "__missing_home__");
       expect(text).not.toContain(process.env.USER || "__missing_user__");
-      expect(text).not.toContain("/Users/");
+      expect(containsHostPath(text)).toBe(false);
     });
   });
 

@@ -10,6 +10,14 @@ describe("architecture and source guards", () => {
     execFileSync(process.execPath, ["scripts/architecture-guard.mjs"], { stdio: "pipe" });
   });
 
+  it("passes the lightweight guard on the integrated C0 tree", () => {
+    execFileSync(process.execPath, ["scripts/lightweight-guard.mjs"], { stdio: "pipe" });
+  });
+
+  it("passes the source scan on the integrated C0 tree", () => {
+    execFileSync(process.execPath, ["scripts/source-scan.mjs"], { stdio: "pipe" });
+  });
+
   const makeSourceTree = (name: string, file: string, content: string) => {
     const tree = mkdtempSync(join(tmpdir(), `enclavis-connect-source-${name}-`));
     mkdirSync(join(tree, "scripts"), { recursive: true });
