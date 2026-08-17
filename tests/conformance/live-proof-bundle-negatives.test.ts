@@ -5,9 +5,19 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = new URL("../..", import.meta.url).pathname;
-const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
 const { makeBlocked, makeValidPassShape, validateBare, validateSelected } = await import("./live-proof.test");
+
+const resealEvidence = (fixture: { bundle: string }, name: string) => {
+  const manifestPath = join(fixture.bundle, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const path = `evidence/${name}`;
+  const entry = manifest.evidence_files.find((candidate: { path: string }) => candidate.path === path);
+  if (!entry) throw new Error(`fixture is missing ${path}`);
+  entry.sha256 = sha(readFileSync(join(fixture.bundle, path)));
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+};
 
 describe("C0-LIVE bundle negative validation", () => {
   it("rejects a typed upgrade from blocked to pass", () => {
@@ -60,6 +70,23 @@ describe("C0-LIVE bundle negative validation", () => {
       delete manifest.plan_sha256;
       writeFileSync(manifestPath, JSON.stringify(manifest));
       expect(() => validateSelected(fixture)).toThrow(/manifest schema invalid: .*required property 'plan_sha256'/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("rejects duplicate keys in evidence instead of accepting the last value", () => {
+    const fixture = makeValidPassShape();
+    try {
+      writeFileSync(join(fixture.bundle, "evidence/resource-measurement.json"), '{"budget_pass":false,"budget_pass":true}\n');
+      resealEvidence(fixture, "resource-measurement.json");
+      expect(() => validateSelected(fixture)).toThrow(/evidence\/resource-measurement\.json: duplicate object key "budget_pass"/);
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+  it("rejects duplicate keys before a hidden host path can evade privacy scanning", () => {
+    const fixture = makeValidPassShape();
+    const privatePath = "/" + "Users/published-user/private-evidence";
+    try {
+      writeFileSync(join(fixture.bundle, "evidence/resource-measurement.json"), `{"schema":${JSON.stringify(privatePath)},"schema":"C0IdleResourceMeasurementV1"}\n`);
+      resealEvidence(fixture, "resource-measurement.json");
+      expect(() => validateSelected(fixture)).toThrow(/evidence\/resource-measurement\.json: duplicate object key "schema"/);
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
   it.each(["public-browser.json", "browser-security.json", "tauri-ui.json", "owner-snapshots.json", "public-transcript.json", "npx-real-browser-open.json", "resource-measurement.json", "lifecycle.json", "cleanup.json", "release.json"])("rejects a pass with omitted %s evidence", (name) => {

@@ -47,6 +47,10 @@ describe("architecture and source guards", () => {
     writeFileSync(join(evasion, "scripts", "guard-evasion.js"), 'const registrations = join(home, "Library", ["Launch", "Agents"].join(""));\n');
     try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", evasion], { stdio: "pipe" })).toThrow(); }
     finally { rmSync(evasion, { recursive: true, force: true }); }
+    const foreignLifecycle = makeTree();
+    writeFileSync(join(foreignLifecycle, "scripts", "foreign-lifecycle.js"), 'const lifecycleCommand = "launchctl";\n');
+    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", foreignLifecycle], { stdio: "pipe" })).toThrow(/foreign-lifecycle\.js/); }
+    finally { rmSync(foreignLifecycle, { recursive: true, force: true }); }
     const hostPath = "/" + "Users/someone/x";
     const pathTree = makeSourceTree("path", "fixture.js", `const path = ${JSON.stringify(hostPath)};\n`);
     try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", pathTree], { stdio: "pipe" })).toThrow(); }

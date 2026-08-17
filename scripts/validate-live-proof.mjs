@@ -49,7 +49,7 @@ const trackedBundle = (directory) => {
   const relativeDirectory = relative(root, directory).split(sep).join("/");
   return [...trackedProofFiles].some((path) => path === relativeDirectory || path.startsWith(`${relativeDirectory}/`));
 };
-const parse = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch (error) { fail(`invalid JSON ${relative(root, path)}: ${error.message}`); } };
+const parse = (path) => { try { return parseJsonWithoutDuplicateKeys(readFileSync(path, "utf8"), relative(root, path)); } catch (error) { fail(`invalid JSON ${relative(root, path)}: ${error.message}`); } };
 const canonical = (value) => { if (Array.isArray(value)) return value.map(canonical).sort((left, right) => JSON.stringify(left).localeCompare(JSON.stringify(right))); if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])])); return value; };
 const equal = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 const contains = (value, predicate) => Array.isArray(value) ? value.some((entry) => contains(entry, predicate)) : value && typeof value === "object" ? Object.entries(value).some(([key, entry]) => predicate(key, entry) || contains(entry, predicate)) : false;

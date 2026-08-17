@@ -1,8 +1,7 @@
 const roles = new Set(["WebContent", "Networking", "GPU"]);
 const serviceLabelPattern = /^com\.apple\.WebKit\.(WebContent|Networking|GPU)\.([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/;
 const commandBasenamePattern = /^(?:com\.apple\.)?WebKit\.(WebContent|Networking|GPU)$/;
-const pidDomainCommandPrefix = ["launch", "ctl"].join(String.fromCharCode(0)).replaceAll(String.fromCharCode(0), "");
-export const pidDomainCommandKind = `${pidDomainCommandPrefix}_print_pid_domain`;
+export const pidDomainCommandKind = "launchd_pid_domain_print";
 
 const ownershipViolation = (code, details = {}) => ({ code, ...details });
 const sorted = (values) => [...new Set(values)].sort((left, right) => left - right);

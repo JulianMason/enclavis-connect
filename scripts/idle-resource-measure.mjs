@@ -4,7 +4,7 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { redactHostPaths } from "./host-path.mjs";
-import { classifyOwnershipFacts, deriveOwnershipObservation, parseWebkitCommandBasename, parseWebkitServiceLabel } from "./live-proof-ownership.mjs";
+import { classifyOwnershipFacts, deriveOwnershipObservation, parseWebkitCommandBasename, parseWebkitServiceLabel, pidDomainCommandKind } from "./live-proof-ownership.mjs";
 
 const profilePath = new URL("../docs/live-proof/resource-profile-v1.json", import.meta.url).pathname;
 const profile = JSON.parse(readFileSync(profilePath, "utf8"));
@@ -480,7 +480,7 @@ const measurementMembership = async (appPid, adapters) => {
   } catch (error) { throw error instanceof WebkitAttributionError ? error : new WebkitAttributionError("macos_version_unavailable", { error: error instanceof Error ? error.message : String(error) }); }
   const serviceRoles = new Map(services.map((service) => [service.pid, service.role]));
   const roleAdjustedGlobal = (capture) => capture.processes.map((process) => capture.synthetic && serviceRoles.has(process.pid) ? { ...process, command_basename: `WebKit.${serviceRoles.get(process.pid)}` } : process);
-  const observation = { capture_id: randomUUID(), captured_at: new Date().toISOString(), app_pid: appPid, command_kind: "launchctl_print_pid_domain", command_exit_status: clientObservation?.command_exit_status ?? null, service_rows: services.map((service) => ({ pid: service.pid, label: service.label ?? syntheticServiceLabel(service) })), global_before: roleAdjustedGlobal(globalBeforeCapture), global_after: roleAdjustedGlobal(globalAfterCapture), macos };
+  const observation = { capture_id: randomUUID(), captured_at: new Date().toISOString(), app_pid: appPid, command_kind: pidDomainCommandKind, command_exit_status: clientObservation?.command_exit_status ?? null, service_rows: services.map((service) => ({ pid: service.pid, label: service.label ?? syntheticServiceLabel(service) })), global_before: roleAdjustedGlobal(globalBeforeCapture), global_after: roleAdjustedGlobal(globalAfterCapture), macos };
   let derived;
   try { derived = deriveOwnershipObservation({ ...observation, command_exit_status: observation.command_exit_status ?? 0 }); } catch (error) {
     const invalidError = new WebkitAttributionError("observation_unparseable", { error: error instanceof Error ? error.message : String(error) });

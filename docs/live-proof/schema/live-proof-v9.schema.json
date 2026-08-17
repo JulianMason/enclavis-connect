@@ -55,7 +55,7 @@
       "type": "object", "additionalProperties": false,
       "required": ["capture_id", "captured_at", "app_pid", "command_kind", "command_exit_status", "service_rows", "global_before", "global_after", "macos"],
       "properties": {
-        "capture_id": { "type": "string", "minLength": 1 }, "captured_at": { "type": "string", "format": "date-time" }, "app_pid": { "$ref": "#/$defs/positivePid" }, "command_kind": { "const": "launchctl_print_pid_domain" }, "command_exit_status": { "anyOf": [{ "const": 0 }, { "type": "null" }] },
+        "capture_id": { "type": "string", "minLength": 1 }, "captured_at": { "type": "string", "format": "date-time" }, "app_pid": { "$ref": "#/$defs/positivePid" }, "command_kind": { "const": "launchd_pid_domain_print" }, "command_exit_status": { "anyOf": [{ "const": 0 }, { "type": "null" }] },
         "service_rows": { "type": "array", "items": { "$ref": "#/$defs/serviceRow" } }, "global_before": { "type": "array", "items": { "$ref": "#/$defs/globalProcess" } }, "global_after": { "type": "array", "items": { "$ref": "#/$defs/globalProcess" } },
         "macos": { "type": "object", "additionalProperties": false, "required": ["product_version", "build"], "properties": { "product_version": { "type": "string", "pattern": "^\\d+(?:\\.\\d+){1,2}$" }, "build": { "type": "string", "minLength": 1, "pattern": "^[A-Za-z0-9.()-]+$" } } }
       }
