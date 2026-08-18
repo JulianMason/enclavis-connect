@@ -172,15 +172,50 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // line.  This is a deliberate tightening: an extra ordinary key such as
 // `incremental = false` is rejected even though it is harmless, because the
 // allowlist admits nothing but the five required assignments.
+// Change 1 (profile hole): debug_assertions is a cargo profile setting, so any
+// profile declaration that turns it on in a build that could ship disables the
+// compile_error! backstop and switches the #[cfg(all(debug_assertions,
+// feature = "wdio"))] registrations on at the same time.  A profile can inherit
+// from "dev" (where debug_assertions is on) without naming the key, so the
+// token rule for debug-assertions never sees it.  Measured in a throwaway crate
+// on this machine, cargo 1.97.1: [profile.fast] inherits = "dev",
+// profile.fast.inherits = "dev" (top-level dotted key) and [profile] +
+// fast.inherits = "dev" all printed DA=ON, while the release baseline printed
+// DA=OFF.  All three pass today's guard because none contains the string
+// "debug-assertions" or "debug_assertions".  This rule treats a line as a
+// profile declaration if it matches /^\[\s*['"]?profile['"]?\s*[.\]]/ (a table
+// header: [profile], [profile.x], [ profile . x ]) or
+// /^['"]?profile['"]?\s*[.=]/ (a top-level dotted key or assignment).  Every
+// profile declaration must be the canonical release header: trimmed text is
+// exactly [profile.release] or matches /^\[profile\.release\]\s*#/.  Any other
+// fails, naming the line and the offending text, in the same pass that looks
+// for the release header so the manifest is walked once.  This deliberately
+// refuses by shape: [ profile.release ] with inner spaces,
+// [profile."release"], [profile.release.package."*"] and
+// [profile.release.build-override].  The first two are the same table to cargo
+// and this is a canonical-spelling policy, the same fail-closed decision the
+// header match already makes.  The quoted-key spellings are NOT tested for
+// whether cargo honours them; they are refused because the guard will not
+// reason about them, which is a different statement.  This is a shape refusal,
+// not a TOML parser.
 const cargoLines = cargo.split("\n");
 let releaseHeaderIndex = -1;
+let sawNonCanonicalProfileDecl = false;
 for (let i = 0; i < cargoLines.length; i++) {
   const trimmed = cargoLines[i].trim();
-  if (trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed)) { releaseHeaderIndex = i; break; }
+  const isCanonicalRelease = trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed);
+  if (isCanonicalRelease) {
+    if (releaseHeaderIndex === -1) releaseHeaderIndex = i;
+    continue;
+  }
+  if (/^\[\s*['"]?profile['"]?\s*[.\]]/.test(trimmed) || /^['"]?profile['"]?\s*[.=]/.test(trimmed)) {
+    fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: profile declaration '${trimmed}' is not the canonical [profile.release] header; only [profile.release] (exact spelling) is permitted, because a profile that inherits from "dev" turns debug_assertions on without naming the key, disabling the compile_error! backstop`);
+    sawNonCanonicalProfileDecl = true;
+  }
 }
-if (releaseHeaderIndex === -1) {
+if (releaseHeaderIndex === -1 && !sawNonCanonicalProfileDecl) {
   fail("apps/desktop/src-tauri/Cargo.toml: [profile.release] header is absent; the release profile must be present with its required keys (an unrecognised header spelling fails closed here)");
-} else {
+} else if (releaseHeaderIndex !== -1) {
   const expected = [
     { key: "codegen-units", value: "1" },
     { key: "lto", value: "true" },
@@ -223,26 +258,26 @@ if (/\\/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: contains a backsl
 // shipping the test-only WebDriver server in a release build.
 if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: debug-assertions is refused outright in this manifest; the rule forbids the key by name regardless of value or context, because a true value in a release-shippable profile would disable the compile_error! backstop");
 // Change 2: an ancestor .cargo/config.toml can set the release profile from
-// outside the manifest.  Cargo searches for .cargo/config.toml from the current
-// working directory of the cargo process upward, and also reads
-// $CARGO_HOME/config.toml; checking these four repository directories is a
-// policy about repository contents, not a proof of the configuration the build
-// will actually use, and $CARGO_HOME is outside that scope.  We do not walk
-// above the repository root: that is the developer's own machine, and CI checks
-// out a fresh tree, so the scope ends at the repo root by decision rather than
-// oversight.  This repository does not use cargo configuration, and no .cargo
-// directory is tracked in git.  A cargo config can set the release profile, add
-// rustflags, or select an opaque compiler from outside the manifest (the file
-// form of six compiler-selection variables the guard already refuses by
-// presence), so the file itself is refused rather than scanned.  The previous
-// text rules (a backslash rule, an include rule and a spelling rule) were
-// unsound or unspecific: the include rule allowed only optional double quotes
-// while TOML permits either quote style and cargo honours the literal-quoted
-// key; the spelling rule did not look for [build] rustc-wrapper,
-// rustc-workspace-wrapper or rustc overrides; and the include rule falsely
-// refused a top-level [alias] include key that cargo does not treat as an
-// include directive.  Refusing the file at any of the four directories under
-// either filename is stricter and needs no text scan.
+// outside the manifest.  Cargo discovers configuration upward from its process
+// working directory, not from --manifest-path.  Measured with
+// [build] target-dir = "cwd-discovery-probe" planted at
+// apps/desktop/src-tauri/.cargo/config.toml, always passing the same absolute
+// --manifest-path, varying only the process CWD:
+//
+//   cargo CWD = repo root           target = .../src-tauri/target          config ignored
+//   cargo CWD = apps/desktop        target = .../src-tauri/target          config ignored
+//   cargo CWD = apps/desktop/src-tauri
+//                                    target = .../src-tauri/cwd-discovery-probe   honoured
+//
+// scripts/build-desktop.mjs runs `tauri build`, and tauri runs cargo from the
+// tauri.conf.json directory, apps/desktop/src-tauri.  The four checked
+// directories are exactly the in-repository ancestors of that directory, so the
+// list is derived from the build's working directory, not guessed.  $CARGO_HOME
+// is outside this scope (it is the developer's machine, and CI checks out a
+// fresh tree).  A cargo config can set the release profile, add rustflags, or
+// select an opaque compiler from outside the manifest (the file form of six
+// compiler-selection variables the guard already refuses by presence), so the
+// file itself is refused rather than scanned.
 const cargoConfigDirs = ["apps/desktop/src-tauri/.cargo", "apps/desktop/.cargo", "apps/.cargo", ".cargo"];
 for (const dir of cargoConfigDirs) {
   for (const file of ["config.toml", "config"]) {
@@ -351,6 +386,92 @@ if (metadata) {
       if (pkg.name === "tauri-plugin-wdio" || pkg.name === "tauri-plugin-wdio-webdriver") {
         fail(`feature "${featureName}" must not reach ${pkg.name} (wdio crates must be reachable only from the root feature named "wdio")`);
       }
+    }
+  }
+  // Change 2 (insurance): a reviewer argued that per-feature resolves miss
+  // feature combinations, because dep?/wdio is cargo's one conjunction: it
+  // enables wdio on dep only if something else activates dep.  So feature a
+  // could activate the dependency, feature b could carry the weak reference,
+  // and neither singleton resolve would show the plugin crates while a,b would.
+  // That construction was built in a throwaway workspace and did not reproduce:
+  // cargo metadata resolved the weak reference even with nothing activating the
+  // bridge, so the singleton check already catches it.  The reviewer's
+  // mechanism is real cargo semantics for a build; it is not what cargo metadata
+  // reports.  This union check exists so the guard's correctness does not depend
+  // on that over-approximation continuing to hold.  It does not close a
+  // reproduced bypass.  Collect every root feature name except wdio; if the
+  // list is empty, make no call.  Otherwise run one resolve with
+  // --no-default-features --features <comma-joined list> and fail if either
+  // plugin package appears, naming the feature set.  Cargo features are
+  // additive, so a set that cannot reach the plugin crates has no subset that
+  // can.  The manifest has exactly one root feature today (wdio), so a clean
+  // run makes zero calls here and the total metadata calls remain one.
+  const nonWdioFeatures = Object.keys(rootFeatures).filter((name) => name !== "wdio");
+  if (nonWdioFeatures.length) {
+    const featureSet = nonWdioFeatures.join(",");
+    let unionMetadata;
+    try {
+      unionMetadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--locked", "--no-default-features", "--features", featureSet, "--manifest-path", manifestPath], metadataOptions));
+    } catch (error) {
+      const detail = error instanceof Error ? (error.stderr?.toString().trim() || error.message) : String(error);
+      fail(`cargo metadata failed for union feature set "${featureSet}" (offline, --locked, --no-default-features, --features ${featureSet}): ${detail}`);
+    }
+    if (unionMetadata) {
+      for (const pkg of unionMetadata.packages) {
+        if (pkg.name === "tauri-plugin-wdio" || pkg.name === "tauri-plugin-wdio-webdriver") {
+          fail(`union feature set "${featureSet}" must not reach ${pkg.name} (cargo features are additive, so a set that cannot reach the plugin crates has no subset that can)`);
+        }
+      }
+    }
+  }
+}
+
+// Change 4: the guard reasons in detail about a manifest whose whole purpose is
+// to protect a compile-time backstop it never reads.  Nothing in any gate opens
+// apps/desktop/src-tauri/src/lib.rs: architecture-guard.mjs touches it only for
+// a launchd rule, source-scan.mjs never opens it, and this guard mentions
+// compile_error! only inside a comment string.  Deleting the backstop, or
+// removing a registration gate, passed every gate.  These two rules read the
+// file directly.
+const libRs = read("apps/desktop/src-tauri/src/lib.rs");
+const libRsLines = libRs.split("\n");
+// 4a: the backstop attribute #[cfg(all(feature = "wdio", not(debug_assertions)))]
+// must be present and immediately followed by a compile_error! on the next
+// non-blank line.  Whitespace is tolerated around = and after commas (rustfmt
+// may re-space an attribute).  The condition is not negotiable:
+// not(debug_assertions) is the point.
+const backstopAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*feature\s*=\s*"wdio"\s*,\s*not\s*\(\s*debug_assertions\s*\)\s*\)\s*\)\s*\]\s*$/;
+let backstopAttrIndex = -1;
+for (let i = 0; i < libRsLines.length; i++) {
+  if (backstopAttr.test(libRsLines[i].trim())) { backstopAttrIndex = i; break; }
+}
+if (backstopAttrIndex === -1) {
+  fail('apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is absent; the release invariant loses its compile-time backstop without it');
+} else {
+  let nextNonBlank = -1;
+  for (let i = backstopAttrIndex + 1; i < libRsLines.length; i++) {
+    if (libRsLines[i].trim() !== "") { nextNonBlank = i; break; }
+  }
+  if (nextNonBlank === -1 || !/^\s*compile_error!\s*\(/.test(libRsLines[nextNonBlank])) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by a compile_error!; the release invariant loses its compile-time backstop without it`);
+  }
+}
+// 4b: every line naming tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: must
+// have the gate attribute #[cfg(all(debug_assertions, feature = "wdio"))] as its
+// immediately preceding non-blank line.  Whitespace is tolerated around = and
+// after the comma.  The condition is not negotiable: debug_assertions is the
+// point.  This is not a count: a count breaks when a plugin call is added or
+// removed, and does not say what is wrong.  The preceding-line rule states the
+// actual requirement: no ungated use.
+const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
+for (let i = 0; i < libRsLines.length; i++) {
+  if (/tauri_plugin_wdio::|tauri_plugin_wdio_webdriver::/.test(libRsLines[i])) {
+    let prevNonBlank = -1;
+    for (let j = i - 1; j >= 0; j--) {
+      if (libRsLines[j].trim() !== "") { prevNonBlank = j; break; }
+    }
+    if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
+      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: use of tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: must be immediately preceded by the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the release invariant loses its compile-time backstop without it`);
     }
   }
 }
