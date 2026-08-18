@@ -8,6 +8,27 @@ const failures = [];
 const read = (path) => readFileSync(join(root, path), "utf8");
 const fail = (message) => failures.push(message);
 
+// Change 3 (environment): two variables switch debug-assertions on for a
+// release build with no change to any file.  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true
+// sets the release profile key directly; RUSTFLAGS="-C debug-assertions=on" (or
+// CARGO_ENCODED_RUSTFLAGS carrying the same flag) passes it to the compiler.
+// This reads the guard's own process environment, so it catches a workflow-level
+// or shell-level export.  It CANNOT see a variable set only on a later build
+// step (e.g. an env injected into the cargo invocation after this guard
+// returns); that vector is enforced in scripts/build-desktop.mjs, the script
+// that actually runs the release build.  Refuse to run before any other work so
+// the named rule fires here, not as a downstream cargo metadata failure.
+const envFailures = [];
+if (/^(?:1|true|yes|on)$/i.test(process.env.CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS ?? "")) {
+  envFailures.push("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is set to a truthy value; this switches debug-assertions on for a release build with no change to any file");
+}
+for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+  if (/debug[-_]assertions/.test(process.env[name] ?? "")) {
+    envFailures.push(`${name} mentions debug-assertions; this switches the setting on for a release build with no change to any file`);
+  }
+}
+if (envFailures.length) { console.error(envFailures.join("\n")); process.exit(1); }
+
 const asyncExports = new Map();
 const exportedAsyncNames = (path) => {
   if (asyncExports.has(path)) return asyncExports.get(path);
@@ -61,8 +82,38 @@ for (const path of scriptFiles) {
 }
 
 const cargo = read("apps/desktop/src-tauri/Cargo.toml");
-for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {
-  if (!new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*$`, "m").test(cargo)) fail(`Cargo release profile must set ${key}=${value}`);
+// Change 5: the release profile key check is scoped to the body of
+// [profile.release].  The previous check was a whole-file multiline regex with
+// no section scoping, so the five required keys could sit in ANY section:
+// renaming the header to [profile.dev] left the release profile fully default
+// (no strip, no LTO, no panic = "abort", no opt-level) while the guard still
+// printed "clean".  The body is the lines after an EXACT [profile.release]
+// header and before the next section header (a line whose trimmed text starts
+// with "[").  An unrecognised header spelling such as [profile."release"] or
+// [ profile.release ] must FAIL CLOSED: the guard reports the release profile is
+// absent, because the required keys are then not in the release profile body.
+// This is the opposite direction from the previous commit's alias fix: there an
+// unknown spelling let a forbidden key through a text scan (unsound), so the
+// scan was replaced with resolved metadata; here an unknown spelling costs a
+// required key and the check fails, which is safe.  Do not reintroduce a general
+// profile scanner -- only [profile.release] is recognised, by exact spelling.
+const cargoLines = cargo.split("\n");
+let releaseHeaderIndex = -1;
+for (let i = 0; i < cargoLines.length; i++) {
+  if (cargoLines[i].trim() === "[profile.release]") { releaseHeaderIndex = i; break; }
+}
+if (releaseHeaderIndex === -1) {
+  fail("apps/desktop/src-tauri/Cargo.toml: [profile.release] header is absent; the release profile must be present with its required keys (an unrecognised header spelling fails closed here)");
+} else {
+  const releaseBody = [];
+  for (let i = releaseHeaderIndex + 1; i < cargoLines.length; i++) {
+    if (cargoLines[i].trim().startsWith("[")) break;
+    releaseBody.push(cargoLines[i]);
+  }
+  const releaseBodyText = releaseBody.join("\n");
+  for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {
+    if (!new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*$`, "m").test(releaseBodyText)) fail(`Cargo release profile must set ${key}=${value} inside [profile.release]`);
+  }
 }
 // Escape sequences are refused because a text rule cannot see a key that
 // cargo unescapes from a TOML basic string (e.g. "debug-assertions").  The
@@ -75,7 +126,29 @@ if (/\\/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: contains a backsl
 // compile_error! backstop at apps/desktop/src-tauri/src/lib.rs and switches the
 // #[cfg(all(debug_assertions, feature = "wdio"))] plugin registrations on,
 // shipping the test-only WebDriver server in a release build.
-if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: debug-assertions is forbidden (the key would disable the compile_error! backstop)");
+if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: debug-assertions is refused outright in this manifest; the rule forbids the key by name regardless of value or context, because a true value in a release-shippable profile would disable the compile_error! backstop");
+// Change 2: an ancestor .cargo/config.toml can set the release profile from
+// outside the manifest.  Cargo reads .cargo/config.toml from the manifest
+// directory upward, so a file at any level of this repository can set
+//   [profile.release] debug-assertions = true
+// or
+//   [build] rustflags = ["-C", "debug-assertions=on"]
+// and switch debug-assertions on in a release build with no change to the
+// manifest (both forms proven).  Refuse any .cargo/config.toml or .cargo/config
+// at these four levels whose text mentions debug-assertions or debug_assertions
+// under either spelling; a rustflags value carrying the flag is caught by the
+// same spelling scan.  We do not walk above the repository root: that is the
+// developer's own machine, and CI checks out a fresh tree, so the scope ends at
+// the repo root by decision rather than oversight.
+const cargoConfigDirs = ["apps/desktop/src-tauri/.cargo", "apps/desktop/.cargo", "apps/.cargo", ".cargo"];
+for (const dir of cargoConfigDirs) {
+  for (const file of ["config.toml", "config"]) {
+    const path = join(root, dir, file);
+    if (!existsSync(path)) continue;
+    const text = readFileSync(path, "utf8");
+    if (/debug[-_]assertions/.test(text)) fail(`${relative(root, path)}: debug-assertions is forbidden in a .cargo config (it can switch the setting on in a release build from outside the manifest)`);
+  }
+}
 const config = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
 if (config.build?.removeUnusedCommands !== true) fail("Tauri removeUnusedCommands must remain enabled");
 if (config.bundle?.createUpdaterArtifacts !== false) fail("Tauri updater artifacts are forbidden in C0");
@@ -142,7 +215,28 @@ if (metadata) {
   // `default`, and reject any root feature other than `wdio` whose transitive
   // closure reaches either wdio dependency directly (dep:...) or through
   // another feature (e.g. `alt = ["wdio"]` reaches them transitively).
+  // Change 1: build the wdio dependency set from the resolved dependency list,
+  // not from hard-coded package names.  Cargo feature entries name the LOCAL
+  // DEPENDENCY KEY, not the package, so a manifest that aliases the two wdio
+  // crates (wd = { package = "tauri-plugin-wdio", ... }) walks straight past a
+  // package-name set: refName resolves to "wd", which is not in the set, so
+  // reachesWdio returns null and the guard reports clean while
+  // `cargo build --release --features webdriver-alt` links both plugin crates
+  // and the compile_error! backstop's `feature = "wdio"` reads false.  In cargo
+  // metadata, dep.name is the real package and dep.rename is the alias (null
+  // when there is no alias), so the local key is dep.rename ?? dep.name.  Add
+  // every local key whose dep.name is one of the two wdio packages, and keep the
+  // two package names in the set as well so a plain unaliased manifest still
+  // matches.  Nothing else in the walk is widened: the weak dependency form
+  // (wd?/feat) does not enable the dependency and cannot link the crate, and
+  // dep:/slash entries point at a dependency rather than a local feature, so the
+  // existing guard against expanding them into rootPackage.features is correct.
   const wdioDeps = new Set(["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]);
+  for (const dep of rootPackage.dependencies) {
+    if (dep.name === "tauri-plugin-wdio" || dep.name === "tauri-plugin-wdio-webdriver") {
+      wdioDeps.add(dep.rename ?? dep.name);
+    }
+  }
   const reachesWdio = (startEntries) => {
     const visited = new Set();
     const stack = [...startEntries];
