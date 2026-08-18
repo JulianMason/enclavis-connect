@@ -64,6 +64,45 @@ const cargo = read("apps/desktop/src-tauri/Cargo.toml");
 for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {
   if (!new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*$`, "m").test(cargo)) fail(`Cargo release profile must set ${key}=${value}`);
 }
+// Fix 1: reject a release-shippable profile that enables debug-assertions.
+// `cargo metadata` does not expose profile settings, so scan the manifest text
+// scoped to [profile.*] sections only (a profile key cannot be aliased the way
+// a dependency can, so lexical scoping is sound here).  A profile is
+// release-shippable if it is [profile.release] itself or inherits = "release".
+// debug-assertions = true in such a profile disables the compile_error!
+// backstop at apps/desktop/src-tauri/src/lib.rs and flips the
+// #[cfg(all(debug_assertions, feature = "wdio"))] plugin registrations true,
+// shipping the unauthenticated WebDriver server.  Both the hyphen spelling
+// (honoured by cargo) and the underscore spelling (cargo warns "unused
+// manifest key" and ignores it, but it is a misspelling of the forbidden key)
+// are rejected.
+{
+  const profileSections = [];
+  let current = null;
+  for (const line of cargo.split("\n")) {
+    const profileHeader = line.match(/^\s*\[profile\.([^\]\s]+)\]\s*$/);
+    if (profileHeader) {
+      if (current) profileSections.push(current);
+      current = { name: profileHeader[1], header: line.trim(), body: [] };
+      continue;
+    }
+    if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
+      if (current) { profileSections.push(current); current = null; }
+      continue;
+    }
+    if (current) current.body.push(line);
+  }
+  if (current) profileSections.push(current);
+  for (const profile of profileSections) {
+    const releaseShippable = profile.name === "release" || profile.body.some((line) => /^\s*inherits\s*=\s*["']release["']\s*(?:#.*)?$/.test(line));
+    if (!releaseShippable) continue;
+    for (const line of profile.body) {
+      if (/^\s*debug[-_]assertions\s*=\s*true\b/.test(line)) {
+        fail(`${profile.header}: release-shippable profile must not enable debug-assertions (it disables the compile_error! backstop and enables the wdio-webdriver server cfg)`);
+      }
+    }
+  }
+}
 const config = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
 if (config.build?.removeUnusedCommands !== true) fail("Tauri removeUnusedCommands must remain enabled");
 if (config.bundle?.createUpdaterArtifacts !== false) fail("Tauri updater artifacts are forbidden in C0");
@@ -78,18 +117,23 @@ if (/tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary 
 // closure.  Lexical TOML parsing cannot do this and was trivially evadable
 // (table-form deps, `package =` renames, comments and feature paths all
 // bypassed the old per-line regex).
+// Fix 3: a single pinned invocation.  `--offline` keeps the guard off the
+// network (this repo's premise is verifiable offline proof) and `--locked`
+// makes cargo refuse rather than mutate `Cargo.lock` -- the very artifact the
+// guard is verifying -- when the manifest and lockfile disagree.  The previous
+// code silently retried WITHOUT `--offline` on any failure, which reached
+// crates.io and on a stale lockfile actually rewrote Cargo.lock mid-verify.
+// A failure now fails loudly with the real stderr; a failing `cargo metadata`
+// means the manifest or lockfile is wrong, which is exactly what this guard
+// exists to catch.
 const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
 const metadataOptions = { encoding: "utf8", maxBuffer: 20 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] };
 let metadata;
 try {
-  metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--manifest-path", manifestPath], metadataOptions));
-} catch {
-  try {
-    metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--manifest-path", manifestPath], metadataOptions));
-  } catch (error) {
-    const detail = error instanceof Error ? (error.stderr?.toString().trim() || error.message) : String(error);
-    fail(`cargo metadata failed: ${detail}`);
-  }
+  metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--locked", "--manifest-path", manifestPath], metadataOptions));
+} catch (error) {
+  const detail = error instanceof Error ? (error.stderr?.toString().trim() || error.message) : String(error);
+  fail(`cargo metadata failed (offline, --locked): ${detail}`);
 }
 if (metadata) {
   const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
@@ -115,22 +159,41 @@ if (metadata) {
       fail(`${dep.name} must be declared optional = true`);
     }
   }
-  // Invariant 3: no feature path reachable from default enables wdio.  Walk the
-  // feature map transitively rather than string-matching `default = [`.
-  const visited = new Set();
-  const stack = [...(rootPackage.features["default"] ?? [])];
-  while (stack.length) {
-    const entry = stack.pop();
-    if (visited.has(entry)) continue;
-    visited.add(entry);
-    const depMatch = entry.match(/^dep:(.+)$/);
-    const slashMatch = entry.match(/^([^/]+)\/(.+)$/);
-    const refName = depMatch ? depMatch[1] : slashMatch ? slashMatch[1] : entry;
-    if (refName === "tauri-plugin-wdio" || refName === "tauri-plugin-wdio-webdriver") {
-      fail(`default feature path enables wdio dependency: ${entry}`);
+  // Invariant 3 (Fix 2): the two wdio dependency keys must be reachable
+  // EXCLUSIVELY from the root feature named `wdio`.  A non-default feature such
+  // as `webdriver-alt = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]`
+  // bypasses a default-only walk and links both wdio crates into a release
+  // binary while the compile_error! backstop's `feature = "wdio"` reads false,
+  // because `cargo build --release --features webdriver-alt` activates that
+  // feature instead.  Walk every entry in rootPackage.features, not just
+  // `default`, and reject any root feature other than `wdio` whose transitive
+  // closure reaches either wdio dependency directly (dep:...) or through
+  // another feature (e.g. `alt = ["wdio"]` reaches them transitively).
+  const wdioDeps = new Set(["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]);
+  const reachesWdio = (startEntries) => {
+    const visited = new Set();
+    const stack = [...startEntries];
+    while (stack.length) {
+      const entry = stack.pop();
+      if (visited.has(entry)) continue;
+      visited.add(entry);
+      const depMatch = entry.match(/^dep:(.+)$/);
+      const slashMatch = entry.match(/^([^/]+)\/(.+)$/);
+      const refName = depMatch ? depMatch[1] : slashMatch ? slashMatch[1] : entry;
+      if (wdioDeps.has(refName)) return entry;
+      // Only bare names reference a local feature; dep: and slash forms point at
+      // a dependency, so they do not expand into rootPackage.features.
+      if (!depMatch && !slashMatch && Array.isArray(rootPackage.features[entry])) {
+        stack.push(...rootPackage.features[entry]);
+      }
     }
-    if (!depMatch && !slashMatch && Array.isArray(rootPackage.features[entry])) {
-      stack.push(...rootPackage.features[entry]);
+    return null;
+  };
+  for (const [featureName, entries] of Object.entries(rootPackage.features)) {
+    if (featureName === "wdio") continue;
+    const enabling = reachesWdio(entries ?? []);
+    if (enabling) {
+      fail(`feature "${featureName}" reaches wdio dependency via "${enabling}" (wdio crates must be reachable only from the root feature named "wdio")`);
     }
   }
 }
