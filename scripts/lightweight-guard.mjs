@@ -22,14 +22,39 @@ const fail = (message) => failures.push(message);
 // refused by mention regardless of value: a text rule cannot tell "=on" from
 // "=off" from a bare flag, so RUSTFLAGS="-C debug-assertions=off" matches the
 // scan and is refused even though it does not switch the setting on.
+// CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is refused BY PRESENCE, not by truthy
+// value.  Cargo accepts only exact `true` or `false` for the variable; `1`,
+// `yes`, `on` and `TRUE` are all cargo errors ("provided string was not `true`
+// or `false`"), not DA=ON, so the old "is set to a truthy value; this switches
+// debug-assertions on" message was untrue for four of the five spellings it
+// matched.  Refusing by presence is both accurate and stricter, and it matches
+// how scripts/build-desktop.mjs already refuses every CARGO_PROFILE_* variable.
+// Six compiler-selection variables (RUSTC, CARGO_BUILD_RUSTC, RUSTC_WRAPPER,
+// CARGO_BUILD_RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER,
+// CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER) are refused BY PRESENCE.  A wrapper is
+// opaque to a text rule: the flag lives inside the wrapper, not in any variable
+// value, so RUSTC_WRAPPER=/path/to/wrapper that appends
+// `-C debug-assertions=on` switches DA on while the variable's value is just a
+// path; RUSTC=/path/to/rustc and CARGO_BUILD_RUSTC select the compiler itself
+// and are equally opaque.  Presence, not content, because the content tells you
+// nothing.  This also refuses `sccache`, which is a legitimate wrapper; this
+// build does not use one, and a release build is the wrong place to accept an
+// opaque compiler.  These six are mirrored in scripts/build-desktop.mjs so a
+// variable set only on the build step is caught there too.
 const envFailures = [];
-if (/^(?:1|true|yes|on)$/i.test(process.env.CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS ?? "")) {
-  envFailures.push("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is set to a truthy value; this switches debug-assertions on for a release build with no change to any file");
+if (Object.hasOwn(process.env, "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS")) {
+  envFailures.push("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is set; the variable is refused by presence regardless of value (cargo accepts only exact `true` or `false`; refusing by presence is stricter and avoids the old truthy-value message that was untrue for `1`/`yes`/`on`/`TRUE`)");
 }
 const rustflagsEnvNames = ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", ...Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name))];
 for (const name of rustflagsEnvNames) {
   if (/debug[-_]assertions/.test(process.env[name] ?? "")) {
     envFailures.push(`${name} mentions debug-assertions; the variable is refused by mention regardless of value or context, because an "=on" value would switch debug-assertions on for a release build with no change to any file`);
+  }
+}
+const compilerEnvNames = ["RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"];
+for (const name of compilerEnvNames) {
+  if (Object.hasOwn(process.env, name)) {
+    envFailures.push(`${name} is set; the variable is refused by presence regardless of value (a wrapper or compiler override is opaque to a text rule: the flag lives inside the wrapper, so e.g. RUSTC_WRAPPER pointing at a script that appends -C debug-assertions=on switches DA on while the value is just a path; this also refuses sccache, which is legitimate, but a release build is the wrong place to accept an opaque compiler)`);
   }
 }
 if (envFailures.length) { console.error(envFailures.join("\n")); process.exit(1); }
@@ -98,39 +123,90 @@ const cargo = read("apps/desktop/src-tauri/Cargo.toml");
 // multiline strings are refused, the line scan is sound for this file.  This is
 // the same reasoning as the backslash rule below: the guard refuses what it
 // cannot see through, rather than trying to parse the construct.  The manifest
-// contains no multiline string today.
+// contains no multiline string today.  Refusing multiline strings is now the
+// main job of the "first exact header line wins" rule below: a decoy
+// [profile.release] header plus a clean five-key body inside a multiline string
+// earlier in the file would otherwise be read as the profile, and the allowlist
+// below would accept that body because every line is one of the five; refusing
+// multiline strings removes that hiding place, so the first exact header line
+// in the file really is the profile.
 if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a multiline string delimiter (""" or '''); multiline strings are refused because a line scan cannot see through them to TOML structure, so a decoy [profile.release] body could hide inside one`);
 // Change 5: the release profile key check is scoped to the body of
 // [profile.release].  The previous check was a whole-file multiline regex with
 // no section scoping, so the five required keys could sit in ANY section:
 // renaming the header to [profile.dev] left the release profile fully default
 // (no strip, no LTO, no panic = "abort", no opt-level) while the guard still
-// printed "clean".  The body is the lines after an EXACT [profile.release]
-// header and before the next section header (a line whose trimmed text starts
-// with "[").  An unrecognised header spelling such as [profile."release"] or
-// [ profile.release ] must FAIL CLOSED: the guard reports the release profile is
-// absent, because the required keys are then not in the release profile body.
+// printed "clean".  An unrecognised header spelling such as [profile."release"]
+// or [ profile.release ] must FAIL CLOSED: the guard reports the release profile
+// is absent, because the required keys are then not in the release profile body.
 // This is the opposite direction from the previous commit's alias fix: there an
 // unknown spelling let a forbidden key through a text scan (unsound), so the
 // scan was replaced with resolved metadata; here an unknown spelling costs a
 // required key and the check fails, which is safe.  Do not reintroduce a general
 // profile scanner -- only [profile.release] is recognised, by exact spelling.
+//
+// The body is read as an ALLOWLIST, not a search.  The previous body check
+// searched the body text for five patterns; a search is unsound because a line
+// can satisfy a pattern while meaning something else to cargo.  TOML 1.1 lets an
+// inline table span lines, so five decoy `dN = { key = value }` tables inside
+// the real [profile.release] header put every required key on its own line
+// (matching every search pattern) while cargo sees five unknown keys and an
+// otherwise empty profile that builds with defaults (no strip, no LTO,
+// opt-level = 3).  An allowlist cannot be evaded this way: the offending line
+// has to be in the body, and the allowlist rejects any line that is not exactly
+// one of the five required assignments.  The real profile today is exactly
+// those five keys in that order at the end of the file, so this tightening
+// costs nothing.
+//
+// Concretely: the header is the first line whose trimmed text is exactly
+// `[profile.release]`, optionally followed by whitespace and a `#` comment (so a
+// trailing comment on the header is accepted, not falsely rejected).  The body
+// runs to the first following line whose trimmed text starts with `[`.  In the
+// body, blank lines and lines whose trimmed text starts with `#` are ignored;
+// every other line must match exactly one of the five assignments, each allowing
+// surrounding whitespace (handled by trimming) and an optional trailing `#`
+// comment.  None of the five values contains a `#`, so stripping a trailing
+// comment cannot truncate a value.  Each of the five must appear exactly once;
+// a duplicate fails, and any line that is not one of the five fails, naming the
+// line.  This is a deliberate tightening: an extra ordinary key such as
+// `incremental = false` is rejected even though it is harmless, because the
+// allowlist admits nothing but the five required assignments.
 const cargoLines = cargo.split("\n");
 let releaseHeaderIndex = -1;
 for (let i = 0; i < cargoLines.length; i++) {
-  if (cargoLines[i].trim() === "[profile.release]") { releaseHeaderIndex = i; break; }
+  const trimmed = cargoLines[i].trim();
+  if (trimmed === "[profile.release]" || /^\[profile\.release\]\s+#/.test(trimmed)) { releaseHeaderIndex = i; break; }
 }
 if (releaseHeaderIndex === -1) {
   fail("apps/desktop/src-tauri/Cargo.toml: [profile.release] header is absent; the release profile must be present with its required keys (an unrecognised header spelling fails closed here)");
 } else {
-  const releaseBody = [];
+  const expected = [
+    { key: "codegen-units", value: "1" },
+    { key: "lto", value: "true" },
+    { key: "opt-level", value: '"s"' },
+    { key: "panic", value: '"abort"' },
+    { key: "strip", value: "true" },
+  ];
+  const patterns = expected.map(({ key, value }) => new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*(?:#.*)?$`));
+  const seen = new Array(expected.length).fill(false);
   for (let i = releaseHeaderIndex + 1; i < cargoLines.length; i++) {
-    if (cargoLines[i].trim().startsWith("[")) break;
-    releaseBody.push(cargoLines[i]);
+    const trimmed = cargoLines[i].trim();
+    if (trimmed.startsWith("[")) break;
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    let matchedIndex = -1;
+    for (let j = 0; j < patterns.length; j++) {
+      if (patterns[j].test(trimmed)) { matchedIndex = j; break; }
+    }
+    if (matchedIndex === -1) {
+      fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: line inside [profile.release] is not one of the five required assignments ('${trimmed}'); the body is an allowlist, so any other key (including an ordinary extra such as 'incremental = false') is refused as a deliberate tightening`);
+    } else if (seen[matchedIndex]) {
+      fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: duplicate release profile assignment '${expected[matchedIndex].key}' inside [profile.release] (each of the five must appear exactly once)`);
+    } else {
+      seen[matchedIndex] = true;
+    }
   }
-  const releaseBodyText = releaseBody.join("\n");
-  for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {
-    if (!new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*$`, "m").test(releaseBodyText)) fail(`Cargo release profile must set ${key}=${value} inside [profile.release]`);
+  for (let j = 0; j < expected.length; j++) {
+    if (!seen[j]) fail(`apps/desktop/src-tauri/Cargo.toml: release profile assignment '${expected[j].key}' is missing inside [profile.release]`);
   }
 }
 // Escape sequences are refused because a text rule cannot see a key that
@@ -166,6 +242,21 @@ if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: 
 // manifest backslash rule: cargo unescapes TOML basic strings, so an escaped
 // key such as "debug\u002dassertions" hides the spelling from a text rule.  The
 // two rules are kept separate so the message says which one fired.
+//
+// A cargo config can include another file with `include = ["extra.toml"]`, and
+// cargo merges its contents before reading them.  The guard scans four fixed
+// filenames, so the included file is invisible to it: a config that includes a
+// file setting `[profile.release] debug-assertions = true` or `[build] rustflags
+// = ["-C", "debug-assertions=on"]` switches debug-assertions on in a release
+// build while the guard prints clean (the first form was measured: baseline
+// DA=OFF, with the include DA=ON, guard clean).  Refuse a scanned cargo config
+// that has an `include` key, rather than following it.  Following it means
+// resolving arbitrary paths, including paths outside the repository, which is a
+// bigger change than this invariant needs; the guard refuses what it cannot see,
+// as it does for backslashes and multiline strings.  The key is matched by a
+// line-shaped text rule (`^\s*"?include"?\s*=` on each line), which the backslash
+// rule above keeps sound against escaped-quote spellings; a quoted key such as
+// `"include"` is matched too, because the quotes are optional in the pattern.
 const cargoConfigDirs = ["apps/desktop/src-tauri/.cargo", "apps/desktop/.cargo", "apps/.cargo", ".cargo"];
 for (const dir of cargoConfigDirs) {
   for (const file of ["config.toml", "config"]) {
@@ -173,6 +264,7 @@ for (const dir of cargoConfigDirs) {
     if (!existsSync(path)) continue;
     const text = readFileSync(path, "utf8");
     if (/\\/.test(text)) fail(`${relative(root, path)}: contains a backslash; escape sequences are refused because a text rule cannot see a key that cargo unescapes from a TOML basic string (e.g. "debug-assertions")`);
+    if (/^\s*"?include"?\s*=/m.test(text)) fail(`${relative(root, path)}: contains an include key; cargo config includes are refused (not followed) because the guard scans four fixed filenames and cannot see the included file, which could set debug-assertions on from outside the manifest; following the include would mean resolving arbitrary paths including paths outside the repository, which is a bigger change than this invariant needs`);
     if (/debug[-_]assertions/.test(text)) fail(`${relative(root, path)}: debug-assertions is forbidden in a .cargo config (it can switch the setting on in a release build from outside the manifest)`);
   }
 }

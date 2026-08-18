@@ -10,14 +10,30 @@ const output = join(root, "apps/desktop/dist");
 const cargoHome = resolve(process.env.CARGO_HOME ?? join(homedir(), ".cargo"));
 const inheritedCargoProfileVars = Object.keys(process.env).filter((name) => name.startsWith("CARGO_PROFILE_"));
 const inheritedTargetRustflagsVars = Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name));
-if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_BUILD_RUSTFLAGS") || inheritedCargoProfileVars.length || inheritedTargetRustflagsVars.length) {
+// Six compiler-selection variables are refused BY PRESENCE, mirrored from the
+// guard's own environment check in scripts/lightweight-guard.mjs.  A wrapper is
+// opaque to a text rule: the flag lives inside the wrapper, not in any variable
+// value, so RUSTC_WRAPPER=/path/to/wrapper that appends
+// `-C debug-assertions=on` switches DA on while the variable's value is just a
+// path; RUSTC=/path/to/rustc and CARGO_BUILD_RUSTC select the compiler itself
+// and are equally opaque.  RUSTC_WORKSPACE_WRAPPER and
+// CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER are the config form of RUSTC_WRAPPER.
+// Presence, not content, because the content tells you nothing.  This also
+// refuses `sccache`, which is a legitimate wrapper; this build does not use one,
+// and a release build is the wrong place to accept an opaque compiler.  This
+// check runs before rmSync below, so a refused variable leaves the existing
+// apps/desktop/dist contents untouched.
+const compilerSelectionVars = ["RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"];
+const inheritedCompilerSelectionVars = compilerSelectionVars.filter((name) => Object.hasOwn(process.env, name));
+if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_BUILD_RUSTFLAGS") || inheritedCargoProfileVars.length || inheritedTargetRustflagsVars.length || inheritedCompilerSelectionVars.length) {
   const refused = [];
   if (Object.hasOwn(process.env, "RUSTFLAGS")) refused.push("RUSTFLAGS");
   if (Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS")) refused.push("CARGO_ENCODED_RUSTFLAGS");
   if (Object.hasOwn(process.env, "CARGO_BUILD_RUSTFLAGS")) refused.push("CARGO_BUILD_RUSTFLAGS");
   refused.push(...inheritedTargetRustflagsVars);
   refused.push(...inheritedCargoProfileVars);
-  throw new Error(`Desktop packaging refuses inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_*_RUSTFLAGS, or CARGO_PROFILE_* variables (refused: ${refused.join(", ")}); profile/flag overrides belong in the manifest, not the ambient environment`);
+  refused.push(...inheritedCompilerSelectionVars);
+  throw new Error(`Desktop packaging refuses inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_*_RUSTFLAGS, CARGO_PROFILE_*, or compiler-selection (RUSTC, CARGO_BUILD_RUSTC, RUSTC_WRAPPER, CARGO_BUILD_RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER, CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER) variables (refused: ${refused.join(", ")}); profile/flag overrides belong in the manifest, not the ambient environment, and a compiler wrapper is opaque to a text rule (this also refuses sccache, which is legitimate, but a release build is the wrong place to accept an opaque compiler)`);
 }
 if (!existsSync(join(root, "THIRD_PARTY_NOTICES")) || !existsSync(join(root, "docs/source/tauri-rust-license-inventory.json"))) throw new Error("Desktop packaging requires generated runtime and Tauri/Rust licence notices");
 rmSync(output, { recursive: true, force: true });
