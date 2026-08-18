@@ -64,45 +64,18 @@ const cargo = read("apps/desktop/src-tauri/Cargo.toml");
 for (const [key, value] of [["codegen-units", "1"], ["lto", "true"], ["opt-level", '"s"'], ["panic", '"abort"'], ["strip", "true"]]) {
   if (!new RegExp(`^${key}\\s*=\\s*${value.replaceAll('"', '\\"')}\\s*$`, "m").test(cargo)) fail(`Cargo release profile must set ${key}=${value}`);
 }
-// Fix 1: reject a release-shippable profile that enables debug-assertions.
-// `cargo metadata` does not expose profile settings, so scan the manifest text
-// scoped to [profile.*] sections only (a profile key cannot be aliased the way
-// a dependency can, so lexical scoping is sound here).  A profile is
-// release-shippable if it is [profile.release] itself or inherits = "release".
-// debug-assertions = true in such a profile disables the compile_error!
-// backstop at apps/desktop/src-tauri/src/lib.rs and flips the
-// #[cfg(all(debug_assertions, feature = "wdio"))] plugin registrations true,
-// shipping the unauthenticated WebDriver server.  Both the hyphen spelling
-// (honoured by cargo) and the underscore spelling (cargo warns "unused
-// manifest key" and ignores it, but it is a misspelling of the forbidden key)
-// are rejected.
-{
-  const profileSections = [];
-  let current = null;
-  for (const line of cargo.split("\n")) {
-    const profileHeader = line.match(/^\s*\[profile\.([^\]\s]+)\]\s*$/);
-    if (profileHeader) {
-      if (current) profileSections.push(current);
-      current = { name: profileHeader[1], header: line.trim(), body: [] };
-      continue;
-    }
-    if (/^\s*\[[^\]]+\]\s*$/.test(line)) {
-      if (current) { profileSections.push(current); current = null; }
-      continue;
-    }
-    if (current) current.body.push(line);
-  }
-  if (current) profileSections.push(current);
-  for (const profile of profileSections) {
-    const releaseShippable = profile.name === "release" || profile.body.some((line) => /^\s*inherits\s*=\s*["']release["']\s*(?:#.*)?$/.test(line));
-    if (!releaseShippable) continue;
-    for (const line of profile.body) {
-      if (/^\s*debug[-_]assertions\s*=\s*true\b/.test(line)) {
-        fail(`${profile.header}: release-shippable profile must not enable debug-assertions (it disables the compile_error! backstop and enables the wdio-webdriver server cfg)`);
-      }
-    }
-  }
-}
+// Escape sequences are refused because a text rule cannot see a key that
+// cargo unescapes from a TOML basic string (e.g. "debug-assertions").  The
+// guarded manifest contains no backslashes today; any backslash is rejected
+// here, before the token check below can be evaded by an escaped spelling.
+if (/\\/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: contains a backslash; escape sequences are refused because they can hide a forbidden key from a text rule");
+// debug-assertions (hyphen or underscore spelling) is forbidden anywhere in
+// the manifest, in any section or none.  This crate has no legitimate use for
+// the key; setting it true in a release-shippable profile disables the
+// compile_error! backstop at apps/desktop/src-tauri/src/lib.rs and switches the
+// #[cfg(all(debug_assertions, feature = "wdio"))] plugin registrations on,
+// shipping the test-only WebDriver server in a release build.
+if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: debug-assertions is forbidden (the key would disable the compile_error! backstop)");
 const config = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
 if (config.build?.removeUnusedCommands !== true) fail("Tauri removeUnusedCommands must remain enabled");
 if (config.bundle?.createUpdaterArtifacts !== false) fail("Tauri updater artifacts are forbidden in C0");
@@ -124,8 +97,8 @@ if (/tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary 
 // code silently retried WITHOUT `--offline` on any failure, which reached
 // crates.io and on a stale lockfile actually rewrote Cargo.lock mid-verify.
 // A failure now fails loudly with the real stderr; a failing `cargo metadata`
-// means the manifest or lockfile is wrong, which is exactly what this guard
-// exists to catch.
+// can mean the manifest or lockfile is wrong, but also an unhydrated offline
+// cache, a missing cargo binary, or a permissions problem.
 const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
 const metadataOptions = { encoding: "utf8", maxBuffer: 20 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] };
 let metadata;
