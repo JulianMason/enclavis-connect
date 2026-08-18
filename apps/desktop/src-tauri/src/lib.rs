@@ -529,9 +529,9 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 pub fn run() {
     configure_c0_arguments();
     let builder = tauri::Builder::default();
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "wdio"))]
     let builder = builder.plugin(tauri_plugin_wdio::init());
-    #[cfg(debug_assertions)]
+    #[cfg(all(debug_assertions, feature = "wdio"))]
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     builder
         .setup(|app| {

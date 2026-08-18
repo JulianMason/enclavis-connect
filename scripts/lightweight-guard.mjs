@@ -71,7 +71,16 @@ if (JSON.stringify(config.bundle?.externalBin) !== JSON.stringify(["binaries/con
 if (JSON.stringify(config.bundle?.icon) !== JSON.stringify([])) fail("C0 Tauri must not package generated icon resources");
 if (config.bundle?.resources?.some((resource) => /updater|telemetry|watch|tray/i.test(resource))) fail("unnecessary Tauri resources are forbidden");
 if (existsSync(join(root, "apps/desktop/src-tauri/icon.svg"))) fail("superseded Tauri icon source must not be present");
-if (/tauri-plugin-|tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary Tauri plugins/features are forbidden");
+if (/tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary Tauri plugins/features are forbidden");
+for (const line of cargo.split("\n")) {
+  const plugin = line.match(/^\s*(tauri-plugin-\S+)\s*=/);
+  if (!plugin) continue;
+  if (plugin[1] === "tauri-plugin-wdio" || plugin[1] === "tauri-plugin-wdio-webdriver") {
+    if (!/optional\s*=\s*true/.test(line)) fail(`${plugin[1]} must be declared optional = true`);
+  } else {
+    fail(`unnecessary Tauri plugin dependency: ${plugin[1]}`);
+  }
+}
 
 const refresh = read("apps/desktop/src/refresh-controller.js");
 const app = read("apps/desktop/src/app.js");
