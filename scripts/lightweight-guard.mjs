@@ -8,23 +8,28 @@ const failures = [];
 const read = (path) => readFileSync(join(root, path), "utf8");
 const fail = (message) => failures.push(message);
 
-// Change 3 (environment): two variables switch debug-assertions on for a
+// Change 3 (environment): several variables switch debug-assertions on for a
 // release build with no change to any file.  CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true
-// sets the release profile key directly; RUSTFLAGS="-C debug-assertions=on" (or
-// CARGO_ENCODED_RUSTFLAGS carrying the same flag) passes it to the compiler.
-// This reads the guard's own process environment, so it catches a workflow-level
-// or shell-level export.  It CANNOT see a variable set only on a later build
-// step (e.g. an env injected into the cargo invocation after this guard
-// returns); that vector is enforced in scripts/build-desktop.mjs, the script
-// that actually runs the release build.  Refuse to run before any other work so
-// the named rule fires here, not as a downstream cargo metadata failure.
+// sets the release profile key directly; RUSTFLAGS="-C debug-assertions=on"
+// (or CARGO_ENCODED_RUSTFLAGS / CARGO_BUILD_RUSTFLAGS / a CARGO_TARGET_*_RUSTFLAGS
+// variable carrying the same flag) passes it to the compiler.  This reads the
+// guard's own process environment, so it catches a workflow-level or shell-level
+// export.  It CANNOT see a variable set only on a later build step (e.g. an env
+// injected into the cargo invocation after this guard returns); that vector is
+// enforced in scripts/build-desktop.mjs, the script that actually runs the
+// release build.  Refuse to run before any other work so the named rule fires
+// here, not as a downstream cargo metadata failure.  The rustflags variables are
+// refused by mention regardless of value: a text rule cannot tell "=on" from
+// "=off" from a bare flag, so RUSTFLAGS="-C debug-assertions=off" matches the
+// scan and is refused even though it does not switch the setting on.
 const envFailures = [];
 if (/^(?:1|true|yes|on)$/i.test(process.env.CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS ?? "")) {
   envFailures.push("CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is set to a truthy value; this switches debug-assertions on for a release build with no change to any file");
 }
-for (const name of ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS"]) {
+const rustflagsEnvNames = ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", ...Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name))];
+for (const name of rustflagsEnvNames) {
   if (/debug[-_]assertions/.test(process.env[name] ?? "")) {
-    envFailures.push(`${name} mentions debug-assertions; this switches the setting on for a release build with no change to any file`);
+    envFailures.push(`${name} mentions debug-assertions; the variable is refused by mention regardless of value or context, because an "=on" value would switch debug-assertions on for a release build with no change to any file`);
   }
 }
 if (envFailures.length) { console.error(envFailures.join("\n")); process.exit(1); }
@@ -82,6 +87,19 @@ for (const path of scriptFiles) {
 }
 
 const cargo = read("apps/desktop/src-tauri/Cargo.toml");
+// Multiline string delimiters (""" or ''') are refused because a line-based
+// scan cannot see TOML structure: a multiline string can contain a line that
+// looks exactly like a [profile.release] header plus its required keys, so the
+// scoping below would read the decoy as the real profile and report clean while
+// the actual [profile.release] table (or a quoted spelling such as
+// [profile."release"]) stays empty and cargo uses its defaults (no strip, no
+// LTO, no panic = "abort", opt-level = 3).  A single-line basic or literal
+// string cannot contain a newline, so it cannot fabricate a header line; once
+// multiline strings are refused, the line scan is sound for this file.  This is
+// the same reasoning as the backslash rule below: the guard refuses what it
+// cannot see through, rather than trying to parse the construct.  The manifest
+// contains no multiline string today.
+if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a multiline string delimiter (""" or '''); multiline strings are refused because a line scan cannot see through them to TOML structure, so a decoy [profile.release] body could hide inside one`);
 // Change 5: the release profile key check is scoped to the body of
 // [profile.release].  The previous check was a whole-file multiline regex with
 // no section scoping, so the five required keys could sit in ANY section:
@@ -128,8 +146,12 @@ if (/\\/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: contains a backsl
 // shipping the test-only WebDriver server in a release build.
 if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: debug-assertions is refused outright in this manifest; the rule forbids the key by name regardless of value or context, because a true value in a release-shippable profile would disable the compile_error! backstop");
 // Change 2: an ancestor .cargo/config.toml can set the release profile from
-// outside the manifest.  Cargo reads .cargo/config.toml from the manifest
-// directory upward, so a file at any level of this repository can set
+// outside the manifest.  Cargo searches for .cargo/config.toml from the current
+// working directory of the cargo process upward, and also reads
+// $CARGO_HOME/config.toml; checking these four repository directories is a
+// policy about repository contents, not a proof of the configuration the build
+// will actually use, and $CARGO_HOME is outside that scope.  A file at any of
+// these four levels can set
 //   [profile.release] debug-assertions = true
 // or
 //   [build] rustflags = ["-C", "debug-assertions=on"]
@@ -139,13 +161,18 @@ if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: 
 // under either spelling; a rustflags value carrying the flag is caught by the
 // same spelling scan.  We do not walk above the repository root: that is the
 // developer's own machine, and CI checks out a fresh tree, so the scope ends at
-// the repo root by decision rather than oversight.
+// the repo root by decision rather than oversight.  A backslash in a .cargo
+// config is refused before the spelling scan for the same reason as the
+// manifest backslash rule: cargo unescapes TOML basic strings, so an escaped
+// key such as "debug\u002dassertions" hides the spelling from a text rule.  The
+// two rules are kept separate so the message says which one fired.
 const cargoConfigDirs = ["apps/desktop/src-tauri/.cargo", "apps/desktop/.cargo", "apps/.cargo", ".cargo"];
 for (const dir of cargoConfigDirs) {
   for (const file of ["config.toml", "config"]) {
     const path = join(root, dir, file);
     if (!existsSync(path)) continue;
     const text = readFileSync(path, "utf8");
+    if (/\\/.test(text)) fail(`${relative(root, path)}: contains a backslash; escape sequences are refused because a text rule cannot see a key that cargo unescapes from a TOML basic string (e.g. "debug-assertions")`);
     if (/debug[-_]assertions/.test(text)) fail(`${relative(root, path)}: debug-assertions is forbidden in a .cargo config (it can switch the setting on in a release build from outside the manifest)`);
   }
 }
@@ -184,6 +211,15 @@ try {
 if (metadata) {
   const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
   if (!rootPackage) fail("cargo metadata did not expose the enclavis-connect-desktop root package");
+  // Change 5: when the root package is absent the guard records the failure
+  // above, but Invariants 2 and 3 below dereference rootPackage.dependencies and
+  // rootPackage.features, which throws and masks that message with a stack
+  // trace.  Bind safe defaults so the dependent invariants are skipped (their
+  // loops simply do not iterate) and the recorded failure is what the operator
+  // sees.  Invariant 1 reads metadata.packages rather than rootPackage, so it
+  // is left to run.
+  const rootDeps = rootPackage?.dependencies ?? [];
+  const rootFeatures = rootPackage?.features ?? {};
   // Invariant 1: the default resolve contains neither wdio crate, including
   // transitively.  This is the single check that most directly encodes the
   // invariant that the WebDriver server is absent from every default build.
@@ -197,7 +233,7 @@ if (metadata) {
   // Check the resolved package name (dep.name), not the dependency key, so a
   // `package = "..."` rename cannot disguise a forbidden crate behind an
   // allowed key.
-  for (const dep of rootPackage.dependencies) {
+  for (const dep of rootDeps) {
     if (!/^tauri-plugin-/.test(dep.name)) continue;
     if (dep.name !== "tauri-plugin-wdio" && dep.name !== "tauri-plugin-wdio-webdriver") {
       fail(`unnecessary Tauri plugin dependency: ${dep.name}`);
@@ -232,7 +268,7 @@ if (metadata) {
   // dep:/slash entries point at a dependency rather than a local feature, so the
   // existing guard against expanding them into rootPackage.features is correct.
   const wdioDeps = new Set(["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]);
-  for (const dep of rootPackage.dependencies) {
+  for (const dep of rootDeps) {
     if (dep.name === "tauri-plugin-wdio" || dep.name === "tauri-plugin-wdio-webdriver") {
       wdioDeps.add(dep.rename ?? dep.name);
     }
@@ -250,13 +286,13 @@ if (metadata) {
       if (wdioDeps.has(refName)) return entry;
       // Only bare names reference a local feature; dep: and slash forms point at
       // a dependency, so they do not expand into rootPackage.features.
-      if (!depMatch && !slashMatch && Array.isArray(rootPackage.features[entry])) {
-        stack.push(...rootPackage.features[entry]);
+      if (!depMatch && !slashMatch && Array.isArray(rootFeatures[entry])) {
+        stack.push(...rootFeatures[entry]);
       }
     }
     return null;
   };
-  for (const [featureName, entries] of Object.entries(rootPackage.features)) {
+  for (const [featureName, entries] of Object.entries(rootFeatures)) {
     if (featureName === "wdio") continue;
     const enabling = reachesWdio(entries ?? []);
     if (enabling) {

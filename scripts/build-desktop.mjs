@@ -9,12 +9,15 @@ const source = join(root, "apps/desktop/src");
 const output = join(root, "apps/desktop/dist");
 const cargoHome = resolve(process.env.CARGO_HOME ?? join(homedir(), ".cargo"));
 const inheritedCargoProfileVars = Object.keys(process.env).filter((name) => name.startsWith("CARGO_PROFILE_"));
-if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS") || inheritedCargoProfileVars.length) {
+const inheritedTargetRustflagsVars = Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name));
+if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS") || Object.hasOwn(process.env, "CARGO_BUILD_RUSTFLAGS") || inheritedCargoProfileVars.length || inheritedTargetRustflagsVars.length) {
   const refused = [];
   if (Object.hasOwn(process.env, "RUSTFLAGS")) refused.push("RUSTFLAGS");
   if (Object.hasOwn(process.env, "CARGO_ENCODED_RUSTFLAGS")) refused.push("CARGO_ENCODED_RUSTFLAGS");
+  if (Object.hasOwn(process.env, "CARGO_BUILD_RUSTFLAGS")) refused.push("CARGO_BUILD_RUSTFLAGS");
+  refused.push(...inheritedTargetRustflagsVars);
   refused.push(...inheritedCargoProfileVars);
-  throw new Error(`Desktop packaging refuses inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, or CARGO_PROFILE_* variables (refused: ${refused.join(", ")}); profile/flag overrides belong in the manifest, not the ambient environment`);
+  throw new Error(`Desktop packaging refuses inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_*_RUSTFLAGS, or CARGO_PROFILE_* variables (refused: ${refused.join(", ")}); profile/flag overrides belong in the manifest, not the ambient environment`);
 }
 if (!existsSync(join(root, "THIRD_PARTY_NOTICES")) || !existsSync(join(root, "docs/source/tauri-rust-license-inventory.json"))) throw new Error("Desktop packaging requires generated runtime and Tauri/Rust licence notices");
 rmSync(output, { recursive: true, force: true });
