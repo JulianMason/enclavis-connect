@@ -159,8 +159,9 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // costs nothing.
 //
 // Concretely: the header is the first line whose trimmed text is exactly
-// `[profile.release]`, optionally followed by whitespace and a `#` comment (so a
-// trailing comment on the header is accepted, not falsely rejected).  The body
+// `[profile.release]`, optionally followed by zero or more spaces and a `#`
+// comment (so a trailing comment on the header is accepted with or without a
+// space before the `#`, not falsely rejected).  The body
 // runs to the first following line whose trimmed text starts with `[`.  In the
 // body, blank lines and lines whose trimmed text starts with `#` are ignored;
 // every other line must match exactly one of the five assignments, each allowing
@@ -175,7 +176,7 @@ const cargoLines = cargo.split("\n");
 let releaseHeaderIndex = -1;
 for (let i = 0; i < cargoLines.length; i++) {
   const trimmed = cargoLines[i].trim();
-  if (trimmed === "[profile.release]" || /^\[profile\.release\]\s+#/.test(trimmed)) { releaseHeaderIndex = i; break; }
+  if (trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed)) { releaseHeaderIndex = i; break; }
 }
 if (releaseHeaderIndex === -1) {
   fail("apps/desktop/src-tauri/Cargo.toml: [profile.release] header is absent; the release profile must be present with its required keys (an unrecognised header spelling fails closed here)");
@@ -198,7 +199,7 @@ if (releaseHeaderIndex === -1) {
       if (patterns[j].test(trimmed)) { matchedIndex = j; break; }
     }
     if (matchedIndex === -1) {
-      fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: line inside [profile.release] is not one of the five required assignments ('${trimmed}'); the body is an allowlist, so any other key (including an ordinary extra such as 'incremental = false') is refused as a deliberate tightening`);
+      fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: line inside [profile.release] is not one of the five required assignments ('${trimmed}'); the release profile is fixed at these five assignments, so any other key is refused even when harmless (ordinary keys such as 'incremental = false', 'debug = false' and 'overflow-checks = false' do not touch this invariant), and adding one means changing this guard on purpose rather than widening the allowlist to cargo-recognised keys, which would need a TOML parser to be safe`);
     } else if (seen[matchedIndex]) {
       fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: duplicate release profile assignment '${expected[matchedIndex].key}' inside [profile.release] (each of the five must appear exactly once)`);
     } else {
@@ -226,46 +227,27 @@ if (/debug[-_]assertions/.test(cargo)) fail("apps/desktop/src-tauri/Cargo.toml: 
 // working directory of the cargo process upward, and also reads
 // $CARGO_HOME/config.toml; checking these four repository directories is a
 // policy about repository contents, not a proof of the configuration the build
-// will actually use, and $CARGO_HOME is outside that scope.  A file at any of
-// these four levels can set
-//   [profile.release] debug-assertions = true
-// or
-//   [build] rustflags = ["-C", "debug-assertions=on"]
-// and switch debug-assertions on in a release build with no change to the
-// manifest (both forms proven).  Refuse any .cargo/config.toml or .cargo/config
-// at these four levels whose text mentions debug-assertions or debug_assertions
-// under either spelling; a rustflags value carrying the flag is caught by the
-// same spelling scan.  We do not walk above the repository root: that is the
-// developer's own machine, and CI checks out a fresh tree, so the scope ends at
-// the repo root by decision rather than oversight.  A backslash in a .cargo
-// config is refused before the spelling scan for the same reason as the
-// manifest backslash rule: cargo unescapes TOML basic strings, so an escaped
-// key such as "debug\u002dassertions" hides the spelling from a text rule.  The
-// two rules are kept separate so the message says which one fired.
-//
-// A cargo config can include another file with `include = ["extra.toml"]`, and
-// cargo merges its contents before reading them.  The guard scans four fixed
-// filenames, so the included file is invisible to it: a config that includes a
-// file setting `[profile.release] debug-assertions = true` or `[build] rustflags
-// = ["-C", "debug-assertions=on"]` switches debug-assertions on in a release
-// build while the guard prints clean (the first form was measured: baseline
-// DA=OFF, with the include DA=ON, guard clean).  Refuse a scanned cargo config
-// that has an `include` key, rather than following it.  Following it means
-// resolving arbitrary paths, including paths outside the repository, which is a
-// bigger change than this invariant needs; the guard refuses what it cannot see,
-// as it does for backslashes and multiline strings.  The key is matched by a
-// line-shaped text rule (`^\s*"?include"?\s*=` on each line), which the backslash
-// rule above keeps sound against escaped-quote spellings; a quoted key such as
-// `"include"` is matched too, because the quotes are optional in the pattern.
+// will actually use, and $CARGO_HOME is outside that scope.  We do not walk
+// above the repository root: that is the developer's own machine, and CI checks
+// out a fresh tree, so the scope ends at the repo root by decision rather than
+// oversight.  This repository does not use cargo configuration, and no .cargo
+// directory is tracked in git.  A cargo config can set the release profile, add
+// rustflags, or select an opaque compiler from outside the manifest (the file
+// form of six compiler-selection variables the guard already refuses by
+// presence), so the file itself is refused rather than scanned.  The previous
+// text rules (a backslash rule, an include rule and a spelling rule) were
+// unsound or unspecific: the include rule allowed only optional double quotes
+// while TOML permits either quote style and cargo honours the literal-quoted
+// key; the spelling rule did not look for [build] rustc-wrapper,
+// rustc-workspace-wrapper or rustc overrides; and the include rule falsely
+// refused a top-level [alias] include key that cargo does not treat as an
+// include directive.  Refusing the file at any of the four directories under
+// either filename is stricter and needs no text scan.
 const cargoConfigDirs = ["apps/desktop/src-tauri/.cargo", "apps/desktop/.cargo", "apps/.cargo", ".cargo"];
 for (const dir of cargoConfigDirs) {
   for (const file of ["config.toml", "config"]) {
     const path = join(root, dir, file);
-    if (!existsSync(path)) continue;
-    const text = readFileSync(path, "utf8");
-    if (/\\/.test(text)) fail(`${relative(root, path)}: contains a backslash; escape sequences are refused because a text rule cannot see a key that cargo unescapes from a TOML basic string (e.g. "debug-assertions")`);
-    if (/^\s*"?include"?\s*=/m.test(text)) fail(`${relative(root, path)}: contains an include key; cargo config includes are refused (not followed) because the guard scans four fixed filenames and cannot see the included file, which could set debug-assertions on from outside the manifest; following the include would mean resolving arbitrary paths including paths outside the repository, which is a bigger change than this invariant needs`);
-    if (/debug[-_]assertions/.test(text)) fail(`${relative(root, path)}: debug-assertions is forbidden in a .cargo config (it can switch the setting on in a release build from outside the manifest)`);
+    if (existsSync(path)) fail(`${relative(root, path)}: this repository does not use cargo configuration; a cargo config can set the release profile, add rustflags, or select an opaque compiler from outside the manifest, so the file itself is refused rather than scanned`);
   }
 }
 const config = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
@@ -333,62 +315,42 @@ if (metadata) {
       fail(`${dep.name} must be declared optional = true`);
     }
   }
-  // Invariant 3 (Fix 2): the two wdio dependency keys must be reachable
+  // Invariant 3 (Fix 2): the two wdio plugin crates must be reachable
   // EXCLUSIVELY from the root feature named `wdio`.  A non-default feature such
   // as `webdriver-alt = ["dep:tauri-plugin-wdio", "dep:tauri-plugin-wdio-webdriver"]`
-  // bypasses a default-only walk and links both wdio crates into a release
-  // binary while the compile_error! backstop's `feature = "wdio"` reads false,
-  // because `cargo build --release --features webdriver-alt` activates that
-  // feature instead.  Walk every entry in rootPackage.features, not just
-  // `default`, and reject any root feature other than `wdio` whose transitive
-  // closure reaches either wdio dependency directly (dep:...) or through
-  // another feature (e.g. `alt = ["wdio"]` reaches them transitively).
-  // Change 1: build the wdio dependency set from the resolved dependency list,
-  // not from hard-coded package names.  Cargo feature entries name the LOCAL
-  // DEPENDENCY KEY, not the package, so a manifest that aliases the two wdio
-  // crates (wd = { package = "tauri-plugin-wdio", ... }) walks straight past a
-  // package-name set: refName resolves to "wd", which is not in the set, so
-  // reachesWdio returns null and the guard reports clean while
-  // `cargo build --release --features webdriver-alt` links both plugin crates
-  // and the compile_error! backstop's `feature = "wdio"` reads false.  In cargo
-  // metadata, dep.name is the real package and dep.rename is the alias (null
-  // when there is no alias), so the local key is dep.rename ?? dep.name.  Add
-  // every local key whose dep.name is one of the two wdio packages, and keep the
-  // two package names in the set as well so a plain unaliased manifest still
-  // matches.  Nothing else in the walk is widened: the weak dependency form
-  // (wd?/feat) does not enable the dependency and cannot link the crate, and
-  // dep:/slash entries point at a dependency rather than a local feature, so the
-  // existing guard against expanding them into rootPackage.features is correct.
-  const wdioDeps = new Set(["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]);
-  for (const dep of rootDeps) {
-    if (dep.name === "tauri-plugin-wdio" || dep.name === "tauri-plugin-wdio-webdriver") {
-      wdioDeps.add(dep.rename ?? dep.name);
-    }
-  }
-  const reachesWdio = (startEntries) => {
-    const visited = new Set();
-    const stack = [...startEntries];
-    while (stack.length) {
-      const entry = stack.pop();
-      if (visited.has(entry)) continue;
-      visited.add(entry);
-      const depMatch = entry.match(/^dep:(.+)$/);
-      const slashMatch = entry.match(/^([^/]+)\/(.+)$/);
-      const refName = depMatch ? depMatch[1] : slashMatch ? slashMatch[1] : entry;
-      if (wdioDeps.has(refName)) return entry;
-      // Only bare names reference a local feature; dep: and slash forms point at
-      // a dependency, so they do not expand into rootPackage.features.
-      if (!depMatch && !slashMatch && Array.isArray(rootFeatures[entry])) {
-        stack.push(...rootFeatures[entry]);
-      }
-    }
-    return null;
-  };
-  for (const [featureName, entries] of Object.entries(rootFeatures)) {
+  // links both wdio crates into a release binary while the compile_error!
+  // backstop's `feature = "wdio"` reads false, because
+  // `cargo build --release --features webdriver-alt` activates that feature
+  // instead.  The previous walk parsed feature strings as text: it matched an
+  // entry against the two plugin package names and their aliases and expanded
+  // only bare entries into other root features, so a feature that reaches the
+  // plugins through a third crate (e.g. `webdriver-alt = ["bridge/wdio"]`, where
+  // `bridge` is another dependency whose own `wdio` feature enables the
+  // plugins) was not seen -- refName resolved to `bridge`, which matched
+  // nothing and was not expanded.  Do not extend the walk; ask cargo.  For each
+  // root feature other than `wdio`, run a metadata resolve with only that
+  // feature enabled and fail if either plugin package appears in
+  // metadata.packages.  This is the same question Invariant 1 already asks
+  // about the default resolve, asked once per feature; it cannot be evaded by a
+  // feature path of any shape, because it does not reason about the path --
+  // cargo answers.  The manifest has exactly one root feature, `wdio`, so this
+  // adds zero metadata calls to a clean run; the cost is one resolve per added
+  // feature, so the guard gets slower only when someone adds a feature.  A
+  // per-feature resolve failure is a failure, not a skip.
+  for (const featureName of Object.keys(rootFeatures)) {
     if (featureName === "wdio") continue;
-    const enabling = reachesWdio(entries ?? []);
-    if (enabling) {
-      fail(`feature "${featureName}" reaches wdio dependency via "${enabling}" (wdio crates must be reachable only from the root feature named "wdio")`);
+    let featureMetadata;
+    try {
+      featureMetadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--locked", "--no-default-features", "--features", featureName, "--manifest-path", manifestPath], metadataOptions));
+    } catch (error) {
+      const detail = error instanceof Error ? (error.stderr?.toString().trim() || error.message) : String(error);
+      fail(`cargo metadata failed for feature "${featureName}" (offline, --locked, --no-default-features, --features ${featureName}): ${detail}`);
+      continue;
+    }
+    for (const pkg of featureMetadata.packages) {
+      if (pkg.name === "tauri-plugin-wdio" || pkg.name === "tauri-plugin-wdio-webdriver") {
+        fail(`feature "${featureName}" must not reach ${pkg.name} (wdio crates must be reachable only from the root feature named "wdio")`);
+      }
     }
   }
 }
