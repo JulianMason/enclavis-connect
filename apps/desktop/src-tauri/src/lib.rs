@@ -528,7 +528,12 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     configure_c0_arguments();
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(debug_assertions)]
+    let builder = builder.plugin(tauri_plugin_wdio::init());
+    #[cfg(debug_assertions)]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
+    builder
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
