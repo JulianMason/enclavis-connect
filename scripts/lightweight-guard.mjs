@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { uiFiles } from "./ui-build-digest.mjs";
@@ -72,13 +73,65 @@ if (JSON.stringify(config.bundle?.icon) !== JSON.stringify([])) fail("C0 Tauri m
 if (config.bundle?.resources?.some((resource) => /updater|telemetry|watch|tray/i.test(resource))) fail("unnecessary Tauri resources are forbidden");
 if (existsSync(join(root, "apps/desktop/src-tauri/icon.svg"))) fail("superseded Tauri icon source must not be present");
 if (/tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary Tauri plugins/features are forbidden");
-for (const line of cargo.split("\n")) {
-  const plugin = line.match(/^\s*(tauri-plugin-\S+)\s*=/);
-  if (!plugin) continue;
-  if (plugin[1] === "tauri-plugin-wdio" || plugin[1] === "tauri-plugin-wdio-webdriver") {
-    if (!/optional\s*=\s*true/.test(line)) fail(`${plugin[1]} must be declared optional = true`);
-  } else {
-    fail(`unnecessary Tauri plugin dependency: ${plugin[1]}`);
+// Semantic Tauri plugin dependency rule: driven by `cargo metadata`, which
+// resolves real package identity, renames, optionality and the full feature
+// closure.  Lexical TOML parsing cannot do this and was trivially evadable
+// (table-form deps, `package =` renames, comments and feature paths all
+// bypassed the old per-line regex).
+const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
+const metadataOptions = { encoding: "utf8", maxBuffer: 20 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] };
+let metadata;
+try {
+  metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--manifest-path", manifestPath], metadataOptions));
+} catch {
+  try {
+    metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--manifest-path", manifestPath], metadataOptions));
+  } catch (error) {
+    const detail = error instanceof Error ? (error.stderr?.toString().trim() || error.message) : String(error);
+    fail(`cargo metadata failed: ${detail}`);
+  }
+}
+if (metadata) {
+  const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
+  if (!rootPackage) fail("cargo metadata did not expose the enclavis-connect-desktop root package");
+  // Invariant 1: the default resolve contains neither wdio crate, including
+  // transitively.  This is the single check that most directly encodes the
+  // invariant that the WebDriver server is absent from every default build.
+  for (const pkg of metadata.packages) {
+    if (pkg.name === "tauri-plugin-wdio" || pkg.name === "tauri-plugin-wdio-webdriver") {
+      fail(`${pkg.name} must not appear in the default dependency resolve (it is only allowed behind the non-default wdio feature)`);
+    }
+  }
+  // Invariant 2: every declared dependency whose resolved package name matches
+  // tauri-plugin-* must be one of the two allowed names AND have optional: true.
+  // Check the resolved package name (dep.name), not the dependency key, so a
+  // `package = "..."` rename cannot disguise a forbidden crate behind an
+  // allowed key.
+  for (const dep of rootPackage.dependencies) {
+    if (!/^tauri-plugin-/.test(dep.name)) continue;
+    if (dep.name !== "tauri-plugin-wdio" && dep.name !== "tauri-plugin-wdio-webdriver") {
+      fail(`unnecessary Tauri plugin dependency: ${dep.name}`);
+    } else if (!dep.optional) {
+      fail(`${dep.name} must be declared optional = true`);
+    }
+  }
+  // Invariant 3: no feature path reachable from default enables wdio.  Walk the
+  // feature map transitively rather than string-matching `default = [`.
+  const visited = new Set();
+  const stack = [...(rootPackage.features["default"] ?? [])];
+  while (stack.length) {
+    const entry = stack.pop();
+    if (visited.has(entry)) continue;
+    visited.add(entry);
+    const depMatch = entry.match(/^dep:(.+)$/);
+    const slashMatch = entry.match(/^([^/]+)\/(.+)$/);
+    const refName = depMatch ? depMatch[1] : slashMatch ? slashMatch[1] : entry;
+    if (refName === "tauri-plugin-wdio" || refName === "tauri-plugin-wdio-webdriver") {
+      fail(`default feature path enables wdio dependency: ${entry}`);
+    }
+    if (!depMatch && !slashMatch && Array.isArray(rootPackage.features[entry])) {
+      stack.push(...rootPackage.features[entry]);
+    }
   }
 }
 

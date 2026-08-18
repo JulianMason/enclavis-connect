@@ -27,6 +27,9 @@ use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
 include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
 
+#[cfg(all(feature = "wdio", not(debug_assertions)))]
+compile_error!("the wdio test feature must never be enabled in a non-debug build");
+
 static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_SCREENSHOT_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_LIFECYCLE_ACTION: OnceLock<String> = OnceLock::new();
