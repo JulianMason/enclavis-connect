@@ -33,25 +33,56 @@ const asRecord = (value: unknown): Record<string, unknown> | undefined =>
 const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
 
 /**
+ * The piece of a tool name that says which source it came from.
+ *
+ * The owner's own name for the source, because that is the name the window
+ * shows them. Where the owner gave two sources the same name, a piece of each
+ * connection's identifier joins both of them: a name that reads badly still
+ * reaches its tool, and a tool with no name reaches nothing.
+ */
+const sourcePrefixes = (items: readonly ResourceSummaryV1[], sourceNames: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
+  const sharing = new Map<string, Set<string>>();
+  for (const item of items) {
+    const id = item.address.connectionId;
+    const named = slug(sourceNames.get(id) ?? "") || "source";
+    const already = sharing.get(named) ?? new Set<string>();
+    already.add(id);
+    sharing.set(named, already);
+  }
+  const prefixes = new Map<string, string>();
+  for (const [named, ids] of sharing) for (const id of ids) prefixes.set(id, ids.size > 1 ? `${named}-${id.slice(0, 8)}` : named);
+  return prefixes;
+};
+
+/**
  * The name each tool answers to here.
  *
  * A tool keeps the name its own source gave it, because that is the name the
  * agent's training and the owner's documentation both use. Two sources offering
  * the same name is the one case that cannot stand, so in that case, and only
  * then, both are qualified by their source.
+ *
+ * The source is what qualifies them, never the tool's own display name. Two
+ * sources offering the same tool give it the same display name, so that name
+ * separates nothing, and one of the two would answer to nothing at all.
  */
-export const agentToolNames = (items: readonly ResourceSummaryV1[]): readonly Named[] => {
+export const agentToolNames = (items: readonly ResourceSummaryV1[], sourceNames: ReadonlyMap<string, string>): readonly Named[] => {
   const count = new Map<string, number>();
   for (const item of items) count.set(item.address.operationKey, (count.get(item.address.operationKey) ?? 0) + 1);
+  const prefixes = sourcePrefixes(items, sourceNames);
   const used = new Set<string>();
   const named: Named[] = [];
   for (const item of items) {
     const plain = item.address.operationKey;
-    const name = (count.get(plain) ?? 0) > 1 ? `${slug(item.label)}__${plain}` : plain;
-    // A name an agent cannot send is worse than a tool it cannot see, and a
-    // second tool answering to a name already taken would route calls to the
-    // wrong source.
-    if (!/^[A-Za-z0-9_-]+$/.test(name) || name.length > maximumToolNameLength || used.has(name)) continue;
+    const qualified = `${prefixes.get(item.address.connectionId) ?? "source"}__${plain}`;
+    // The plain name where it is the only one of its name, its source's name
+    // where it is not, and the connection's own identifier where even that is
+    // taken. A name that reads badly still reaches its tool, and a name an
+    // agent cannot send is worse than one that reads badly, so a name the
+    // protocol cannot carry is the only reason left to pass a tool over.
+    const name = [(count.get(plain) ?? 0) > 1 ? qualified : plain, qualified, `${item.address.connectionId}__${plain}`]
+      .find((candidate) => /^[A-Za-z0-9_-]+$/.test(candidate) && candidate.length <= maximumToolNameLength && !used.has(candidate));
+    if (name === undefined) continue;
     used.add(name);
     named.push({ name, item });
   }
@@ -73,7 +104,7 @@ const toolTrouble = (id: unknown, message: string): McpAnswer =>
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -92,7 +123,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
   if (method === "tools/list") {
     const page = await catalogue.search({ resourceKind: "tool" });
     const tools = [];
-    for (const { name, item } of agentToolNames(page.items)) {
+    for (const { name, item } of agentToolNames(page.items, sourceNames)) {
       const described = await catalogue.describe(item.address, page.authorityRevision);
       if (described.status !== "available") continue;
       tools.push({ name, title: item.label, description: item.description, inputSchema: described.inputSchema });
@@ -109,7 +140,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
     if (asked === undefined) return error(id, -32602, "Name the tool to call.");
     if (input === undefined) return error(id, -32602, "The arguments must be an object.");
     const page = await catalogue.search({ resourceKind: "tool" });
-    const found = agentToolNames(page.items).find((one) => one.name === asked);
+    const found = agentToolNames(page.items, sourceNames).find((one) => one.name === asked);
     if (found === undefined) return error(id, -32602, `No connected tool is named ${asked}.`);
     const address: ResourceAddressV1 = found.item.address;
     const outcome = await catalogue.invoke({

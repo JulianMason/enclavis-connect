@@ -266,6 +266,11 @@ export const createLocalConnections = ({
       // Read again, immediately before acting on what was read. A file swapped
       // at the configured path while this pass runs would otherwise name a key
       // this daemon then removes, and the row it names is not this daemon's.
+      //
+      // This narrows the window; it does not close it. The removal is a call to
+      // a store outside this database, so a swap during that call is still
+      // possible. What this refuses is the larger case: a daemon carrying rows
+      // read from a database that is no longer the one at its own path.
       verifyDatabaseIdentity();
       // A row this pass cannot clear is left for the next attempt rather than
       // failing the daemon. Nothing reads a staging row, so keeping it costs the

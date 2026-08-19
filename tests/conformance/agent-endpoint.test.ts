@@ -9,6 +9,8 @@ import { credentialLocator, type CredentialStore } from "../../packages/connect/
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { agentToolNames } from "../../packages/connect/src/internal/agents/mcp-resource.js";
+import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
 
 /**
  * The endpoint an attached agent talks to, against a real upstream on loopback.
@@ -379,5 +381,38 @@ describe("the endpoint an agent talks to", () => {
 
     expect(called.status).toBe(502);
     expect(await called.json()).toEqual({ error: { message: "The model did not answer.", type: "upstream_unavailable" } });
+  });
+
+  /**
+   * The names an agent is given for the tools it may call.
+   *
+   * Two sources offering one tool is ordinary: a connection is a place, not a
+   * vocabulary, and `echo`, `search` or `create` belong to many of them. Both
+   * must reach the agent, because a tool with no name is a tool the owner
+   * connected and can never use.
+   */
+  const tool = (connectionId: string, operationKey: string, label: string): ResourceSummaryV1 => ({
+    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration: 1, resourceKind: "tool", operationKey },
+    label,
+    description: label,
+  });
+
+  it("gives every tool a name, even where two sources offer the same one", () => {
+    const items = [tool("connection-a", "echo", "Echo Tool"), tool("connection-b", "echo", "Echo Tool"), tool("connection-b", "add", "Add Tool")];
+    const named = agentToolNames(items, new Map([["connection-a", "Everything tools"], ["connection-b", "Second everything server"]]));
+
+    expect(named).toHaveLength(3);
+    expect(named.map((one) => one.name)).toEqual(["everything-tools__echo", "second-everything-server__echo", "add"]);
+    // The name says which source answers it, so a call cannot reach the wrong one.
+    expect(named.map((one) => one.item.address.connectionId)).toEqual(["connection-a", "connection-b", "connection-b"]);
+  });
+
+  it("tells two sources apart even where the owner gave them one name", () => {
+    const items = [tool("connection-a", "echo", "Echo Tool"), tool("connection-b", "echo", "Echo Tool")];
+    const named = agentToolNames(items, new Map([["connection-a", "Everything"], ["connection-b", "Everything"]]));
+
+    expect(named).toHaveLength(2);
+    expect(new Set(named.map((one) => one.name)).size).toBe(2);
+    for (const one of named) expect(one.name).toContain(one.item.address.connectionId.slice(0, 8));
   });
 });

@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
@@ -309,6 +310,15 @@ interface Relay {
 }
 
 export const startModelEndpoint = async ({ database, credentials, grants, catalogue, witness }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+  /**
+   * The owner's own name for each tool source.
+   *
+   * Read at the moment it is needed, never held, because the owner may connect
+   * or end a source between one message and the next, and a held copy would
+   * name a source that is gone or miss one that is there.
+   */
+  const sourceNames = (): ReadonlyMap<string, string> => new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
+
   let origin = "";
   let carrying = 0;
   let reading = 0;
@@ -511,7 +521,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          answer = await answerMcpMessage(catalogue, "local-agent", message, grants.remainingMs(token));
+          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token));
         } finally {
           carrying -= 1;
         }

@@ -228,10 +228,11 @@ describe("the connections panel", () => {
     await click(list, { target: { closest: () => buttons(list)[0]! } });
     await click(nodes.get("#connection-approve")!);
 
-    // The connection is over and the key is not. A page that read this as done
-    // would leave the owner believing Connect no longer holds it.
+    // The connection is over and the key may not be. A page that read this as
+    // done would leave the owner believing Connect no longer holds it, and a
+    // page that said the removal failed would claim more than connectd knows.
     const said = nodes.get("#connection-message")!.textContent;
-    expect(said).toContain("could not remove your key");
+    expect(said).toContain("could not confirm your key left the macOS keychain");
     expect(said).not.toContain("gone from the macOS keychain");
   });
 

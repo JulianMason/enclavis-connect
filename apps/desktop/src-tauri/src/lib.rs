@@ -467,9 +467,10 @@ fn connect_status() -> Result<serde_json::Value, String> {
 }
 
 /// How long the window waits on one command. It is the daemon's own bound plus
-/// room to answer, not a guess: the daemon gives each of the two agent checks a
-/// minute of its own.
-const COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
+/// room to answer, not a guess: the daemon gives each of the two agent checks
+/// three minutes of its own, so six minutes of checking has one more to answer
+/// in.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 
 #[tauri::command]
 fn connect_connection_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {

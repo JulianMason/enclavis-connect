@@ -29,8 +29,13 @@ const maxTicketReceipts = 1024;
  * ordinary clock the page would lose the connection while the work was still
  * going, and be left unable to say what happened. The installed window waits
  * exactly this long, so both surfaces wait alike.
+ *
+ * Seven minutes is the daemon's own worst case with room to answer, not a
+ * guess: each of the two checks may take its whole three minute budget. A
+ * shorter clock would drop the connection while connectd was still working, and
+ * the owner would be told the answer was lost while their agent was attaching.
  */
-const commandQuietMs = 180_000;
+const commandQuietMs = 420_000;
 /** The ordinary idle clock, restored as soon as the long command is answered. */
 const quietMs = 5_000;
 

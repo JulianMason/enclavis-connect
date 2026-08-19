@@ -16,7 +16,7 @@ import type {
 } from "../contracts/types.js";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
-import type { GrantRegister } from "../internal/agents/grants.js";
+import { grantLifetimeMs, type GrantRegister } from "../internal/agents/grants.js";
 import {
   findAttachmentByPlan,
   findLiveAttachment,
@@ -165,6 +165,11 @@ export const createLocalAgentAccess = ({
   now = () => new Date(),
   newId = randomUUID,
 }: LocalAgentAccessOptions): LocalAgentAccess => {
+  // Each check runs under a pass of its own, so its budget must end before that
+  // pass does. This is a mistake in the numbers, not a condition of the machine,
+  // so it is refused where it is written rather than reported to an owner as an
+  // agent that would not answer.
+  if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
   // A refusal changes nothing durable, so it is remembered for this run only. A
   // repeat after a restart is told the plan is unknown, which is the truth.
@@ -175,8 +180,18 @@ export const createLocalAgentAccess = ({
   const answered = new Map<string, AgentResultV1>();
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 
+  /**
+   * The plans whose confirmation is already here, waiting its turn.
+   *
+   * A change can take minutes, and a confirmation that arrives during one waits
+   * behind it. That wait is connectd's, not the owner's, so a plan named here is
+   * held for as long as the wait lasts and is judged by the moment its
+   * confirmation arrived. Otherwise an owner who answered at once would be told
+   * their answer came too late.
+   */
+  const arriving = new Map<string, number>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
-  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) pending.delete(planId); };
+  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!arriving.has(planId) && expired(plan, atMs, wallMs)) pending.delete(planId); };
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
 
@@ -197,14 +212,31 @@ export const createLocalAgentAccess = ({
   };
 
   /**
+   * A change, and then the tidying up after it.
+   *
+   * A change that throws part way leaves a staged row and a file the owner did
+   * not ask for. Undoing that is not the next reader's work and not the next
+   * caller's: it is this change's, so recovery is queued behind it here and
+   * runs whatever the change returned or threw.
+   */
+  const change = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = serialize(work);
+    const tidy = () => { void serialize(recover).catch(() => undefined); };
+    run.then(tidy, tidy);
+    return run;
+  };
+
+  /**
    * Undoes an unfinished change, unless one is running.
    *
    * A read must never wait behind a change. A change runs somebody else's
    * binary and can take minutes, and a window whose status waits that long
    * tells its owner connectd has stopped when it is working.
    *
-   * Skipping loses nothing. The only unfinished change while one is running is
-   * that change's own, and ending it is that change's work, not this read's.
+   * Skipping costs the read nothing, because a change that ends badly cleans up
+   * after itself: every change is followed by a recovery pass whatever it
+   * returned or threw. So a read that skips is never the last chance to find
+   * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recover); };
 
@@ -433,144 +465,164 @@ export const createLocalAgentAccess = ({
     },
 
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1> => {
-      await serialize(recover);
-      return serialize(async () => {
-        // What the owner confirmed is read before anything is looked up, so no
-        // durable record can answer for a change that was never approved.
-        if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return rejectedResult(planId, "invalid_confirmation");
-        // The database answers next, so a lost response is answered with the
-        // accepted outcome across a restart rather than repeated as a second
-        // ambiguous change to the same file.
-        const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
-        if (already !== undefined) return already;
+      // The clock stops here, before any waiting, because everything after this
+      // line may queue behind a change that runs for minutes.
+      const arrivedMs = elapsedMs();
+      const arrivedAt = now();
+      arriving.set(planId, (arriving.get(planId) ?? 0) + 1);
+      try {
+        return await change(async () => {
+          // Anything an earlier change left unfinished is undone before this one
+          // reads the world, so no plan is judged against a half changed state.
+          await recover();
+          // What the owner confirmed is read before anything is looked up, so no
+          // durable record can answer for a change that was never approved.
+          if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return rejectedResult(planId, "invalid_confirmation");
+          // The database answers next, so a lost response is answered with the
+          // accepted outcome across a restart rather than repeated as a second
+          // ambiguous change to the same file.
+          const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
+          if (already !== undefined) return already;
 
-        const at = now();
-        const plan = pending.get(planId);
-        if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
-        if (expired(plan, elapsedMs(), at.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
-        if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
-        const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-        if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
-        if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
+          const at = now();
+          const plan = pending.get(planId);
+          if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
+          if (expired(plan, arrivedMs, arrivedAt.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
+          if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
+          const confirmedAtMs = Date.parse(confirmation.confirmedAt);
+          if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
+          if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
 
-        const adapter = byId.get(plan.command.agentId);
-        if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
-        // The world is read again, after the approval. An agent that has been
-        // upgraded, or a file that has changed since the owner looked, is not
-        // the thing they agreed to.
-        const installation = await adapter.detect();
-        if (installation === undefined || installation.binaryPath !== plan.installation.binaryPath || installation.binaryVersion !== plan.installation.binaryVersion || installation.configPath !== plan.installation.configPath) {
-          pending.delete(planId);
-          return rejectedResult(planId, "generation_conflict");
-        }
-        const source = await adapter.readSource(installation);
-        if (sourceDigest(source) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-        const live = findLiveAttachment(database, plan.command.agentId);
-        if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-        pending.delete(planId);
-
-        if (plan.command.kind === "detach") {
-          if (live === undefined) return rejectedResult(planId, "generation_conflict");
-          try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
-          catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
-          releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
-          const after = await adapter.readSource(installation);
-          const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
-          answered.set(planId, detached);
-          return detached;
-        }
-
-        // The durable record is written before the file is touched. From here
-        // on, a daemon that dies has everything it needs to put the file back.
-        verifyDatabaseIdentity();
-        const row: AttachmentRow = {
-          attachmentId: newId(),
-          agentId: plan.command.agentId,
-          generation: nextAttachmentGeneration(database, plan.command.agentId),
-          lifecycleState: "staging",
-          binaryPath: installation.binaryPath,
-          binaryVersion: installation.binaryVersion,
-          configPath: installation.configPath,
-          sourceDigest: plan.expectedSourceDigest,
-          managedDigest: sourceDigest(plan.bytes),
-          restoreDigest: plan.expectedSourceDigest,
-          restoreBytes: plan.restoreBytes,
-          modelCanary: "pending",
-          toolCanary: "pending",
-          planId,
-          planDigest: plan.planDigest,
-        };
-        try {
-          // One live attachment per agent is a database rule. A repair is a new
-          // generation for an agent that already has one, so the old record is
-          // released and the new one staged together.
-          if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
-          else supersedeAttachment(database, live, row, at.toISOString());
-        }
-        catch { return rejectedResult(planId, "generation_conflict"); }
-
-        let model: CanaryOutcomeV1 = "pending";
-        let tool: CanaryOutcomeV1 = "pending";
-        let grantToken: string | undefined;
-        try {
-          // The surface is the one the owner's plan was composed against. The
-          // canaries must prove the model and the tool this file names, not
-          // whatever the catalogue happens to hold now.
-          const surface = plan.surface;
-          if (surface === undefined) throw new Error("connectd has no model and tool to prove this attachment with");
-          await adapter.applyManagedFragment(installation, plan.bytes, source);
-          // The pass is minted here and never written to a file. The agent
-          // reads it from its own environment for the length of one canary.
-          const grant = grants.issue();
-          grantToken = grant.token;
-          const request = { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs };
-          model = await proves(adapter, request, "model", surface.modelKey);
-          tool = await proves(adapter, request, "tool", surface.toolKey);
-        } catch {
-          model = model === "pass" ? "pass" : "fail";
-          tool = "fail";
-        } finally {
-          // The canary is over, so its pass ends now rather than in five
-          // minutes. Nothing that ran for this proof keeps any authority.
-          if (grantToken !== undefined) { witness.forget(grantToken); grants.revoke(grantToken); }
-        }
-
-        let holds = false;
-        if (model === "pass" && tool === "pass") {
-          // The file is read once more before anything is called attached. An
-          // agent that rewrote it while proving itself would leave the owner
-          // told they are attached through a file that no longer says so.
-          const after = await adapter.readSource(installation).catch(() => undefined);
-          holds = sourceDigest(after) === row.managedDigest;
-          if (holds) {
-            settleStagedAttachment(database, row.attachmentId, at.toISOString());
-            return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
+          const adapter = byId.get(plan.command.agentId);
+          if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
+          // The world is read again, after the approval. An agent that has been
+          // upgraded, or a file that has changed since the owner looked, is not
+          // the thing they agreed to.
+          const installation = await adapter.detect();
+          if (installation === undefined || installation.binaryPath !== plan.installation.binaryPath || installation.binaryVersion !== plan.installation.binaryVersion || installation.configPath !== plan.installation.configPath) {
+            pending.delete(planId);
+            return rejectedResult(planId, "generation_conflict");
           }
-        }
+          const source = await adapter.readSource(installation);
+          if (sourceDigest(source) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+          const live = findLiveAttachment(database, plan.command.agentId);
+          if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+          pending.delete(planId);
 
-        // Nothing was proved, so nothing stays. What the canaries said is
-        // recorded before the file is touched, so a daemon that dies here still
-        // finds the truth. The generation is spent either way: it is never
-        // handed out again, so a stale file can always be told from a live one.
-        recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString());
-        let restored: "restored" | "changed" = "changed";
-        try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
-        if (restored === "changed") {
-          // The file is not what Connect wrote and not what it found. It is not
-          // Connect's to overwrite, so the record stays open: the owner still
-          // sees the change, and a detach can still take the fragment out.
-          const failed = rejectedResult(planId, "apply_failed");
-          refused.set(planId, failed);
-          return failed;
-        }
-        releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-        if (!holds && model === "pass" && tool === "pass") {
-          const changed = rejectedResult(planId, "generation_conflict");
-          refused.set(planId, changed);
-          return changed;
-        }
-        return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest };
-      });
+          if (plan.command.kind === "detach") {
+            if (live === undefined) return rejectedResult(planId, "generation_conflict");
+            try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
+            catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
+            releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+            const after = await adapter.readSource(installation);
+            const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+            answered.set(planId, detached);
+            return detached;
+          }
+
+          // The durable record is written before the file is touched. From here
+          // on, a daemon that dies has everything it needs to put the file back.
+          verifyDatabaseIdentity();
+          const row: AttachmentRow = {
+            attachmentId: newId(),
+            agentId: plan.command.agentId,
+            generation: nextAttachmentGeneration(database, plan.command.agentId),
+            lifecycleState: "staging",
+            binaryPath: installation.binaryPath,
+            binaryVersion: installation.binaryVersion,
+            configPath: installation.configPath,
+            sourceDigest: plan.expectedSourceDigest,
+            managedDigest: sourceDigest(plan.bytes),
+            restoreDigest: plan.expectedSourceDigest,
+            restoreBytes: plan.restoreBytes,
+            modelCanary: "pending",
+            toolCanary: "pending",
+            planId,
+            planDigest: plan.planDigest,
+          };
+          try {
+            // One live attachment per agent is a database rule. A repair is a new
+            // generation for an agent that already has one, so the old record is
+            // released and the new one staged together.
+            if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
+            else supersedeAttachment(database, live, row, at.toISOString());
+          }
+          catch { return rejectedResult(planId, "generation_conflict"); }
+
+          let model: CanaryOutcomeV1 = "pending";
+          let tool: CanaryOutcomeV1 = "pending";
+          try {
+            // The surface is the one the owner's plan was composed against. The
+            // canaries must prove the model and the tool this file names, not
+            // whatever the catalogue happens to hold now.
+            const surface = plan.surface;
+            if (surface === undefined) throw new Error("connectd has no model and tool to prove this attachment with");
+            await adapter.applyManagedFragment(installation, plan.bytes, source);
+            // One pass for each check, never one pass for both.
+            //
+            // A pass is minted here and never written to a file: the agent reads
+            // it from its own environment for the length of one check. Each check
+            // may take its whole budget, and two whole budgets outlast a pass, so
+            // one pass covering both would end while the second check was still
+            // working and an agent that answered would be recorded as silent.
+            //
+            // The pass ends with its own check rather than five minutes later, so
+            // nothing that ran for this proof keeps any authority.
+            const prove = async (kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
+              const grant = grants.issue();
+              try { return await proves(adapter, { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs }, kind, operationKey); }
+              finally { witness.forget(grant.token); grants.revoke(grant.token); }
+            };
+            model = await prove("model", surface.modelKey);
+            tool = await prove("tool", surface.toolKey);
+          } catch {
+            model = model === "pass" ? "pass" : "fail";
+            tool = "fail";
+          }
+
+          let holds = false;
+          if (model === "pass" && tool === "pass") {
+            // The file is read once more before anything is called attached. An
+            // agent that rewrote it while proving itself would leave the owner
+            // told they are attached through a file that no longer says so.
+            const after = await adapter.readSource(installation).catch(() => undefined);
+            holds = sourceDigest(after) === row.managedDigest;
+            if (holds) {
+              settleStagedAttachment(database, row.attachmentId, at.toISOString());
+              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
+            }
+          }
+
+          // Nothing was proved, so nothing stays. What the canaries said is
+          // recorded before the file is touched, so a daemon that dies here still
+          // finds the truth. The generation is spent either way: it is never
+          // handed out again, so a stale file can always be told from a live one.
+          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString());
+          let restored: "restored" | "changed" = "changed";
+          try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
+          if (restored === "changed") {
+            // The file is not what Connect wrote and not what it found. It is not
+            // Connect's to overwrite, so the record stays open: the owner still
+            // sees the change, and a detach can still take the fragment out.
+            const failed = rejectedResult(planId, "apply_failed");
+            refused.set(planId, failed);
+            return failed;
+          }
+          releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
+          if (!holds && model === "pass" && tool === "pass") {
+            const changed = rejectedResult(planId, "generation_conflict");
+            refused.set(planId, changed);
+            return changed;
+          }
+          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest };
+        });
+      } finally {
+        // The hold ends with the wait, so a plan whose confirmation never came
+        // back is swept like any other. A second window confirming the same
+        // plan holds it too, and the last one out lets go.
+        const held = (arriving.get(planId) ?? 1) - 1;
+        if (held > 0) arriving.set(planId, held); else arriving.delete(planId);
+      }
     },
   };
 };

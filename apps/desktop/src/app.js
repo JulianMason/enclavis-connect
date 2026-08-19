@@ -5,10 +5,10 @@ const invoke = window.__TAURI__?.core?.invoke;
 
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
-// without end. The clock is generous because the daemon does real work while
-// this one waits: connecting an upstream is a network call, and connecting an
-// agent runs that agent's own binary twice.
-const callTimeoutMs = 180_000;
+// without end. The clock is the daemon's own worst case with room to answer:
+// connecting an agent runs that agent's own binary twice, and each of those two
+// checks may take its whole three minute budget.
+const callTimeoutMs = 420_000;
 const maximumAnswerBytes = 1024 * 1024;
 
 const boundedText = async (response) => {
