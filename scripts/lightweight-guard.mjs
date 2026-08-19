@@ -98,14 +98,30 @@ for (const path of scriptFiles) {
     ...importedAsyncNames(path, content),
   ]);
   for (const name of asyncNames) {
+    const callPattern = new RegExp(`\\b${name}\\s*\\(`, "g");
     for (const [index, line] of content.split("\n").entries()) {
-      const call = new RegExp(`\\b${name}\\s*\\(`);
-      const match = call.exec(line);
-      if (!match || new RegExp(`(?<!\\.)[.?]\\s*${name}\\s*\\(`).test(line) || new RegExp(`(?:const|let)\\s+${name}\\s*=\\s*async|async\\s+function\\s+${name}\\s*\\(`).test(line) || new RegExp(`^\\s*(?:async\\s+)?${name}\\s*\\(`).test(line) || new RegExp(`=>\\s*${name}\\s*\\(`).test(line)) continue;
+      // Line-level exclusion: if this line defines the async function, skip it
+      // (the name( in "async function name(" or "const name = async" is the
+      // definition, not a call).
+      if (new RegExp(`(?:const|let)\\s+${name}\\s*=\\s*async|async\\s+function\\s+${name}\\s*\\(`).test(line)) continue;
       if (path.endsWith("/bounded-io.mjs") && /termination\s*\?\?=\s*terminateOwnedChild\s*\(/.test(line)) continue;
-      const beforeCall = line.slice(0, match.index);
-      if (!/\bawait\s*$/.test(beforeCall) && !/\breturn\s*$/.test(beforeCall)) {
-        fail(`${relative(root, path)}:${index + 1}: async ${name} call must be awaited`);
+      // Iterate every occurrence of name( on the line.  exec without the g
+      // flag returns only the first occurrence, so a line with an awaited call
+      // followed by an unawaited call to the same function passed: the first
+      // satisfied the await test and the second was never examined.  The
+      // exclusions are evaluated against the text before each occurrence, not
+      // the whole line, so a method call at one position does not exempt a
+      // direct call at another.
+      callPattern.lastIndex = 0;
+      let match;
+      while ((match = callPattern.exec(line)) !== null) {
+        const beforeCall = line.slice(0, match.index);
+        if (/[.?]\s*$/.test(beforeCall)) continue;  // method call: .name( or ?.name(
+        if (/^\s*(?:async\s+)?$/.test(beforeCall)) continue;  // line starts with name( or async name(
+        if (/=>\s*$/.test(beforeCall)) continue;  // arrow body: => name(
+        if (!/\bawait\s*$/.test(beforeCall) && !/\breturn\s*$/.test(beforeCall)) {
+          fail(`${relative(root, path)}:${index + 1}: async ${name} call must be awaited`);
+        }
       }
     }
   }
