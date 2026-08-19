@@ -37,11 +37,10 @@ export interface GrantRegister {
   /**
    * A pass that ends in five minutes, for one named agent.
    *
-   * The name matters because a pass that names nobody cannot be taken back
-   * when that agent is detached. A pass with no name is still a pass, and it
-   * still ends on its own; it simply cannot be ended early by agent.
+   * The name is required. A pass that names nobody cannot be taken back when
+   * that agent is detached, so there is no caller allowed to ask for one.
    */
-  issue(agentId?: string): IssuedGrant;
+  issue(agentId: string): IssuedGrant;
   /**
    * A pass for an agent the launcher starts, living as long as that launcher.
    *
@@ -52,7 +51,7 @@ export interface GrantRegister {
    * agent it started goes away. If the launcher is killed, the socket it held
    * closes, and the pass ends with it.
    */
-  issueHeld(agentId?: string): HeldGrant;
+  issueHeld(agentId: string): HeldGrant;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
@@ -121,14 +120,14 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       }
       const token = randomBytes(32).toString("base64url");
       grants.set(token, elapsed() + grantLifetimeMs);
-      if (agentId !== undefined) owners.set(token, agentId);
+      owners.set(token, agentId);
       return { token, expires_at: new Date(stamp() + grantLifetimeMs).toISOString() };
     },
     issueHeld: (agentId) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
       const token = randomBytes(32).toString("base64url");
       held.add(token);
-      if (agentId !== undefined) owners.set(token, agentId);
+      owners.set(token, agentId);
       return { token, release: () => { held.delete(token); owners.delete(token); } };
     },
     holds: (token) => left(token) > 0,

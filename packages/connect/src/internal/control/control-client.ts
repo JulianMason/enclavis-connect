@@ -69,6 +69,20 @@ export interface AgentGrantV1 {
   readonly expires_at: string;
 }
 
+/**
+ * What to tell the owner when connectd refuses a pass.
+ *
+ * There are few reasons and each has one plain cause, so the owner is told the
+ * cause rather than a status code they would have to look up.
+ */
+const refusal = (status: number, body: string): Error => {
+  const reason = ((): unknown => { try { return (JSON.parse(body) as { error?: unknown }).error; } catch { return undefined; } })();
+  if (reason === "unknown_agent") return new Error("connectd does not know an agent by that name");
+  if (reason === "agent_not_attached") return new Error("that agent is not connected, so there is no pass for it. Connect it first.");
+  if (reason === "too_many_launchers") return new Error("connectd is holding as many launcher passes as it can");
+  return new Error(`connectd returned HTTP ${status}`);
+};
+
 export const requestGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<AgentGrantV1> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
@@ -76,7 +90,7 @@ export const requestGrant = (agentId: string, socketPath = controlSocketPath(), 
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("grant response exceeded limit")); });
     res.on("end", () => {
       if (settled) return;
-      if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; }
+      if (res.statusCode !== 200) { fail(refusal(res.statusCode ?? 0, body)); return; }
       try {
         const value = JSON.parse(body) as Partial<AgentGrantV1>;
         if (value.schema !== "AgentGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || typeof value.expires_at !== "string") throw new Error();
@@ -118,7 +132,7 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
       if (body.length > 16_384) { fail(new Error("session grant response exceeded limit")); return; }
       const line = body.indexOf("\n");
       if (line < 0) return;
-      if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; }
+      if (res.statusCode !== 200) { fail(refusal(res.statusCode ?? 0, body)); return; }
       try {
         const value = JSON.parse(body.slice(0, line)) as { schema?: unknown; model_origin?: unknown; token?: unknown };
         if (value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token)) throw new Error();
@@ -129,7 +143,9 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
         resolve({ model_origin: value.model_origin, token: value.token, release: () => req.destroy() });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
-    res.on("end", () => fail(new Error("connectd ended the session grant")));
+    // A refusal is one short body with no newline, so it arrives as an end
+    // rather than as the line a pass would have been.
+    res.on("end", () => fail(res.statusCode === 200 ? new Error("connectd ended the session grant") : refusal(res.statusCode ?? 0, body)));
   });
   req.setTimeout(timeoutMs, () => fail(new Error(`connectd session grant timed out after ${timeoutMs}ms`)));
   req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`)));

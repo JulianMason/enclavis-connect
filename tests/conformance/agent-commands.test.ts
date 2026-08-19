@@ -225,12 +225,15 @@ describe("the owner socket transport of the agent command boundary", () => {
 });
 
 describe("a pass belongs to one agent", () => {
-  const served = async () => {
+  const served = async (attached = true) => {
     const home = mkdtempSync(join(tmpdir(), "connect-grants-"));
     const socketPath = join(home, "connectd.sock");
     const empty = {} as never;
     const grants = createGrantRegister();
-    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
+    // Only the part of the projection a pass depends on: whether the owner has
+    // this agent attached right now.
+    const projection = { snapshot: async () => ({ agentAccess: { agents: [{ agentId: "test-agent", attached }] } }) } as never;
+    const control = await startControlServer({ projection, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
     cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
     return { socketPath, grants, control };
   };
@@ -278,6 +281,15 @@ describe("a pass belongs to one agent", () => {
       new Promise((resolve) => setTimeout(() => resolve("still running"), 3_000)),
     ]);
     expect(raced).toBe("stopped");
+  });
+
+  it("refuses a pass for an agent the owner has not attached", async () => {
+    const { socketPath } = await served(false);
+
+    // The agent is one this daemon knows and is not attached. A pass now would
+    // hand straight back what a detach took away.
+    expect(await asked(socketPath, "/v1/control/grants?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
+    expect(await asked(socketPath, "/v1/control/grants/session?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
   });
 
   it("issues a pass the agent it names can lose", async () => {

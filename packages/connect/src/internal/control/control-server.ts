@@ -105,15 +105,23 @@ export const startControlServer = async ({
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   /**
-   * The agent a pass is being asked for.
+   * Whether a pass may be issued for the agent this request names.
    *
-   * Undefined means the request did not name one this daemon knows, and no pass
-   * is issued: an unnamed pass would outlive the detach that should have ended
-   * it.
+   * A pass is for an agent the owner has attached, and for no one else. A name
+   * this daemon does not know gets nothing, and neither does an agent that is
+   * not attached now: minting one for a detached agent would hand straight back
+   * what the detach took away. The attachment is read at the moment the pass is
+   * asked for, so a detach that has already released the record closes this door
+   * before it finishes putting the file back.
    */
-  const askedFor = (url: string | undefined): string | undefined => {
+  const passFor = async (url: string | undefined): Promise<{ readonly agentId: string } | { readonly error: string }> => {
     const named = new URL(url ?? "/", "http://connect.invalid").searchParams.get("agent");
-    return named !== null && agentIds.includes(named) ? named : undefined;
+    if (named === null || !agentIds.includes(named)) return { error: "unknown_agent" };
+    let attached: boolean;
+    // A projection this daemon cannot read is not permission to issue a pass.
+    try { attached = (await projection.snapshot()).agentAccess.agents.some((entry) => entry.agentId === named && entry.attached); }
+    catch { return { error: "agent_not_attached" }; }
+    return attached ? { agentId: named } : { error: "agent_not_attached" };
   };
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
@@ -143,11 +151,13 @@ export const startControlServer = async ({
     // door, so a helper that can open it is already the owner; what it receives
     // is not the owner's key but a five minute pass to this daemon.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants")) {
-      const agentId = askedFor(req.url);
-      if (agentId === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "unknown_agent" })); return; }
-      const issued = grants.issue(agentId);
-      const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); return;
+      void passFor(req.url).then((asked) => {
+        if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        const issued = grants.issue(asked.agentId);
+        const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body);
+      });
+      return;
     }
     // A launcher's pass, held open on the socket that asked for it.
     //
@@ -156,16 +166,17 @@ export const startControlServer = async ({
     // when it stops, or is killed, or the terminal it ran in closes, the socket
     // closes and the pass ends here. Nothing has to be trusted to give it back.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants/session")) {
-      const agentId = askedFor(req.url);
-      if (agentId === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "unknown_agent" })); return; }
-      let held;
-      try { held = grants.issueHeld(agentId); }
-      catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
-      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      // No content-length and no end: the body is one line now, and the rest of
-      // this connection is the life of the pass.
-      res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token })}\n`);
-      res.once("close", () => held.release());
+      void passFor(req.url).then((asked) => {
+        if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        let held;
+        try { held = grants.issueHeld(asked.agentId); }
+        catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
+        res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        // No content-length and no end: the body is one line now, and the rest
+        // of this connection is the life of the pass.
+        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token })}\n`);
+        res.once("close", () => held.release());
+      });
       return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. That is
