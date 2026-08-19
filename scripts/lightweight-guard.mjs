@@ -18,10 +18,26 @@ const fail = (message) => failures.push(message);
 // injected into the cargo invocation after this guard returns); that vector is
 // enforced in scripts/build-desktop.mjs, the script that actually runs the
 // release build.  Refuse to run before any other work so the named rule fires
-// here, not as a downstream cargo metadata failure.  The rustflags variables are
-// refused by mention regardless of value: a text rule cannot tell "=on" from
-// "=off" from a bare flag, so RUSTFLAGS="-C debug-assertions=off" matches the
-// scan and is refused even though it does not switch the setting on.
+// here, not as a downstream cargo metadata failure.  The rustflags variables
+// (RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS and every
+// CARGO_TARGET_*_RUSTFLAGS) are refused BY PRESENCE, not by mention.  rustc
+// expands an @path argument as a file of command-line arguments, so
+// RUSTFLAGS=@rel.rsp passes -C debug-assertions=on while the value never
+// contains "debug-assertions"; the old mention scan missed it (measured end to
+// end through cargo 1.97.1).  A response file can name another response file,
+// so the guard does not read response files -- it refuses the variables by
+// presence, exactly as scripts/build-desktop.mjs:28 already does: profile/flag
+// overrides belong in the manifest, not the ambient environment.  The guard is
+// the weaker of the two and now matches it.  scripts/build-desktop.mjs:48 sets
+// CARGO_ENCODED_RUSTFLAGS for --remap-path-prefix on its spawned child; the
+// guard is not run from inside that child, so this cannot break packaging.
+// This is defence in depth, not a standalone barrier: Fix 1 alone does not ship
+// the server, because debug_assertions on in a release build fires the
+// compile_error! backstop and the build fails.  But Fix 1 together with Fix 2
+// or Fix 3 (which make the backstop text lie while no backstop exists) does
+// ship it, and the guard exits 0 at both steps.  The backstop's integrity is
+// what the guard cannot replace, so the rules below refuse what makes the
+// backstop text lie.
 // CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is refused BY PRESENCE, not by truthy
 // value.  Cargo accepts only exact `true` or `false` for the variable; `1`,
 // `yes`, `on` and `TRUE` are all cargo errors ("provided string was not `true`
@@ -47,8 +63,8 @@ if (Object.hasOwn(process.env, "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS")) {
 }
 const rustflagsEnvNames = ["RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", ...Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name))];
 for (const name of rustflagsEnvNames) {
-  if (/debug[-_]assertions/.test(process.env[name] ?? "")) {
-    envFailures.push(`${name} mentions debug-assertions; the variable is refused by mention regardless of value or context, because an "=on" value would switch debug-assertions on for a release build with no change to any file`);
+  if (Object.hasOwn(process.env, name)) {
+    envFailures.push(`${name} is set; the variable is refused by presence regardless of value (rustc expands an @path response file as a file of command-line arguments, so RUSTFLAGS=@rel.rsp passes -C debug-assertions=on while the value never contains the string "debug-assertions"; the old mention scan missed it, and a response file can name another response file, so the guard does not read response files -- it refuses the variable by presence, exactly as scripts/build-desktop.mjs already does; profile/flag overrides belong in the manifest, not the ambient environment)`);
   }
 }
 const compilerEnvNames = ["RUSTC", "CARGO_BUILD_RUSTC", "RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"];
@@ -557,20 +573,83 @@ if (metadata) {
   }
 }
 
-// Change 4: the guard reasons in detail about a manifest whose whole purpose is
-// to protect a compile-time backstop it never reads.  Nothing in any gate opens
-// apps/desktop/src-tauri/src/lib.rs: architecture-guard.mjs touches it only for
-// a launchd rule, source-scan.mjs never opens it, and this guard mentions
-// compile_error! only inside a comment string.  Deleting the backstop, or
-// removing a registration gate, passed every gate.  These two rules read the
-// file directly.
+// Change 4: the guard protects a compile-time backstop it never reads.  No
+// other gate opens lib.rs, so deleting the backstop or removing a gate passed
+// every gate.  These two rules read the file directly.
 const libRs = read("apps/desktop/src-tauri/src/lib.rs");
 const libRsLines = libRs.split("\n");
+// Fix 3: scan lib.rs once, tracking block comments and string literals, and
+// record the scanner state at the beginning of each line.  This is a small
+// scanner, not a Rust parser: it handles line comments, block comments (/*
+// to */, spanning lines), and basic string literals (" to " with \ escapes);
+// lib.rs contains no raw strings, byte strings, or char literals today.  If
+// the state at the start of a key line (backstop attribute, compile_error!,
+// gate, or registration) is "block_comment" or "string", the text is inside a
+// comment or string while the guard still finds it by regex -- the backstop
+// text is present while no backstop exists.  A block comment that opens far
+// above with ordinary-looking lines between is not caught by Fix 2 (the
+// nearest non-blank line above looks innocent) but is caught here.
+const rustLineStartStates = (text) => {
+  const states = ["normal"];
+  let state = "normal";
+  for (let j = 0; j < text.length; j++) {
+    const c = text[j], next = text[j + 1] ?? "";
+    if (c === "\n") {
+      if (state === "line_comment") state = "normal";
+      states.push(state);
+      continue;
+    }
+    if (state === "normal") {
+      if (c === "/" && next === "/") { state = "line_comment"; j++; }
+      else if (c === "/" && next === "*") { state = "block_comment"; j++; }
+      else if (c === '"') { state = "string"; }
+    } else if (state === "block_comment") {
+      if (c === "*" && next === "/") { state = "normal"; j++; }
+    } else if (state === "string") {
+      if (c === "\\") { j++; }
+      else if (c === '"') { state = "normal"; }
+    }
+  }
+  return states;
+};
+const libRsLineStates = rustLineStartStates(libRs);
+// Fix 3: a local macro that shadows the built-in compile_error! expands to
+// nothing, so the canonical invocation compiles invisibly while the guard still
+// finds the text.  lib.rs contains zero occurrences of macro_rules! today, so
+// refuse the token outright, the same decision the manifest rule makes for
+// debug-assertions.  This refuses a legitimate macro definition, but a macro
+// that shadows a built-in is exactly the construct a text rule cannot see
+// through.
+if (/macro_rules!/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: macro_rules! is refused outright in this file; a local macro that shadows the built-in compile_error! expands to nothing, so the canonical compile_error! invocation compiles invisibly while the guard still finds the text; lib.rs contains zero occurrences of macro_rules! today, and a macro that shadows a built-in is exactly the construct a text rule cannot see through');
+// Fix 2: the non-blank line immediately above the backstop attribute (and
+// above each gate) must not start with `#`, `/` or `*`, and must not end with
+// `]`.  This covers #[, # [, //, ///, /*, */, a block-comment body line
+// starting with `*`, and the closing `]` of a multi-line attribute, without
+// the guard reasoning about any of them.  The previous rule checked only `#[`
+// and was defeated by a // comment, a /// doc, a space in # [cfg(any())], and
+// a multi-line attribute -- each measured in a scratch crate where the
+// backstop was removed while the guard stayed clean.  Do not extend the rule
+// to skip comments (that models what Rust ignores, and the next spelling
+// wins); refuse the position instead.  This refuses a legitimate doc comment
+// above the backstop, because the guard cannot tell a comment that is only a
+// comment from one that hides an attribute above it.  The real file passes:
+// the line above the backstop is an include!(...) ending with `;`, and the
+// lines above the two gates are let-builder assignments ending with `;`.
+const stackedAttributeAbove = (lines, index) => {
+  for (let j = index - 1; j >= 0; j--) {
+    const trimmed = lines[j].trim();
+    if (trimmed !== "") {
+      if (trimmed.startsWith("#") || trimmed.startsWith("/") || trimmed.startsWith("*") || trimmed.endsWith("]")) {
+        return { line: j, text: trimmed };
+      }
+      return null;
+    }
+  }
+  return null;
+};
 // 4a: the backstop attribute #[cfg(all(feature = "wdio", not(debug_assertions)))]
 // must be present and immediately followed by a compile_error! on the next
-// non-blank line.  Whitespace is tolerated around = and after commas (rustfmt
-// may re-space an attribute).  The condition is not negotiable:
-// not(debug_assertions) is the point.
+// non-blank line.  not(debug_assertions) is the point.
 const backstopAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*feature\s*=\s*"wdio"\s*,\s*not\s*\(\s*debug_assertions\s*\)\s*\)\s*\)\s*\]\s*$/;
 let backstopAttrIndex = -1;
 for (let i = 0; i < libRsLines.length; i++) {
@@ -579,17 +658,10 @@ for (let i = 0; i < libRsLines.length; i++) {
 if (backstopAttrIndex === -1) {
   fail('apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is absent; the release invariant loses its compile-time backstop without it');
 } else {
-  // Fix 4: the non-blank line immediately above the backstop attribute must
-  // not be an attribute, because a stacked cfg attribute such as
-  // #[cfg(any())] disables the item while the guard still finds the attribute
-  // and the backstop text.  Rust removes an item when any of its cfg
-  // attributes is false, and any() with no predicates is always false.
-  let aboveBackstop = -1;
-  for (let j = backstopAttrIndex - 1; j >= 0; j--) {
-    if (libRsLines[j].trim() !== "") { aboveBackstop = j; break; }
-  }
-  if (aboveBackstop !== -1 && libRsLines[aboveBackstop].trim().startsWith("#[")) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the non-blank line immediately above the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is itself an attribute ('${libRsLines[aboveBackstop].trim()}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the compile_error! while the guard still finds the attribute and the backstop text)`);
+  // Fix 2: see stackedAttributeAbove for the rule and reasoning.
+  const stackedBackstop = stackedAttributeAbove(libRsLines, backstopAttrIndex);
+  if (stackedBackstop) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the non-blank line immediately above the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute starts with '#', '/' or '*' or ends with ']' ('${stackedBackstop.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the compile_error! while the guard still finds the attribute and the backstop text), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
   }
   let nextNonBlank = -1;
   for (let i = backstopAttrIndex + 1; i < libRsLines.length; i++) {
@@ -597,6 +669,14 @@ if (backstopAttrIndex === -1) {
   }
   if (nextNonBlank === -1 || !/^\s*compile_error!\s*\(/.test(libRsLines[nextNonBlank])) {
     fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by a compile_error!; the release invariant loses its compile-time backstop without it`);
+  }
+  // Fix 3: check the backstop and compile_error! are not inside a block
+  // comment or string (see rustLineStartStates above).
+  if (libRsLineStates[backstopAttrIndex] === "block_comment" || libRsLineStates[backstopAttrIndex] === "string") {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is inside a block comment or string literal; the backstop text is present while no backstop exists`);
+  }
+  if (nextNonBlank !== -1 && (libRsLineStates[nextNonBlank] === "block_comment" || libRsLineStates[nextNonBlank] === "string")) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${nextNonBlank + 1}: the compile_error! is inside a block comment or string literal; the backstop text is present while no backstop exists`);
   }
 }
 // 4b: this is a canonical-text policy over the source of one file, not proof
@@ -611,30 +691,26 @@ if (backstopAttrIndex === -1) {
 // count: a count breaks when a plugin call is added or removed, and does not
 // say what is wrong.  The old rule triggered on the literal adjacent text
 // tauri_plugin_wdio::, so a block comment between the identifier and the ::
-// (e.g. tauri_plugin_wdio /* gap */ :: init()) compiled invisibly while the
-// guard stayed clean.  Scanning for the bare identifier and requiring the
-// whole line to be canonical makes that impossible: a non-canonical spelling
-// is refused rather than ignored.  The preceding-line rule is deliberately
-// narrow: it refuses a correct file in several ways, each a one-line reformat
-// to satisfy, and never accepts a wrong one.  The false rejections are: a
-// rustfmt continuation line (e.g. builder.plugin(\n    tauri_plugin_wdio::init(),\n);),
-// a comment or string containing the identifier, a use inside a gated mod, a
-// reordered all(...), and an attribute or comment placed between the cfg and
-// the item.  Widening towards real Rust syntax would mean a parser, and this
-// guard's whole shape is the opposite decision.  Fix 4: the non-blank line
-// immediately above each gate attribute must not be an attribute, because a
-// stacked cfg attribute such as #[cfg(any())] disables the item while the
-// guard still finds the gate and the registration text.  A reviewer raised a
-// gated alias import with an ungated call as a possible hole:
-//   #[cfg(all(debug_assertions, feature = "wdio"))]
-//   use tauri_plugin_wdio::init as wdio_init;
-//   let builder = builder.plugin(wdio_init());   // no path token, rule never fires
-// This was built in a scratch crate and compiled.  In the shipping
-// configuration, --release with the feature off, it fails:
-// error[E0425]: cannot find function `wdio_init` in this scope, cargo exit 101.
-// The positive control, the same file with the feature on, compiled cleanly.
-// The alias cannot ship silently, because the import it depends on is compiled
-// out with it.  The rule does not need to see this case.
+// compiled invisibly while the guard stayed clean.  Scanning for the bare
+// identifier and requiring the whole line to be canonical makes that
+// impossible: a non-canonical spelling is refused rather than ignored.  The
+// preceding-line rule is deliberately narrow: it refuses a correct file in
+// several ways, each a one-line reformat to satisfy, and never accepts a wrong
+// one.  The false rejections are: a rustfmt continuation line, a comment or
+// string containing the identifier, a use inside a gated mod, a reordered
+// all(...), and an attribute or comment placed between the cfg and the item.
+// Widening towards real Rust syntax would mean a parser, and this guard's
+// whole shape is the opposite decision.  Fix 2: the non-blank line
+// immediately above each gate attribute must not start with `#`, `/` or `*`,
+// and must not end with `]`, for the same reason as the backstop: a stacked
+// cfg attribute such as #[cfg(any())] disables the item while the guard still
+// finds the gate and the registration text.  A reviewer raised a gated alias
+// import with an ungated call as a possible hole (use
+// tauri_plugin_wdio::init as wdio_init; then wdio_init()).  In the shipping
+// configuration, --release with the feature off, it fails: error[E0425],
+// cargo exit 101.  The alias cannot ship silently because the import it
+// depends on is compiled out with it.  The rule does not need to see this
+// case.
 const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
 const canonicalRegistrationLines = new Set([
   "let builder = builder.plugin(tauri_plugin_wdio::init());",
@@ -652,14 +728,18 @@ for (let i = 0; i < libRsLines.length; i++) {
   } else if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
     fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a canonical registration line is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate, with the gate attribute as the immediately preceding non-blank line`);
   } else {
-    // Fix 4: the non-blank line immediately above the gate attribute must not
-    // be an attribute, because a stacked cfg attribute can disable the item.
-    let aboveGate = -1;
-    for (let j = prevNonBlank - 1; j >= 0; j--) {
-      if (libRsLines[j].trim() !== "") { aboveGate = j; break; }
+    // Fix 2: see stackedAttributeAbove for the rule and reasoning.
+    const stackedGate = stackedAttributeAbove(libRsLines, prevNonBlank);
+    if (stackedGate) {
+      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
     }
-    if (aboveGate !== -1 && libRsLines[aboveGate].trim().startsWith("#[")) {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute is itself an attribute ('${libRsLines[aboveGate].trim()}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line)`);
+    // Fix 3: check gate and registration are not inside a block comment or
+    // string (see rustLineStartStates above).
+    if (libRsLineStates[prevNonBlank] === "block_comment" || libRsLineStates[prevNonBlank] === "string") {
+      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute is inside a block comment or string literal; the gate text is present while no gate exists`);
+    }
+    if (libRsLineStates[i] === "block_comment" || libRsLineStates[i] === "string") {
+      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: the registration line is inside a block comment or string literal; the registration text is present while no registration exists`);
     }
   }
 }
