@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { uiFiles } from "./ui-build-digest.mjs";
 
@@ -185,11 +185,21 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // "debug-assertions" or "debug_assertions".  This rule treats a line as a
 // profile declaration if it matches /^\[\s*['"]?profile['"]?\s*[.\]]/ (a table
 // header: [profile], [profile.x], [ profile . x ]) or
-// /^['"]?profile['"]?\s*[.=]/ (a top-level dotted key or assignment).  Every
-// profile declaration must be the canonical release header: trimmed text is
-// exactly [profile.release] or matches /^\[profile\.release\]\s*#/.  Any other
-// fails, naming the line and the offending text, in the same pass that looks
-// for the release header so the manifest is walked once.  This deliberately
+// /^['"]?profile['"]?\s*[.=]/ (a top-level dotted key or assignment).  The
+// table-header shape applies to every line: a header beginning with `profile`
+// is a profile table wherever it appears.  The assignment shape is applied
+// only while still in the root table: TOML bare and dotted keys are relative
+// to the current table, so `profile.x = y` under [package.metadata.tool] is
+// package.metadata.tool.profile.x, not a profile declaration.  One boolean
+// tracks whether a table header has been seen; no further TOML modelling is
+// attempted.  Every profile declaration must be the canonical release header:
+// trimmed text is exactly [profile.release] or matches
+// /^\[profile\.release\]\s*#/.  Any other fails, naming the line and the
+// offending text, in the same pass that looks for the release header so the
+// manifest is walked once.  The absence of [profile.release] is reported
+// unconditionally when no canonical header is found: a missing release profile
+// is a fact on its own, not conditional on a different rule not having fired.
+// This deliberately
 // refuses by shape: [ profile.release ] with inner spaces,
 // [profile."release"], [profile.release.package."*"] and
 // [profile.release.build-override].  The first two are the same table to cargo
@@ -200,20 +210,21 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // not a TOML parser.
 const cargoLines = cargo.split("\n");
 let releaseHeaderIndex = -1;
-let sawNonCanonicalProfileDecl = false;
+let inRootTable = true;
 for (let i = 0; i < cargoLines.length; i++) {
   const trimmed = cargoLines[i].trim();
   const isCanonicalRelease = trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed);
   if (isCanonicalRelease) {
     if (releaseHeaderIndex === -1) releaseHeaderIndex = i;
+    inRootTable = false;
     continue;
   }
-  if (/^\[\s*['"]?profile['"]?\s*[.\]]/.test(trimmed) || /^['"]?profile['"]?\s*[.=]/.test(trimmed)) {
+  if (trimmed.startsWith("[")) inRootTable = false;
+  if (/^\[\s*['"]?profile['"]?\s*[.\]]/.test(trimmed) || (inRootTable && /^['"]?profile['"]?\s*[.=]/.test(trimmed))) {
     fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: profile declaration '${trimmed}' is not the canonical [profile.release] header; only [profile.release] (exact spelling) is permitted, because a profile that inherits from "dev" turns debug_assertions on without naming the key, disabling the compile_error! backstop`);
-    sawNonCanonicalProfileDecl = true;
   }
 }
-if (releaseHeaderIndex === -1 && !sawNonCanonicalProfileDecl) {
+if (releaseHeaderIndex === -1) {
   fail("apps/desktop/src-tauri/Cargo.toml: [profile.release] header is absent; the release profile must be present with its required keys (an unrecognised header spelling fails closed here)");
 } else if (releaseHeaderIndex !== -1) {
   const expected = [
@@ -318,6 +329,20 @@ try {
   fail(`cargo metadata failed (offline, --locked): ${detail}`);
 }
 if (metadata) {
+  // Cargo honours [profile.*] only from the workspace-root manifest, and it
+  // auto-discovers an ancestor workspace by walking up the directory tree.  If
+  // a repository-level workspace is ever added above this crate, the guard
+  // would keep approving this manifest while cargo takes the effective release
+  // profile from the ancestor manifest, which the guard never reads.  Assert
+  // that this manifest IS the workspace root by comparing resolved absolute
+  // paths (realpathSync resolves symlinks, so the comparison is canonical on
+  // both sides).  Build the expected value from the guard's existing `root`,
+  // because the repository path differs per machine.
+  const expectedWorkspaceRoot = realpathSync(join(root, "apps/desktop/src-tauri"));
+  const actualWorkspaceRoot = realpathSync(metadata.workspace_root);
+  if (actualWorkspaceRoot !== expectedWorkspaceRoot) {
+    fail(`apps/desktop/src-tauri/Cargo.toml: cargo metadata reports workspace_root as ${metadata.workspace_root}, expected ${expectedWorkspaceRoot}; cargo honours [profile.*] only from the workspace-root manifest, so a [profile.release] in this manifest would be ignored if the workspace root differs`);
+  }
   const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
   if (!rootPackage) fail("cargo metadata did not expose the enclavis-connect-desktop root package");
   // Change 5: when the root package is absent the guard records the failure
@@ -404,8 +429,14 @@ if (metadata) {
   // --no-default-features --features <comma-joined list> and fail if either
   // plugin package appears, naming the feature set.  Cargo features are
   // additive, so a set that cannot reach the plugin crates has no subset that
-  // can.  The manifest has exactly one root feature today (wdio), so a clean
-  // run makes zero calls here and the total metadata calls remain one.
+  // can.  Cargo states features SHOULD be additive as a recommendation, not a
+  // guarantee, and acknowledges mutually exclusive features exist; this union
+  // check assumes additivity.  If a mutually exclusive feature pair is ever
+  // added to this manifest, the check must be revisited rather than deleted,
+  // because the maximal-set resolve would error on the conflict and the
+  // additivity inference would no longer hold.  The manifest has exactly one
+  // root feature today (wdio), so a clean run makes zero calls here and the
+  // total metadata calls remain one.
   const nonWdioFeatures = Object.keys(rootFeatures).filter((name) => name !== "wdio");
   if (nonWdioFeatures.length) {
     const featureSet = nonWdioFeatures.join(",");
@@ -456,13 +487,31 @@ if (backstopAttrIndex === -1) {
     fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by a compile_error!; the release invariant loses its compile-time backstop without it`);
   }
 }
-// 4b: every line naming tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: must
-// have the gate attribute #[cfg(all(debug_assertions, feature = "wdio"))] as its
-// immediately preceding non-blank line.  Whitespace is tolerated around = and
-// after the comma.  The condition is not negotiable: debug_assertions is the
-// point.  This is not a count: a count breaks when a plugin call is added or
-// removed, and does not say what is wrong.  The preceding-line rule states the
-// actual requirement: no ungated use.
+// 4b: this is a canonical-text policy over the source of one file, not proof
+// that no ungated use of tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver::
+// exists.  Every line naming either path must have the gate attribute
+// #[cfg(all(debug_assertions, feature = "wdio"))] as its immediately preceding
+// non-blank line.  Whitespace is tolerated around = and after the comma.  The
+// condition is not negotiable: debug_assertions is the point.  This is not a
+// count: a count breaks when a plugin call is added or removed, and does not
+// say what is wrong.  The preceding-line rule is deliberately narrow: it
+// refuses a correct file in several ways, each a one-line reformat to satisfy,
+// and never accepts a wrong one.  The false rejections are: a rustfmt
+// continuation line (e.g. builder.plugin(\n    tauri_plugin_wdio::init(),\n);),
+// a comment or string containing either path, a use inside a gated mod, a
+// reordered all(...), and an attribute or comment placed between the cfg and
+// the item.  Widening towards real Rust syntax would mean a parser, and this
+// guard's whole shape is the opposite decision.  A reviewer raised a gated
+// alias import with an ungated call as a possible hole:
+//   #[cfg(all(debug_assertions, feature = "wdio"))]
+//   use tauri_plugin_wdio::init as wdio_init;
+//   let builder = builder.plugin(wdio_init());   // no path token, rule never fires
+// This was built in a scratch crate and compiled.  In the shipping
+// configuration, --release with the feature off, it fails:
+// error[E0425]: cannot find function `wdio_init` in this scope, cargo exit 101.
+// The positive control, the same file with the feature on, compiled cleanly.
+// The alias cannot ship silently, because the import it depends on is compiled
+// out with it.  The rule does not need to see this case.
 const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
 for (let i = 0; i < libRsLines.length; i++) {
   if (/tauri_plugin_wdio::|tauri_plugin_wdio_webdriver::/.test(libRsLines[i])) {
@@ -471,7 +520,7 @@ for (let i = 0; i < libRsLines.length; i++) {
       if (libRsLines[j].trim() !== "") { prevNonBlank = j; break; }
     }
     if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: use of tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: must be immediately preceded by the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the release invariant loses its compile-time backstop without it`);
+      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a line naming tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate (e.g. let builder = builder.plugin(tauri_plugin_wdio::init());); this is a canonical-text policy over one file, not proof the use is ungated -- reformat so the path token and the call are on one line, with the gate attribute as the immediately preceding non-blank line`);
     }
   }
 }
