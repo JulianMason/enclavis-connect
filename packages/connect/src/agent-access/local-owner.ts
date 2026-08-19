@@ -266,19 +266,41 @@ export const createLocalAgentAccess = ({
   /**
    * Puts an agent's file back exactly as Connect found it.
    *
-   * A file that no longer holds what Connect wrote is left alone. Someone else
-   * has edited it since, and writing old bytes over their work would destroy
-   * it. That is reported as a conflict rather than as a restoration.
+   * An agent whose configuration lives in more than one place is written to in
+   * more than one step, so a daemon that stopped part way through leaves a file
+   * holding neither what Connect found nor what Connect meant to write. What
+   * landed is still Connect's to take back, so the adapter is asked to take its
+   * own fragment out of whatever is there now.
+   *
+   * A file that carries no mark of Connect's is left alone. Someone else has
+   * edited it since, and writing old bytes over their work would destroy it.
+   * That is reported as a conflict rather than as a restoration. So is a file
+   * the removal did not return to the state Connect found.
    */
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return "restored";
-    if (sourceDigest(current) !== row.managedDigest) return "changed";
+    let bytes: string | undefined;
+    if (sourceDigest(current) === row.managedDigest) bytes = row.restoreBytes;
+    else {
+      // Whether the owner had this file before Connect wrote in it is recorded
+      // in the attachment, and nowhere else. The adapter cannot see the past,
+      // so this tells it, exactly as a detach does.
+      const removal = adapter.removeManagedFragment(installation, current, { fileExistedBefore: row.sourceDigest !== sourceDigest(undefined) });
+      if (removal === undefined) return "changed";
+      bytes = removal.bytes;
+    }
     // The bytes just read are handed back to the adapter, so a file saved in
     // the moment between reading and writing is not overwritten.
-    try { await adapter.applyManagedFragment(installation, row.restoreBytes, current); } catch { return "changed"; }
+    try { await adapter.applyManagedFragment(installation, bytes, current); } catch { return "changed"; }
     const after = await adapter.readSource(installation);
-    return sourceDigest(after) === row.restoreDigest ? "restored" : "changed";
+    if (sourceDigest(after) === row.restoreDigest) return "restored";
+    // Taking Connect's part out did not give back what Connect found, so this
+    // file holds a change of somebody else's too. It is put back the way it was
+    // a moment ago and the record stays open, because a file Connect cannot
+    // return to the owner is not a file Connect decides about.
+    try { await adapter.applyManagedFragment(installation, current, after); } catch { /* there is nothing further to try */ }
+    return "changed";
   };
 
   /**
@@ -286,9 +308,10 @@ export const createLocalAgentAccess = ({
    *
    * A staged row means connectd died between writing an agent's file and
    * proving the agent could use it. Nothing here guesses that it worked. The
-   * generation is revoked and the exact managed fragment is rolled back, so the
-   * owner is never shown a half verified attachment and no second generation is
-   * issued behind their back.
+   * generation is revoked and the managed fragment is taken back out, whether
+   * all of it landed or only part of it, so the owner is never shown a half
+   * verified attachment, never left with an agent pointing at a daemon that
+   * does not know it, and no second generation is issued behind their back.
    */
   const recover = async (): Promise<void> => {
     for (const row of stagedAttachments(database)) {

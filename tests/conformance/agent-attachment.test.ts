@@ -81,6 +81,12 @@ interface FakeAgent extends AgentAdapter {
   version: string;
   supported: boolean;
   style: CanaryStyle;
+  /**
+   * Writes only the first half of the fragment, as a daemon stopped between two
+   * of its own writes would leave it. A real agent keeps its settings and its
+   * tool servers in different places.
+   */
+  landsHalf: boolean;
   /** The pass the last canary was given, so a test can see whether it still works. */
   lastPass: string | undefined;
 }
@@ -100,6 +106,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     version: "1.4.0",
     supported: true,
     style,
+    landsHalf: false,
     lastPass: undefined,
     written,
     detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
@@ -108,17 +115,26 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntoken_env = "${surface.tokenEnvName}"\n`,
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
-    removeManagedFragment: (_installation, source) => {
-      const kept = (source ?? "").split(managedMarker)[0] ?? "";
-      return { bytes: kept.length === 0 ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
+    removeManagedFragment: (_installation, source, options) => {
+      // Nothing here says these lines are Connect's, so they are not Connect's
+      // to take out. A real adapter refuses the same way.
+      if (source === undefined || !source.includes(managedMarker)) return undefined;
+      const start = source.indexOf(managedMarker);
+      // The block ends with the line naming the environment. A block written
+      // only in part has no such line, and everything from the mark on is
+      // Connect's. Whatever comes after the block is somebody else's and stays.
+      const ends = /token_env = "[^"]*"\n/.exec(source.slice(start));
+      const kept = source.slice(0, start) + (ends === null ? "" : source.slice(start + ends.index + ends[0].length));
+      return { bytes: kept.length === 0 && !options.fileExistedBefore ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
     },
     applyManagedFragment: async (_installation, bytes, expected) => {
       // A real adapter refuses to write over anything but what it was told is
       // there, so a file the owner saved in the moment between is not lost.
       const onDisk = existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined;
       if (onDisk !== expected) throw new Error("the file changed underneath this write");
-      if (bytes === undefined) rmSync(configPath, { force: true });
-      else writeFileSync(configPath, bytes, { mode: 0o600 });
+      const landed = agent.landsHalf && bytes !== undefined ? bytes.slice(0, bytes.indexOf("tool_url")) : bytes;
+      if (landed === undefined) rmSync(configPath, { force: true });
+      else writeFileSync(configPath, landed, { mode: 0o600 });
       announce();
     },
     runCanary: async (request, kind: CanaryKindV1): Promise<CanaryReportV1> => {
@@ -297,6 +313,46 @@ describe("the one attachment transition", () => {
     expect(done).toMatchObject({ status: "applied", currentGeneration: 2 });
   });
 
+  it("takes back a fragment that only half landed before the daemon stopped", async () => {
+    const stage = await world();
+    // A real agent is written to in more than one place, so a daemon killed
+    // between two of its own writes leaves a file that matches neither the
+    // state it found nor the one it meant to leave.
+    const stalled = stage.agent("hang");
+    stalled.landsHalf = true;
+    const first = stage.access(stalled);
+    const plan = ready(await first.prepare({ kind: "attach", agentId: "test-agent" }));
+    void first.apply(plan.planId, approval(plan));
+    await stalled.written;
+    const half = readFileSync(stage.configPath, "utf8");
+    expect(half).toContain(managedMarker);
+    expect(half).not.toContain("tool_url");
+
+    // A new run of the daemon, over the same database and the same file.
+    const restarted = stage.access(stage.agent("call"));
+    const snapshot = await restarted.snapshot({});
+
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    expect(snapshot.agents[0]).toMatchObject({ attached: false, generation: 0 });
+  });
+
+  it("leaves a file that carries nothing of Connect's alone at the next start", async () => {
+    const stage = await world();
+    const stalled = stage.agent("hang");
+    const first = stage.access(stalled);
+    const plan = ready(await first.prepare({ kind: "attach", agentId: "test-agent" }));
+    void first.apply(plan.planId, approval(plan));
+    await stalled.written;
+    // The owner rewrote the file themselves while the daemon was down.
+    const theirs = "# the owner wrote this instead\ntheme = \"loud\"\n";
+    writeFileSync(stage.configPath, theirs, { mode: 0o600 });
+
+    const restarted = stage.access(stage.agent("call"));
+    await restarted.snapshot({});
+
+    expect(readFileSync(stage.configPath, "utf8")).toBe(theirs);
+  });
+
   it("refuses to apply a plan against a file that changed after the owner saw it", async () => {
     const stage = await world();
     const connect = stage.access();
@@ -409,10 +465,11 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toContain("the agent edited this");
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents[0]?.attached).toBe(false);
-    // The owner can still take it out.
+    // The owner can still take it out, and taking Connect's block out leaves
+    // the line the agent wrote where the agent wrote it.
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await connect.apply(detach.planId, approval(detach));
-    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
   });
 
   it("ends the canary's pass with the canary", async () => {
