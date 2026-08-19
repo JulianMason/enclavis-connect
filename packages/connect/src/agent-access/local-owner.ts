@@ -298,35 +298,32 @@ export const createLocalAgentAccess = ({
    * landed is still Connect's to take back, so the adapter is asked to take its
    * own fragment out of whatever is there now.
    *
-   * A file that carries no mark of Connect's is left alone. Someone else has
-   * edited it since, and writing old bytes over their work would destroy it.
-   * That is reported as a conflict rather than as a restoration. So is a file
-   * the removal did not return to the state Connect found.
+   * The only bytes this writes are the bytes Connect found. A file that carries
+   * no mark of Connect's is left alone, and so is a file that taking Connect's
+   * part out would not return to the state Connect found: both hold work of
+   * somebody else's, and neither is Connect's to write over. Either one is
+   * reported as a conflict, which leaves the record open for the owner to
+   * decide, rather than as a restoration.
    */
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return "restored";
-    let bytes: string | undefined;
-    if (sourceDigest(current) === row.managedDigest) bytes = row.restoreBytes;
-    else {
+    if (sourceDigest(current) !== row.managedDigest) {
+      if (!adapter.holdsOwnFragment(current)) return "changed";
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so this tells it, exactly as a detach does.
       const removal = adapter.removeManagedFragment(installation, current, { fileExistedBefore: row.sourceDigest !== sourceDigest(undefined) });
-      if (removal === undefined) return "changed";
-      bytes = removal.bytes;
+      if (removal === undefined || sourceDigest(removal.bytes) !== row.restoreDigest) return "changed";
     }
     // The bytes just read are handed back to the adapter, so a file saved in
     // the moment between reading and writing is not overwritten.
-    try { await adapter.applyManagedFragment(installation, bytes, current); } catch { return "changed"; }
-    const after = await adapter.readSource(installation);
-    if (sourceDigest(after) === row.restoreDigest) return "restored";
-    // Taking Connect's part out did not give back what Connect found, so this
-    // file holds a change of somebody else's too. It is put back the way it was
-    // a moment ago and the record stays open, because a file Connect cannot
-    // return to the owner is not a file Connect decides about.
-    try { await adapter.applyManagedFragment(installation, current, after); } catch { /* there is nothing further to try */ }
-    return "changed";
+    try { await adapter.applyManagedFragment(installation, row.restoreBytes, current); } catch { return "changed"; }
+    // A file that still does not read back as Connect found it was written in
+    // by somebody else in the moment since. It is theirs now, and the record
+    // stays open: a file Connect cannot return to the owner is not a file
+    // Connect decides about.
+    return sourceDigest(await adapter.readSource(installation)) === row.restoreDigest ? "restored" : "changed";
   };
 
   /**

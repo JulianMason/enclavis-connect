@@ -195,6 +195,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
    * The launcher asks before it hands over a pass. A file that names some other
    * address would send the pass there, and a pass is only for Connect.
    */
+  /** One file, one mark. Connect's lines are between its own markers or they are not there. */
+  const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);
+
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     if (!holdsTomlFragment(source) || source === undefined) return false;
     // What Codex will read, not what the file happens to say somewhere. A line
@@ -214,5 +217,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       && bearerEnv === tomlString(connectTokenEnvName);
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, applyManagedFragment, holdsConnect, runCanary };
 };

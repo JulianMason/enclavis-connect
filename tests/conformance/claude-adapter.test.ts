@@ -168,6 +168,38 @@ describe("the Claude Code settings Connect writes", () => {
     expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers["enclavis-connect"]).toBeUndefined();
   });
 
+  it("takes back its own tool server after a stop between the two writes", async () => {
+    const home = temporary("connect-claude-home-");
+    const own = `{\n  "theme": "dark"\n}\n`;
+    writeFileSync(join(home, "settings.json"), own, { mode: 0o600 });
+    const { adapter, installation } = await installed("2.1.235", home);
+    const source = await adapter.readSource(installation);
+    const fragment = adapter.compileManagedFragment(installation, source, surface);
+    await adapter.applyManagedFragment(installation, fragment?.bytes, source);
+    // Where a daemon stopped between putting the settings back and taking its
+    // tool server out. The mark that says the settings are Connect's is gone,
+    // and Connect's own server is still standing.
+    writeFileSync(join(home, "settings.json"), own, { mode: 0o600 });
+    const half = await adapter.readSource(installation);
+
+    expect(adapter.holdsOwnFragment(half)).toBe(true);
+    const removal = adapter.removeManagedFragment(installation, half, { fileExistedBefore: true });
+    await adapter.applyManagedFragment(installation, removal?.bytes, half);
+
+    expect(readFileSync(join(home, "settings.json"), "utf8")).toBe(own);
+    expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers["enclavis-connect"]).toBeUndefined();
+  });
+
+  it("says a file holds nothing of Connect's when neither of its two files is marked", async () => {
+    const home = temporary("connect-claude-home-");
+    const { adapter, installation } = await installed("2.1.235", home);
+    const theirs = { type: "http", url: "http://127.0.0.1:9/theirs", headers: { Authorization: "Bearer a key of their own" } };
+    writeFileSync(join(home, "settings.json"), `{\n  "theme": "dark"\n}\n`, { mode: 0o600 });
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { "enclavis-connect": theirs } }, null, 2), { mode: 0o600 });
+
+    expect(adapter.holdsOwnFragment(await adapter.readSource(installation))).toBe(false);
+  });
+
   it("will not take out keys it did not put there", async () => {
     const home = temporary("connect-claude-home-");
     const { adapter, installation } = await installed("2.1.235", home);

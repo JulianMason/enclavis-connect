@@ -95,6 +95,19 @@ export interface AgentAdapter {
   compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined;
   removeManagedFragment(installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined;
   /**
+   * Whether these bytes hold anything Connect wrote.
+   *
+   * An agent written to in more than one step can be caught part way through,
+   * holding some of Connect's work and not the rest. What landed is still
+   * Connect's to take back, so this answers on the whole source: any mark of
+   * Connect's in any part of it is a yes.
+   *
+   * A no means the owner's own file and nothing else, whatever else has
+   * changed in it. Connect does not write in a file it left no mark in, and
+   * does not take one away either.
+   */
+  holdsOwnFragment(source: string | undefined): boolean;
+  /**
    * Writes exactly these bytes to the configuration source, or removes the file
    * when there are none. The transition passes either the composed fragment or
    * the exact bytes that were there before, so a rollback restores the file as

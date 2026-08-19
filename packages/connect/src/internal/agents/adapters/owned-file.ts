@@ -40,6 +40,11 @@ export const replaceOwnedFile = (path: string, bytes: string | undefined, expect
   const stillTheSource = (): boolean => (existsSync(path) ? realpathSync(path) : path) === target;
   const read = (): string | undefined => readOwnedFile(target);
   if (read() !== expected) throw new Error("the file changed underneath this write");
+  // The file already holds what the caller wants it to hold. Writing it again
+  // would change it: a file is replaced by a new one of the same name, so the
+  // owner would lose the times, the links and whatever else they had set on the
+  // old one, in return for the same bytes back.
+  if (bytes === expected) return;
   if (bytes === undefined) {
     if (read() !== expected) throw new Error("the file changed underneath this write");
     // Taking a file away is as final as writing one, so where it lives is read

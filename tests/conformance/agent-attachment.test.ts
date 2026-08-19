@@ -115,16 +115,23 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntoken_env = "${surface.tokenEnvName}"\n`,
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
+    holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
     removeManagedFragment: (_installation, source, options) => {
-      // Nothing here says these lines are Connect's, so they are not Connect's
-      // to take out. A real adapter refuses the same way.
-      if (source === undefined || !source.includes(managedMarker)) return undefined;
-      const start = source.indexOf(managedMarker);
+      // A file with no mark of Connect's in it comes back unchanged rather than
+      // as nothing. An adapter that works on whole file bytes cannot tell a
+      // file it never wrote in from one its lines have already been taken out
+      // of, and a real one answers the same way. That is why restoring asks
+      // whether the file holds Connect's work as a question of its own.
+      const marked = source !== undefined && source.includes(managedMarker);
       // The block ends with the line naming the environment. A block written
       // only in part has no such line, and everything from the mark on is
       // Connect's. Whatever comes after the block is somebody else's and stays.
-      const ends = /token_env = "[^"]*"\n/.exec(source.slice(start));
-      const kept = source.slice(0, start) + (ends === null ? "" : source.slice(start + ends.index + ends[0].length));
+      const spliced = (): string => {
+        const start = (source ?? "").indexOf(managedMarker);
+        const ends = /token_env = "[^"]*"\n/.exec((source ?? "").slice(start));
+        return (source ?? "").slice(0, start) + (ends === null ? "" : (source ?? "").slice(start + ends.index + ends[0].length));
+      };
+      const kept = marked ? spliced() : source ?? "";
       return { bytes: kept.length === 0 && !options.fileExistedBefore ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
     },
     applyManagedFragment: async (_installation, bytes, expected) => {
@@ -351,6 +358,26 @@ describe("the one attachment transition", () => {
     await restarted.snapshot({});
 
     expect(readFileSync(stage.configPath, "utf8")).toBe(theirs);
+  });
+
+  it("leaves an empty file the owner made where Connect never had one", async () => {
+    const stage = await world();
+    // Connect finds no file here, so the file it would give back is no file at
+    // all: the record says the owner had none.
+    rmSync(stage.configPath, { force: true });
+    const stalled = stage.agent("hang");
+    const first = stage.access(stalled);
+    const plan = ready(await first.prepare({ kind: "attach", agentId: "test-agent" }));
+    void first.apply(plan.planId, approval(plan));
+    await stalled.written;
+    // The owner made a file of their own while the daemon was down. It holds
+    // nothing of Connect's, and an empty file of theirs is still theirs.
+    writeFileSync(stage.configPath, "", { mode: 0o600 });
+
+    const restarted = stage.access(stage.agent("call"));
+    await restarted.snapshot({});
+
+    expect(existsSync(stage.configPath)).toBe(true);
   });
 
   it("refuses to apply a plan against a file that changed after the owner saw it", async () => {

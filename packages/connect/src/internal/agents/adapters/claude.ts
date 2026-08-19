@@ -211,31 +211,65 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     };
   };
 
-  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const { settings, tools: standing } = sourceFrom(source);
+  /**
+   * The settings Connect marked, or nothing when this file carries no mark.
+   *
+   * The mark is a value rather than a comment, so a file Connect cannot read
+   * whole carries none: what cannot be read cannot be shown to be Connect's.
+   */
+  const markedSettings = (settings: string | undefined): Record<string, unknown> | undefined => {
     const held = settings === undefined ? undefined : parsed(settings);
     if (!record(held)) return undefined;
     const env = objectAt(held, "env");
+    return env !== undefined && env[markerName] === "1" ? held : undefined;
+  };
+
+  /**
+   * Whether either of Claude Code's two files holds work of Connect's.
+   *
+   * Connect writes them one after the other, so a daemon that stopped between
+   * the two leaves its mark in one and not the other. Either mark alone is
+   * enough to know there is something here to take back.
+   */
+  const holdsOwnFragment = (source: string | undefined): boolean => {
+    const { settings, tools: standing } = sourceFrom(source);
+    return markedSettings(settings) !== undefined || (standing !== undefined && ourToolShape(standing));
+  };
+
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const { settings, tools: standing } = sourceFrom(source);
     // Without the marker these are not Connect's keys to take out. The owner
-    // gets their file back untouched rather than emptied of settings that were
-    // theirs all along.
-    if (env === undefined || env[markerName] !== "1") return undefined;
-    const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
-    const kept: Record<string, unknown> = { ...held };
-    // The owner may have written their own command here since they attached.
-    // Only the command Connect wrote is Connect's to take out again.
-    if (kept.apiKeyHelper === helperCommand) delete kept.apiKeyHelper;
-    if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
-    const empty = Object.keys(kept).length === 0;
-    return {
+    // gets their settings back untouched rather than emptied of settings that
+    // were theirs all along. The tool server is judged on its own, because a
+    // daemon that stopped between the two writes leaves one file marked and
+    // the other not, and what landed is still Connect's to take back.
+    const held = markedSettings(settings);
+    // A server standing under Connect's name that Connect did not write stays
+    // where it is. Detach gives the owner their machine back, and taking away
+    // something of theirs is not that.
+    const ourServer = standing !== undefined && ourToolShape(standing);
+    if (held === undefined && !ourServer) return undefined;
+    const keptSettings = (): string | undefined => {
+      if (held === undefined) return settings;
+      const env = objectAt(held, "env") ?? {};
+      const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
+      const kept: Record<string, unknown> = { ...held };
+      // The owner may have written their own command here since they attached.
+      // Only the command Connect wrote is Connect's to take out again.
+      if (kept.apiKeyHelper === helperCommand) delete kept.apiKeyHelper;
+      if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
       // already had stays, even when it is empty: an empty file of their own
       // and no file at all are not the same thing to put back.
-      // A server standing under Connect's name that Connect did not write stays
-      // where it is. Detach gives the owner their machine back, and taking away
-      // something of theirs is not that.
-      bytes: sourceBytes({ settings: empty && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings), tools: standing === undefined || ourToolShape(standing) ? undefined : standing }),
+      return Object.keys(kept).length === 0 && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings);
+    };
+    const left = keptSettings();
+    const keptTools = ourServer ? undefined : standing;
+    return {
+      // Nothing of either file left is no source at all, which is what reading
+      // it back would say. Anything else and the two digests would never meet.
+      bytes: left === undefined && keptTools === undefined ? undefined : sourceBytes({ settings: left, tools: keptTools }),
       redactedChanges: ["Takes out the enclavis-connect tool server.", "Takes out the model lines and the pass command Connect added.", "Leaves every other setting of yours as it is."],
     };
   };
@@ -325,5 +359,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       && headers?.Authorization === headerValue;
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, applyManagedFragment, holdsConnect, runCanary };
 };
