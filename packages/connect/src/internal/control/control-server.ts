@@ -93,7 +93,7 @@ export interface ControlServerParts {
   readonly socketPath?: string;
 }
 
-type Asked = { readonly agentId: string; readonly revokedBefore: number } | { readonly error: string };
+type Asked = { readonly agentId: string; readonly revokedBefore: bigint } | { readonly error: string };
 
 export const startControlServer = async ({
   projection,
@@ -137,7 +137,7 @@ export const startControlServer = async ({
    *
    * Nothing may be awaited between this answer and the mint that follows it.
    */
-  const detachedSince = (asked: { readonly agentId: string; readonly revokedBefore: number }): boolean =>
+  const detachedSince = (asked: { readonly agentId: string; readonly revokedBefore: bigint }): boolean =>
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
@@ -158,7 +158,12 @@ export const startControlServer = async ({
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return;
     }
     if (req.method === "GET" && req.url?.startsWith("/v1/control/browser-receipt?ticket_sha256=")) {
-      const ticketSha256 = decodeURIComponent(req.url.slice("/v1/control/browser-receipt?ticket_sha256=".length));
+      // A half written escape is not a digest, and it must not be a way to
+      // throw this daemon over: an exception here leaves the request handler
+      // and takes the process with it.
+      let ticketSha256: string;
+      try { ticketSha256 = decodeURIComponent(req.url.slice("/v1/control/browser-receipt?ticket_sha256=".length)); }
+      catch { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_ticket_digest" })); return; }
       if (!/^[0-9a-f]{64}$/.test(ticketSha256)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_ticket_digest" })); return; }
       const body = `${JSON.stringify(browser.receiptStatus(ticketSha256))}\n`;
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return;

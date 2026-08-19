@@ -77,7 +77,7 @@ export interface GrantRegister {
    * while it was reading, so the pass it was about to mint is one the owner has
    * already taken away.
    */
-  timesRevoked(agentId: string): number;
+  timesRevoked(agentId: string): bigint;
   live(): number;
 }
 
@@ -99,8 +99,10 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   // How many times each agent's passes have been taken back, and how many times
   // every pass at once was. Counting is enough: no caller needs to know when,
   // only whether the number it read before still stands.
-  const revocations = new Map<string, number>();
-  let sweeps = 0;
+  const revocations = new Map<string, bigint>();
+  // Counted without a ceiling: a count that stopped moving would let a detach
+  // pass unseen, and that is the one thing this count is for.
+  let sweeps = 0n;
   // Which agent each pass was issued for. A pass is here only while it is live,
   // in either of the two sets above, so this never grows past them.
   const owners = new Map<string, string>();
@@ -147,11 +149,11 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     holds: (token) => left(token) > 0,
     revoke: (token) => { grants.delete(token); held.delete(token); owners.delete(token); },
     revokeFor: (agentId) => {
-      revocations.set(agentId, (revocations.get(agentId) ?? 0) + 1);
+      revocations.set(agentId, (revocations.get(agentId) ?? 0n) + 1n);
       for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); }
     },
-    revokeAll: () => { sweeps += 1; grants.clear(); held.clear(); owners.clear(); },
-    timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0),
+    revokeAll: () => { sweeps += 1n; grants.clear(); held.clear(); owners.clear(); },
+    timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0n),
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },
   };

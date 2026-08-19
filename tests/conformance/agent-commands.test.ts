@@ -224,6 +224,32 @@ describe("the owner socket transport of the agent command boundary", () => {
   });
 });
 
+describe("the owner's door answers what it cannot read", () => {
+  it("refuses a browser receipt digest that is not a digest, and keeps serving", async () => {
+    const home = mkdtempSync(join(tmpdir(), "connect-door-"));
+    const socketPath = join(home, "connectd.sock");
+    const empty = {} as never;
+    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants: createGrantRegister(), agentIds: [], socketPath });
+    cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
+
+    const got = (path: string): Promise<number> => new Promise((resolve, reject) => {
+      const outgoing = httpRequest({ socketPath, path, method: "GET", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
+        response.resume();
+        response.on("end", () => resolve(response.statusCode ?? 0));
+      });
+      outgoing.on("error", reject);
+      outgoing.end();
+    });
+
+    // A half written escape is not a digest. Reading it must not be the way to
+    // take the daemon down: what follows proves it is still answering.
+    expect(await got("/v1/control/browser-receipt?ticket_sha256=%")).toBe(400);
+    expect(await got("/v1/control/browser-receipt?ticket_sha256=%E0%A4%A")).toBe(400);
+    expect(await got("/v1/control/browser-receipt?ticket_sha256=not-a-digest")).toBe(400);
+    expect(await got("/nowhere")).toBe(404);
+  });
+});
+
 describe("a pass belongs to one agent", () => {
   const served = async (attached = true, duringRead?: (register: ReturnType<typeof createGrantRegister>) => Promise<void> | void) => {
     const home = mkdtempSync(join(tmpdir(), "connect-grants-"));
