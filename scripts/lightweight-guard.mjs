@@ -512,12 +512,19 @@ if (metadata) {
   // name (dep.rename is null).  On its own this is not a shipping bypass: the
   // feature is still off by default, and with the feature on in a release build
   // the backstop still fires.  It becomes one when combined with Fix 1, 2 or 3.
+  // Fix 5: check every matching entry, not just the first.  rootDeps.find
+  // returns the first match; if a plugin appears unrenamed in [dependencies]
+  // and renamed in [dev-dependencies], the rename is missed.  This is a false
+  // negative, not a shipping bypass, because dev-dependencies do not ship.
   for (const pluginName of ["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]) {
-    const dep = rootDeps.find((d) => d.name === pluginName);
-    if (!dep) {
+    const deps = rootDeps.filter((d) => d.name === pluginName);
+    if (!deps.length) {
       fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} does not appear in the resolved dependency set; the source rule scans for the bare identifier derived from this package name, and an absent dependency makes the registration invisible`);
-    } else if (dep.rename != null) {
-      fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} is renamed to '${dep.rename}' in the dependency declaration; the source rule scans for the bare identifier tauri_plugin_wdio or tauri_plugin_wdio_webdriver, and a rename (e.g. ${dep.rename} = { package = "${pluginName}" }) makes the registration use ${dep.rename.replace(/-/g, "_")}::init() so the identifier never appears; assert the dependency key equals the package name so the source rule keeps the identifier it scans for`);
+    }
+    for (const dep of deps) {
+      if (dep.rename != null) {
+        fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} is renamed to '${dep.rename}' in the dependency declaration; the source rule scans for the bare identifier tauri_plugin_wdio or tauri_plugin_wdio_webdriver, and a rename (e.g. ${dep.rename} = { package = "${pluginName}" }) makes the registration use ${dep.rename.replace(/-/g, "_")}::init() so the identifier never appears; assert the dependency key equals the package name so the source rule keeps the identifier it scans for`);
+      }
     }
   }
   // Invariant 3 (Fix 2): the two wdio plugin crates must be reachable
@@ -607,14 +614,24 @@ if (metadata) {
 // every gate.  These two rules read the file directly.
 const libRs = read("apps/desktop/src-tauri/src/lib.rs");
 const libRsLines = libRs.split("\n");
-// Fix 3: a local macro that shadows the built-in compile_error! expands to
-// nothing, so the canonical invocation compiles invisibly while the guard still
-// finds the text.  lib.rs contains zero occurrences of macro_rules! today, so
-// refuse the token outright, the same decision the manifest rule makes for
-// debug-assertions.  This refuses a legitimate macro definition, but a macro
-// that shadows a built-in is exactly the construct a text rule cannot see
-// through.
+// Refuse four constructs lib.rs does not use, each of which can hold the
+// canonical backstop text while no backstop exists.  macro_rules! shadows the
+// built-in compile_error!; /* nests without depth; r# opens a raw string of any
+// hash count (r#", r##", ...) or a raw identifier (r#type); stringify! makes the
+// text a string argument to a no-op const.  Each refuses a legitimate Rust
+// construct, lib.rs uses none of them, and // comments are unaffected (they are
+// single-line and their leading // breaks the line-start regex).  Refusal is the
+// right direction because the guard stops having an opinion about where a block
+// comment or raw string ends, so every shape nobody has thought of is closed too.
+// The two-character sequence r# is refused, not the three-character r#": a raw
+// string may carry any number of hashes, and r##" does not contain r#".  A
+// zero-hash raw string r"..." needs no rule: it ends at the first " so it cannot
+// hold feature = "wdio".  The sibling file is never read for any of these: the
+// guard refuses the construct in this file's own text.
 if (/macro_rules!/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: macro_rules! is refused outright in this file; a local macro that shadows the built-in compile_error! expands to nothing, so the canonical compile_error! invocation compiles invisibly while the guard still finds the text; lib.rs contains zero occurrences of macro_rules! today, and a macro that shadows a built-in is exactly the construct a text rule cannot see through');
+if (/\/\*/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: block comments (/*) are refused outright in this file; a block comment nests without depth and can hold the canonical backstop text while no backstop exists; lib.rs contains zero occurrences of /* today, // comments are unaffected, and refusal is the right direction because the guard stops having an opinion about where a block comment ends');
+if (/r#/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: the two-character sequence r# is refused outright in this file; a raw string of any hash count (r#", r##", ...) or a raw identifier (r#type) can hold or name the canonical backstop text while no backstop exists; lib.rs contains zero occurrences of r# today; a zero-hash r"..." needs no rule because it ends at the first " and cannot hold feature = "wdio"; the two-character r# is refused, not the three-character r#", because r##" does not contain r#"');
+if (/stringify!/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: stringify! is refused outright in this file; a stringify! decoy makes the canonical backstop text a string argument to a no-op const while the guard still finds it; lib.rs contains zero occurrences of stringify! today');
 // Fix 2: the non-blank line immediately above the backstop attribute (and
 // above each gate) must not start with `#`, `/` or `*`, and must not end with
 // `]`.  This covers #[, # [, //, ///, /*, */, a block-comment body line
@@ -642,16 +659,19 @@ const stackedAttributeAbove = (lines, index) => {
   return null;
 };
 // 4a: the backstop attribute #[cfg(all(feature = "wdio", not(debug_assertions)))]
-// must be present and immediately followed by a compile_error! on the next
-// non-blank line.  not(debug_assertions) is the point.
+// must be present exactly once and immediately followed by ::core::compile_error!
+// on the next non-blank line.  not(debug_assertions) is the point.
 const backstopAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*feature\s*=\s*"wdio"\s*,\s*not\s*\(\s*debug_assertions\s*\)\s*\)\s*\)\s*\]\s*$/;
-let backstopAttrIndex = -1;
+// Fix 4: the backstop attribute must appear exactly once.  A decoy needs a
+// second occurrence for the guard to find first.
+const backstopAttrLines = [];
 for (let i = 0; i < libRsLines.length; i++) {
-  if (backstopAttr.test(libRsLines[i].trim())) { backstopAttrIndex = i; break; }
+  if (backstopAttr.test(libRsLines[i].trim())) backstopAttrLines.push(i);
 }
-if (backstopAttrIndex === -1) {
-  fail('apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is absent; the release invariant loses its compile-time backstop without it');
+if (backstopAttrLines.length !== 1) {
+  fail(`apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must appear exactly once in this file (found ${backstopAttrLines.length} at lines [${backstopAttrLines.map((i) => i + 1).join(", ")}]); a decoy needs a second occurrence for the guard to find first, so refusing any count other than one closes that hiding place; the release invariant loses its compile-time backstop without it`);
 } else {
+  const backstopAttrIndex = backstopAttrLines[0];
   // Fix 2: see stackedAttributeAbove for the rule and reasoning.
   const stackedBackstop = stackedAttributeAbove(libRsLines, backstopAttrIndex);
   if (stackedBackstop) {
@@ -708,9 +728,10 @@ if (compileErrorLines.length !== 1) {
 // import with an ungated call as a possible hole (use
 // tauri_plugin_wdio::init as wdio_init; then wdio_init()).  In the shipping
 // configuration, --release with the feature off, it fails: error[E0425],
-// cargo exit 101.  The alias cannot ship silently because the import it
-// depends on is compiled out with it.  The rule does not need to see this
-// case.
+// cargo exit 101.  The alias cannot ship silently, but the mechanism is not
+// that the import is compiled out with it: the guard catches it because the use
+// line contains tauri_plugin_wdio and fails the canonical-line check below.
+// The rule does not need to see this case.
 const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
 const canonicalRegistrationLines = new Set([
   "let builder = builder.plugin(tauri_plugin_wdio::init());",
