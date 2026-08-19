@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { request as httpRequest } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { startBrowserServer } from "../../packages/connect/src/internal/control/browser-server.js";
+import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
 import { handleAgentApply, handleAgentPrepare, parseAgentCommand } from "../../packages/connect/src/internal/control/agent-commands.js";
 import { validateOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
+import type { Connections } from "../../packages/connect/src/connections/index.js";
 import type { AgentPlanV1, AgentResultV1, OwnerConfirmationV1 } from "../../packages/connect/src/contracts/types.js";
 
 const cleanup: Array<() => Promise<void>> = [];
@@ -14,11 +19,11 @@ const plan: AgentPlanV1 = {
   status: "ready",
   planId: "plan-1",
   planDigest: "a".repeat(64),
-  agentId: "claude-code",
-  displayName: "Claude Code",
-  kind: "attach",
-  changes: ["Sends Claude Code to Connect for models."],
+  command: { kind: "attach", agentId: "claude-code" },
   expiresAt: "2026-01-01T00:00:00.000Z",
+  expectedGeneration: 0,
+  expectedSourceDigest: "c".repeat(64),
+  changeSummary: { redactedChanges: ["Sends Claude Code to Connect for models."] },
 };
 
 const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId: "plan-1", planDigest: "a".repeat(64), currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
@@ -152,4 +157,68 @@ describe("the browser transport of the agent command boundary", () => {
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.body)).toStrictEqual(applied);
   }, 40_000);
+
+  it("waits the same way for a connection command, which is also a real call out", async () => {
+    // Connecting a model probes the upstream over the network. That is not an
+    // ordinary exchange either, and the installed window already waits for it.
+    // The page must wait alike, or the same command answers on one surface and
+    // is lost on the other.
+    const { access } = stub();
+    const slow: Connections = {
+      prepare: async () => { await new Promise((resolve) => setTimeout(resolve, 7_000)); return { schema: "ConnectionPlanV1", status: "rejected", planId: "plan-2", reason: "unsupported_in_c0" }; },
+    } as unknown as Connections;
+    const empty = {} as never;
+    const browser = await startBrowserServer(empty, empty, slow, access, empty);
+    cleanup.push(() => browser.close());
+    const ticket = browser.issueTicket();
+    const token = JSON.parse((await call(browser.origin, "/v1/ui/session", ticket.ticket, {}, 5_000)).body).token as string;
+    const answered = await call(browser.origin, "/v1/ui/connections/prepare", token, { kind: "add_model", provider: "openai", endpoint: "https://127.0.0.1:1/v1", credential: { kind: "none" } }, 30_000);
+    expect(answered.status).toBe(200);
+    expect(JSON.parse(answered.body).reason).toBe("unsupported_in_c0");
+  }, 40_000);
+});
+
+describe("the owner socket transport of the agent command boundary", () => {
+  const socketed = async (access: AgentAccess) => {
+    const home = mkdtempSync(join(tmpdir(), "connect-control-"));
+    const socketPath = join(home, "connectd.sock");
+    const empty = {} as never;
+    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: access, agent: empty, grants: empty, socketPath });
+    cleanup.push(async () => { await control.close(); rmSync(home, { recursive: true, force: true }); });
+    return socketPath;
+  };
+
+  const overSocket = (socketPath: string, path: string, payload: unknown): Promise<{ readonly status: number; readonly body: string }> =>
+    new Promise((resolve, reject) => {
+      const raw = body(payload);
+      const outgoing = httpRequest({ socketPath, path, method: "POST", timeout: 5_000, headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => {
+        let value = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => { value += chunk; });
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value }));
+      });
+      outgoing.on("error", reject);
+      outgoing.on("timeout", () => { outgoing.destroy(new Error("the window waited longer than the test allows")); });
+      outgoing.end(raw);
+    });
+
+  it("tells a command it could not read apart from a daemon that broke", async () => {
+    // The page is told 400 for the one and 500 for the other. If the window is
+    // told 400 for both, a daemon fault reaches the owner wearing the name of
+    // their own mistake, and they go looking in the wrong place.
+    const broken: AgentAccess = {
+      prepare: async () => { throw new Error("settings could not be read"); },
+      apply: async () => { throw new Error("settings could not be read"); },
+    } as unknown as AgentAccess;
+    const socketPath = await socketed(broken);
+    const refused = await overSocket(socketPath, "/v1/control/agents/prepare", { kind: "remove", agentId: "codex" });
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.body).error).toBe("invalid_agent_command");
+    const broke = await overSocket(socketPath, "/v1/control/agents/prepare", { kind: "attach", agentId: "codex" });
+    expect(broke.status).toBe(500);
+    expect(JSON.parse(broke.body).error).toBe("internal_error");
+    const applyBroke = await overSocket(socketPath, "/v1/control/agents/apply", { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" });
+    expect(applyBroke.status).toBe(500);
+    expect(JSON.parse(applyBroke.body).error).toBe("internal_error");
+  });
 });

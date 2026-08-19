@@ -428,8 +428,29 @@ fn control_request_within(request: &[u8], timeout: Duration) -> Result<serde_jso
     limited.read_to_end(&mut response).map_err(|error| error.to_string())?;
     if response.len() > 1_048_576 { return Err("connectd response exceeded 1 MiB".to_string()); }
     let response = String::from_utf8(response).map_err(|error| error.to_string())?;
-    let body = response.split("\r\n\r\n").nth(1).ok_or_else(|| "invalid connectd response".to_string())?;
-    serde_json::from_str(body).map_err(|error| error.to_string())
+    control_answer(&response)
+}
+
+/// Reads one answer from the daemon.
+///
+/// A status the daemon did not call a success is an error here too. The loopback
+/// page already refuses one, so without this the same fault would take two
+/// different paths: the page would show it, and the window would hand the error
+/// body on as though it were the plan the owner asked for. Only the daemon's own
+/// error name is carried out, never the body, which is on the same wire as a key.
+pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String> {
+    let (head, body) = response.split_once("\r\n\r\n").ok_or_else(|| "invalid connectd response".to_string())?;
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .ok_or_else(|| "invalid connectd response".to_string())?;
+    let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
+    if !(200..300).contains(&status) {
+        return Err(value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request").to_string());
+    }
+    Ok(value)
 }
 
 /// Builds the POST for a command path. The body can carry an API key on its way
@@ -616,6 +637,18 @@ mod tests {
     use super::{app_context, UI_ASSET_NAMES};
     use tauri::utils::assets::AssetKey;
     use tauri::utils::config::DisabledCspModificationKind;
+
+    #[test]
+    fn a_refused_command_is_an_error_and_not_an_answer() {
+        let ok = super::control_answer("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"status\":\"ready\"}");
+        assert_eq!(ok.expect("a success is an answer")["status"], "ready");
+        let refused = super::control_answer("HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\r\n{\"error\":\"internal_error\"}");
+        assert_eq!(refused.expect_err("a fault is not an answer"), "internal_error");
+        let invalid = super::control_answer("HTTP/1.1 400 Bad Request\r\n\r\n{\"error\":\"invalid_agent_command\"}");
+        assert_eq!(invalid.expect_err("a refusal is not an answer"), "invalid_agent_command");
+        assert!(super::control_answer("HTTP/1.1 200 OK\r\n\r\nnot json").is_err());
+        assert!(super::control_answer("no head or body").is_err());
+    }
 
     #[test]
     fn rendered_frame_status_deserializes_javascript_payloads() {

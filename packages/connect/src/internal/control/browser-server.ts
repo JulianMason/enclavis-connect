@@ -8,7 +8,7 @@ import { lifecycleCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createControlStatus, type AgentOrigin } from "./control-server.js";
 import type { Connections } from "../../connections/index.js";
-import { handleConnectionApply, handleConnectionPrepare } from "./connection-commands.js";
+import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 
@@ -23,14 +23,28 @@ const maxTicketReceipts = 1024;
 /**
  * How long a socket may sit quiet while the daemon works on one command.
  *
- * Every other exchange here is short, so the idle clock is short. Attaching an
- * agent is not: it runs that agent's own binary twice and waits for both calls
- * to arrive. On the ordinary clock the page would lose the connection while the
- * work was still going, and be left unable to say what happened.
+ * Every other exchange here is short, so the idle clock is short. A command is
+ * not: connecting an upstream is a real network call, and attaching an agent
+ * runs that agent's own binary twice and waits for both calls to arrive. On the
+ * ordinary clock the page would lose the connection while the work was still
+ * going, and be left unable to say what happened. The installed window waits
+ * exactly this long, so both surfaces wait alike.
  */
-const agentCommandQuietMs = 180_000;
+const commandQuietMs = 180_000;
 /** The ordinary idle clock, restored as soon as the long command is answered. */
 const quietMs = 5_000;
+
+/**
+ * Holds the socket open for the length of one command.
+ *
+ * The clock is lifted before the work starts and put back as soon as it is
+ * answered, so a long command cannot leave the ordinary exchanges on this
+ * server waiting longer than they should.
+ */
+const answering = async (request: IncomingMessage, work: () => Promise<CommandResponse>): Promise<CommandResponse> => {
+  request.socket.setTimeout(commandQuietMs);
+  try { return await work(); } finally { request.socket.setTimeout(quietMs); }
+};
 
 export interface BrowserServer {
   readonly origin: string;
@@ -108,22 +122,19 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if ((path === "/v1/ui/connections/prepare" || path === "/v1/ui/connections/apply") && request.method === "POST") {
         // The same handler the installed window reaches over the unix socket, so
         // the browser cannot be given a wider or narrower command surface.
-        const outcome = path.endsWith("/apply")
-          ? await handleConnectionApply(connections, await body(request), "desktop-browser")
-          : await handleConnectionPrepare(connections, await body(request));
+        const raw = await body(request);
+        const outcome = await answering(request, async () => path.endsWith("/apply")
+          ? handleConnectionApply(connections, raw, "desktop-browser")
+          : handleConnectionPrepare(connections, raw));
         send(response, outcome.status, outcome.body); return;
       }
       if ((path === "/v1/ui/agents/prepare" || path === "/v1/ui/agents/apply") && request.method === "POST") {
         // The same handler the installed window reaches over the unix socket.
         const raw = await body(request);
-        request.socket.setTimeout(agentCommandQuietMs);
-        try {
-          const outcome = path.endsWith("/apply")
-            ? await handleAgentApply(agents, raw, "desktop-browser")
-            : await handleAgentPrepare(agents, raw);
-          send(response, outcome.status, outcome.body);
-        } finally { request.socket.setTimeout(quietMs); }
-        return;
+        const outcome = await answering(request, async () => path.endsWith("/apply")
+          ? handleAgentApply(agents, raw, "desktop-browser")
+          : handleAgentPrepare(agents, raw));
+        send(response, outcome.status, outcome.body); return;
       }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;

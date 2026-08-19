@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
@@ -12,6 +12,32 @@ import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } 
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
+
+/**
+ * Answers one command on this socket.
+ *
+ * A body this server could not read is the caller's fault, so it is refused. A
+ * command that was read and then failed inside the daemon is not: the daemon
+ * broke, and saying the request was invalid would send the owner looking in the
+ * wrong place. The loopback page is told the same two things by the same two
+ * names, so a fault cannot take a different path through the product depending
+ * on which surface the owner used.
+ */
+const answerCommand = async (request: IncomingMessage, response: ServerResponse, run: (raw: string) => Promise<CommandResponse>, unreadable: string): Promise<void> => {
+  const fail = (status: number, error: string): void => {
+    if (response.headersSent) return;
+    response.writeHead(status, { "content-type": "application/json" });
+    response.end(JSON.stringify({ error }));
+  };
+  let raw: string;
+  try { raw = await readCommandBody(request); }
+  catch { fail(400, unreadable); return; }
+  try {
+    const outcome = await run(raw);
+    response.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
+    response.end(outcome.body);
+  } catch { fail(500, "internal_error"); }
+};
 
 /** Where an attached agent sends its model calls. Metadata, never a secret. */
 export interface AgentOrigin { readonly origin: string }
@@ -122,17 +148,7 @@ export const startControlServer = async ({
     // it is what lets the installed window act without a second secret.
     if (req.method === "POST" && (req.url === "/v1/control/connections/prepare" || req.url === "/v1/control/connections/apply")) {
       const apply = req.url.endsWith("/apply");
-      void readCommandBody(req)
-        .then((raw): Promise<CommandResponse> => apply ? handleConnectionApply(connections, raw, "desktop-window") : handleConnectionPrepare(connections, raw))
-        .then((outcome) => {
-          res.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
-          res.end(outcome.body);
-        })
-        .catch(() => {
-          if (res.headersSent) return;
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "invalid_connection_request" }));
-        });
+      void answerCommand(req, res, (raw) => apply ? handleConnectionApply(connections, raw, "desktop-window") : handleConnectionPrepare(connections, raw), "invalid_connection_request");
       return;
     }
     // Attaching an agent runs that agent's own binary twice and waits for both
@@ -142,17 +158,7 @@ export const startControlServer = async ({
     // never be shown.
     if (req.method === "POST" && (req.url === "/v1/control/agents/prepare" || req.url === "/v1/control/agents/apply")) {
       const apply = req.url.endsWith("/apply");
-      void readCommandBody(req)
-        .then((raw): Promise<CommandResponse> => apply ? handleAgentApply(agents, raw, "desktop-window") : handleAgentPrepare(agents, raw))
-        .then((outcome) => {
-          res.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
-          res.end(outcome.body);
-        })
-        .catch(() => {
-          if (res.headersSent) return;
-          res.writeHead(400, { "content-type": "application/json" });
-          res.end(JSON.stringify({ error: "invalid_agent_request" }));
-        });
+      void answerCommand(req, res, (raw) => apply ? handleAgentApply(agents, raw, "desktop-window") : handleAgentPrepare(agents, raw), "invalid_agent_request");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

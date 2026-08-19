@@ -169,7 +169,9 @@ const connectPanel = ({ name, draft, success }) => {
   const review = document.querySelector(`#${name}-review`);
   const approve = document.querySelector(`#${name}-approve`);
   const secret = document.querySelector(`#${name}-key`);
+  const cancel = document.querySelector(`#${name}-cancel`);
   let pending;
+  let answering = false;
 
   const clearPlan = () => {
     pending = undefined;
@@ -209,10 +211,15 @@ const connectPanel = ({ name, draft, success }) => {
     })();
   });
 
+  // One answer settles one plan. Both buttons stay on screen while the first
+  // answer is being carried out, so a second one is refused here rather than
+  // sent.
   const decide = async (decision) => {
-    if (!pending) return;
+    if (!pending || answering) return;
+    answering = true;
     const { planId, planDigest } = pending;
     approve.disabled = true;
+    cancel.disabled = true;
     message.textContent = decision === "approve" ? "Saving this change…" : "Cancelling…";
     try {
       const result = await host.applyConnection(planId, planDigest, decision);
@@ -236,12 +243,14 @@ const connectPanel = ({ name, draft, success }) => {
       message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check Connections above before trying again.`;
       refreshController.reconcile();
     } finally {
+      answering = false;
       approve.disabled = false;
+      cancel.disabled = false;
     }
   };
 
   approve.addEventListener("click", () => void decide("approve"));
-  document.querySelector(`#${name}-cancel`).addEventListener("click", () => void decide("deny"));
+  cancel.addEventListener("click", () => void decide("deny"));
 };
 
 const named = (id) => { const name = value(id).trim(); return name ? { label: name } : {}; };
@@ -271,6 +280,7 @@ const agentPanel = () => {
   const changes = document.querySelector("#agent-plan-changes");
   const message = document.querySelector("#agent-message");
   const approve = document.querySelector("#agent-approve");
+  const cancel = document.querySelector("#agent-cancel");
   if (!list || !planBox) return () => undefined;
   let pending;
   let working;
@@ -292,15 +302,20 @@ const agentPanel = () => {
     }
   };
 
+  // One answer settles one plan. Both buttons stay on screen while the first
+  // answer is being carried out, so a second one is refused here rather than
+  // sent: two answers racing for one change would leave the owner reading
+  // whichever finished last, which may not be what happened.
   const decide = async (decision) => {
-    if (!pending) return;
+    if (!pending || working !== undefined) return;
     const { planId, planDigest, agentId, name, kind } = pending;
     approve.disabled = true;
+    cancel.disabled = true;
     working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : "Connecting…") : "Cancelling…" };
     reflect();
     message.textContent = decision !== "approve" ? "Cancelling…"
       : kind === "detach" ? `Putting ${name}'s own settings back…`
-      : `Checking that ${name} can use your models and tools. This runs ${name} once and can take a minute.`;
+      : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a minute.`;
     try {
       const result = await host.applyAgent(planId, planDigest, decision);
       clearPlan();
@@ -321,6 +336,7 @@ const agentPanel = () => {
     } finally {
       working = undefined;
       approve.disabled = false;
+      cancel.disabled = false;
       reflect();
       refreshController.reconcile();
     }
@@ -356,7 +372,7 @@ const agentPanel = () => {
   });
 
   approve.addEventListener("click", () => void decide("approve"));
-  document.querySelector("#agent-cancel").addEventListener("click", () => void decide("deny"));
+  cancel.addEventListener("click", () => void decide("deny"));
   return reflect;
 };
 

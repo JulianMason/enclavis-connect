@@ -24,9 +24,13 @@ const agentRows = (agents, unavailable) => {
     name.textContent = agent.displayName;
     const state = document.createElement("span");
     state.className = "agent-state";
-    state.textContent = agent.attached ? "Connected" : agent.installed ? "Found on this machine" : "Not found on this machine";
+    state.textContent = agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
     item.append(name, state);
-    if (agent.installed) {
+    // An agent the owner connected keeps its button even if its own program is
+    // later moved or removed. Disconnecting only puts that agent's settings
+    // back, and leaving the owner attached with no way to undo it would be the
+    // one state this surface must never reach.
+    if (agent.installed || agent.attached) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.agentId = agent.agentId;
