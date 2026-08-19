@@ -231,7 +231,10 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // `[profile.release]`, optionally followed by zero or more spaces and a `#`
 // comment (so a trailing comment on the header is accepted with or without a
 // space before the `#`, not falsely rejected).  The body
-// runs to the first following line whose trimmed text starts with `[`.  In the
+// runs to the first following line that isTableHeader recognises as a complete
+// header (a line whose trimmed text is [name] or [[name]], optionally followed
+// by spaces and a # comment).  A line such as ["foo"], starts with `[` but is
+// not a complete header, so it does not end the body.  In the
 // body, blank lines and lines whose trimmed text starts with `#` are ignored;
 // every other line must match exactly one of the five assignments, each allowing
 // surrounding whitespace (handled by trimming) and an optional trailing `#`
@@ -283,11 +286,15 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // reason about them, which is a different statement.  This is a shape refusal,
 // not a TOML parser.
 const cargoLines = cargo.split("\n");
-// isTableHeader: a line is a TOML table header only when its trimmed text is
-// a complete header: [name] or [[name]], optionally followed by spaces and a
-// # comment, and nothing after the closing bracket(s) but that comment.  An
-// array element line such as ["profile"], starts with [ but is not a header:
-// it has a comma after the closing bracket.  Recognising only complete headers
+// isTableHeader: recognises a line whose trimmed text is a complete header
+// shape: [name] or [[name]], optionally followed by spaces and a # comment,
+// and nothing after the closing bracket(s) but that comment.  This is not a
+// statement about what TOML counts as a header: [profile."a#b"] is a valid
+// TOML header, but the function cuts at the first # and returns false.  The
+// gap is harmless because cargo refuses # in a profile name (measured:
+// `error: invalid character '#' in profile name`, cargo exit 101).  An array
+// element such as ["profile"], starts with [ but is not a complete header: it
+// has a comma after the closing bracket.  Recognising only complete headers
 // prevents a nested array value from being mistaken for a table boundary,
 // which both ended the root table early (a bypass: a profile key in dotted
 // form after the array went unchecked) and read an array element as a profile
@@ -489,6 +496,28 @@ if (metadata) {
       fail(`unnecessary Tauri plugin dependency: ${dep.name}`);
     } else if (!dep.optional) {
       fail(`${dep.name} must be declared optional = true`);
+    }
+  }
+  // Fix 4: a dependency rename makes the registration invisible to the source
+  // rule, which scans for the bare identifier tauri_plugin_wdio or
+  // tauri_plugin_wdio_webdriver.  If the dependency key is renamed (e.g.
+  // driver = { package = "tauri-plugin-wdio" }), the source uses driver::init()
+  // and the identifier never appears, so the source rule never fires.  Invariant
+  // 2 above checks the resolved package name (dep.name), so a rename does not
+  // disguise a forbidden crate -- but the source rule is a text scan, and the
+  // guard's comment at the manifest rules claims a rename cannot disguise a
+  // forbidden crate.  That claim is true for the metadata rules and false for
+  // the source rule.  Close the gap: assert that each plugin package appears in
+  // the resolved dependency set under a dependency key equal to its own package
+  // name (dep.rename is null).  On its own this is not a shipping bypass: the
+  // feature is still off by default, and with the feature on in a release build
+  // the backstop still fires.  It becomes one when combined with Fix 1, 2 or 3.
+  for (const pluginName of ["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]) {
+    const dep = rootDeps.find((d) => d.name === pluginName);
+    if (!dep) {
+      fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} does not appear in the resolved dependency set; the source rule scans for the bare identifier derived from this package name, and an absent dependency makes the registration invisible`);
+    } else if (dep.rename != null) {
+      fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} is renamed to '${dep.rename}' in the dependency declaration; the source rule scans for the bare identifier tauri_plugin_wdio or tauri_plugin_wdio_webdriver, and a rename (e.g. ${dep.rename} = { package = "${pluginName}" }) makes the registration use ${dep.rename.replace(/-/g, "_")}::init() so the identifier never appears; assert the dependency key equals the package name so the source rule keeps the identifier it scans for`);
     }
   }
   // Invariant 3 (Fix 2): the two wdio plugin crates must be reachable
