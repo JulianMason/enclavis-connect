@@ -61,8 +61,15 @@ const sourceDigest = (source: string | undefined): string => digest(source === u
 const planTimeToLiveMs = 5 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
-/** The longest a canary may take. An agent that has not called by now is not attached. */
-const defaultCanaryBudgetMs = 60 * 1000;
+/**
+ * The longest a canary may take. An agent that has not called by now is not attached.
+ *
+ * An agent answering on a model the owner runs on this machine is the slow
+ * case, and the one this must fit: a small local model measured here takes
+ * most of a minute to answer once the agent has started. A budget cut to the
+ * fast case would refuse an attachment that works.
+ */
+const defaultCanaryBudgetMs = 3 * 60 * 1000;
 /** The largest configuration file Connect will take responsibility for putting back. */
 const longestRestorableSource = 1024 * 1024;
 
@@ -180,11 +187,26 @@ export const createLocalAgentAccess = ({
    * and both would report an attachment.
    */
   let writes: Promise<unknown> = Promise.resolve();
+  /** How many changes are queued or running. A read uses this to stay out of their way. */
+  let changing = 0;
   const serialize = <T>(work: () => Promise<T>): Promise<T> => {
+    changing += 1;
     const run = writes.then(work, work);
     writes = run.then(() => undefined, () => undefined);
-    return run;
+    return run.finally(() => { changing -= 1; });
   };
+
+  /**
+   * Undoes an unfinished change, unless one is running.
+   *
+   * A read must never wait behind a change. A change runs somebody else's
+   * binary and can take minutes, and a window whose status waits that long
+   * tells its owner connectd has stopped when it is working.
+   *
+   * Skipping loses nothing. The only unfinished change while one is running is
+   * that change's own, and ending it is that change's work, not this read's.
+   */
+  const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recover); };
 
   /**
    * The address and names an agent is given.
@@ -363,7 +385,7 @@ export const createLocalAgentAccess = ({
     recover: () => serialize(recover),
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
-      await serialize(recover);
+      await recoverWhenIdle();
       dropExpired(elapsedMs(), now().getTime());
       const { agents, degraded } = await summaries(query);
       if (agents.length === 0) return EMPTY_AGENTS;

@@ -162,9 +162,11 @@ const disconnectRejectionText = {
   owner_denied: "Nothing was changed.",
   plan_expired: "That change waited too long. Review it again.",
   unsupported_in_c0: "Connect cannot end that connection yet.",
-  // The connection is over either way. What did not happen is the removal of
-  // the key, and the owner is told that rather than told it all worked.
-  apply_failed: "That connection is ended, but Connect could not remove your key from the macOS keychain, so the key is still there.",
+  // The connection is over either way. What Connect cannot say is where the key
+  // ended up: the removal may have failed, or it may have worked and the record
+  // of it not been written. So the owner is told what is certain, and told to
+  // look, rather than told a state Connect does not know.
+  apply_failed: "That connection is ended. Connect could not confirm your key left the macOS keychain, so check it yourself.",
 };
 
 /**
@@ -328,7 +330,7 @@ const agentPanel = () => {
     reflect();
     message.textContent = decision !== "approve" ? "Cancelling…"
       : kind === "detach" ? `Putting ${name}'s own settings back…`
-      : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a minute.`;
+      : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
     try {
       const result = await host.applyAgent(planId, planDigest, decision);
       clearPlan();

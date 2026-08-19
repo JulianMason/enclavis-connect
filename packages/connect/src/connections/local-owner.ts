@@ -263,6 +263,10 @@ export const createLocalConnections = ({
    */
   const clearStagedWrites = async (): Promise<void> => {
     for (const { row, drop } of stagedRows()) {
+      // Read again, immediately before acting on what was read. A file swapped
+      // at the configured path while this pass runs would otherwise name a key
+      // this daemon then removes, and the row it names is not this daemon's.
+      verifyDatabaseIdentity();
       // A row this pass cannot clear is left for the next attempt rather than
       // failing the daemon. Nothing reads a staging row, so keeping it costs the
       // owner nothing.
@@ -289,6 +293,10 @@ export const createLocalConnections = ({
   /** Finishes what a disconnect started. */
   const purgeDisconnected = async (): Promise<void> => {
     for (const { row, purged } of unpurgedRows()) {
+      // Checked here as well as at the top of the pass, for the same reason: a
+      // removal acts on the world outside this database, and it must act only
+      // on what this daemon's own database named.
+      verifyDatabaseIdentity();
       // A row this pass cannot finish keeps its locator, so the next call tries
       // again. Nothing can use the connection in the meantime.
       const target = purgeTarget(row);
@@ -367,6 +375,10 @@ export const createLocalConnections = ({
   // refused by the identity check rather than read.
   let reconciled = false;
   const ensureRecovered = async (): Promise<void> => {
+    // Before the first read, not after it. A decision made from the rows of a
+    // file that is no longer the one at the configured path is the wrong
+    // decision, however carefully the rest of the pass is guarded.
+    verifyDatabaseIdentity();
     if (reconciled && stagedRows().length === 0 && unpurgedRows().length === 0) return;
     await serialize(async () => {
       if (!reconciled) {
