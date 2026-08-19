@@ -89,6 +89,36 @@ export const agentToolNames = (items: readonly ResourceSummaryV1[], sourceNames:
   return named;
 };
 
+/** How many pages of tools this surface will follow before it says it cannot finish. */
+const mostToolPages = 64;
+
+/**
+ * Every connected tool, as one list.
+ *
+ * A page is not the answer. Naming tools a page at a time would give the same
+ * tool a different name depending on which page its twin landed on, and
+ * answering with one page would tell an agent that the tools it cannot see do
+ * not exist. Both are silent losses, so the pages are followed and joined here
+ * and the naming happens once, over all of them.
+ *
+ * A catalogue that never stops handing out cursors is refused rather than
+ * truncated, because a short list an agent believes is complete is worse than
+ * an answer that says it failed.
+ */
+const everyTool = async (catalogue: Catalogue): Promise<{ readonly items: readonly ResourceSummaryV1[]; readonly authorityRevision: number } | undefined> => {
+  const items: ResourceSummaryV1[] = [];
+  let cursor: string | undefined;
+  let authorityRevision = 0;
+  for (let page = 0; page < mostToolPages; page += 1) {
+    const answer = await catalogue.search({ resourceKind: "tool", ...(cursor === undefined ? {} : { cursor }) });
+    items.push(...answer.items);
+    authorityRevision = answer.authorityRevision;
+    if (answer.nextCursor === null) return { items, authorityRevision };
+    cursor = answer.nextCursor;
+  }
+  return undefined;
+};
+
 const error = (id: unknown, code: number, message: string): McpAnswer =>
   ({ status: 200, value: { jsonrpc: "2.0", id: id ?? null, error: { code, message } } });
 
@@ -121,7 +151,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: Readon
   if (method === "ping") return result(id, {});
 
   if (method === "tools/list") {
-    const page = await catalogue.search({ resourceKind: "tool" });
+    const page = await everyTool(catalogue);
+    if (page === undefined) return error(id, -32603, "Connect could not read the whole list of connected tools, so it is not answering with part of it.");
     const tools = [];
     for (const { name, item } of agentToolNames(page.items, sourceNames)) {
       const described = await catalogue.describe(item.address, page.authorityRevision);
@@ -139,7 +170,8 @@ export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: Readon
     const input = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the tool to call.");
     if (input === undefined) return error(id, -32602, "The arguments must be an object.");
-    const page = await catalogue.search({ resourceKind: "tool" });
+    const page = await everyTool(catalogue);
+    if (page === undefined) return error(id, -32603, "Connect could not read the whole list of connected tools, so it cannot say which one this is.");
     const found = agentToolNames(page.items, sourceNames).find((one) => one.name === asked);
     if (found === undefined) return error(id, -32602, `No connected tool is named ${asked}.`);
     const address: ResourceAddressV1 = found.item.address;
