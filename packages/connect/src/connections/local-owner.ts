@@ -15,17 +15,21 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import {
+  clearModelConnectionCredential,
   deleteStagedModelConnection,
   findModelConnectionByEndpoint,
   findModelConnectionByPlan,
   listStagedModelConnections,
+  listUnpurgedModelConnections,
   modelSummary,
 } from "../internal/persistence/model-connection-store.js";
 import {
+  clearToolConnectionCredential,
   deleteStagedToolConnection,
   findToolConnectionByPlan,
   findToolConnectionBySource,
   listStagedToolConnections,
+  listUnpurgedToolConnections,
   toolSourceSummary,
 } from "../internal/persistence/tool-connection-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
@@ -35,9 +39,11 @@ import {
   authorityDigest,
   authorityRevision,
   connectionWrite,
+  disconnectWrite,
   readAuthorityState,
   type AuthorityState,
   type ConnectionDraft,
+  type DisconnectDraft,
 } from "./connection-writes.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -75,10 +81,20 @@ interface PendingPlan {
   readonly expiresAtMs: number;
   readonly command: RedactedConnectionCommandV1;
   readonly expectedSourceDigest: string;
-  readonly draft: ConnectionDraft;
-  readonly credentialKind: "api_key" | "none";
-  readonly secret: string | undefined;
+  readonly change: PlannedChange;
 }
+
+/**
+ * The two shapes of change a plan can hold.
+ *
+ * Adding a connection creates material and must verify it. Ending one removes
+ * material and verifies nothing. They share the plan, the owner's confirmation
+ * and the digest binding, and nothing else, so what each one carries is stated
+ * apart rather than as optional fields on one record.
+ */
+type PlannedChange =
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined }
+  | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
 export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
@@ -91,8 +107,8 @@ export interface LocalConnectionsOptions {
   readonly newId?: () => string;
 }
 
-/** The two commands that create a connection. Every other command is a later artifact. */
-type AddCommandV1 = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" }>;
+/** The commands this milestone answers. Every other one is a later artifact. */
+type PlannedCommandV1 = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "disconnect" }>;
 
 const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
@@ -234,6 +250,38 @@ export const createLocalConnections = ({
   };
 
   /**
+   * The disconnects whose credential is not gone yet.
+   *
+   * A row that has been ended but still names material is the durable trace of
+   * a purge that did not finish. The locator is the trace itself, so clearing it
+   * is what makes the row stop asking to be finished.
+   */
+  const unpurgedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined }; readonly purged: (at: string) => void }[] => [
+    ...listUnpurgedModelConnections(database).map((row) => ({ row, purged: (at: string) => clearModelConnectionCredential(database, row.connectionId, at) })),
+    ...listUnpurgedToolConnections(database).map((row) => ({ row, purged: (at: string) => clearToolConnectionCredential(database, row.connectionId, at) })),
+  ];
+
+  /**
+   * Finishes what a disconnect started.
+   *
+   * The material is removed only when it is the one this row's own identity
+   * derives. A row naming some other row's material has its pointer cleared and
+   * the credential store left alone, because a tampered row must not be able to
+   * delete a key a live connection still needs.
+   */
+  const purgeDisconnected = async (): Promise<void> => {
+    for (const { row, purged } of unpurgedRows()) {
+      // A row this pass cannot finish keeps its locator, so the next call tries
+      // again. Nothing can use the connection in the meantime.
+      try {
+        const derived = credentialLocator(row.connectionId, "api_key", row.generation).account;
+        if (row.credentialLocator === derived) await credentials.remove({ kind: "api_key", account: derived });
+        purged(now().toISOString());
+      } catch { /* retried at the next call */ }
+    }
+  };
+
+  /**
    * Recovery that keeps trying.
    *
    * Debris holds the unique index on its upstream, so a credential store that
@@ -243,8 +291,11 @@ export const createLocalConnections = ({
    * cleared at the next call in the same way as debris from the last run.
    */
   const ensureRecovered = async (): Promise<void> => {
-    if (stagedRows().length === 0) return;
-    await serialize(clearStagedWrites);
+    if (stagedRows().length === 0 && unpurgedRows().length === 0) return;
+    await serialize(async () => {
+      await clearStagedWrites();
+      await purgeDisconnected();
+    });
   };
 
   /** The settled outcome of a plan that is already in the database. */
@@ -254,6 +305,10 @@ export const createLocalConnections = ({
     // The durable record answers only for the change the owner confirmed. A row
     // carrying some other digest under this identifier is not this change.
     if (row.planDigest !== planDigest) return rejectedResult(planId, "invalid_confirmation");
+    // A disconnect that still names credential material has not finished, so
+    // the durable record does not answer for it yet. The next call recovers it
+    // and the answer becomes the truth rather than a promise.
+    if (row.lifecycleState === "disconnected" && row.credentialLocator !== undefined) return undefined;
     const state = currentState();
     return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
   };
@@ -264,7 +319,27 @@ export const createLocalConnections = ({
    * Nothing here writes. It either returns a draft, its redacted command and
    * the lines the owner is shown, or the one reason the change was refused.
    */
-  const planned = (command: AddCommandV1, secret: string | undefined): { readonly draft: ConnectionDraft; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" } => {
+  const planned = (command: PlannedCommandV1, secret: string | undefined): { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" } => {
+    if (command.kind === "disconnect") {
+      // Only a live connection can be ended. An identifier that names nothing,
+      // or names a connection the owner already ended, is not a change Connect
+      // can make, and saying so is more use than a plan that cannot be applied.
+      const state = currentState();
+      const model = state.models.find((row) => row.connectionId === command.connectionId);
+      const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
+      const draft: DisconnectDraft | undefined = model !== undefined
+        ? { kind: "model", row: model }
+        : source !== undefined ? { kind: "tool_source", row: source } : undefined;
+      if (draft === undefined) return { reason: "invalid_command" };
+      const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
+      return {
+        change: { kind: "disconnect", draft },
+        command: { kind: "disconnect", connectionId: command.connectionId },
+        changes: draft.kind === "model"
+          ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your agents stop seeing the models it serves"]
+          : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your agents stop seeing the tools it offers"],
+      };
+    }
     if (command.kind === "add_model") {
       const provider = command.provider.trim();
       const endpoint = normalizedAddress(command.endpoint.trim());
@@ -278,7 +353,7 @@ export const createLocalConnections = ({
       // truthful; a ready plan that cannot be applied is not.
       if (listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
       return {
-        draft: { kind: "add_model", provider, endpoint, label },
+        change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind, secret },
         command: { kind: "add_model", provider, endpoint, label, credential: { kind: command.credential.kind } },
         changes: [
           `add model connection ${label}`,
@@ -300,7 +375,7 @@ export const createLocalConnections = ({
     if (findToolConnectionBySource(database, source) !== undefined) return { reason: "conflict" };
     if (listStagedToolConnections(database).some((row) => row.source === source)) return { reason: "conflict" };
     return {
-      draft: { kind: "add_tool_source", protocol: "mcp", source, label },
+      change: { kind: "add", draft: { kind: "add_tool_source", protocol: "mcp", source, label }, credentialKind: command.credential.kind, secret },
       command: { kind: "add_tool_source", protocol: "mcp", source, label, credential: { kind: command.credential.kind } },
       changes: [
         `add tool source ${label}`,
@@ -308,6 +383,131 @@ export const createLocalConnections = ({
         command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : "no credential is stored",
         "read the list of tools the source offers before saving anything",
       ],
+    };
+  };
+
+  /**
+   * Creates a connection, in the owner's order.
+   *
+   * The row names the credential, the credential is written and read back, the
+   * upstream is asked with the material as it was stored, and only then does the
+   * row say connected. Every step before the last is recoverable.
+   */
+  const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
+    const planId = plan.planId;
+    // A staging row the last attempt could not clear still holds the unique
+    // index on this upstream. Left alone it would turn every later attempt
+    // into a constraint failure until the daemon restarts, so the unfinished
+    // write is cleared here as well as at the next start.
+    await clearStagedWrites();
+    // The row must be able to name the credential that is about to exist. If
+    // the file behind this handle is no longer the file at the configured
+    // path, nothing durable can name it, so no material is created at all.
+    verifyDatabaseIdentity();
+
+    const connectionId = newId();
+    const generation = 1;
+    const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, "api_key", generation) : undefined;
+    const stamp = at.toISOString();
+    const write = connectionWrite(change.draft, {
+      database,
+      models: probe,
+      tools: toolProbe,
+      planId,
+      planDigest: plan.planDigest,
+      connectionId,
+      generation,
+      revision: nextAuthorityRevision(database),
+      credentialKind: change.credentialKind,
+      credentialLocator: locator?.account,
+    });
+    // The row names the credential before the credential exists. Everything
+    // after this point is recoverable: the staging row is the durable record
+    // of what to remove.
+    write.stage(stamp);
+    let verified = false;
+    try {
+      if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
+      // The upstream is asked, with the material as it was stored, before
+      // the owner is told their agents can use it.
+      const stored = locator === undefined ? undefined : await credentials.read(locator);
+      verified = (locator === undefined || stored !== undefined) && await write.verify(stored);
+      if (verified) write.settle(stamp);
+    } catch (error) {
+      // A cleanup that itself fails is not discarded: the staging row stays,
+      // so the next start recovers it, and the owner is told the real cause
+      // rather than the second failure.
+      try {
+        if (locator !== undefined) await credentials.remove(locator);
+        write.discard();
+      } catch { /* the staging row is the durable retry */ }
+      throw error;
+    }
+    if (!verified) {
+      try {
+        if (locator !== undefined) await credentials.remove(locator);
+        write.discard();
+      } catch { /* the staging row is the durable retry */ }
+      pending.delete(planId);
+      const failed = rejectedResult(planId, "verification_failed");
+      refused.set(planId, failed);
+      return failed;
+    }
+    pending.delete(planId);
+
+    // Nothing that can fail runs after the change is durable. The answer is
+    // built from what was just written, so a read that fails now cannot turn
+    // a saved change into a reported failure.
+    const applied = write.appliedState(state);
+    return {
+      schema: "ConnectionResultV1",
+      status: "applied",
+      planId,
+      planDigest: plan.planDigest,
+      currentGeneration: authorityRevision(applied),
+      currentStateDigest: authorityDigest(applied),
+    };
+  };
+
+  /**
+   * Ends a connection.
+   *
+   * One durable write makes it ineligible and takes away everything it offered,
+   * so no crash can leave a connection an agent can still reach. The credential
+   * goes after that. The owner is told the change is applied once the material
+   * is gone, not once the row was written, because the material is the part of a
+   * disconnect that matters.
+   */
+  const endConnection = async (plan: PendingPlan, draft: DisconnectDraft, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
+    // Nothing durable is written to a database that is no longer the file at the
+    // configured path, for the same reason a connection is not created in one.
+    verifyDatabaseIdentity();
+    const stamp = at.toISOString();
+    const write = disconnectWrite(draft, { database, planId: plan.planId, planDigest: plan.planDigest, revision: nextAuthorityRevision(database) });
+    write.end(stamp);
+    try {
+      // The material is removed only when it is the one this row's own identity
+      // derives, so a tampered row cannot delete a key a live connection needs.
+      const locator = draft.row.credentialKind === "api_key" ? credentialLocator(draft.row.connectionId, "api_key", draft.row.generation) : undefined;
+      if (locator !== undefined && draft.row.credentialLocator === locator.account) await credentials.remove(locator);
+      write.purged(stamp);
+    } catch {
+      // The row keeps its locator, so the next call finishes the purge. Saying
+      // the disconnect is done while the owner's key is still stored is the one
+      // thing this must never do.
+      return rejectedResult(plan.planId, "apply_failed");
+    }
+    pending.delete(plan.planId);
+    // The answer is built from what was just written, so a read that fails now
+    // cannot turn a change that happened into a reported failure.
+    const applied = write.appliedState(state);
+    return {
+      schema: "ConnectionResultV1",
+      status: "applied",
+      planId: plan.planId,
+      planDigest: plan.planDigest,
+      currentGeneration: authorityRevision(applied),
+      currentStateDigest: authorityDigest(applied),
     };
   };
 
@@ -323,12 +523,13 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "disconnect") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
-      if (command.credential.kind === "api_key" && (command.credential.value.length === 0 || command.credential.value.trim() !== command.credential.value)) return rejectedPlan(planId, "invalid_command");
-      const secret = command.credential.kind === "api_key" ? command.credential.value : undefined;
+      const credential = command.kind === "disconnect" ? { kind: "none" as const } : command.credential;
+      if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
+      const secret = credential.kind === "api_key" ? credential.value : undefined;
 
       const outcome = planned(command, secret);
       if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
@@ -347,9 +548,7 @@ export const createLocalConnections = ({
         expiresAtMs,
         command: outcome.command,
         expectedSourceDigest,
-        draft: outcome.draft,
-        credentialKind: command.credential.kind,
-        secret,
+        change: outcome.change,
       });
       return {
         schema: "ConnectionPlanV1",
@@ -390,78 +589,8 @@ export const createLocalConnections = ({
         const state = currentState();
         if (authorityDigest(state) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
-        // A staging row the last attempt could not clear still holds the unique
-        // index on this upstream. Left alone it would turn every later attempt
-        // into a constraint failure until the daemon restarts, so the unfinished
-        // write is cleared here as well as at the next start.
-        await clearStagedWrites();
-        // The row must be able to name the credential that is about to exist. If
-        // the file behind this handle is no longer the file at the configured
-        // path, nothing durable can name it, so no material is created at all.
-        verifyDatabaseIdentity();
-
-        const connectionId = newId();
-        const generation = 1;
-        const locator = plan.credentialKind === "api_key" ? credentialLocator(connectionId, "api_key", generation) : undefined;
-        const stamp = at.toISOString();
-        const write = connectionWrite(plan.draft, {
-          database,
-          models: probe,
-          tools: toolProbe,
-          planId,
-          planDigest: plan.planDigest,
-          connectionId,
-          generation,
-          revision: nextAuthorityRevision(database),
-          credentialKind: plan.credentialKind,
-          credentialLocator: locator?.account,
-        });
-        // The row names the credential before the credential exists. Everything
-        // after this point is recoverable: the staging row is the durable record
-        // of what to remove.
-        write.stage(stamp);
-        let verified = false;
-        try {
-          if (locator !== undefined && plan.secret !== undefined) await credentials.put(locator, plan.secret);
-          // The upstream is asked, with the material as it was stored, before
-          // the owner is told their agents can use it.
-          const stored = locator === undefined ? undefined : await credentials.read(locator);
-          verified = (locator === undefined || stored !== undefined) && await write.verify(stored);
-          if (verified) write.settle(stamp);
-        } catch (error) {
-          // A cleanup that itself fails is not discarded: the staging row stays,
-          // so the next start recovers it, and the owner is told the real cause
-          // rather than the second failure.
-          try {
-            if (locator !== undefined) await credentials.remove(locator);
-            write.discard();
-          } catch { /* the staging row is the durable retry */ }
-          throw error;
-        }
-        if (!verified) {
-          try {
-            if (locator !== undefined) await credentials.remove(locator);
-            write.discard();
-          } catch { /* the staging row is the durable retry */ }
-          pending.delete(planId);
-          const failed = rejectedResult(planId, "verification_failed");
-          refused.set(planId, failed);
-          return failed;
-        }
-        pending.delete(planId);
-
-        // Nothing that can fail runs after the change is durable. The answer is
-        // built from what was just written, so a read that fails now cannot turn
-        // a saved change into a reported failure.
-        const applied = write.appliedState(state);
-        return {
-          schema: "ConnectionResultV1",
-          status: "applied",
-          planId,
-          planDigest: plan.planDigest,
-          currentGeneration: authorityRevision(applied),
-          currentStateDigest: authorityDigest(applied),
-        };
+        if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
+        return addConnection(plan, plan.change, state, at);
       });
     },
   };

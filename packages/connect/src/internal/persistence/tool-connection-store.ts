@@ -68,20 +68,23 @@ const toRow = (raw: RawRow): ToolConnectionRow => ({
 
 const selectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
 
+/** The rows that are connections. The model table's `live` predicate, for the same reasons. */
+const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
+
 export const listToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state <> 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE ${live} ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 export const listStagedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 /**
- * The settled connection to one source, if there is one.
+ * The live connection to one source, if there is one.
  *
  * The address alone names the source, for the same reason the endpoint alone
  * names a model upstream: the label is display text the owner types.
  */
 export const findToolConnectionBySource = (db: DatabaseSync, source: string): ToolConnectionRow | undefined => {
-  const raw = db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE source = ? AND lifecycle_state <> 'staging'`).get(source) as unknown as RawRow | undefined;
+  const raw = db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE source = ? AND ${live}`).get(source) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);
 };
 
@@ -148,7 +151,7 @@ export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[
     "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
-    + " WHERE tool_connections.lifecycle_state <> 'staging' AND tool_connections.enabled = 1"
+    + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; input_schema: string }>)
     .map((raw) => ({
@@ -159,6 +162,24 @@ export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[
       description: raw.description,
       inputSchema: raw.input_schema,
     }));
+
+/** Makes a tool source ineligible, durably, before anything is removed. The model table's twin. */
+export const disconnectToolConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error("connectd refused a tool source revision outside the safe integer range");
+  const changes = Number(db.prepare(
+    `UPDATE tool_connections SET lifecycle_state = 'disconnected', enabled = 0, revision = ?, plan_id = ?, plan_digest = ?, updated_at = ? WHERE connection_id = ? AND ${live}`,
+  ).run(row.revision, row.planId, row.planDigest, at, row.connectionId).changes);
+  if (changes !== 1) throw new Error("connectd could not end the tool source connection");
+};
+
+/** Records that a disconnected source's credential is gone. The model table's twin. */
+export const clearToolConnectionCredential = (db: DatabaseSync, connectionId: string, at: string): void => {
+  db.prepare("UPDATE tool_connections SET credential_kind = 'none', credential_locator = NULL, updated_at = ? WHERE connection_id = ? AND lifecycle_state = 'disconnected'").run(at, connectionId);
+};
+
+/** The disconnects that still name credential material. Recovery finishes these. */
+export const listUnpurgedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
+  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 => ({
   connectionId: row.connectionId,

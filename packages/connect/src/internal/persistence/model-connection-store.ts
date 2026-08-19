@@ -60,29 +60,41 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
 const selectColumns = "connection_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, revision";
 
 /**
+ * The rows that are connections.
+ *
+ * A staging row is a write in progress. A disconnected row is a write that
+ * finished: the owner ended it, its credential is gone and its catalogue is
+ * gone. The row is kept so a used revision number is never handed out twice and
+ * so a restored backup can read that the credential was deliberately removed,
+ * but it is not a connection and nothing may treat it as one.
+ */
+const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
+
+/**
  * Every settled connection. A staging row is a write in progress, not a
  * connection, so it never reaches a projection.
  */
 export const listModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state <> 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE ${live} ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 /** The unfinished writes a previous run left behind. Startup recovery reads these. */
 export const listStagedModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 /**
- * The settled connection to one upstream, if there is one.
+ * The live connection to one upstream, if there is one.
  *
  * The endpoint alone names the upstream. The provider is display text the owner
  * types, so two spellings of it must not buy two connections, and two
  * credentials, for one machine.
  *
- * Staging rows are ignored here so a write that failed to clean itself up
- * cannot tell the owner they are already connected to something they are not.
- * The unique `endpoint` index stays the arbiter at insert time.
+ * Staging and disconnected rows are ignored here so neither a write that failed
+ * to clean itself up nor a connection the owner ended can tell them they are
+ * already connected to something they are not. The unique `endpoint` index,
+ * which covers the live rows only, stays the arbiter at insert time.
  */
 export const findModelConnectionByEndpoint = (db: DatabaseSync, endpoint: string): ModelConnectionRow | undefined => {
-  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE endpoint = ? AND lifecycle_state <> 'staging'`).get(endpoint) as unknown as RawRow | undefined;
+  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE endpoint = ? AND ${live}`).get(endpoint) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);
 };
 
@@ -152,6 +164,39 @@ export const deleteModelConnectionByPlan = (db: DatabaseSync, planId: string): v
   if (changes !== 1) throw new Error(`connectd could not remove the unfinished model connection for this change (${changes} rows)`);
 };
 
+/**
+ * Makes a connection ineligible, durably, before anything is removed.
+ *
+ * This is the step the rest of a disconnect resumes from. Once it lands, the
+ * connection serves nothing: it leaves the projection, its catalogue rows stop
+ * being listed, and no plan bound to the old state can be applied. The row takes
+ * a new revision because the connection set changed, and it takes the plan that
+ * ended it, so a lost response is answered from the database after a restart
+ * rather than becoming a second effect.
+ */
+export const disconnectModelConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error("connectd refused a model connection revision outside the safe integer range");
+  const changes = Number(db.prepare(
+    `UPDATE model_connections SET lifecycle_state = 'disconnected', enabled = 0, revision = ?, plan_id = ?, plan_digest = ?, updated_at = ? WHERE connection_id = ? AND ${live}`,
+  ).run(row.revision, row.planId, row.planDigest, at, row.connectionId).changes);
+  if (changes !== 1) throw new Error("connectd could not end the model connection");
+};
+
+/**
+ * Records that a disconnected connection's credential is gone.
+ *
+ * The locator is what a purge that did not finish leaves behind, so clearing it
+ * is how the daemon knows there is nothing left to remove. The table requires
+ * the kind and the locator to agree, which makes those two facts one write.
+ */
+export const clearModelConnectionCredential = (db: DatabaseSync, connectionId: string, at: string): void => {
+  db.prepare("UPDATE model_connections SET credential_kind = 'none', credential_locator = NULL, updated_at = ? WHERE connection_id = ? AND lifecycle_state = 'disconnected'").run(at, connectionId);
+};
+
+/** The disconnects that still name credential material. Recovery finishes these. */
+export const listUnpurgedModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
+  (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+
 export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 => ({
   connectionId: row.connectionId,
   authorityId: "local",
@@ -190,7 +235,7 @@ export const listCatalogueModels = (db: DatabaseSync): readonly CatalogueModelRo
     "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
     + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
     + " AND model_connections.generation = model_catalogue.connection_generation"
-    + " WHERE model_connections.lifecycle_state <> 'staging' AND model_connections.enabled = 1"
+    + ` WHERE model_connections.${live} AND model_connections.enabled = 1`
     + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
   ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
     .map((raw) => ({

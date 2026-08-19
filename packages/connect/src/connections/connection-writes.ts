@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ToolProtocolV1 } from "../contracts/types.js";
+import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import {
+  clearModelConnectionCredential,
   deleteModelConnectionByPlan,
+  disconnectModelConnection,
   insertStagedModelConnection,
   listModelConnections,
   replaceCatalogueModels,
@@ -10,7 +13,9 @@ import {
   type ModelConnectionRow,
 } from "../internal/persistence/model-connection-store.js";
 import {
+  clearToolConnectionCredential,
   deleteToolConnectionByPlan,
+  disconnectToolConnection,
   insertStagedToolConnection,
   listToolConnections,
   replaceCatalogueTools,
@@ -31,16 +36,25 @@ import type { ToolSourceDiscovery, ToolSourceProbe } from "../internal/upstream/
 export interface AuthorityState {
   readonly models: readonly ModelConnectionRow[];
   readonly toolSources: readonly ToolConnectionRow[];
+  /**
+   * One number for everything the owner has connected, from the shared
+   * allocator.
+   *
+   * It counts the rows a disconnect left behind as well as the live ones, so it
+   * never goes backwards. A consumer that saw a number can trust that a later
+   * change carries a larger one, and a number that was once live is never handed
+   * out again.
+   */
+  readonly revision: number;
 }
 
 export const readAuthorityState = (database: DatabaseSync): AuthorityState => ({
   models: listModelConnections(database),
   toolSources: listToolConnections(database),
+  revision: currentAuthorityRevision(database),
 });
 
-/** One number for everything the owner has connected, from the shared allocator. */
-export const authorityRevision = (state: AuthorityState): number =>
-  [...state.models, ...state.toolSources].reduce((highest, row) => Math.max(highest, row.revision), 0);
+export const authorityRevision = (state: AuthorityState): number => state.revision;
 
 /**
  * The digest a plan is bound to.
@@ -158,7 +172,7 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
     discard: () => deleteModelConnectionByPlan(options.database, options.planId),
     // The new row is the newest write, so it belongs at the end of the list the
     // database itself reads back in creation order.
-    appliedState: (before) => ({ ...before, models: [...before.models, { ...row, lifecycleState: "connected" }] }),
+    appliedState: (before) => ({ ...before, models: [...before.models, { ...row, lifecycleState: "connected" }], revision: options.revision }),
   };
 };
 
@@ -210,9 +224,81 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
       settleStagedToolConnection(options.database, options.connectionId, at);
     },
     discard: () => deleteToolConnectionByPlan(options.database, options.planId),
-    appliedState: (before) => ({ ...before, toolSources: [...before.toolSources, { ...row, lifecycleState: "connected" }] }),
+    appliedState: (before) => ({ ...before, toolSources: [...before.toolSources, { ...row, lifecycleState: "connected" }], revision: options.revision }),
   };
 };
 
 export const connectionWrite = (draft: ConnectionDraft, options: ConnectionWriteOptions): ConnectionWrite =>
   draft.kind === "add_model" ? modelWrite(draft, options) : toolWrite(draft, options);
+
+/**
+ * The connection a disconnect ends, and which table holds it.
+ *
+ * The row is carried rather than looked up again, because the plan was bound to
+ * the state this row was read from. A row that changed since then fails the
+ * digest check before any of this runs.
+ */
+export type DisconnectDraft =
+  | { readonly kind: "model"; readonly row: ModelConnectionRow }
+  | { readonly kind: "tool_source"; readonly row: ToolConnectionRow };
+
+export interface DisconnectWrite {
+  /**
+   * The one step a disconnect cannot be interrupted inside.
+   *
+   * The connection stops being eligible and everything it offered goes, as one
+   * database write. Either the owner's agents can still use it and its catalogue
+   * is whole, or it serves nothing and offers nothing. There is no state in
+   * between for a crash to leave behind.
+   */
+  end(at: string): void;
+  /**
+   * Records that the credential this row named is gone.
+   *
+   * Until this lands, the row still names material that may exist, which is what
+   * lets recovery find an unfinished purge and finish it.
+   */
+  purged(at: string): void;
+  /** The state as it stands once the disconnect is durable, without reading it back. */
+  appliedState(before: AuthorityState): AuthorityState;
+}
+
+export interface DisconnectWriteOptions {
+  readonly database: DatabaseSync;
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly revision: number;
+}
+
+/** Runs the two statements of `end` as one, so a crash cannot land between them. */
+const atomically = (database: DatabaseSync, work: () => void): void => {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    work();
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+};
+
+export const disconnectWrite = (draft: DisconnectDraft, options: DisconnectWriteOptions): DisconnectWrite => {
+  const ended = { connectionId: draft.row.connectionId, revision: options.revision, planId: options.planId, planDigest: options.planDigest };
+  return draft.kind === "model"
+    ? {
+        end: (at) => atomically(options.database, () => {
+          replaceCatalogueModels(options.database, draft.row.connectionId, [], at);
+          disconnectModelConnection(options.database, ended, at);
+        }),
+        purged: (at) => clearModelConnectionCredential(options.database, draft.row.connectionId, at),
+        appliedState: (before) => ({ ...before, models: before.models.filter((row) => row.connectionId !== draft.row.connectionId), revision: options.revision }),
+      }
+    : {
+        end: (at) => atomically(options.database, () => {
+          replaceCatalogueTools(options.database, draft.row.connectionId, [], at);
+          disconnectToolConnection(options.database, ended, at);
+        }),
+        purged: (at) => clearToolConnectionCredential(options.database, draft.row.connectionId, at),
+        appliedState: (before) => ({ ...before, toolSources: before.toolSources.filter((row) => row.connectionId !== draft.row.connectionId), revision: options.revision }),
+      };
+};
