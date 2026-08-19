@@ -32,6 +32,13 @@ export interface ToolSourceProbe {
 }
 
 const clientProtocolVersion = "2025-06-18";
+/**
+ * The versions this client can speak.
+ *
+ * A server that names anything else has not agreed a protocol with Connect, and
+ * an unread agreement is not a connection, so the address is refused.
+ */
+const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 const callTimeoutMs = 15_000;
 const maximumAnswerBytes = 1024 * 1024;
 const maximumTools = 256;
@@ -41,15 +48,6 @@ const maximumDescriptionLength = 2048;
 const maximumSchemaLength = 65536;
 const maximumPages = 8;
 
-/**
- * True once an event stream has delivered one whole event.
- *
- * A server that keeps the stream open after answering would otherwise hold the
- * call until its clock ran out. A JSON answer never matches, because a JSON
- * document holds no blank line, so a JSON answer is still read to the end.
- */
-const eventDelivered = (text: string): boolean => /(?:^|\n)data:/.test(text) && /\n\r?\n/.test(text);
-
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
@@ -57,14 +55,12 @@ const parseJson = (text: string): unknown => {
   try { return JSON.parse(text) as unknown; } catch { return undefined; }
 };
 
-/** The envelope carrying this identifier, from either answer shape. */
-const answerFor = (response: OutboundResponse, id: number): Record<string, unknown> | undefined => {
-  const contentType = (response.headers["content-type"] ?? "").toLowerCase();
-  if (!contentType.includes("text/event-stream")) {
-    const envelope = asRecord(parseJson(response.body));
-    return envelope?.id === id ? envelope : undefined;
-  }
-  for (const block of response.body.split(/\n\r?\n/)) {
+/** Every whole event the stream has delivered so far, oldest first. */
+const eventEnvelopes = (body: string): Array<Record<string, unknown>> => {
+  const envelopes: Array<Record<string, unknown>> = [];
+  const blocks = body.split(/\n\r?\n/);
+  // The last block has no blank line after it, so it may still be arriving.
+  for (const block of blocks.slice(0, -1)) {
     const data = block
       .split("\n")
       .filter((line) => line.startsWith("data:"))
@@ -72,9 +68,37 @@ const answerFor = (response: OutboundResponse, id: number): Record<string, unkno
       .join("\n");
     if (data.length === 0) continue;
     const envelope = asRecord(parseJson(data));
-    if (envelope?.id === id) return envelope;
+    if (envelope !== undefined) envelopes.push(envelope);
   }
-  return undefined;
+  return envelopes;
+};
+
+/**
+ * True once the stream has delivered the answer this call is waiting for.
+ *
+ * A server may send a notification before it answers, and may hold the stream
+ * open long after. Stopping at the first event would throw away the answer;
+ * waiting for the close would lose the call to the clock. So the read ends at
+ * the event carrying the identifier that was asked about, and no earlier.
+ */
+const answerDelivered = (id: number) => (text: string): boolean =>
+  /\n\r?\n/.test(text) && eventEnvelopes(text).some((envelope) => envelope.id === id);
+
+/** True once any whole event has arrived. Used where no answer is expected. */
+const eventDelivered = (text: string): boolean => /(?:^|\n)data:/.test(text) && /\n\r?\n/.test(text);
+
+/** The envelope carrying this identifier, from either answer shape. */
+const answerFor = (response: OutboundResponse, id: number): Record<string, unknown> | undefined => {
+  const contentType = (response.headers["content-type"] ?? "").toLowerCase();
+  if (!contentType.includes("text/event-stream")) {
+    // A source that answers as something other than JSON has not spoken this
+    // protocol, whatever its bytes happen to parse as.
+    if (!contentType.includes("application/json")) return undefined;
+    const envelope = asRecord(parseJson(response.body));
+    return envelope?.id === id ? envelope : undefined;
+  }
+  // A stream ended early carries its last event without a trailing blank line.
+  return eventEnvelopes(`${response.body}\n\n`).find((envelope) => envelope.id === id);
 };
 
 interface Conversation {
@@ -84,7 +108,7 @@ interface Conversation {
   negotiatedVersion: string;
 }
 
-const post = async (talk: Conversation, payload: Record<string, unknown>): Promise<OutboundResponse> =>
+const post = async (talk: Conversation, payload: Record<string, unknown>, awaiting?: number): Promise<OutboundResponse> =>
   sendOutbound({
     url: talk.source,
     method: "POST",
@@ -98,15 +122,17 @@ const post = async (talk: Conversation, payload: Record<string, unknown>): Promi
     body: JSON.stringify(payload),
     timeoutMs: callTimeoutMs,
     maximumBytes: maximumAnswerBytes,
-    complete: eventDelivered,
+    complete: awaiting === undefined ? eventDelivered : answerDelivered(awaiting),
   });
 
 /** Sends one request and returns its result, or nothing when the server refused it. */
 const ask = async (talk: Conversation, id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
-  const response = await post(talk, { jsonrpc: "2.0", id, method, params });
+  const response = await post(talk, { jsonrpc: "2.0", id, method, params }, id);
   if (response.status < 200 || response.status > 299) return undefined;
   const envelope = answerFor(response, id);
-  if (envelope === undefined || envelope.error !== undefined) return undefined;
+  // The envelope must be JSON-RPC, and it must carry a result. Anything else is
+  // a service answering in its own language, not this protocol.
+  if (envelope === undefined || envelope.jsonrpc !== "2.0" || envelope.error !== undefined) return undefined;
   const session = response.headers["mcp-session-id"];
   if (session !== undefined && session.length !== 0) talk.sessionId = session;
   return asRecord(envelope.result);
@@ -127,7 +153,12 @@ const readTool = (value: unknown): McpToolDescriptor | undefined => {
   if (tool === undefined) return undefined;
   const name = text(tool.name);
   if (name === undefined || name.length > maximumOperationKeyLength) return undefined;
-  const inputSchema = JSON.stringify(asRecord(tool.inputSchema) ?? { type: "object" });
+  // The schema stored is the server's own. Inventing a permissive one here
+  // would publish a capability the server never declared, and an agent would
+  // build calls against it.
+  const declared = asRecord(tool.inputSchema);
+  if (declared === undefined) return undefined;
+  const inputSchema = JSON.stringify(declared);
   if (inputSchema.length > maximumSchemaLength) return undefined;
   return {
     operationKey: name,
@@ -148,9 +179,15 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
       });
       if (opening === undefined) return undefined;
       const negotiated = text(opening.protocolVersion);
-      if (negotiated === undefined) return undefined;
+      if (negotiated === undefined || !supportedProtocolVersions.has(negotiated)) return undefined;
+      // A tool source says it serves tools. Without that, and without a server
+      // naming itself, the address has not proved it is one.
+      const capabilities = asRecord(opening.capabilities);
+      if (capabilities === undefined || asRecord(capabilities.tools) === undefined) return undefined;
+      const serverName = text(asRecord(opening.serverInfo)?.name);
+      if (serverName === undefined) return undefined;
       talk.negotiatedVersion = negotiated;
-      const serverLabel = text(asRecord(opening.serverInfo)?.name) ?? source;
+      const serverLabel = serverName;
 
       // The server is told the opening is complete before it is asked anything
       // else. A server within its rights to refuse work until it hears this.

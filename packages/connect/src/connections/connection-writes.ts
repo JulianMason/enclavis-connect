@@ -65,6 +65,19 @@ export const authorityDigest = (state: AuthorityState): string =>
 const maximumLabelLength = 128;
 const maximumDescriptionLength = 2048;
 
+/**
+ * True when the answer carries the owner's own credential back.
+ *
+ * An upstream receives the key and then chooses every name, title, description
+ * and schema that would be written down. A hostile one can name a tool after
+ * the key it was just given, and the key would land in the database, in the
+ * catalogue and on the owner's screen. So the answer is read for the key before
+ * any of it is stored, and the whole connection is refused if it is there. The
+ * matched material is never named in the refusal.
+ */
+const echoesCredential = (persisted: string, secret: string | undefined): boolean =>
+  secret !== undefined && secret.length >= 8 && persisted.includes(secret);
+
 export type ConnectionDraft =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label: string }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label: string };
@@ -114,8 +127,14 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
   return {
     stage: (at) => insertStagedModelConnection(options.database, row, at),
     verify: async (secret) => {
-      served = await options.models.listModels(draft.endpoint, secret);
-      return served !== undefined;
+      const listed = await options.models.listModels(draft.endpoint, secret);
+      if (listed === undefined) return false;
+      // An endpoint that serves nothing is not a connection the owner can use,
+      // and Connect would tell them their agents can use it.
+      if (listed.length === 0) return false;
+      if (echoesCredential(JSON.stringify(listed), secret)) return false;
+      served = listed;
+      return true;
     },
     settle: (at) => {
       // A settled connection always has its catalogue, so what the upstream
@@ -163,8 +182,13 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
   return {
     stage: (at) => insertStagedToolConnection(options.database, row, at),
     verify: async (secret) => {
-      discovered = await options.tools.discoverTools(draft.source, secret);
-      return discovered !== undefined;
+      const answer = await options.tools.discoverTools(draft.source, secret);
+      if (answer === undefined) return false;
+      // A source that offers nothing is not a connection the owner can use.
+      if (answer.tools.length === 0) return false;
+      if (echoesCredential(JSON.stringify(answer.tools), secret)) return false;
+      discovered = answer;
+      return true;
     },
     settle: (at) => {
       // A settled source always has its catalogue, so what the source said is

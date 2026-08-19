@@ -63,13 +63,16 @@ export const createLocalCatalogue = ({ database }: LocalCatalogueOptions): Catal
       // A description is only usable with the catalogue it came from. Answering
       // an older revision would describe a tool the owner may have disconnected.
       if (revision !== currentAuthorityRevision(database)) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" };
+      // An address from another authority is not this catalogue's to answer,
+      // whatever identifiers it carries.
+      if (address.authorityId !== "local") return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
       const found = allItems(address.resourceKind).find((item) =>
         item.address.connectionId === address.connectionId
         && item.address.connectionGeneration === address.connectionGeneration
         && item.address.operationKey === address.operationKey);
       if (found === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
       const schema = address.resourceKind === "tool"
-        ? listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.operationKey === address.operationKey)?.inputSchema
+        ? listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.inputSchema
         : undefined;
       return {
         schema: "ResourceDescriptionV1",

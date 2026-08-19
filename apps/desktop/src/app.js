@@ -3,9 +3,50 @@ import { render } from "./render.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
 
-const json = async (response) => {
-  if (!response.ok) throw new Error((await response.text()) || `HTTP ${response.status}`);
-  return response.json();
+// A call to the daemon is bounded in both directions. The window must not hang
+// for ever on a daemon that stopped answering, and must not buffer a body
+// without end. The clock is generous because connecting an upstream is a real
+// network call the daemon makes while this one waits.
+const callTimeoutMs = 120_000;
+const maximumAnswerBytes = 1024 * 1024;
+
+const boundedText = async (response) => {
+  if (!response.body) return response.text();
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    read += value.byteLength;
+    if (read > maximumAnswerBytes) { await reader.cancel(); throw new Error("Connect answered with more than this window accepts."); }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+};
+
+const requestJson = async (path, options = {}) => {
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), callTimeoutMs);
+  try {
+    const response = await fetch(path, { ...options, signal: controller.signal });
+    const body = await boundedText(response);
+    let value;
+    try { value = JSON.parse(body); } catch { value = undefined; }
+    return { status: response.status, ok: response.ok, body, value };
+  } catch (error) {
+    if (error?.name === "AbortError") throw new Error("Connect did not answer in time.");
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+  }
+};
+
+const answered = (result) => {
+  if (!result.ok) throw new Error(result.body || `HTTP ${result.status}`);
+  if (result.value === undefined) throw new Error("Connect answered with something this window could not read.");
+  return result.value;
 };
 
 const browserHost = async () => {
@@ -14,14 +55,14 @@ const browserHost = async () => {
   if (ticket) {
     // The one-use ticket is never retained in history or storage.
     history.replaceState(null, document.title, window.location.pathname);
-    session = (await json(await fetch("/v1/ui/session", { method: "POST", headers: { Authorization: `Bearer ${ticket}` } }))).token;
+    session = answered(await requestJson("/v1/ui/session", { method: "POST", headers: { Authorization: `Bearer ${ticket}` } })).token;
     sessionStorage.setItem("enclavis-connect-session", session);
   }
   if (!session) throw new Error("This Connect browser session has expired. Run enclavis-connect again.");
   const call = async (path, options = {}) => {
-    const response = await fetch(path, { ...options, headers: { ...(options.headers ?? {}), Authorization: `Bearer ${session}` } });
-    if (response.status === 401) sessionStorage.removeItem("enclavis-connect-session");
-    return json(response);
+    const result = await requestJson(path, { ...options, headers: { ...(options.headers ?? {}), Authorization: `Bearer ${session}` } });
+    if (result.status === 401) sessionStorage.removeItem("enclavis-connect-session");
+    return answered(result);
   };
   const post = (path, value) => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
   return {

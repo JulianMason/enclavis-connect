@@ -1,5 +1,6 @@
 import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
+import { StringDecoder } from "node:string_decoder";
 
 /**
  * The one outbound HTTP client.
@@ -61,13 +62,18 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
       (response) => {
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
+        // A character may be split across two network chunks. Decoding each
+        // chunk on its own would turn both halves into replacement characters,
+        // and a name or a schema would be stored as something the upstream never
+        // sent, so the decoder carries the remainder between chunks.
+        const decoder = new StringDecoder("utf8");
         let text = "";
         let read = 0;
         const answer = (): void => {
           if (settled) return;
           settled = true;
           clearTimeout(deadline);
-          resolve({ status: response.statusCode ?? 0, headers: received, body: text });
+          resolve({ status: response.statusCode ?? 0, headers: received, body: text + decoder.end() });
         };
         response.on("data", (chunk: Buffer) => {
           read += chunk.byteLength;
@@ -75,7 +81,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
           // the read stops at the cap and the call fails rather than truncating
           // into something that might still parse.
           if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
-          text += chunk.toString("utf8");
+          text += decoder.write(chunk);
           if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
         });
         response.on("end", answer);
