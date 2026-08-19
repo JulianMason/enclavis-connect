@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -487,7 +488,7 @@ describe("the address the endpoint serves on", () => {
     expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(second.origin));
   });
 
-  it("takes a free address when what was written cannot be served", async () => {
+  it("says an agent may be cut off when the address it kept cannot be read", async () => {
     const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
     cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
     const file = join(directory, "runtime", "agent-endpoint.json");
@@ -495,8 +496,72 @@ describe("the address the endpoint serves on", () => {
     writeFileSync(file, "not json at all");
     const started = await daemon("http://127.0.0.1:1/v1", Date.now, file);
     expect(port(started.origin)).toBeGreaterThan(0);
-    // Nothing was remembered, so nothing was lost, and it does not claim it moved.
-    expect(started.endpoint.moved).toBe(false);
+    // Something was kept here and cannot be read, so an agent attached before
+    // now may be naming an address this daemon cannot show it is serving on.
+    expect(started.endpoint.moved).toBe(true);
     expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(started.origin));
+  });
+
+  it("does not say it moved when it has never served here before", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const started = await daemon("http://127.0.0.1:1/v1", Date.now, join(directory, "runtime", "agent-endpoint.json"));
+    // No agent can hold an address from a daemon that never wrote one down.
+    expect(started.endpoint.moved).toBe(false);
+  });
+
+  it("does not take an address through a link left in place of its record", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, "runtime", "agent-endpoint.json");
+    const first = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    const held = port(first.origin);
+    await first.endpoint.close();
+    // Somebody puts a link where the record was, naming a file of their own.
+    const theirs = join(directory, "theirs.json");
+    writeFileSync(theirs, `${JSON.stringify({ port: held })}\n`);
+    rmSync(file);
+    symlinkSync(theirs, file);
+    const second = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(second.endpoint.moved).toBe(true);
+    // The record is this daemon's own file again, and their file is untouched.
+    expect(lstatSync(file).isSymbolicLink()).toBe(false);
+    expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(second.origin));
+    expect(Number(JSON.parse(readFileSync(theirs, "utf8")).port)).toBe(held);
+  });
+
+  it("does not wait on a pipe left in place of its record", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const runtime = join(directory, "runtime");
+    mkdirSync(runtime, { recursive: true });
+    const file = join(runtime, "agent-endpoint.json");
+    // A pipe nobody is writing to. Opening one and waiting for a writer would
+    // hold this daemon at its start for as long as the pipe is left there.
+    execFileSync("/usr/bin/mkfifo", [file]);
+    const started = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(started.endpoint.moved).toBe(true);
+    expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(started.origin));
+  });
+
+  it("gives the address back when it cannot write down where it is serving", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    const runtime = join(directory, "runtime");
+    cleanup.push(() => { chmodSync(runtime, 0o700); rmSync(directory, { recursive: true, force: true }); });
+    const file = join(runtime, "agent-endpoint.json");
+    // The address it will ask for next. Served a moment ago by this test, so it
+    // is free and it is known, and the check at the end is a real observation.
+    const first = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    const asked = port(first.origin);
+    await first.endpoint.close();
+    // The owner's directory is no longer one this daemon may write in.
+    chmodSync(runtime, 0o500);
+    await expect(daemon("http://127.0.0.1:1/v1", Date.now, file)).rejects.toThrow();
+    // That address is free, so no daemon is serving agents on an address it
+    // could not write down. Every agent given it would be lost at the next start.
+    const after = createServer(() => undefined);
+    cleanup.push(() => new Promise<void>((resolve) => { after.close(() => resolve()); }));
+    await new Promise<void>((resolve, reject) => { after.once("error", reject); after.listen(asked, "127.0.0.1", () => resolve()); });
+    expect(port(`http://127.0.0.1:${(after.address() as { readonly port: number }).port}`)).toBe(asked);
   });
 });

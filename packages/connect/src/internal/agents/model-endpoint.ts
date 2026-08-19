@@ -1,4 +1,5 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -327,30 +328,78 @@ interface Relay {
   drain(): Promise<void>;
 }
 
+/**
+ * What the file holding the served address had to say.
+ *
+ * A missing record and an unreadable one are not the same answer. Nothing was
+ * ever written means no agent can be holding an address from this daemon. A
+ * record this daemon cannot read means an agent may well be holding one, and
+ * this daemon cannot say it is the address it is now serving on.
+ */
+type AddressRecord =
+  | { readonly kind: "none" }
+  | { readonly kind: "lost" }
+  | { readonly kind: "port"; readonly port: number };
+
+/** A record is a port number in a line of text. Anything larger is not one. */
+const addressRecordLimit = 4096;
+
 /** The port this daemon served on last, when one was written and is usable. */
-const rememberedPort = (file: string | undefined): number | undefined => {
-  if (file === undefined) return undefined;
+const rememberedPort = (file: string | undefined): AddressRecord => {
+  if (file === undefined) return { kind: "none" };
+  let handle: number;
   try {
-    const held = JSON.parse(readFileSync(file, "utf8")) as { readonly port?: unknown };
-    const port = typeof held.port === "number" ? held.port : Number.NaN;
+    // Opened without following a link and without waiting. The only file this
+    // daemon reads here is the file it wrote itself. A link put in its place
+    // names somewhere else, and a pipe put there would hold this start open for
+    // as long as nobody writes to it, which is to say for as long as it is left.
+    handle = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  } catch (error) {
+    // Not there at all is the one case where nothing was kept, so nothing was
+    // lost. Every other refusal is a record this daemon cannot read.
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { kind: "none" } : { kind: "lost" };
+  }
+  try {
+    const held = fstatSync(handle);
+    // Read only after it is known to be a plain file of a few bytes, so a pipe
+    // that never ends or a large file cannot be read into memory here.
+    if (!held.isFile() || held.size > addressRecordLimit) return { kind: "lost" };
+    const port = (JSON.parse(readFileSync(handle, "utf8")) as { readonly port?: unknown }).port;
     // Below 1024 needs privilege this daemon does not have and must never ask
-    // for, so such a number is treated as nothing written at all.
-    return Number.isInteger(port) && port >= 1024 && port <= 65_535 ? port : undefined;
-  } catch { return undefined; }
+    // for, so such a number is not a record this daemon can have written.
+    return typeof port === "number" && Number.isInteger(port) && port >= 1024 && port <= 65_535
+      ? { kind: "port", port }
+      : { kind: "lost" };
+  } catch { return { kind: "lost" }; }
+  finally { closeSync(handle); }
 };
 
 /**
  * Writes the served address whole or not at all.
  *
- * A half written file would read back as no address, which would send the next
- * start to a new port and break every attached agent. The rename is the commit.
+ * A half written file would read back as a lost address, which would send the
+ * next start to a new port and break every attached agent. The rename is the
+ * commit. A failure is thrown, never swallowed: the caller decides what to do
+ * about an address it cannot write down, and it does not carry on serving on
+ * one no later start will ask for.
  */
 const rememberPort = (file: string | undefined, port: number): void => {
   if (file === undefined) return;
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-  const beside = `${file}.tmp-${process.pid}`;
-  writeFileSync(beside, `${JSON.stringify({ port })}\n`, { mode: 0o600 });
-  renameSync(beside, file);
+  // A name nobody else can guess, made only if it is not already there, so a
+  // file laid in the way beforehand is neither written through nor followed.
+  const beside = `${file}.tmp-${randomBytes(12).toString("hex")}`;
+  try {
+    // Flushed before the rename, so a machine that stops right after it does
+    // not come back to a name that points at nothing.
+    writeFileSync(beside, `${JSON.stringify({ port })}\n`, { mode: 0o600, flag: "wx", flush: true });
+    renameSync(beside, file);
+  } catch (error) {
+    // Sweeping up may itself be refused, in the very case that brought us here.
+    // The failure to report is the one the caller asked about, not this one.
+    try { rmSync(beside, { force: true }); } catch { throw error; }
+    throw error;
+  }
 };
 
 /**
@@ -695,16 +744,29 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
   // The address an agent was attached to comes first, so a restart leaves every
   // attached agent talking to the same place. A free port is the fallback, not
   // the habit.
-  const wanted = rememberedPort(addressFile);
+  const record = rememberedPort(addressFile);
+  const wanted = record.kind === "port" ? record.port : undefined;
   const kept = wanted !== undefined && await bindLoopback(server, wanted);
+  const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
   if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the agent model endpoint");
   const address = server.address();
-  if (address === null || typeof address === "string") { await new Promise<void>((resolve) => server.close(() => resolve())); throw new Error("connectd could not open the agent model endpoint"); }
+  if (address === null || typeof address === "string") { await giveBack(); throw new Error("connectd could not open the agent model endpoint"); }
+  try {
+    rememberPort(addressFile, address.port);
+  } catch (error) {
+    // An address that cannot be written down is an address no later start will
+    // ask for, so every agent attached from now on would be cut off by the next
+    // restart without a word. The socket is given back instead of served on.
+    await giveBack();
+    throw error;
+  }
   origin = `http://127.0.0.1:${address.port}`;
-  rememberPort(addressFile, address.port);
   return {
     origin,
-    moved: wanted !== undefined && !kept,
+    // Moved means an agent attached before now names an address this daemon is
+    // not at. A record it cannot read counts the same as one naming another
+    // port: neither can be shown to match the address now being served.
+    moved: record.kind === "lost" || (wanted !== undefined && address.port !== wanted),
     close: () => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }),
   };
 };
