@@ -257,7 +257,7 @@ export type ProductDaemonV1 =
   | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain" }
   | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery" };
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1 }
-export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" } }
+export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" } }
 
 export interface BrowserOpenReceiptV1 {
   readonly schema: "BrowserOpenReceiptV1";

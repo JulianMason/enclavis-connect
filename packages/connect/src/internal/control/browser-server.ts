@@ -6,7 +6,7 @@ import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
 import { lifecycleCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
-import { createControlStatus } from "./control-server.js";
+import { createControlStatus, type AgentOrigin } from "./control-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare } from "./connection-commands.js";
 
@@ -55,12 +55,12 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agent: AgentOrigin): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
   let origin = "";
-  const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin });
+  const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin }, agent);
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
     const entry = map.get(value);

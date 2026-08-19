@@ -60,3 +60,31 @@ export const requestBrowserReceipt = (ticketSha256: string, socketPath = control
   req.setTimeout(timeoutMs, () => fail(new Error(`connectd browser receipt timed out after ${timeoutMs}ms`)));
   req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`))); req.end();
 });
+
+/** What a helper receives: where to send model calls, and a pass that soon expires. */
+export interface AgentGrantV1 {
+  readonly schema: "AgentGrantV1";
+  readonly model_origin: string;
+  readonly token: string;
+  readonly expires_at: string;
+}
+
+export const requestGrant = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<AgentGrantV1> => new Promise((resolve, reject) => {
+  let settled = false;
+  const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
+  const req = request({ socketPath, path: "/v1/control/grants", method: "POST", timeout: timeoutMs }, (res) => {
+    let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("grant response exceeded limit")); });
+    res.on("end", () => {
+      if (settled) return;
+      if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; }
+      try {
+        const value = JSON.parse(body) as Partial<AgentGrantV1>;
+        if (value.schema !== "AgentGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || typeof value.expires_at !== "string") throw new Error();
+        settled = true;
+        resolve({ schema: "AgentGrantV1", model_origin: value.model_origin, token: value.token, expires_at: value.expires_at });
+      } catch { fail(new Error("connectd returned an invalid grant")); }
+    });
+  });
+  req.setTimeout(timeoutMs, () => fail(new Error(`connectd grant timed out after ${timeoutMs}ms`)));
+  req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`))); req.end();
+});

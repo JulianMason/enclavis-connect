@@ -12,6 +12,8 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
+import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -21,6 +23,8 @@ export interface ProductionHost {
   readonly database: OwnerDatabase;
   readonly control: ControlServer;
   readonly browser: BrowserServer;
+  readonly agent: ModelEndpoint;
+  readonly grants: GrantRegister;
   readonly lock: OwnerLock;
   close(): Promise<void>;
 }
@@ -38,21 +42,28 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
+  const credentials = createOsCredentialStore();
   const connections: Connections = createLocalConnections({
     database: database.database,
-    credentials: createOsCredentialStore(),
+    credentials,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
   const catalogue: Catalogue = createLocalCatalogue({ database: database.database });
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
+  // Grants live in this process only, so every one of them dies with it. That
+  // is the restart rule the plan asks for, and it costs nothing to keep.
+  const grants = createGrantRegister();
+  let agent: ModelEndpoint | undefined;
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    browser = await startBrowserServer(projection, database, connections);
-    control = await startControlServer(projection, database, browser, connections);
+    agent = await startModelEndpoint({ database: database.database, credentials, grants });
+    browser = await startBrowserServer(projection, database, connections, agent);
+    control = await startControlServer({ projection, database, browser, connections, agent, grants });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
+    if (agent) await agent.close().catch(() => undefined);
     database.close();
     lock.release();
     throw error;
@@ -66,6 +77,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     database,
     control,
     browser,
+    agent,
+    grants,
     lock,
     close: async () => {
       if (closed) return;
@@ -73,6 +86,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       try {
         await control.close();
         await browser.close();
+        await agent.close();
       } finally {
         database.close();
         lock.release();

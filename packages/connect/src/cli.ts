@@ -2,10 +2,11 @@
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
+import { requestGrant } from "./internal/control/control-client.js";
 
 const command = process.argv[2] ?? "open";
-if (!["open", "status", "install", "start", "stop", "uninstall"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "install", "start", "stop", "uninstall"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|token|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "open") {
   try {
@@ -13,6 +14,16 @@ if (!["open", "status", "install", "start", "stop", "uninstall"].includes(comman
     process.stdout.write(`${JSON.stringify(receipt)}\n`);
   } catch (error) {
     console.error(error instanceof Error ? error.message : "Connect browser open failed");
+    process.exitCode = 1;
+  }
+} else if (command === "token") {
+  // One line, the token alone. An agent that asks for a key by running a
+  // command reads exactly this, so nothing else may share the stream.
+  try {
+    const grant = await requestGrant();
+    process.stdout.write(`${grant.token}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "connectd grant failed");
     process.exitCode = 1;
   }
 } else if (command === "install" || command === "start") {

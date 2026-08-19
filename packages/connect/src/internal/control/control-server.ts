@@ -9,6 +9,10 @@ import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
+import type { GrantRegister } from "../agents/grants.js";
+
+/** Where an attached agent sends its model calls. Metadata, never a secret. */
+export interface AgentOrigin { readonly origin: string }
 
 export interface ControlServer {
   readonly socketPath: string;
@@ -22,10 +26,10 @@ export const removeStaleControlSocket = (socketPath: string): void => {
   }
 };
 
-export const createControlStatus = async (projection: ProductProjection, database: OwnerDatabase, browser: Pick<BrowserServer, "origin">): Promise<ControlStatusV1> => {
+export const createControlStatus = async (projection: ProductProjection, database: OwnerDatabase, browser: Pick<BrowserServer, "origin">, agent: AgentOrigin): Promise<ControlStatusV1> => {
   const product = await projection.snapshot();
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" } };
+  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" }, agent: { modelOrigin: agent.origin, transport: "loopback-grant" } };
 };
 
 const maxCommandBytes = 8 * 1024;
@@ -42,16 +46,28 @@ const readCommandBody = (request: IncomingMessage): Promise<string> => new Promi
   request.on("error", reject);
 });
 
-export const startControlServer = async (
-  projection: ProductProjection,
-  database: OwnerDatabase,
-  browser: BrowserServer,
-  connections: Connections,
+export interface ControlServerParts {
+  readonly projection: ProductProjection;
+  readonly database: OwnerDatabase;
+  readonly browser: BrowserServer;
+  readonly connections: Connections;
+  readonly agent: AgentOrigin;
+  readonly grants: GrantRegister;
+  readonly socketPath?: string;
+}
+
+export const startControlServer = async ({
+  projection,
+  database,
+  browser,
+  connections,
+  agent,
+  grants,
   socketPath = controlSocketPath(),
-): Promise<ControlServer> => {
+}: ControlServerParts): Promise<ControlServer> => {
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
-      void createControlStatus(projection, database, browser).then((status) => {
+      void createControlStatus(projection, database, browser, agent).then((status) => {
         const body = `${JSON.stringify(status)}\n`;
         res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
         res.end(body);
@@ -71,6 +87,14 @@ export const startControlServer = async (
       if (!/^[0-9a-f]{64}$/.test(ticketSha256)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "invalid_ticket_digest" })); return; }
       const body = `${JSON.stringify(browser.receiptStatus(ticketSha256))}\n`;
       res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) }); res.end(body); return;
+    }
+    // A grant is minted here and nowhere else. The socket is the owner's own
+    // door, so a helper that can open it is already the owner; what it receives
+    // is not the owner's key but a five minute pass to this daemon.
+    if (req.method === "POST" && req.url === "/v1/control/grants") {
+      const issued = grants.issue();
+      const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. That is
     // the same trust boundary as the credential store the daemon writes into, and
