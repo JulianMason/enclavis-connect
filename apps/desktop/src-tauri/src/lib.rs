@@ -1,5 +1,5 @@
-#[cfg(all(feature = "wdio", not(debug_assertions)))]
-const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a non-debug build";
+#[cfg(all(feature = "wdio", any(feature = "shipping", not(debug_assertions))))]
+const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a shipping or non-debug build";
 
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]

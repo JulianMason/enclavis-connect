@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { uiFiles } from "./ui-build-digest.mjs";
+import { desktopBuildCommand } from "./desktop-build-command.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const source = join(root, "apps/desktop/src");
@@ -45,4 +46,13 @@ const seaNode = execFileSync(process.execPath, [join(root, "scripts/verify-node-
 cpSync(join(dirname(seaNode), "..", "LICENSE"), join(root, "apps/desktop/src-tauri/NODE_RUNTIME_LICENSE"));
 mkdirSync(join(root, "apps/desktop/src-tauri/binaries"), { recursive: true });
 cpSync(join(root, "artifacts/connectd-macos-arm64"), join(root, "apps/desktop/src-tauri/binaries/connectd-aarch64-apple-darwin"));
-execFileSync("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "build", "--config", join(root, "apps/desktop/src-tauri/tauri.conf.json")], { cwd: root, stdio: "inherit", env: { ...process.env, CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${cargoHome}/registry=/cargo/registry` } });
+// The shipping Tauri CLI command is data from scripts/desktop-build-command.mjs.
+// Spread the imported executable, argument array and environment into the single
+// execFileSync so the guard can assert the real values the build uses.  Do not
+// add a third execFileSync call site here: the rule in
+// scripts/desktop-shipping-rules.mjs bounds this file to exactly two
+// execFileSync call sites and pins what each one passes.  One passes
+// scripts/verify-node-runtime.mjs and one spreads desktopBuildCommand.buildArgs.
+// The rule counts call sites: it does not stop every sidestep, it fails a third
+// spawn on the count alone whatever it names and however it builds its array.
+execFileSync(desktopBuildCommand.executable, desktopBuildCommand.buildArgs(root), { cwd: root, stdio: "inherit", env: { ...process.env, ...desktopBuildCommand.buildEnv(cargoHome) } });

@@ -117,21 +117,36 @@ export function checkWdioSourceRules(root, read) {
   // not a discard macro (vector 5), not an inner attribute (vector 6).  The
   // const uses `()` and a string literal, both primitives that go through
   // neither the extern prelude nor any macro, so a manifest rename of `core`
-  // (vector 2) cannot shadow them.  This does not stop debug_assertions being
-  // switched on, which would leave the backstop present but inert: the manifest
-  // route ([profile.release]) and the environment route (the rustflags
-  // variables refused by presence in the lightweight guard) are covered by
-  // other rules, but one route stays open and is the next slice's work --
-  // scripts/build-desktop.mjs:48 sets its own CARGO_ENCODED_RUSTFLAGS on the
-  // tauri build child and no rule reads that value.
-  const backstopGateLine = '#[cfg(all(feature = "wdio", not(debug_assertions)))]';
-  const backstopConstLine = 'const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a non-debug build";';
+  // (vector 2) cannot shadow them.  The backstop is compared byte for byte at
+  // line 1 and line 2, so a CRLF checkout would fail the gate for a reason the
+  // old message did not name; the .gitattributes rule at the repository root
+  // pins line endings to LF so a CRLF checkout cannot happen, and the byte zero
+  // failure below now says which of the three cases it is (a byte order mark, a
+  // carriage return, or genuinely different text) instead of one message for
+  // all three.  This does not stop debug_assertions being switched on, which
+  // would leave the backstop present but inert: the manifest route
+  // ([profile.release]) and the environment route (the rustflags variables
+  // refused by presence in the lightweight guard) are covered by other rules,
+  // and the shipping command route (scripts/build-desktop.mjs setting its own
+  // CARGO_ENCODED_RUSTFLAGS on the tauri build child) is covered by
+  // scripts/desktop-shipping-rules.mjs.
+  const backstopGateLine = '#[cfg(all(feature = "wdio", any(feature = "shipping", not(debug_assertions))))]';
+  const backstopConstLine = 'const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a shipping or non-debug build";';
   const backstopConstName = "WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD";
   {
     const rustFile = "apps/desktop/src-tauri/src/lib.rs";
     const rustLines = read(rustFile).split("\n");
     if (rustLines[0] !== backstopGateLine) {
-      fail(`${rustFile}:1: line 1 must be the backstop gate attribute exactly ('${backstopGateLine}'); the backstop must be at byte zero so nothing can enclose it (an opening brace, a block comment, a raw string, a discard macro or an inner attribute above it would all disable it while the text remains)`);
+      const firstLine = rustLines[0] ?? "";
+      let classification;
+      if (firstLine.startsWith("\uFEFF")) {
+        classification = "a byte order mark (U+FEFF) at byte zero before the backstop";
+      } else if (firstLine.endsWith("\r")) {
+        classification = "a carriage return at the end of line 1 (CRLF line endings; the .gitattributes rule pins line endings to LF so a CRLF checkout cannot fail this gate silently, but the backstop is compared byte for byte and a CR is not part of the gate line)";
+      } else {
+        classification = `genuinely different text (expected '${backstopGateLine}', got '${firstLine}')`;
+      }
+      fail(`${rustFile}:1: line 1 must be the backstop gate attribute exactly; the mismatch is ${classification}; the backstop must be at byte zero so nothing can enclose it (an opening brace, a block comment, a raw string, a discard macro or an inner attribute above it would all disable it while the text remains)`);
     }
     if (rustLines[1] !== backstopConstLine) {
       fail(`${rustFile}:2: line 2 must be the backstop const line exactly ('${backstopConstLine}'); the backstop uses () and a string literal, both primitives that go through neither the extern prelude nor any macro, so a manifest rename of core cannot shadow them`);

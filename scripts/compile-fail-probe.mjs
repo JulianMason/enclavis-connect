@@ -119,6 +119,19 @@ import { join } from "node:path";
 // not see the backstop; backstop fired (pass).  The probe proves the backstop
 // fires for a release build with the feature on; the backstop's presence in the
 // source is carried by the wdio source rules.
+//
+// Second arm (Step 2 of the shipping marker slice): a DEBUG check with
+// --features wdio,shipping must also produce E0308 at src/lib.rs:2 with the
+// const name in the span.  The widened backstop is
+// all(feature = "wdio", any(feature = "shipping", not(debug_assertions))), so
+// in a debug build debug_assertions is on and not(debug_assertions) is false,
+// but feature = "shipping" makes the any(...) predicate true and the backstop
+// fires.  This proves the shipping marker is live rather than merely present:
+// a typo in the cfg (for example a misspelled shipping feature name) would let
+// the debug arm compile to exit 0 and the guard would fail here.  Two arms,
+// two E0308 records, both required.  The release arm is unchanged: it still
+// runs --release --features wdio, and not(debug_assertions) is true in a
+// release build so the backstop fires through the second predicate of the any.
 
 const BACKSTOP_CONST_NAME = "WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD";
 const BACKSTOP_ERROR_CODE = "E0308";
@@ -133,20 +146,15 @@ const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest(
 // absent so a record with a missing path is refused rather than crashing.
 const realpathIfExists = (p) => { try { return realpathSync(p); } catch { return null; } };
 
-// runCompileFailProbe returns null on success or a string of one or more
-// failure messages joined by newlines.  The guard pushes the result to its
-// failures list unchanged.
-export function runCompileFailProbe(root) {
-  const failures = [];
-  const lockPath = join(root, "apps/desktop/src-tauri/Cargo.lock");
-  let lockBefore;
-  try { lockBefore = sha256(lockPath); } catch { lockBefore = null; }
-
-  const probeResult = spawnSync(
-    "cargo",
-    ["check", "--bin", PROBE_BIN, "--release", "--features", "wdio", "--offline", "--locked", "--target", PROBE_TARGET, "--message-format=json"],
-    { cwd: join(root, "apps/desktop/src-tauri"), encoding: "utf8", maxBuffer: 20 * 1024 * 1024, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL" },
-  );
+// runProbeArm runs one cargo check invocation and returns an array of failure
+// messages.  label names the arm in failure messages so a maintainer sees which
+// arm failed.  featuresDescription is a short prose phrase used in the "did not
+// fail" message.  args is the cargo argument array.  realManifest and realSrc
+// are the canonical paths the record must come from, resolved once by the caller
+// so both arms share them.
+const runProbeArm = (root, cwd, realManifest, realSrc, args, label, featuresDescription) => {
+  const armFailures = [];
+  const probeResult = spawnSync("cargo", args, { cwd, encoding: "utf8", maxBuffer: 20 * 1024 * 1024, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL" });
 
   // Process health (prior slice defect 3; defect 2 of that slice makes the
   // timeout bound real with killSignal SIGKILL).  A killed or timed-out child
@@ -154,21 +162,19 @@ export function runCompileFailProbe(root) {
   // kill cannot turn a forged message into a pass.  status === 0 means the
   // compile succeeded, i.e. the backstop did not fire -- that is a failure.
   if (probeResult.error?.code === "ETIMEDOUT") {
-    failures.push(`apps/desktop/src-tauri: the compile-fail probe timed out after ${PROBE_TIMEOUT_MS / 1000}s; a hanging build script or target directory lock can hold the guard open, so the probe has a bounded timeout (killSignal SIGKILL so the bound is real, not when the child chooses to exit) and a timeout is an explicit failure (liveness, not safety: error is non-null so the guard already fails)`);
+    armFailures.push(`apps/desktop/src-tauri: the ${label} arm of the compile-fail probe timed out after ${PROBE_TIMEOUT_MS / 1000}s; a hanging build script or target directory lock can hold the guard open, so the probe has a bounded timeout (killSignal SIGKILL so the bound is real, not when the child chooses to exit) and a timeout is an explicit failure (liveness, not safety: error is non-null so the guard already fails)`);
   } else if (probeResult.error != null || probeResult.signal != null || !Number.isInteger(probeResult.status) || probeResult.status === 0) {
-    failures.push(`apps/desktop/src-tauri: the compile-fail probe did not exit cleanly (status ${probeResult.status}, signal ${probeResult.signal}, error ${probeResult.error?.code ?? "<none>"}); a killed or timed-out child (null status) is refused so flooding stderr past maxBuffer or an external kill cannot turn a forged message into a pass; status 0 means the compile succeeded and the backstop did not fire`);
+    armFailures.push(`apps/desktop/src-tauri: the ${label} arm of the compile-fail probe did not exit cleanly (status ${probeResult.status}, signal ${probeResult.signal}, error ${probeResult.error?.code ?? "<none>"}); a killed or timed-out child (null status) is refused so flooding stderr past maxBuffer or an external kill cannot turn a forged message into a pass; status 0 means the compile succeeded and the backstop did not fire`);
   } else {
     // Defect 1: look for the record first, classify stderr second, so an honest
     // build-script warning containing "doesn't exist" cannot override a true
     // backstop.
     const probeStdout = probeResult.stdout ?? "";
     const probeStderr = probeResult.stderr ?? "";
-    const realManifest = realpathIfExists(join(root, "apps/desktop/src-tauri/Cargo.toml"));
-    const realSrc = realpathIfExists(join(root, "apps/desktop/src-tauri/src/lib.rs"));
     let backstopSeen = false;
     if (realManifest == null || realSrc == null) {
       const side = realManifest == null && realSrc == null ? "both" : realManifest == null ? "Cargo.toml" : "src/lib.rs";
-      failures.push(`apps/desktop/src-tauri: the compile-fail probe could not resolve the ${side} path; realManifest and realSrc are required non-null before the record loop, because when both sides fail to resolve null !== null is false and the old code accepted the record rather than skipping it -- this is a fail-open that was latent rather than live (a missing lib.rs fails cargo and the source rule first), but the comment claiming a missing path is refused was wrong`);
+      armFailures.push(`apps/desktop/src-tauri: the ${label} arm of the compile-fail probe could not resolve the ${side} path; realManifest and realSrc are required non-null before the record loop, because when both sides fail to resolve null !== null is false and the old code accepted the record rather than skipping it -- this is a fail-open that was latent rather than live (a missing lib.rs fails cargo and the source rule first), but the comment claiming a missing path is refused was wrong`);
     } else {
       for (const line of probeStdout.split("\n")) {
         let record;
@@ -205,7 +211,7 @@ export function runCompileFailProbe(root) {
       }
     }
     if (backstopSeen) {
-      // The backstop record is present; the probe passes.  Defect 1: stderr is
+      // The backstop record is present; the arm passes.  Defect 1: stderr is
       // not inspected when a record is found.
     } else if (realManifest != null && realSrc != null) {
       // Defect 1: only if no record was found, inspect stderr and classify a
@@ -216,23 +222,57 @@ export function runCompileFailProbe(root) {
       // problem.
       const prereqLine = probeStderr.split("\n").find((l) => /doesn't exist|failed to run custom build command|attempting to make an HTTP request/.test(l));
       if (prereqLine) {
-        failures.push(`apps/desktop/src-tauri: the compile-fail probe could not run; a build prerequisite is missing ("${prereqLine.trim()}"); build the prerequisites first, or for a missing crates.io download run \`cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml\`. Known limitation: the prerequisite phrases can be injected (e.g. a second compile_error!("... doesn't exist") makes a genuine backstop failure read as a missing prerequisite); this cannot turn a failure into a pass, so it is a diagnosis problem, not a safety problem`);
+        armFailures.push(`apps/desktop/src-tauri: the ${label} arm of the compile-fail probe could not run; a build prerequisite is missing ("${prereqLine.trim()}"); build the prerequisites first, or for a missing crates.io download run \`cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml\`. Known limitation: the prerequisite phrases can be injected (e.g. a second compile_error!("... doesn't exist") makes a genuine backstop failure read as a missing prerequisite); this cannot turn a failure into a pass, so it is a diagnosis problem, not a safety problem`);
       } else {
         const firstErr = (probeStderr.split("\n").find((l) => l.startsWith("error")) || "<none>").trim();
-        failures.push(`apps/desktop/src-tauri: the compile-fail probe failed; the release build with the wdio feature on did not fail as expected (exit ${probeResult.status}, no compiler-message record from the library target with error code ${BACKSTOP_ERROR_CODE} and a primary span at src/lib.rs:2 carrying the backstop const name). The probe is a liveness check; it does not authenticate the record's origin. The backstop's presence in the source is asserted by the wdio source rules in scripts/wdio-source-rules.mjs. First stderr error: ${firstErr}`);
+        armFailures.push(`apps/desktop/src-tauri: the ${label} arm of the compile-fail probe failed; ${featuresDescription} did not fail as expected (exit ${probeResult.status}, no compiler-message record from the library target with error code ${BACKSTOP_ERROR_CODE} and a primary span at src/lib.rs:2 carrying the backstop const name). The probe is a liveness check; it does not authenticate the record's origin. The backstop's presence in the source is asserted by the wdio source rules in scripts/wdio-source-rules.mjs. First stderr error: ${firstErr}`);
       }
     }
   }
+  return armFailures;
+};
+
+// runCompileFailProbe returns null on success or a string of one or more
+// failure messages joined by newlines.  The guard pushes the result to its
+// failures list unchanged.
+export function runCompileFailProbe(root) {
+  const failures = [];
+  const lockPath = join(root, "apps/desktop/src-tauri/Cargo.lock");
+  let lockBefore;
+  try { lockBefore = sha256(lockPath); } catch { lockBefore = null; }
+
+  const cwd = join(root, "apps/desktop/src-tauri");
+  const realManifest = realpathIfExists(join(root, "apps/desktop/src-tauri/Cargo.toml"));
+  const realSrc = realpathIfExists(join(root, "apps/desktop/src-tauri/src/lib.rs"));
+
+  // Release arm (unchanged): --release --features wdio.  not(debug_assertions)
+  // is true in a release build, so the backstop fires through the second
+  // predicate of the any(...).
+  failures.push(...runProbeArm(root, cwd, realManifest, realSrc,
+    ["check", "--bin", PROBE_BIN, "--release", "--features", "wdio", "--offline", "--locked", "--target", PROBE_TARGET, "--message-format=json"],
+    "release",
+    "the release build with the wdio feature on"));
+
+  // Debug arm (new): --features wdio,shipping, no --release.  debug_assertions
+  // is on so not(debug_assertions) is false, but feature = "shipping" makes
+  // any(feature = "shipping", not(debug_assertions)) true, so the backstop
+  // fires.  This proves the shipping marker is live: a typo in the cfg would
+  // let the debug arm compile to exit 0 and the guard would fail here.
+  failures.push(...runProbeArm(root, cwd, realManifest, realSrc,
+    ["check", "--bin", PROBE_BIN, "--features", "wdio,shipping", "--offline", "--locked", "--target", PROBE_TARGET, "--message-format=json"],
+    "debug",
+    "the debug build with the wdio and shipping features on"));
 
   // Lock digest check: --locked stops cargo's resolver from rewriting
   // Cargo.lock, but it is not a filesystem sandbox -- a build script runs with
   // the developer's permissions and can write the file itself.  Hash the lock
-  // immediately before and after the probe and fail if the digest changed,
-  // naming both digests.  This detects the mutation; it cannot prevent it, and a
-  // mutate-then-restore is invisible to a before/after digest.  Fail also when
-  // either hash cannot be obtained (the lock deleted or chmod-ed unreadable
-  // during the probe): the prior code compared only when both hashes were
-  // non-null, so removing the lock during the probe passed silently.
+  // immediately before the first arm and after the last arm and fail if the
+  // digest changed, naming both digests.  This detects the mutation; it cannot
+  // prevent it, and a mutate-then-restore is invisible to a before/after
+  // digest.  Fail also when either hash cannot be obtained (the lock deleted or
+  // chmod-ed unreadable during the probe): the prior code compared only when
+  // both hashes were non-null, so removing the lock during the probe passed
+  // silently.
   let lockAfter;
   try { lockAfter = sha256(lockPath); } catch { lockAfter = null; }
   if (lockBefore == null || lockAfter == null) {

@@ -4,6 +4,7 @@ import { dirname, join, relative } from "node:path";
 import { uiFiles } from "./ui-build-digest.mjs";
 import { runCompileFailProbe } from "./compile-fail-probe.mjs";
 import { checkWdioSourceRules } from "./wdio-source-rules.mjs";
+import { checkDesktopShippingRules } from "./desktop-shipping-rules.mjs";
 
 const root = process.argv[2] ?? new URL("..", import.meta.url).pathname;
 const failures = [];
@@ -437,6 +438,7 @@ if (/tray|updater|telemetry|notify|file.?watch/i.test(cargo)) fail("unnecessary 
 const manifestPath = join(root, "apps/desktop/src-tauri/Cargo.toml");
 const metadataOptions = { encoding: "utf8", maxBuffer: 20 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] };
 let metadata;
+let rootPackage;
 try {
   metadata = JSON.parse(execFileSync("cargo", ["metadata", "--format-version", "1", "--offline", "--locked", "--manifest-path", manifestPath], metadataOptions));
 } catch (error) {
@@ -468,7 +470,8 @@ if (metadata) {
   if (expectedStat.dev !== actualStat.dev || expectedStat.ino !== actualStat.ino) {
     fail(`apps/desktop/src-tauri/Cargo.toml: cargo metadata reports workspace_root as ${metadata.workspace_root}, expected ${expectedWorkspaceRoot}; cargo honours [profile.*] only from the workspace-root manifest, so a [profile.release] in this manifest would be ignored if the workspace root differs`);
   }
-  const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
+  const rootPackageFound = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
+  rootPackage = rootPackageFound;
   if (!rootPackage) fail("cargo metadata did not expose the enclavis-connect-desktop root package");
   // Change 5: when the root package is absent the guard records the failure
   // above, but Invariants 2 and 3 below dereference rootPackage.dependencies and
@@ -613,6 +616,17 @@ if (metadata) {
     }
   }
 }
+
+// The desktop shipping rules live in scripts/desktop-shipping-rules.mjs.  They
+// assert the shipping build command as data (Step 3), enumerate every Tauri
+// configuration file and allowlist the build keys (Step 4), and assert from
+// cargo metadata that the build script on disk is the one cargo uses (Step 5).
+// Steps 3 and 4 do not need cargo, so they run even if metadata failed; Step 5
+// uses rootPackage, which is undefined when metadata failed, and skips in that
+// case (the metadata failure is already recorded above).  See that file for the
+// full reasoning; the function returns an array of failure messages.
+const desktopShippingFailures = checkDesktopShippingRules(root, read, rootPackage);
+for (const desktopShippingFailure of desktopShippingFailures) fail(desktopShippingFailure);
 
 // The compile-fail probe and its reasoning live in
 // scripts/compile-fail-probe.mjs.  The probe runs `cargo check --bin
