@@ -22,12 +22,15 @@ export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
   | { readonly kind: "none" };
 
+/** The source kinds Connect can speak. Only `mcp` answers before C2. */
+export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
+
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
 export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" };
 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
-  | { readonly kind: "add_tool_source"; readonly protocol: "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom"; readonly source: string }
+  | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
@@ -36,7 +39,8 @@ export type ConnectionCommandV1 =
 /** The command as a plan records it. Structurally unable to hold credential material. */
 export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
-  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" }>;
+  | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
+  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" }>;
 
 export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string }
@@ -71,7 +75,7 @@ export interface ConnectionModelSummaryV1 {
 export interface ToolSourceSummaryV1 {
   readonly connectionId: string;
   readonly authorityId: AuthorityIdV1;
-  readonly protocol: "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
+  readonly protocol: ToolProtocolV1;
   readonly label: string;
   readonly enabled: boolean;
   readonly generation: number;

@@ -78,6 +78,80 @@ const modelConnectionsRevision: readonly string[] = [
   "CREATE UNIQUE INDEX model_connections_revision ON model_connections (revision) WHERE revision > 0",
 ];
 
+/**
+ * `tool_connections` is the model table's twin for a source of tools. It holds
+ * the address Connect calls and the same two-store staging lifecycle, so an
+ * interrupted write leaves the same durable trace and the same recovery clears
+ * it. The credential material is again only in the OS credential store.
+ *
+ * `revision` is the same authority revision as the model table's: one number
+ * across both tables, so a consumer that sees it move knows something in
+ * Connections changed, whichever kind of connection changed.
+ */
+const toolConnectionsTable = `
+CREATE TABLE tool_connections (
+  connection_id      TEXT    NOT NULL PRIMARY KEY,
+  authority_id       TEXT    NOT NULL CHECK (authority_id = 'local'),
+  protocol           TEXT    NOT NULL CHECK (protocol IN ('mcp', 'openapi', 'graphql', 'discovery', 'website', 'custom')),
+  source             TEXT    NOT NULL CHECK (length(source) BETWEEN 1 AND 2048),
+  label              TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
+  enabled            INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  generation         INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  revision           INTEGER NOT NULL CHECK (revision BETWEEN 0 AND ${maximumSafeInteger}),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'connected', 'disabled', 'verification_required', 'disconnected')),
+  credential_kind    TEXT    NOT NULL CHECK (credential_kind IN ('api_key', 'none')),
+  credential_locator TEXT             CHECK (credential_locator IS NULL OR length(credential_locator) BETWEEN 1 AND 256),
+  account_label      TEXT             CHECK (account_label IS NULL OR length(account_label) BETWEEN 1 AND 128),
+  plan_id            TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
+  plan_digest        TEXT    NOT NULL CHECK (length(plan_digest) = 64),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
+) STRICT
+`.trim();
+
+/**
+ * `tool_catalogue` is what one source said it can do, at one generation of that
+ * connection. It is a cache of the source's own answer, so it is replaced whole
+ * rather than merged: a tool the source stopped offering must stop being
+ * offered here. The rows die with their connection.
+ *
+ * The input schema is stored because a catalogue of tool names is not usable by
+ * an agent; the agent needs the shape of each call.
+ */
+const toolCatalogueTable = `
+CREATE TABLE tool_catalogue (
+  connection_id         TEXT    NOT NULL REFERENCES tool_connections (connection_id) ON DELETE CASCADE,
+  connection_generation INTEGER NOT NULL CHECK (connection_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  operation_key         TEXT    NOT NULL CHECK (length(operation_key) BETWEEN 1 AND 256),
+  label                 TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
+  description           TEXT    NOT NULL CHECK (length(description) <= 2048),
+  input_schema          TEXT    NOT NULL CHECK (length(input_schema) <= 65536),
+  created_at            TEXT    NOT NULL,
+  PRIMARY KEY (connection_id, connection_generation, operation_key)
+) STRICT
+`.trim();
+
+/**
+ * `model_catalogue` is what one model upstream said it serves, at one generation
+ * of that connection. It is the same kind of thing as `tool_catalogue`: a copy
+ * of the upstream's own answer, replaced whole, dying with its connection.
+ *
+ * A model needs no input schema. The shape of a chat call is the protocol, not
+ * something each model declares.
+ */
+const modelCatalogueTable = `
+CREATE TABLE model_catalogue (
+  connection_id         TEXT    NOT NULL REFERENCES model_connections (connection_id) ON DELETE CASCADE,
+  connection_generation INTEGER NOT NULL CHECK (connection_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  operation_key         TEXT    NOT NULL CHECK (length(operation_key) BETWEEN 1 AND 256),
+  label                 TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
+  description           TEXT    NOT NULL CHECK (length(description) <= 2048),
+  created_at            TEXT    NOT NULL,
+  PRIMARY KEY (connection_id, connection_generation, operation_key)
+) STRICT
+`.trim();
+
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
   {
@@ -89,6 +163,18 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ],
   },
   { version: 3, statements: modelConnectionsRevision },
+  {
+    version: 4,
+    statements: [
+      toolConnectionsTable,
+      "CREATE UNIQUE INDEX tool_connections_source ON tool_connections (source)",
+      "CREATE UNIQUE INDEX tool_connections_plan ON tool_connections (plan_id)",
+      "CREATE UNIQUE INDEX tool_connections_locator ON tool_connections (credential_locator) WHERE credential_locator IS NOT NULL",
+      "CREATE UNIQUE INDEX tool_connections_revision ON tool_connections (revision) WHERE revision > 0",
+      toolCatalogueTable,
+    ],
+  },
+  { version: 5, statements: [modelCatalogueTable] },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -125,6 +211,20 @@ const modelConnectionColumns: readonly string[] = [
   "plan_id", "plan_digest", "created_at", "updated_at",
 ];
 
+const toolConnectionColumns: readonly string[] = [
+  "connection_id", "authority_id", "protocol", "source", "label", "enabled", "generation", "revision",
+  "lifecycle_state", "credential_kind", "credential_locator", "account_label",
+  "plan_id", "plan_digest", "created_at", "updated_at",
+];
+
+const toolCatalogueColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at",
+];
+
+const modelCatalogueColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "created_at",
+];
+
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -143,6 +243,43 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
       { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true },
       { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true },
+    ],
+  },
+  {
+    version: 4,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true },
+    ],
+  },
+  {
+    version: 5,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true },
     ],
   },
 ];

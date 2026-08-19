@@ -1,7 +1,7 @@
 import type { AgentAccess } from "../../agent-access/index.js";
 import { createEmptyAgentAccess } from "../../agent-access/empty-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
-import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
+import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -43,7 +43,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     credentials: createOsCredentialStore(),
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const catalogue: Catalogue = createEmptyCatalogue();
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database });
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
   let browser: BrowserServer | undefined;

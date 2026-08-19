@@ -38,6 +38,25 @@
         </div>
         <p id="model-message" class="hint" role="status"></p>
       </section>
+      <section class="connect-tools" aria-label="Connect a tool source">
+        <h2>Connect a tool source</h2>
+        <p class="hint">Point Connect at an MCP server. Your key is kept in the macOS keychain on this machine. Connect reads the list of tools the server offers, and shows you the exact change before anything is saved.</p>
+        <form id="add-tool" autocomplete="off">
+          <label>Address<input id="tool-source" type="text" required placeholder="http://127.0.0.1:9000/mcp" maxlength="2048"></label>
+          <label>Name<span class="optional">optional</span><input id="tool-name" type="text" maxlength="128"></label>
+          <label>API key<span class="optional">optional</span><input id="tool-key" type="password" maxlength="4096"></label>
+          <button id="tool-review" type="submit" class="primary">Review this change</button>
+        </form>
+        <div id="tool-plan" class="plan" hidden>
+          <p class="plan-title">Connect will make this change.</p>
+          <ul id="tool-plan-changes"></ul>
+          <div class="plan-actions">
+            <button id="tool-approve" type="button" class="primary">Approve</button>
+            <button id="tool-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+        <p id="tool-message" class="hint" role="status"></p>
+      </section>
       <div class="lifecycle-actions" aria-label="Connect daemon lifecycle">
         <button id="stop" type="button">Stop connectd</button>
         <button id="uninstall-preserve" type="button">Remove connectd, keep data</button>

@@ -5,7 +5,6 @@ import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { Connections } from "./index.js";
 import type {
   ConnectionCommandV1,
-  ConnectionModelSummaryV1,
   ConnectionPlanV1,
   ConnectionQueryV1,
   ConnectionResultV1,
@@ -16,19 +15,30 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import {
-  deleteModelConnectionByPlan,
   deleteStagedModelConnection,
   findModelConnectionByEndpoint,
   findModelConnectionByPlan,
-  insertStagedModelConnection,
-  listModelConnections,
   listStagedModelConnections,
   modelSummary,
-  nextModelConnectionRevision,
-  settleStagedModelConnection,
-  type ModelConnectionRow,
 } from "../internal/persistence/model-connection-store.js";
+import {
+  deleteStagedToolConnection,
+  findToolConnectionByPlan,
+  findToolConnectionBySource,
+  listStagedToolConnections,
+  toolSourceSummary,
+} from "../internal/persistence/tool-connection-store.js";
+import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { createHttpUpstreamProbe, type UpstreamProbe } from "../internal/upstream/model-probe.js";
+import { createHttpToolSourceProbe, type ToolSourceProbe } from "../internal/upstream/mcp-client.js";
+import {
+  authorityDigest,
+  authorityRevision,
+  connectionWrite,
+  readAuthorityState,
+  type AuthorityState,
+  type ConnectionDraft,
+} from "./connection-writes.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const planTimeToLiveMs = 5 * 60 * 1000;
@@ -65,9 +75,7 @@ interface PendingPlan {
   readonly expiresAtMs: number;
   readonly command: RedactedConnectionCommandV1;
   readonly expectedSourceDigest: string;
-  readonly provider: string;
-  readonly endpoint: string;
-  readonly label: string;
+  readonly draft: ConnectionDraft;
   readonly credentialKind: "api_key" | "none";
   readonly secret: string | undefined;
 }
@@ -76,11 +84,15 @@ export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly probe?: UpstreamProbe;
+  readonly toolProbe?: ToolSourceProbe;
   /** Throws when the open database is no longer the file at the configured path. */
   readonly verifyDatabaseIdentity?: () => void;
   readonly now?: () => Date;
   readonly newId?: () => string;
 }
+
+/** The two commands that create a connection. Every other command is a later artifact. */
+type AddCommandV1 = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" }>;
 
 const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
@@ -93,7 +105,7 @@ const rejectedResult = (planId: string, reason: ResultRejectReasonV1): Connectio
  * otherwise land in the plan, in the change summary and in SQLite, where the
  * credential store is the only place credential material may live.
  */
-const normalizedEndpoint = (endpoint: string): string | undefined => {
+const normalizedAddress = (endpoint: string): string | undefined => {
   if (endpoint.length === 0 || endpoint.length > maximumEndpointLength) return undefined;
   let parsed: URL;
   try { parsed = new URL(endpoint); } catch { return undefined; }
@@ -121,32 +133,32 @@ const decoded = (value: string): string => { try { return decodeURIComponent(val
 const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
   secret !== undefined && secret.length > 0 && fields.some((field) => field.includes(secret) || decoded(field).includes(secret));
 
-const defaultLabel = (provider: string, endpoint: string): string => {
-  try { return `${provider} at ${new URL(endpoint).host}`.slice(0, maximumLabelLength); } catch { return provider.slice(0, maximumLabelLength); }
+const hostOf = (address: string): string | undefined => { try { return new URL(address).host; } catch { return undefined; } };
+
+const defaultModelLabel = (provider: string, endpoint: string): string => {
+  const host = hostOf(endpoint);
+  return (host === undefined ? provider : `${provider} at ${host}`).slice(0, maximumLabelLength);
 };
 
-const snapshotOf = (models: readonly ConnectionModelSummaryV1[], generation: number): ConnectionSnapshotV1 =>
-  models.length === 0
-    ? EMPTY_CONNECTIONS
-    : { schema: "ConnectionSnapshotV1", authorityId: "local", status: "ready", models, toolSources: [], generation };
+const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
 
-/**
- * The digest a plan is bound to.
- *
- * Everything that decides where the key is sent and which stored item is used
- * is in here, not only what the owner can see. A change to any of it invalidates
- * every open plan.
- */
-const stateDigest = (rows: readonly ModelConnectionRow[]): string =>
-  digest(JSON.stringify(rows.map((row) => [
-    row.connectionId, row.provider, row.endpoint, row.label, row.enabled,
-    row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null,
-  ])));
+const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 =>
+  state.models.length === 0 && state.toolSources.length === 0
+    ? EMPTY_CONNECTIONS
+    : {
+        schema: "ConnectionSnapshotV1",
+        authorityId: "local",
+        status: "ready",
+        models: state.models.map(modelSummary),
+        toolSources: state.toolSources.map(toolSourceSummary),
+        generation: authorityRevision(state),
+      };
 
 export const createLocalConnections = ({
   database,
   credentials,
   probe = createHttpUpstreamProbe(),
+  toolProbe = createHttpToolSourceProbe(),
   verifyDatabaseIdentity = () => undefined,
   now = () => new Date(),
   newId = randomUUID,
@@ -156,8 +168,7 @@ export const createLocalConnections = ({
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, ConnectionResultV1>();
 
-  const currentRows = (): readonly ModelConnectionRow[] => listModelConnections(database);
-  const currentRevision = (rows: readonly ModelConnectionRow[]): number => rows.reduce((highest, row) => Math.max(highest, row.revision), 0);
+  const currentState = (): AuthorityState => readAuthorityState(database);
 
   /**
    * A plan dies on whichever clock reaches its end first.
@@ -192,6 +203,11 @@ export const createLocalConnections = ({
     return run;
   };
 
+  const stagedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined }; readonly drop: () => void }[] => [
+    ...listStagedModelConnections(database).map((row) => ({ row, drop: () => deleteStagedModelConnection(database, row.connectionId) })),
+    ...listStagedToolConnections(database).map((row) => ({ row, drop: () => deleteStagedToolConnection(database, row.connectionId) })),
+  ];
+
   /**
    * Clears the unfinished writes of a previous run.
    *
@@ -205,14 +221,14 @@ export const createLocalConnections = ({
    * live connection still needs.
    */
   const clearStagedWrites = async (): Promise<void> => {
-    for (const row of listStagedModelConnections(database)) {
+    for (const { row, drop } of stagedRows()) {
       // A row this pass cannot clear is left for the next attempt rather than
       // failing the daemon. Nothing reads a staging row, so keeping it costs the
       // owner nothing.
       try {
         const derived = row.credentialKind === "api_key" ? credentialLocator(row.connectionId, "api_key", row.generation).account : undefined;
         if (row.credentialLocator !== undefined && row.credentialLocator === derived) await credentials.remove({ kind: "api_key", account: row.credentialLocator });
-        deleteStagedModelConnection(database, row.connectionId);
+        drop();
       } catch { /* retried at the next attempt */ }
     }
   };
@@ -227,60 +243,44 @@ export const createLocalConnections = ({
    * cleared at the next call in the same way as debris from the last run.
    */
   const ensureRecovered = async (): Promise<void> => {
-    if (listStagedModelConnections(database).length === 0) return;
+    if (stagedRows().length === 0) return;
     await serialize(clearStagedWrites);
   };
 
   /** The settled outcome of a plan that is already in the database. */
   const settledResult = (planId: string, planDigest: string): ConnectionResultV1 | undefined => {
-    const row = findModelConnectionByPlan(database, planId);
+    const row = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
     if (row === undefined || row.lifecycleState === "staging") return undefined;
     // The durable record answers only for the change the owner confirmed. A row
     // carrying some other digest under this identifier is not this change.
     if (row.planDigest !== planDigest) return rejectedResult(planId, "invalid_confirmation");
-    const rows = currentRows();
-    return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: currentRevision(rows), currentStateDigest: stateDigest(rows) };
+    const state = currentState();
+    return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
   };
 
-  return {
-    snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
-      await ensureRecovered();
-      dropExpired(elapsedMs(), now().getTime());
-      const rows = currentRows();
-      return snapshotOf(rows.map(modelSummary), currentRevision(rows));
-    },
-
-    prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {
-      await ensureRecovered();
-      const at = now();
-      dropExpired(elapsedMs(), at.getTime());
-      const planId = newId();
-      if (command.kind !== "add_model") return rejectedPlan(planId, "unsupported_in_c0");
-
+  /**
+   * The change the owner asked for, as Connect will record it.
+   *
+   * Nothing here writes. It either returns a draft, its redacted command and
+   * the lines the owner is shown, or the one reason the change was refused.
+   */
+  const planned = (command: AddCommandV1, secret: string | undefined): { readonly draft: ConnectionDraft; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" } => {
+    if (command.kind === "add_model") {
       const provider = command.provider.trim();
-      const endpoint = normalizedEndpoint(command.endpoint.trim());
-      if (provider.length === 0 || provider.length > maximumProviderLength) return rejectedPlan(planId, "invalid_command");
-      if (endpoint === undefined) return rejectedPlan(planId, "invalid_command");
-      const label = (command.label ?? defaultLabel(provider, endpoint)).trim();
-      if (label.length === 0 || label.length > maximumLabelLength) return rejectedPlan(planId, "invalid_command");
-      // Surrounding whitespace is refused rather than trimmed: the credential
-      // store must hand back the exact bytes it was given, and a secret nobody
-      // meant to type a space into is more likely a paste accident than a key.
-      if (command.credential.kind === "api_key" && (command.credential.value.length === 0 || command.credential.value.trim() !== command.credential.value)) return rejectedPlan(planId, "invalid_command");
-      const secret = command.credential.kind === "api_key" ? command.credential.value : undefined;
-      if (carriesSecret(secret, [provider, endpoint, label, command.endpoint])) return rejectedPlan(planId, "invalid_command");
-      if (findModelConnectionByEndpoint(database, endpoint) !== undefined) return rejectedPlan(planId, "conflict");
+      const endpoint = normalizedAddress(command.endpoint.trim());
+      if (provider.length === 0 || provider.length > maximumProviderLength) return { reason: "invalid_command" };
+      if (endpoint === undefined) return { reason: "invalid_command" };
+      const label = (command.label ?? defaultModelLabel(provider, endpoint)).trim();
+      if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
+      if (carriesSecret(secret, [provider, endpoint, label, command.endpoint])) return { reason: "invalid_command" };
+      if (findModelConnectionByEndpoint(database, endpoint) !== undefined) return { reason: "conflict" };
       // An unfinished write still holds the one endpoint. Saying so now is
       // truthful; a ready plan that cannot be applied is not.
-      if (listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return rejectedPlan(planId, "conflict");
-
-      const rows = currentRows();
-      const expectedSourceDigest = stateDigest(rows);
-      const redacted: RedactedConnectionCommandV1 = { kind: "add_model", provider, endpoint, label, credential: { kind: command.credential.kind } };
-      const expiresAtMs = at.getTime() + planTimeToLiveMs;
-      const expiresAt = new Date(expiresAtMs).toISOString();
-      const changeSummary = {
-        redactedChanges: [
+      if (listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
+      return {
+        draft: { kind: "add_model", provider, endpoint, label },
+        command: { kind: "add_model", provider, endpoint, label, credential: { kind: command.credential.kind } },
+        changes: [
           `add model connection ${label}`,
           `provider ${provider}`,
           `endpoint ${endpoint}`,
@@ -288,18 +288,66 @@ export const createLocalConnections = ({
           "check the endpoint answers before saving anything",
         ],
       };
-      const planDigest = digest(JSON.stringify({ planId, command: redacted, expiresAt, expectedGeneration: currentRevision(rows), expectedSourceDigest, changeSummary }));
+    }
+    // Only the tool protocol this product can actually read is offered. A plan
+    // for a protocol nothing implements would be a promise Connect cannot keep.
+    if (command.protocol !== "mcp") return { reason: "unsupported_in_c0" };
+    const source = normalizedAddress(command.source.trim());
+    if (source === undefined) return { reason: "invalid_command" };
+    const label = (command.label ?? defaultSourceLabel(source)).trim();
+    if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
+    if (carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
+    if (findToolConnectionBySource(database, source) !== undefined) return { reason: "conflict" };
+    if (listStagedToolConnections(database).some((row) => row.source === source)) return { reason: "conflict" };
+    return {
+      draft: { kind: "add_tool_source", protocol: "mcp", source, label },
+      command: { kind: "add_tool_source", protocol: "mcp", source, label, credential: { kind: command.credential.kind } },
+      changes: [
+        `add tool source ${label}`,
+        `address ${source}`,
+        command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : "no credential is stored",
+        "read the list of tools the source offers before saving anything",
+      ],
+    };
+  };
+
+  return {
+    snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
+      await ensureRecovered();
+      dropExpired(elapsedMs(), now().getTime());
+      return snapshotOf(currentState());
+    },
+
+    prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {
+      await ensureRecovered();
+      const at = now();
+      dropExpired(elapsedMs(), at.getTime());
+      const planId = newId();
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source") return rejectedPlan(planId, "unsupported_in_c0");
+      // Surrounding whitespace is refused rather than trimmed: the credential
+      // store must hand back the exact bytes it was given, and a secret nobody
+      // meant to type a space into is more likely a paste accident than a key.
+      if (command.credential.kind === "api_key" && (command.credential.value.length === 0 || command.credential.value.trim() !== command.credential.value)) return rejectedPlan(planId, "invalid_command");
+      const secret = command.credential.kind === "api_key" ? command.credential.value : undefined;
+
+      const outcome = planned(command, secret);
+      if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
+
+      const state = currentState();
+      const expectedSourceDigest = authorityDigest(state);
+      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      const expiresAt = new Date(expiresAtMs).toISOString();
+      const changeSummary = { redactedChanges: outcome.changes };
+      const planDigest = digest(JSON.stringify({ planId, command: outcome.command, expiresAt, expectedGeneration: authorityRevision(state), expectedSourceDigest, changeSummary }));
       pending.set(planId, {
         planId,
         planDigest,
         deadlineMs: elapsedMs() + planTimeToLiveMs,
         issuedAtMs: at.getTime(),
         expiresAtMs,
-        command: redacted,
+        command: outcome.command,
         expectedSourceDigest,
-        provider,
-        endpoint,
-        label,
+        draft: outcome.draft,
         credentialKind: command.credential.kind,
         secret,
       });
@@ -307,10 +355,10 @@ export const createLocalConnections = ({
         schema: "ConnectionPlanV1",
         planId,
         status: "ready",
-        command: redacted,
+        command: outcome.command,
         planDigest,
         expiresAt,
-        expectedGeneration: currentRevision(rows),
+        expectedGeneration: authorityRevision(state),
         expectedSourceDigest,
         changeSummary,
       };
@@ -339,8 +387,8 @@ export const createLocalConnections = ({
         if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
         if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
 
-        const rows = currentRows();
-        if (stateDigest(rows) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+        const state = currentState();
+        if (authorityDigest(state) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
         // A staging row the last attempt could not clear still holds the unique
         // index on this upstream. Left alone it would turn every later attempt
@@ -356,47 +404,44 @@ export const createLocalConnections = ({
         const generation = 1;
         const locator = plan.credentialKind === "api_key" ? credentialLocator(connectionId, "api_key", generation) : undefined;
         const stamp = at.toISOString();
-        const staged: ModelConnectionRow = {
-          connectionId,
-          provider: plan.provider,
-          endpoint: plan.endpoint,
-          label: plan.label,
-          enabled: true,
-          generation,
-          lifecycleState: "staging",
-          credentialKind: plan.credentialKind,
-          credentialLocator: locator?.account,
-          accountLabel: undefined,
+        const write = connectionWrite(plan.draft, {
+          database,
+          models: probe,
+          tools: toolProbe,
           planId,
           planDigest: plan.planDigest,
-          revision: nextModelConnectionRevision(database),
-        };
+          connectionId,
+          generation,
+          revision: nextAuthorityRevision(database),
+          credentialKind: plan.credentialKind,
+          credentialLocator: locator?.account,
+        });
         // The row names the credential before the credential exists. Everything
         // after this point is recoverable: the staging row is the durable record
         // of what to remove.
-        insertStagedModelConnection(database, staged, stamp);
+        write.stage(stamp);
         let verified = false;
         try {
           if (locator !== undefined && plan.secret !== undefined) await credentials.put(locator, plan.secret);
-          // The endpoint is asked, with the material as it was stored, before
-          // the owner is told their agents can use this model.
+          // The upstream is asked, with the material as it was stored, before
+          // the owner is told their agents can use it.
           const stored = locator === undefined ? undefined : await credentials.read(locator);
-          verified = (locator === undefined || stored !== undefined) && await probe.checkModelEndpoint(plan.endpoint, stored);
-          if (verified) settleStagedModelConnection(database, connectionId, stamp);
+          verified = (locator === undefined || stored !== undefined) && await write.verify(stored);
+          if (verified) write.settle(stamp);
         } catch (error) {
           // A cleanup that itself fails is not discarded: the staging row stays,
           // so the next start recovers it, and the owner is told the real cause
           // rather than the second failure.
           try {
             if (locator !== undefined) await credentials.remove(locator);
-            deleteModelConnectionByPlan(database, planId);
+            write.discard();
           } catch { /* the staging row is the durable retry */ }
           throw error;
         }
         if (!verified) {
           try {
             if (locator !== undefined) await credentials.remove(locator);
-            deleteModelConnectionByPlan(database, planId);
+            write.discard();
           } catch { /* the staging row is the durable retry */ }
           pending.delete(planId);
           const failed = rejectedResult(planId, "verification_failed");
@@ -408,16 +453,14 @@ export const createLocalConnections = ({
         // Nothing that can fail runs after the change is durable. The answer is
         // built from what was just written, so a read that fails now cannot turn
         // a saved change into a reported failure.
-        // The new row is the newest write, so it belongs at the end of the list
-        // the database itself reads back in creation order.
-        const applied: readonly ModelConnectionRow[] = [...rows, { ...staged, lifecycleState: "connected" }];
+        const applied = write.appliedState(state);
         return {
           schema: "ConnectionResultV1",
           status: "applied",
           planId,
           planDigest: plan.planDigest,
-          currentGeneration: currentRevision(applied),
-          currentStateDigest: stateDigest(applied),
+          currentGeneration: authorityRevision(applied),
+          currentStateDigest: authorityDigest(applied),
         };
       });
     },

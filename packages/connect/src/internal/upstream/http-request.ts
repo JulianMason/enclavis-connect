@@ -16,7 +16,8 @@ import { request as secureRequest } from "node:https";
  */
 export interface OutboundResponse {
   readonly status: number;
-  readonly contentType: string;
+  /** Header names lower-cased; repeated headers joined with ", ". */
+  readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
 }
 
@@ -27,14 +28,26 @@ export interface OutboundRequest {
   readonly body?: string;
   readonly timeoutMs: number;
   readonly maximumBytes: number;
+  /**
+   * Ends the read early once the answer is complete.
+   *
+   * A server that answers over an event stream may hold the connection open
+   * after it has said everything the caller asked for. Without this the call
+   * would wait for a close that never comes and fail on time instead.
+   */
+  readonly complete?: (soFar: string) => boolean;
 }
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maximumBytes }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maximumBytes, complete }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new Error("the address is not a URL")); return; }
     if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new Error("only HTTP addresses can be called")); return; }
 
+    // One answer only. Ending a stream early destroys the request, and a
+    // destroyed request raises afterwards; that raise must not overturn an
+    // answer this call already gave.
+    let settled = false;
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     const request = send(
       {
@@ -46,32 +59,42 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
         headers: { ...headers, ...(body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) }) },
       },
       (response) => {
-        const chunks: Buffer[] = [];
+        const received: Record<string, string> = {};
+        for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
+        let text = "";
         let read = 0;
+        const answer = (): void => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(deadline);
+          resolve({ status: response.statusCode ?? 0, headers: received, body: text });
+        };
         response.on("data", (chunk: Buffer) => {
           read += chunk.byteLength;
           // An upstream that never stops answering must not exhaust memory, so
           // the read stops at the cap and the call fails rather than truncating
           // into something that might still parse.
-          if (read > maximumBytes) { response.destroy(); request.destroy(); reject(new Error("the answer was larger than this call accepts")); return; }
-          chunks.push(chunk);
+          if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
+          text += chunk.toString("utf8");
+          if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
         });
-        response.on("end", () => {
-          clearTimeout(deadline);
-          resolve({
-            status: response.statusCode ?? 0,
-            contentType: String(response.headers["content-type"] ?? ""),
-            body: Buffer.concat(chunks).toString("utf8"),
-          });
-        });
-        response.on("error", (error) => { clearTimeout(deadline); reject(error); });
+        response.on("end", answer);
+        response.on("error", fail);
       },
     );
+
+    function fail(error: Error): void {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      reject(error);
+    }
 
     // Two clocks: one for a socket that goes quiet, and one for the whole call,
     // so an upstream that answers one slow byte at a time still ends.
     const deadline = setTimeout(() => request.destroy(new Error("the address did not answer in time")), timeoutMs);
     request.setTimeout(timeoutMs, () => request.destroy(new Error("the address did not answer in time")));
-    request.on("error", (error) => { clearTimeout(deadline); reject(error); });
+    request.on("error", fail);
+
     request.end(body ?? undefined);
   });

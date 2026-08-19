@@ -1,23 +1,26 @@
 import { sendOutbound } from "./http-request.js";
 
 /**
- * The one outbound check of a model upstream.
+ * The one outbound reader of a model upstream.
  *
  * Connect tells the owner their agents can use a model. That sentence is only
  * true if the endpoint answered and accepted the credential, so the claim is
  * measured before it is made rather than inferred from a successful local
- * write.
+ * write. The same call returns what the upstream serves, because a list that
+ * proves the connection is also the catalogue the owner then sees.
  */
 export interface UpstreamProbe {
-  /** True when the endpoint answered as an OpenAI-compatible model list. */
-  checkModelEndpoint(endpoint: string, secret: string | undefined): Promise<boolean>;
+  /** The models the endpoint serves, or nothing when it did not answer as one. */
+  listModels(endpoint: string, secret: string | undefined): Promise<readonly string[] | undefined>;
 }
 
 const probeTimeoutMs = 8_000;
 const maximumProbeBytes = 256 * 1024;
+const maximumModelKeyLength = 256;
+const maximumModels = 512;
 
 export const createHttpUpstreamProbe = (): UpstreamProbe => ({
-  checkModelEndpoint: async (endpoint, secret) => {
+  listModels: async (endpoint, secret) => {
     try {
       const response = await sendOutbound({
         url: `${endpoint}/models`,
@@ -28,11 +31,22 @@ export const createHttpUpstreamProbe = (): UpstreamProbe => ({
       });
       // A redirect is a refusal here, not something to follow: it would send the
       // owner's key to an address they never approved.
-      if (response.status < 200 || response.status > 299) return false;
+      if (response.status < 200 || response.status > 299) return undefined;
       const value: unknown = JSON.parse(response.body);
-      return typeof value === "object" && value !== null && Array.isArray((value as { data?: unknown }).data);
+      if (typeof value !== "object" || value === null) return undefined;
+      const listed = (value as { data?: unknown }).data;
+      if (!Array.isArray(listed) || listed.length > maximumModels) return undefined;
+      const models: string[] = [];
+      for (const entry of listed) {
+        const id: unknown = typeof entry === "object" && entry !== null ? (entry as { id?: unknown }).id : undefined;
+        // A model this product cannot name is not silently dropped: half a list
+        // would read as the whole one.
+        if (typeof id !== "string" || id.length === 0 || id.length > maximumModelKeyLength) return undefined;
+        models.push(id);
+      }
+      return models;
     } catch {
-      return false;
+      return undefined;
     }
   },
 });

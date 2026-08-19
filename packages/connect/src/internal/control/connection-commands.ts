@@ -1,5 +1,5 @@
 import type { Connections } from "../../connections/index.js";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1 } from "../../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 
 /**
@@ -29,7 +29,7 @@ const parseCredential = (value: unknown): ConnectionCredentialInputV1 | undefine
   return undefined;
 };
 
-const toolProtocols = ["mcp", "openapi", "graphql", "discovery", "website", "custom"] as const;
+const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "discovery", "website", "custom"];
 
 /**
  * Reads one closed-union command out of an untrusted body.
@@ -49,10 +49,15 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
         ? { kind: "add_model", provider: value.provider, endpoint: value.endpoint, credential }
         : { kind: "add_model", provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
     }
-    case "add_tool_source":
-      return text(value.source) && toolProtocols.includes(value.protocol as (typeof toolProtocols)[number])
-        ? { kind: "add_tool_source", protocol: value.protocol as (typeof toolProtocols)[number], source: value.source }
-        : undefined;
+    case "add_tool_source": {
+      const credential = parseCredential(value.credential);
+      if (!text(value.source) || credential === undefined || !toolProtocols.includes(value.protocol as ToolProtocolV1)) return undefined;
+      if (value.label !== undefined && !text(value.label)) return undefined;
+      const protocol = value.protocol as ToolProtocolV1;
+      return value.label === undefined
+        ? { kind: "add_tool_source", protocol, source: value.source, credential }
+        : { kind: "add_tool_source", protocol, source: value.source, label: value.label, credential };
+    }
     case "reauthorize":
     case "enable":
     case "disable":

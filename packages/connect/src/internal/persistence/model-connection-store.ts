@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionModelSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionModelSummaryV1, ResourceSummaryV1 } from "../../contracts/types.js";
 
 /**
  * The typed reader and writer for `model_connections`.
@@ -86,13 +86,6 @@ export const findModelConnectionByEndpoint = (db: DatabaseSync, endpoint: string
   return raw === undefined ? undefined : toRow(raw);
 };
 
-/** The next authority revision. Allocated inside the same write as the row. */
-export const nextModelConnectionRevision = (db: DatabaseSync): number => {
-  const highest = Number((db.prepare("SELECT COALESCE(MAX(revision), 0) AS highest FROM model_connections").get() as { highest?: number }).highest ?? 0);
-  if (!Number.isSafeInteger(highest)) throw new Error("connectd read a model connection revision outside the safe integer range");
-  return highest + 1;
-};
-
 /** The durable record of one applied plan. This is what answers a retry after a restart. */
 export const findModelConnectionByPlan = (db: DatabaseSync, planId: string): ModelConnectionRow | undefined => {
   const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE plan_id = ?`).get(planId) as unknown as RawRow | undefined;
@@ -166,4 +159,57 @@ export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 
   label: row.label,
   enabled: row.enabled,
   generation: row.generation,
+});
+
+/** One model a connected upstream said it serves, at one generation of that connection. */
+export interface CatalogueModelRow {
+  readonly connectionId: string;
+  readonly connectionGeneration: number;
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+}
+
+/**
+ * Replaces everything this upstream serves.
+ *
+ * An upstream that dropped a model must stop offering it here, so the old rows
+ * go before the new ones arrive rather than being merged with them.
+ */
+export const replaceCatalogueModels = (db: DatabaseSync, connectionId: string, models: readonly CatalogueModelRow[], at: string): void => {
+  db.prepare("DELETE FROM model_catalogue WHERE connection_id = ?").run(connectionId);
+  const insert = db.prepare(
+    "INSERT INTO model_catalogue (connection_id, connection_generation, operation_key, label, description, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+  for (const model of models) insert.run(model.connectionId, model.connectionGeneration, model.operationKey, model.label, model.description, at);
+};
+
+/** Everything every settled upstream serves, in one list, for the catalogue projection. */
+export const listCatalogueModels = (db: DatabaseSync): readonly CatalogueModelRow[] =>
+  (db.prepare(
+    "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
+    + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
+    + " AND model_connections.generation = model_catalogue.connection_generation"
+    + " WHERE model_connections.lifecycle_state <> 'staging' AND model_connections.enabled = 1"
+    + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
+  ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
+    .map((raw) => ({
+      connectionId: raw.connection_id,
+      connectionGeneration: Number(raw.connection_generation),
+      operationKey: raw.operation_key,
+      label: raw.label,
+      description: raw.description,
+    }));
+
+export const catalogueModelSummary = (row: CatalogueModelRow): ResourceSummaryV1 => ({
+  address: {
+    schema: "ResourceAddressV1",
+    authorityId: "local",
+    connectionId: row.connectionId,
+    connectionGeneration: row.connectionGeneration,
+    resourceKind: "model",
+    operationKey: row.operationKey,
+  },
+  label: row.label,
+  description: row.description,
 });

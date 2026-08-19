@@ -34,7 +34,7 @@ describe("the outbound model check", () => {
   it("accepts an endpoint that answers with a model list, and sends the key to it", async () => {
     const server = await upstream(() => ({ status: 200, body: modelList }));
     try {
-      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${server.origin}/v1`, "probe-key")).resolves.toBe(true);
+      await expect(createHttpUpstreamProbe().listModels(`${server.origin}/v1`, "probe-key")).resolves.toEqual(["qwen2.5:7b-instruct"]);
       expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key" }]);
     } finally { await server.close(); }
   });
@@ -44,18 +44,18 @@ describe("the outbound model check", () => {
     const talkative = await upstream(() => ({ status: 200, body: JSON.stringify({ models: ["not the openai shape"] }) }));
     const probe = createHttpUpstreamProbe();
     try {
-      await expect(probe.checkModelEndpoint(`${refusing.origin}/v1`, "wrong-key")).resolves.toBe(false);
-      await expect(probe.checkModelEndpoint(`${talkative.origin}/v1`, undefined)).resolves.toBe(false);
+      await expect(probe.listModels(`${refusing.origin}/v1`, "wrong-key")).resolves.toBeUndefined();
+      await expect(probe.listModels(`${talkative.origin}/v1`, undefined)).resolves.toBeUndefined();
     } finally { await refusing.close(); await talkative.close(); }
     // Nothing is listening on that port once both servers have closed.
-    await expect(probe.checkModelEndpoint(`${refusing.origin}/v1`, undefined)).resolves.toBe(false);
+    await expect(probe.listModels(`${refusing.origin}/v1`, undefined)).resolves.toBeUndefined();
   });
 
   it("does not follow a redirect, so the key never reaches an address the owner did not approve", async () => {
     const elsewhere = await upstream(() => ({ status: 200, body: modelList }));
     const redirecting = await upstream(() => ({ status: 302, body: "", headers: { location: `${elsewhere.origin}/v1/models` } }));
     try {
-      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${redirecting.origin}/v1`, "redirect-key")).resolves.toBe(false);
+      await expect(createHttpUpstreamProbe().listModels(`${redirecting.origin}/v1`, "redirect-key")).resolves.toBeUndefined();
       // The second address was never called, so it never saw the key.
       expect(elsewhere.requests).toEqual([]);
     } finally { await redirecting.close(); await elsewhere.close(); }
@@ -65,7 +65,7 @@ describe("the outbound model check", () => {
     const flood = JSON.stringify({ object: "list", data: [{ id: "x".repeat(512 * 1024) }] });
     const server = await upstream(() => ({ status: 200, body: flood }));
     try {
-      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${server.origin}/v1`, undefined)).resolves.toBe(false);
+      await expect(createHttpUpstreamProbe().listModels(`${server.origin}/v1`, undefined)).resolves.toBeUndefined();
     } finally { await server.close(); }
   });
 
@@ -80,12 +80,12 @@ describe("the outbound model check", () => {
     try {
       const script = `
         const { createHttpUpstreamProbe } = await import(${JSON.stringify(new URL("../../packages/connect/dist/internal/upstream/model-probe.js", import.meta.url).pathname)});
-        process.stdout.write(String(await createHttpUpstreamProbe().checkModelEndpoint(${JSON.stringify(`${server.origin}/v1`)}, undefined)));
+        process.stdout.write(String(await createHttpUpstreamProbe().listModels(${JSON.stringify(`${server.origin}/v1`)}, undefined)));
       `;
       // The child is awaited rather than run synchronously: a blocked parent
       // cannot serve the very request the child is making.
       const { stdout } = await promisify(execFile)(process.execPath, ["--jitless", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
-      expect(stdout).toBe("true");
+      expect(stdout).toBe("qwen2.5:7b-instruct");
       // Control: the same runtime, the same script shape, against a port that
       // answers nothing, so a pass above cannot come from the runner alone.
       expect(server.requests).toHaveLength(1);

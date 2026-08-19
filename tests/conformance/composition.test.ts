@@ -157,7 +157,7 @@ const recordingStore = (): CredentialStore & { readonly writes: CredentialLocato
  * outbound check is stubbed. The test that is about the check uses its own stub
  * that refuses, and proves nothing is saved when it does.
  */
-const reachableUpstream = { checkModelEndpoint: async (): Promise<boolean> => true };
+const reachableUpstream = { listModels: async (): Promise<readonly string[]> => ["stub-model"] };
 
 const isolatedDataDirectory = (): string => {
   const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-model-"));
@@ -431,7 +431,7 @@ describe("an interrupted model connection write", () => {
     const store = recordingStore();
     let answers = false;
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: store, probe: { checkModelEndpoint: async () => answers } });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: { listModels: async () => (answers ? ["stub-model"] : undefined) } });
       const refused = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "unverified-key" } }));
       await expect(owner.apply(refused.planId, approve(refused))).resolves.toMatchObject({ status: "rejected", reason: "verification_failed" });
       // The key was written to reach the upstream, so it must be taken back out
