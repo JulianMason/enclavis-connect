@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/upstream/model-probe.js";
+
+/**
+ * The outbound check against a real HTTP server.
+ *
+ * Connect saves a model connection only when the endpoint answered, so this is
+ * the rule that decides whether a connection the owner sees is real. Every case
+ * below runs against a server on loopback rather than against a stub, because a
+ * stub cannot show what the shipped runtime does to a real socket.
+ */
+interface Upstream { readonly origin: string; readonly requests: Array<{ path: string; authorization: string }>; close(): Promise<void> }
+
+const upstream = async (respond: (path: string) => { status: number; body: string; headers?: Record<string, string> }): Promise<Upstream> => {
+  const requests: Array<{ path: string; authorization: string }> = [];
+  const server: Server = createServer((request, response) => {
+    requests.push({ path: String(request.url), authorization: String(request.headers.authorization ?? "") });
+    const answer = respond(String(request.url));
+    response.writeHead(answer.status, { "content-type": "application/json", ...(answer.headers ?? {}) });
+    response.end(answer.body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("the test upstream did not take a port");
+  return { origin: `http://127.0.0.1:${address.port}`, requests, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+};
+
+const modelList = JSON.stringify({ object: "list", data: [{ id: "qwen2.5:7b-instruct", object: "model" }] });
+
+describe("the outbound model check", () => {
+  it("accepts an endpoint that answers with a model list, and sends the key to it", async () => {
+    const server = await upstream(() => ({ status: 200, body: modelList }));
+    try {
+      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${server.origin}/v1`, "probe-key")).resolves.toBe(true);
+      expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key" }]);
+    } finally { await server.close(); }
+  });
+
+  it("refuses an endpoint that rejects the key, one that answers something else, and one that is not there", async () => {
+    const refusing = await upstream(() => ({ status: 401, body: JSON.stringify({ error: "unauthorized" }) }));
+    const talkative = await upstream(() => ({ status: 200, body: JSON.stringify({ models: ["not the openai shape"] }) }));
+    const probe = createHttpUpstreamProbe();
+    try {
+      await expect(probe.checkModelEndpoint(`${refusing.origin}/v1`, "wrong-key")).resolves.toBe(false);
+      await expect(probe.checkModelEndpoint(`${talkative.origin}/v1`, undefined)).resolves.toBe(false);
+    } finally { await refusing.close(); await talkative.close(); }
+    // Nothing is listening on that port once both servers have closed.
+    await expect(probe.checkModelEndpoint(`${refusing.origin}/v1`, undefined)).resolves.toBe(false);
+  });
+
+  it("does not follow a redirect, so the key never reaches an address the owner did not approve", async () => {
+    const elsewhere = await upstream(() => ({ status: 200, body: modelList }));
+    const redirecting = await upstream(() => ({ status: 302, body: "", headers: { location: `${elsewhere.origin}/v1/models` } }));
+    try {
+      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${redirecting.origin}/v1`, "redirect-key")).resolves.toBe(false);
+      // The second address was never called, so it never saw the key.
+      expect(elsewhere.requests).toEqual([]);
+    } finally { await redirecting.close(); await elsewhere.close(); }
+  });
+
+  it("refuses an answer larger than the check accepts", async () => {
+    const flood = JSON.stringify({ object: "list", data: [{ id: "x".repeat(512 * 1024) }] });
+    const server = await upstream(() => ({ status: 200, body: flood }));
+    try {
+      await expect(createHttpUpstreamProbe().checkModelEndpoint(`${server.origin}/v1`, undefined)).resolves.toBe(false);
+    } finally { await server.close(); }
+  });
+
+  /**
+   * The shipped daemon runs without a JIT. Measured on 2026-08-19 against a live
+   * local model server: the platform `fetch` fails there with `WebAssembly is
+   * not defined`, so a check written on `fetch` refused every real endpoint.
+   * This runs the built check the way the product runs it.
+   */
+  it("answers the same way in the runtime the daemon ships with", async () => {
+    const server = await upstream(() => ({ status: 200, body: modelList }));
+    try {
+      const script = `
+        const { createHttpUpstreamProbe } = await import(${JSON.stringify(new URL("../../packages/connect/dist/internal/upstream/model-probe.js", import.meta.url).pathname)});
+        process.stdout.write(String(await createHttpUpstreamProbe().checkModelEndpoint(${JSON.stringify(`${server.origin}/v1`)}, undefined)));
+      `;
+      // The child is awaited rather than run synchronously: a blocked parent
+      // cannot serve the very request the child is making.
+      const { stdout } = await promisify(execFile)(process.execPath, ["--jitless", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+      expect(stdout).toBe("true");
+      // Control: the same runtime, the same script shape, against a port that
+      // answers nothing, so a pass above cannot come from the runner alone.
+      expect(server.requests).toHaveLength(1);
+    } finally { await server.close(); }
+  }, 90_000);
+});

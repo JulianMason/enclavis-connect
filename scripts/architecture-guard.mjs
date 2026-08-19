@@ -37,6 +37,11 @@ for (const file of sourceFiles) {
 const lifecycleOwners = sourceFiles.filter(({ rel: path, content }) => path.startsWith("apps/") && /launchctl|LaunchAgent|plist_for|plist\(/i.test(content));
 if (lifecycleOwners.length !== 1 || lifecycleOwners[0]?.rel !== "apps/daemon/src/lifecycle.ts") failures.push(`expected exactly one production lifecycle owner at apps/daemon/src/lifecycle.ts; found ${lifecycleOwners.map((file) => file.rel).join(", ") || "none"}`);
 const compositionFiles = sourceFiles.filter(({ rel: path, content }) => path !== "tests/conformance/guards.test.ts" && /export const composeProductionHost\s*=/.test(content));
+// The tests allowed to reach a private seam, named once so the exception stays
+// visible. Each one is about a rule that lives inside the seam and has no public
+// surface: composition, host lifecycle ownership, and the outbound check that
+// decides whether a model connection is real.
+const seamTests = ["tests/conformance/composition.test.ts", "tests/conformance/lifecycle-ownership.test.ts", "tests/conformance/upstream-probe.test.ts"];
 if (compositionFiles.length !== 1 || compositionFiles[0].rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`expected exactly one composition definition at packages/connect/src/internal/composition/compose.ts; found ${compositionFiles.map((file) => file.rel).join(", ") || "none"}`);
 for (const file of sourceFiles) {
   if (file.rel === "tests/conformance/guards.test.ts") continue;
@@ -47,10 +52,10 @@ for (const file of sourceFiles) {
   if (file.rel === "packages/connect/src/cli.ts" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: CLI duplicates daemon lifecycle ownership`);
   if (/composeProductionHost\s*=|function composeProductionHost/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: second composition root`);
   if (/new DatabaseSync|CREATE TABLE|connect_metadata/i.test(file.content) && file.rel.startsWith("packages/connect/src/") && !file.rel.startsWith("packages/connect/src/internal/persistence/") && file.rel !== "packages/connect/src/internal/lifecycle/owner-lock.ts") failures.push(`${file.rel}: durable database ownership or unplanned table outside persistence seam`);
-  if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "apps/daemon/src/lifecycle.ts" && !["tests/conformance/composition.test.ts", "tests/conformance/lifecycle-ownership.test.ts"].includes(file.rel)) failures.push(`${file.rel}: internal import crosses the private composition boundary`);
+  if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "apps/daemon/src/lifecycle.ts" && !seamTests.includes(file.rel)) failures.push(`${file.rel}: internal import crosses the private composition boundary`);
   if (/from ["']@enclavis\/connect\/(connections|catalogue|agent-access)/.test(file.content) && file.rel.startsWith("apps/")) failures.push(`${file.rel}: host imports product implementation directly`);
   if (/Clavis|Gateway|UAL|private package registry/.test(file.content) && !file.rel.startsWith("scripts/source") && !file.rel.startsWith("tests/")) failures.push(`${file.rel}: private/legacy dependency vocabulary in implementation`);
-  if (file.rel.startsWith("tests/") && !["tests/conformance/composition.test.ts", "tests/conformance/lifecycle-ownership.test.ts"].includes(file.rel) && (/\/src\/internal\//.test(file.content) || /empty-owner/.test(file.content) || /packages\/connect\/src\/(connections|catalogue|agent-access)\//.test(file.content))) failures.push(`${file.rel}: ordinary conformance test enters a source/private seam`);
+  if (file.rel.startsWith("tests/") && !seamTests.includes(file.rel) && (/\/src\/internal\//.test(file.content) || /empty-owner/.test(file.content) || /packages\/connect\/src\/(connections|catalogue|agent-access)\//.test(file.content))) failures.push(`${file.rel}: ordinary conformance test enters a source/private seam`);
   if (file.rel.includes("/src/") && /@enclavis\/connect\/daemon|from ["'][^"']*\/daemon["']/.test(file.content) && file.rel !== "apps/daemon/src/main.ts") failures.push(`${file.rel}: daemon is a forbidden public/import surface`);
 }
 const compositionEntrants = sourceFiles.filter(({ rel: path, content }) => path !== "scripts/architecture-guard.mjs" && path !== "tests/conformance/guards.test.ts" && /from ["'][^"']*internal\/composition\//.test(content)).map((file) => file.rel).filter((path) => path !== "packages/connect/src/internal/composition/compose.ts");
