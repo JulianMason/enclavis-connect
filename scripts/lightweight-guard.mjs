@@ -91,6 +91,26 @@ const walkScripts = (directory) => {
   }
 };
 walkScripts(join(root, "scripts"));
+// Fix 5: mask string literals and line comments before scanning, so an
+// occurrence of name( inside a comment or string is not treated as a second
+// call.  The mask is the same length as the original line, so positions still
+// line up.  Handle single quotes, double quotes and backticks, and treat a
+// backslash inside a string as escaping the next character.  This is a small
+// scanner over a simple grammar, not a JavaScript parser.
+const maskLine = (line) => {
+  let out = "", quote = null;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\") { out += "  "; i++; continue; }
+      if (c === quote) { out += " "; quote = null; continue; }
+      out += " ";
+    } else if (c === '"' || c === "'" || c === "`") { out += " "; quote = c; }
+    else if (c === "/" && line[i + 1] === "/") { out += " ".repeat(line.length - i); break; }
+    else out += c;
+  }
+  return out;
+};
 for (const path of scriptFiles) {
   const content = readFileSync(path, "utf8");
   const asyncNames = new Set([
@@ -98,25 +118,42 @@ for (const path of scriptFiles) {
     ...importedAsyncNames(path, content),
   ]);
   for (const name of asyncNames) {
-    const callPattern = new RegExp(`\\b${name}\\s*\\(`, "g");
+    // Fix 6b: accept the optional-call form name?.( as well as name(.
+    const callPattern = new RegExp(`\\b${name}(?:\\?\\.)?\\s*\\(`, "g");
     for (const [index, line] of content.split("\n").entries()) {
       // Line-level exclusion: if this line defines the async function, skip it
       // (the name( in "async function name(" or "const name = async" is the
       // definition, not a call).
       if (new RegExp(`(?:const|let)\\s+${name}\\s*=\\s*async|async\\s+function\\s+${name}\\s*\\(`).test(line)) continue;
       if (path.endsWith("/bounded-io.mjs") && /termination\s*\?\?=\s*terminateOwnedChild\s*\(/.test(line)) continue;
-      // Iterate every occurrence of name( on the line.  exec without the g
-      // flag returns only the first occurrence, so a line with an awaited call
-      // followed by an unawaited call to the same function passed: the first
-      // satisfied the await test and the second was never examined.  The
-      // exclusions are evaluated against the text before each occurrence, not
-      // the whole line, so a method call at one position does not exempt a
+      // Fix 5: scan the mask, not the original line, so an occurrence of name(
+      // inside a string literal or line comment is not treated as a call.  The
+      // mask has the same length as the line, so match.index lines up with the
+      // original.  Iterate every occurrence: exec without the g flag returns
+      // only the first, so a line with an awaited call followed by an
+      // unawaited call to the same function passed before this loop existed.
+      // The exclusions are evaluated against the text before each occurrence,
+      // not the whole line, so a method call at one position does not exempt a
       // direct call at another.
+      const mask = maskLine(line);
       callPattern.lastIndex = 0;
       let match;
-      while ((match = callPattern.exec(line)) !== null) {
-        const beforeCall = line.slice(0, match.index);
-        if (/[.?]\s*$/.test(beforeCall)) continue;  // method call: .name( or ?.name(
+      while ((match = callPattern.exec(mask)) !== null) {
+        const beforeCall = mask.slice(0, match.index);
+        // Fix 6a: test for a trailing dot only, not ?.  The test exists to
+        // skip obj.f() and obj?.f(); both end in a dot.  A ternary
+        // (condition ? f()) ends in ?, not ., and must be checked.
+        if (/\.\s*$/.test(beforeCall)) continue;  // method call: .name( or ?.name(
+        // Fix 6c: measured by removing this exclusion and running the guard
+        // over the repository.  One line failed: observe-public-ui.mjs:88,
+        // `close() { this.#fail(...) }` -- a method definition whose name
+        // matches an async `const close = async () =>` at line 182 of the same
+        // file.  The scanner does not track scope, so it reads the method
+        // definition as a call to the async function.  The exclusion stays
+        // because a call at the start of a line (beforeCall is empty) is
+        // ambiguous between a real unawaited call and a method definition whose
+        // name collides with an async name, and the false positive on the
+        // method definition is not acceptable.
         if (/^\s*(?:async\s+)?$/.test(beforeCall)) continue;  // line starts with name( or async name(
         if (/=>\s*$/.test(beforeCall)) continue;  // arrow body: => name(
         if (!/\bawait\s*$/.test(beforeCall) && !/\breturn\s*$/.test(beforeCall)) {
