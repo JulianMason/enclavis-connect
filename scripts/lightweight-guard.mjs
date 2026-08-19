@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { uiFiles } from "./ui-build-digest.mjs";
@@ -607,6 +607,70 @@ if (metadata) {
       }
     }
   }
+}
+
+// Fix 1: ask cargo whether the backstop actually fires, instead of asking a
+// regular expression a question only the compiler can answer.  The text rules
+// below (/*, r#, stringify!, macro_rules!, the backstop attribute exactly once,
+// compile_error exactly once, the ::core::compile_error! adjacency) were each
+// defeated at least once: whitespace before the bang (stringify !, macro_rules !),
+// a #[cfg(any())] mod hiding the stacked attribute, extern crate self as core
+// plus a sibling #[macro_export] macro, and a Cargo dependency keyed
+// core = { package = "..." } that redirects ::core to a decoy crate.
+// Whitespace, token trees, cfg-disabled items, extern prelude replacement and
+// the manifest are five different mechanisms, and a text rule sees none of them.
+//
+// The probe runs `cargo check --release --features wdio --offline` from
+// apps/desktop/src-tauri.  --offline matches the prerequisite the existing
+// `cargo metadata --offline --locked` call already imposes.  The guard passes
+// only if BOTH hold: the exit code is non-zero, AND stderr contains the exact
+// string `error: the wdio test feature must never be enabled in a non-debug
+// build`.  Exit code alone is not enough: deleting the wdio feature from the
+// manifest also gives a non-zero exit (cargo reports the feature is absent),
+// and an unrelated compile error gives a non-zero exit too; both must fail the
+// guard rather than satisfy it, and only the message assertion tells them from
+// a real backstop firing.
+//
+// The probe has build prerequisites, and they are real.  In a fresh clone it
+// exited 101 twice, which looks like a pass both times, for the wrong reason
+// both times: run 1, empty target dir, 21 seconds, `failed to run custom build
+// command for enclavis-connect-desktop` / `resource path
+// binaries/connectd-aarch64-apple-darwin doesn't exist`; run 2, after copying
+// the 120 MB sidecar in, empty target dir, 21 seconds, `failed to run custom
+// build command` / `resource path LICENSE doesn't exist`.  tauri.conf.json:22
+// lists four bundle resources; the sidecar is gitignored at .gitignore:9 and
+// apps/desktop/src-tauri/LICENSE is gitignored and generated, so a clone has
+// neither.  Neither run reached the backstop at all.  This is the void-control
+// trap in its purest form: the exit code says failure while nothing was proven
+// about the backstop, and only the message assertion tells the difference.  An
+// exit-code-only probe would have reported both cold runs as a pass.  Keep this
+// example in mind whenever the probe is touched.
+//
+// So handle the third outcome explicitly.  If stderr contains `doesn't exist`
+// for a resource path, or `failed to run custom build command`, the guard
+// reports the probe could not run and names the missing prerequisite, rather
+// than reporting either a pass or a backstop failure.  The probe must run after
+// the desktop build prerequisites exist.
+//
+// What the probe proves and what it does not.  It proves the backstop fires
+// for a release build with the feature on.  It does not prove anything about
+// the ordinary shipping build, which has the feature off; the environment and
+// manifest rules still carry that.  It says nothing about the registrations:
+// it runs with the feature on, where the gates are a separate question, and it
+// never runs the shipping configuration.  The registration rules below still
+// carry that.
+const BACKSTOP_MESSAGE = "error: the wdio test feature must never be enabled in a non-debug build";
+const probeResult = spawnSync("cargo", ["check", "--release", "--features", "wdio", "--offline"], { cwd: join(root, "apps/desktop/src-tauri"), encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
+const probeStderr = probeResult.stderr ?? "";
+const probeExit = probeResult.status;
+const probeMissingPrereqLine = probeStderr.split("\n").find((line) => /doesn't exist|failed to run custom build command/.test(line));
+if (probeMissingPrereqLine) {
+  fail(`apps/desktop/src-tauri: the compile-fail probe could not run; \`cargo check --release --features wdio --offline\` did not reach the backstop because a desktop build prerequisite is missing ("${probeMissingPrereqLine.trim()}"); the probe proves the backstop fires for a release build with the feature on, and it cannot report that here -- build the prerequisites first (the sidecar and generated resources listed in tauri.conf.json are gitignored, so a fresh clone does not have them)`);
+} else if (probeExit !== 0 && probeStderr.includes(BACKSTOP_MESSAGE)) {
+  // The backstop fired: the release+feature-on build failed with the canonical
+  // message.  This is the only outcome that satisfies the probe.
+} else {
+  fail(`apps/desktop/src-tauri: the compile-fail probe failed; \`cargo check --release --features wdio --offline\` did not fail with the backstop message (exit ${probeExit}, stderr did not contain "${BACKSTOP_MESSAGE}"). The probe proves the backstop fires for a release build with the feature on; a build that succeeds, or that fails for any other reason, means the backstop did not fire. The probe does not prove anything about the ordinary shipping build (feature off); the environment and manifest rules still carry that. First stderr error line: ${(probeStderr.split("\n").find((line) => line.startsWith("error")) || "<none>").trim()}`);
 }
 
 // Change 4: the guard protects a compile-time backstop it never reads.  No
