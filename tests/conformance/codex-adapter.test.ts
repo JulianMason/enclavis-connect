@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -107,7 +107,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(written).toContain('approval_policy = "never"');
     expect(written.split("\n").filter((line) => line.trim() === 'model = "gpt-5.6"')).toHaveLength(0);
 
-    const removal = adapter.removeManagedFragment(installation, written);
+    const removal = adapter.removeManagedFragment(installation, written, { fileExistedBefore: true });
     expect(removal?.bytes).toBe(own);
   });
 
@@ -132,14 +132,86 @@ describe("the Codex configuration Connect writes", () => {
     expect(twice).toBe(once);
   });
 
-  it("takes away a file that held nothing but Connect's lines", async () => {
+  it("takes away a file that held nothing but Connect's lines, and keeps one the owner already had", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);
 
     const fragment = adapter.compileManagedFragment(installation, undefined, surface);
-    const removal = adapter.removeManagedFragment(installation, fragment?.bytes);
+    const made = adapter.removeManagedFragment(installation, fragment?.bytes, { fileExistedBefore: false });
+    // An empty file of their own and no file at all are not the same thing to
+    // put back, so a file that was there before Connect wrote in it stays.
+    const had = adapter.removeManagedFragment(installation, fragment?.bytes, { fileExistedBefore: true });
 
-    expect(removal?.bytes).toBeUndefined();
+    expect(made?.bytes).toBeUndefined();
+    expect(had?.bytes).toBe("");
+  });
+
+  it("refuses to take out a block somebody typed their own line into", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = '# mine\napproval_policy = "never"\n';
+    const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
+
+    // Connect knows what it wrote. A line it did not write, between its own
+    // markers, is the owner's, and deleting the block would delete their line
+    // with it. So Connect stops and says nothing rather than guess.
+    for (const typed of ['approval_policy = "on-request"', '[tui]', "sandbox_mode"]) {
+      const meddled = written.replace('model_provider = "enclavis-connect"', `${typed}\nmodel_provider = "enclavis-connect"`);
+      expect(adapter.removeManagedFragment(installation, meddled, { fileExistedBefore: true })).toBeUndefined();
+    }
+    // The same block, untouched, comes out cleanly.
+    expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
+  });
+
+  it("reads a table header with a comment after it, and an array of tables", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    // Both of these are ordinary TOML that a header rule reading only the first
+    // character would get wrong. A key placed after either one stops being a
+    // top-level key, and Codex would then read a provider it was never given.
+    for (const own of ['[tui] # my colours\ntheme = "dark"\n', '[[shell_environment_policy.exclude]]\nname = "SECRET"\n', '# mine\n[tui]\ntheme = "dark"\n\n[[profiles]]\nname = "work"\n']) {
+      const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
+      const firstTable = written.split("\n").findIndex((line) => line.trim().startsWith("["));
+      const provider = written.split("\n").findIndex((line) => line.trim() === 'model_provider = "enclavis-connect"');
+
+      expect(provider).toBeGreaterThanOrEqual(0);
+      expect(provider).toBeLessThan(firstTable);
+      expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
+    }
+  });
+
+  it("says whether this file actually points Codex at this Connect", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const written = adapter.compileManagedFragment(installation, '# mine\n', surface)?.bytes ?? "";
+
+    // A pass is only for an agent that will send it here. This is the question
+    // `connect run codex` asks before it hands one over.
+    expect(adapter.holdsConnect(written, surface.modelOrigin)).toBe(true);
+    // The same file, after Connect moved to another port: what Codex reads now
+    // would send the pass to an address this daemon does not serve.
+    expect(adapter.holdsConnect(written, "http://127.0.0.1:51235")).toBe(false);
+    expect(adapter.holdsConnect('# mine\n', surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(undefined, surface.modelOrigin)).toBe(false);
+    // Somebody's own hand-written block, naming the same address, is not an
+    // attachment Connect made and is not one it will act on.
+    expect(adapter.holdsConnect(`[model_providers.enclavis-connect]\nbase_url = "${surface.modelOrigin}/v1"\n`, surface.modelOrigin)).toBe(false);
+  });
+
+  it("writes through a symbolic link instead of replacing it", async () => {
+    const home = temporary("connect-codex-home-");
+    const elsewhere = temporary("connect-codex-real-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const real = join(elsewhere, "config.toml");
+    writeFileSync(real, "# mine\n", { mode: 0o600 });
+    symlinkSync(real, installation.configPath);
+
+    await adapter.applyManagedFragment(installation, "connect wrote this\n", "# mine\n");
+
+    // People keep their configuration in a folder they sync or track. Replacing
+    // the link with a plain file takes that file out of it silently.
+    expect(lstatSync(installation.configPath).isSymbolicLink()).toBe(true);
+    expect(readFileSync(real, "utf8")).toBe("connect wrote this\n");
   });
 
   it("will not edit a version it has never run", async () => {

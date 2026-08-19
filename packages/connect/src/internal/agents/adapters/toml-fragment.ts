@@ -16,6 +16,20 @@ const closes = "# <<< enclavis-connect: end of managed lines <<<";
 /** How the owner's own line is kept when Connect needs the same key. */
 const asideOpens = "# enclavis-connect set this line aside and puts it back on detach: ";
 
+/**
+ * The lines Connect writes as its own, named by key and table.
+ *
+ * Detaching gives back what Connect put there, so it has to know what that
+ * looks like. A marked block holding anything else is not Connect's work, and
+ * taking it out would take the owner's work with it.
+ */
+export interface TomlOwnV1 {
+  /** Top-level keys Connect writes. */
+  readonly keys: readonly string[];
+  /** Tables Connect writes. Every key inside one of these is Connect's own. */
+  readonly tables: readonly string[];
+}
+
 export interface TomlFragmentPlanV1 {
   /** Top-level keys. TOML reads these only before the first table, so that is where they go. */
   readonly preamble: readonly string[];
@@ -27,15 +41,28 @@ export interface TomlFragmentPlanV1 {
   readonly ownedKeys: readonly string[];
 }
 
-/** A table header line, with its name as TOML reads it. Nothing else. */
-const headerName = (line: string): string | undefined => {
+/**
+ * The table a line opens, with its name when Connect can read one.
+ *
+ * Nothing means the line opens no table. A name of nothing means it opens one
+ * Connect cannot name and does not own, such as an array of tables. Both still
+ * end the top of the file, which is the part that decides where Connect's own
+ * top-level keys can go.
+ */
+const tableOn = (line: string): { readonly name: string | undefined } | undefined => {
   const trimmed = line.trim();
-  if (!trimmed.startsWith("[") || !trimmed.endsWith("]")) return undefined;
-  const inner = trimmed.slice(1, -1).trim();
-  // An array of tables opens with a second bracket. Connect owns none of those,
-  // and reading one as a plain table would give it the wrong name.
-  if (inner.startsWith("[")) return undefined;
-  return inner.split(".").map((part) => part.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join(".");
+  if (!trimmed.startsWith("[")) return undefined;
+  const closed = trimmed.lastIndexOf("]");
+  if (closed <= 0) return undefined;
+  // A comment after the closing bracket is the owner's own note. Reading it as
+  // part of the line would hide a real table header from Connect, and a key
+  // written after that header would land inside the table instead of above it.
+  const after = trimmed.slice(closed + 1).trim();
+  if (after.length > 0 && !after.startsWith("#")) return undefined;
+  const inner = trimmed.slice(1, closed).trim();
+  // An array of tables opens with a second bracket. Connect owns none of those.
+  if (inner.startsWith("[")) return { name: undefined };
+  return { name: inner.split(".").map((part) => part.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join(".") };
 };
 
 /** The key a line sets, when the whole setting is on that one line. */
@@ -77,18 +104,40 @@ export const tomlString = (value: string): string | undefined => {
 /**
  * The file with Connect's blocks taken out and the owner's own lines put back.
  *
- * Nothing means the file cannot be read this way: a block was opened and never
- * closed, which is a file somebody has edited by hand in the middle of
- * Connect's lines. Connect will not guess where their edit ends.
+ * Nothing means the file cannot be read this way, and Connect leaves it alone.
+ * That happens when a block was opened and never closed, which is a file
+ * somebody has edited by hand in the middle of Connect's lines; and when a
+ * marked block holds a line Connect does not write, which is a file where
+ * somebody typed the markers themselves. Taking that block out would delete
+ * their own settings, so Connect will not guess.
  */
-export const stripTomlFragment = (source: string | undefined): string | undefined => {
+export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): string | undefined => {
   if (source === undefined) return "";
+  const keys = new Set(ours.keys);
+  const tables = new Set(ours.tables);
   const kept: string[] = [];
   let inside = false;
+  /** The table the marked block is currently writing into. */
+  let within: string | undefined;
   for (const line of source.split("\n")) {
-    if (line.trim() === opens) { if (inside) return undefined; inside = true; continue; }
+    if (line.trim() === opens) { if (inside) return undefined; inside = true; within = undefined; continue; }
     if (line.trim() === closes) { if (!inside) return undefined; inside = false; continue; }
-    if (inside) continue;
+    if (inside) {
+      const trimmed = line.trim();
+      if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
+      const table = tableOn(line);
+      if (table !== undefined) {
+        if (table.name === undefined || !tables.has(table.name)) return undefined;
+        within = table.name;
+        continue;
+      }
+      const key = keyOn(line);
+      // Inside one of Connect's own tables every key is Connect's. Above the
+      // first table, only the keys Connect writes by name are.
+      if (key === undefined) return undefined;
+      if (within === undefined && !keys.has(key)) return undefined;
+      continue;
+    }
     const aside = line.indexOf(asideOpens);
     if (aside >= 0) { kept.push(line.slice(aside + asideOpens.length)); continue; }
     kept.push(line);
@@ -108,7 +157,7 @@ export const stripTomlFragment = (source: string | undefined): string | undefine
 export const writeTomlFragment = (source: string | undefined, plan: TomlFragmentPlanV1): string | undefined => {
   // Writing starts from the file without Connect's lines, so writing twice
   // gives the same file rather than a file with two of everything.
-  const base = stripTomlFragment(source);
+  const base = stripTomlFragment(source, { keys: plan.ownedKeys, tables: plan.ownedTables });
   if (base === undefined) return undefined;
   const lines = base.split("\n");
   const owned = new Set(plan.ownedTables);
@@ -116,9 +165,9 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
 
   let firstTable = lines.length;
   for (const [index, line] of lines.entries()) {
-    const table = headerName(line);
+    const table = tableOn(line);
     if (table === undefined) continue;
-    if (owned.has(table)) return undefined;
+    if (table.name !== undefined && owned.has(table.name)) return undefined;
     if (index < firstTable) firstTable = index;
   }
 

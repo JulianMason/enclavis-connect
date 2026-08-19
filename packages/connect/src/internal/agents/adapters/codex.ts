@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryReportV1, CanaryRequestV1, ConnectSurfaceV1, ManagedFragmentV1, ManagedRemovalV1 } from "../agent-adapter.js";
-import { stripTomlFragment, tomlString, writeTomlFragment } from "./toml-fragment.js";
+import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryReportV1, CanaryRequestV1, ConnectSurfaceV1, ManagedFragmentV1, ManagedRemovalV1, ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { holdsTomlFragment, stripTomlFragment, tomlString, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -29,6 +29,17 @@ const agentId = "codex";
 const displayName = "Codex";
 /** The name Connect gives its own provider and server inside the file. */
 const ownName = "enclavis-connect";
+/**
+ * The lines Connect writes into this file, named rather than matched.
+ *
+ * Detach gives back what Connect put there. Knowing that by name is what lets
+ * it refuse a marked block holding anything else, instead of deleting a line
+ * the owner wrote between markers they typed themselves.
+ */
+const ours = {
+  keys: ["model_provider", "model"],
+  tables: [`model_providers.${ownName}`, `mcp_servers.${ownName}`],
+} as const;
 /**
  * The first version this fragment was proved against by running the real binary.
  *
@@ -155,8 +166,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `url = ${toolUrl}`,
         `bearer_token_env_var = ${tokenEnvName}`,
       ],
-      ownedTables: [`model_providers.${ownName}`, `mcp_servers.${ownName}`],
-      ownedKeys: ["model_provider", "model"],
+      ownedTables: ours.tables,
+      ownedKeys: ours.keys,
     });
     if (bytes === undefined) return undefined;
     return {
@@ -173,37 +184,65 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     };
   };
 
-  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined): ManagedRemovalV1 | undefined => {
-    const bytes = stripTomlFragment(source);
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const bytes = stripTomlFragment(source, ours);
     if (bytes === undefined) return undefined;
     return {
       // A file holding nothing but what Connect put there is not a file the
-      // owner had. Taking Connect out takes it with them.
-      bytes: bytes.trim().length === 0 ? undefined : bytes,
+      // owner had, so taking Connect out takes it with them. A file they
+      // already had stays, even when it is empty: an empty file of their own
+      // and no file at all are not the same thing to put back.
+      bytes: bytes.trim().length === 0 && !options.fileExistedBefore ? undefined : bytes,
       redactedChanges: ["Takes out the enclavis-connect provider and tool server.", "Puts back your own model lines exactly as they were."],
     };
   };
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
-    const onDisk = existsSync(installation.configPath) ? readFileSync(installation.configPath, "utf8") : undefined;
+    // Many owners keep their dotfiles somewhere else and link to them. Renaming
+    // over the link would replace the link with a plain file and quietly take
+    // the file out of the set they keep, so the real file is what is written.
+    const target = existsSync(installation.configPath) ? realpathSync(installation.configPath) : installation.configPath;
+    const read = (): string | undefined => (existsSync(target) ? readFileSync(target, "utf8") : undefined);
     // The owner may have saved this file in the moment since Connect read it.
     // Their work is not Connect's to discard.
-    if (onDisk !== expected) throw new Error("the file changed underneath this write");
-    if (bytes === undefined) { rmSync(installation.configPath, { force: true }); return; }
-    mkdirSync(dirname(installation.configPath), { recursive: true, mode: 0o700 });
+    if (read() !== expected) throw new Error("the file changed underneath this write");
+    if (bytes === undefined) {
+      if (read() !== expected) throw new Error("the file changed underneath this write");
+      rmSync(target, { force: true });
+      return;
+    }
+    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
     // Written beside the target and renamed over it, so an interrupted write
     // leaves the old file whole rather than half of a new one. The bytes are
     // flushed first: a rename that arrives before its contents would leave an
     // empty configuration behind a power cut.
-    const beside = `${installation.configPath}.enclavis-connect.${String(process.pid)}.tmp`;
+    const beside = `${target}.enclavis-connect.${String(process.pid)}.tmp`;
     const handle = openSync(beside, "w", 0o600);
     try {
-      writeSync(handle, bytes);
+      const whole = Buffer.from(bytes, "utf8");
+      let written = 0;
+      // A filesystem with little room left can take part of a write and say so
+      // by the count it returns rather than by failing. A part of a
+      // configuration renamed into place is a broken configuration, so every
+      // byte is accounted for before anything is put back.
+      while (written < whole.byteLength) {
+        const wrote = writeSync(handle, whole, written, whole.byteLength - written);
+        if (wrote <= 0) throw new Error("this file could not be written whole");
+        written += wrote;
+      }
       fsyncSync(handle);
-    } finally {
+    } catch (error) {
       closeSync(handle);
+      rmSync(beside, { force: true });
+      throw error;
     }
-    try { renameSync(beside, installation.configPath); }
+    closeSync(handle);
+    // Read once more, as late as this can be read. The owner may have saved
+    // their file while Connect was writing its own, and the moment between this
+    // and the rename is the whole of the remaining window.
+    try { if (read() !== expected) throw new Error("the file changed underneath this write"); }
+    catch (error) { rmSync(beside, { force: true }); throw error; }
+    try { renameSync(beside, target); }
     catch (error) { rmSync(beside, { force: true }); throw error; }
   };
 
@@ -234,5 +273,17 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     }
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, runCanary };
+  /**
+   * Whether this file sends Codex to this daemon.
+   *
+   * The launcher asks before it hands over a pass. A file that names some other
+   * address would send the pass there, and a pass is only for Connect.
+   */
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
+    if (!holdsTomlFragment(source) || source === undefined) return false;
+    const base = tomlString(`${modelOrigin}/v1`);
+    return base !== undefined && source.includes(`base_url = ${base}`);
+  };
+
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, holdsConnect, runCanary };
 };

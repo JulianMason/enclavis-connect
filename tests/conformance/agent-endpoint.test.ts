@@ -7,6 +7,7 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
+import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
 
 /**
@@ -67,9 +68,32 @@ const daemon = async (endpoint: string, now: () => number = Date.now) => {
     remove: async () => undefined,
   };
   const grants = createGrantRegister(now);
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants });
+  const witness = createCanaryWitness();
+  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, witness });
   cleanup.push(() => endpointServer.close());
-  return { origin: endpointServer.origin, grants };
+  return { origin: endpointServer.origin, grants, witness };
+};
+
+/** A streamed answer the upstream says is whole, under the status given. */
+const streamed = (status: number) => (response: ServerResponse) => {
+  response.writeHead(status, { "content-type": "text/event-stream" });
+  response.write("data: {\"type\":\"response.output_text.delta\"}\n\n");
+  response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
+};
+
+/** Reads a streamed answer to its end, saying whether the connection broke. */
+const drain = async (body: ReadableStream<Uint8Array>): Promise<{ text: string; broke: boolean }> => {
+  const reader = body.getReader();
+  let text = "";
+  try {
+    for (;;) {
+      const piece = await reader.read();
+      if (piece.done) return { text, broke: false };
+      text += new TextDecoder().decode(piece.value);
+    }
+  } catch {
+    return { text, broke: true };
+  }
 };
 
 const answer = { id: "chatcmpl-1", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "hello" } }] };
@@ -163,6 +187,77 @@ describe("the endpoint an agent talks to", () => {
     // The first piece arrived before the upstream had written the rest.
     expect(first).toBe("data: one\n\n");
     expect(rest).toBe("data: two\n\ndata: [DONE]\n\n");
+  });
+
+  it("counts a streamed answer only when the model said yes", async () => {
+    const refused = await upstream(streamed(429));
+    cleanup.push(() => refused.close());
+    const connect = await daemon(refused.origin);
+    const grant = connect.grants.issue();
+    connect.witness.watch(grant.token);
+
+    const call = (origin: string) => fetch(`${origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const turned = await call(connect.origin);
+    await drain(turned.body as ReadableStream<Uint8Array>);
+
+    // A model that refuses in a tidy stream of events is still a model that
+    // refused. Counting that would let Connect attach an agent that never got
+    // an answer.
+    expect(turned.status).toBe(429);
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
+
+    // The same shape, answered rather than refused, is what does count.
+    const served = await upstream(streamed(200));
+    cleanup.push(() => served.close());
+    const working = await daemon(served.origin);
+    const pass = working.grants.issue();
+    working.witness.watch(pass.token);
+    const answered = await fetch(`${working.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${pass.token}` },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    await drain(answered.body as ReadableStream<Uint8Array>);
+
+    expect(answered.status).toBe(200);
+    expect(working.witness.sawCall(pass.token, "model", "small")).toBe(true);
+  });
+
+  it("stops a stream the moment the pass that began it runs out", async () => {
+    let clock = 1_000;
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: one\n\n");
+      // The agent that asked for this is gone, or its five minutes are up,
+      // while the model is still writing.
+      setTimeout(() => {
+        clock += grantLifetimeMs + 1;
+        response.write("data: two\n\n");
+        response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
+      }, 60);
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, () => clock);
+    const grant = connect.grants.issue();
+    connect.witness.watch(grant.token);
+
+    const opened = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const read = await drain(opened.body as ReadableStream<Uint8Array>);
+
+    // What was written before the pass ended is the agent's. Nothing after it
+    // is, and the broken connection tells the agent so.
+    expect(opened.status).toBe(200);
+    expect(read.text).toBe("data: one\n\n");
+    expect(read.broke).toBe(true);
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
   it("says the model did not answer rather than inventing one", async () => {

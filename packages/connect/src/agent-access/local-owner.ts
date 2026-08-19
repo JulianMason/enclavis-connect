@@ -343,7 +343,10 @@ export const createLocalAgentAccess = ({
 
     const shared = { command, installation, expectedGeneration: live?.generation ?? 0, expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
-      const removal = adapter.removeManagedFragment(installation, source);
+      // Whether the owner had this file before Connect wrote in it is recorded
+      // in the attachment, and nowhere else. The adapter cannot see the past,
+      // so the transition tells it.
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined) });
       if (removal === undefined) return { reason: "conflict" };
       return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
     }

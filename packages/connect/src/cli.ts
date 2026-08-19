@@ -31,14 +31,24 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
     } else {
       try {
         const held = await holdGrant();
-        const child = spawn(installation.binaryPath, process.argv.slice(4), {
-          stdio: "inherit",
-          // The owner's own environment, because this is the owner's own agent
-          // doing the owner's own work, plus the one thing Connect adds.
-          env: { ...process.env, [connectTokenEnvName]: held.token },
-        });
-        child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
-        child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+        // A pass is only for an agent this daemon is attached to. An agent
+        // pointed at some other address would send the pass straight there, so
+        // what this agent will actually read is checked first, and the pass is
+        // given back rather than handed over.
+        if (!adapter.holdsConnect(await adapter.readSource(installation), held.model_origin)) {
+          held.release();
+          console.error(`${adapter.displayName} on this machine is not attached to Connect. Attach it in Connect first.`);
+          process.exitCode = 1;
+        } else {
+          const child = spawn(installation.binaryPath, process.argv.slice(4), {
+            stdio: "inherit",
+            // The owner's own environment, because this is the owner's own agent
+            // doing the owner's own work, plus the one thing Connect adds.
+            env: { ...process.env, [connectTokenEnvName]: held.token },
+          });
+          child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
+          child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+        }
       } catch (error) {
         console.error(error instanceof Error ? error.message : "connectd session grant failed");
         process.exitCode = 1;

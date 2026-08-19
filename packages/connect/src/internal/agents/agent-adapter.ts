@@ -52,6 +52,12 @@ export interface ManagedFragmentV1 {
   readonly redactedChanges: readonly string[];
 }
 
+/** What the transition knows about the file that the adapter cannot see for itself. */
+export interface ManagedRemovalOptionsV1 {
+  /** True when the owner already had this file before Connect wrote in it. */
+  readonly fileExistedBefore: boolean;
+}
+
 /** The file with Connect's own lines taken out. Nothing means the file itself goes. */
 export interface ManagedRemovalV1 {
   readonly bytes: string | undefined;
@@ -87,7 +93,7 @@ export interface AgentAdapter {
   /** The bytes at the configuration source, or nothing when there is no file. */
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;
   compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined;
-  removeManagedFragment(installation: AgentInstallationV1, source: string | undefined): ManagedRemovalV1 | undefined;
+  removeManagedFragment(installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined;
   /**
    * Writes exactly these bytes to the configuration source, or removes the file
    * when there are none. The transition passes either the composed fragment or
@@ -100,5 +106,13 @@ export interface AgentAdapter {
    * raises instead, and the transition treats that as a change underneath it.
    */
   applyManagedFragment(installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void>;
+  /**
+   * Whether this configuration sends the agent to this daemon.
+   *
+   * The launcher asks before it puts a pass into an agent's environment. An
+   * agent pointed somewhere else would carry the pass there, and a pass is
+   * only ever for Connect.
+   */
+  holdsConnect(source: string | undefined, modelOrigin: string): boolean;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }

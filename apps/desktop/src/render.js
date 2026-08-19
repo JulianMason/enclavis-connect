@@ -9,11 +9,16 @@ export const render = (value) => {
   };
   const dot = document.querySelector(".dot");
   if (dot?.dataset.indicatorState !== projection.indicator) dot.dataset.indicatorState = projection.indicator;
+  // An agent Connect found on this machine is not an agent the owner attached,
+  // and counting the two together would tell them they connected something
+  // they never did.
+  const agents = value?.product.agentAccess.agents ?? [];
+  const attached = agents.filter((agent) => agent.attached).length;
   const details = value ? {
     "#transport": `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,
     "#connections": `${count(value.product.connections.models.length, "model", "models")} · ${count(value.product.connections.toolSources.length, "tool source", "tool sources")}`,
     "#catalogue": `${count(value.product.catalogue.models.length, "model", "models")} · ${count(value.product.catalogue.tools.length, "tool", "tools")}`,
-    "#agents": `${count(value.product.agentAccess.agents.length, "attached agent", "attached agents")}`,
+    "#agents": `${count(attached, "attached agent", "attached agents")}`,
   } : {
     "#transport": "Waiting for the one local owner",
     "#connections": "Unavailable while connectd is stopped",

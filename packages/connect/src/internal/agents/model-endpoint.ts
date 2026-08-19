@@ -264,6 +264,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
             relay.head(status, type);
           },
           chunk: (bytes) => {
+            // The pass is read again with every piece that arrives. A stream
+            // admitted on a live pass must not keep spending the owner's key
+            // after that pass has gone: a launcher killed part way through an
+            // answer ends its agent's authority at that moment, not five
+            // minutes later.
+            if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
             return relay.chunk(bytes);
           },
@@ -274,6 +280,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         },
       });
     } catch (error) {
+      if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant");
       if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
       if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe");
       throw error;
@@ -295,24 +302,28 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<boolean> => {
-    let opened = false;
+  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<number | undefined> => {
+    // The status the upstream gave, and nothing else, is what this reports. A
+    // model that refuses in a tidy stream of events is still a model that
+    // refused, and calling that an answer would let Connect tell an owner
+    // their agent is working when it is not.
+    let given: number | undefined;
     try {
       await forward(connection, path, body, token, stop, {
         head: (status, contentType) => {
-          opened = true;
+          given = status;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
         chunk: (bytes) => response.write(bytes),
         drain: () => waitForRoom(response),
       });
       response.end();
-      return true;
+      return given;
     } catch (error) {
-      if (opened) response.destroy();
+      if (given !== undefined) response.destroy();
       else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-      return false;
+      return undefined;
     }
   };
 
@@ -423,7 +434,10 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         carrying += 1;
         try {
           if (asked.stream === true) {
-            if (await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop)) witness?.saw(token, "model", model);
+            const relayed = await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop);
+            // Recorded on the same rule as an answer that arrives whole: the
+            // upstream said yes, or nothing is recorded at all.
+            if (relayed !== undefined && relayed >= 200 && relayed <= 299) witness?.saw(token, "model", model);
             return;
           }
           const answer = await forward(connection, upstreamPath, JSON.stringify(asked), token, stop);
