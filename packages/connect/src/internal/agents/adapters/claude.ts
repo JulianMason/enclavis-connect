@@ -1,0 +1,308 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { ask, atLeast, onPath, versionOf } from "./agent-binary.js";
+import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+
+/**
+ * What Connect knows about the Claude Code command line agent.
+ *
+ * Claude Code reads two files, and it reads them differently. Its settings file
+ * is a plain JSON file the owner writes by hand, so Connect edits it the way it
+ * edits Codex's: whole bytes, compared before and after, with everything of the
+ * owner's left where it was. Its tool servers live in a second file that Claude
+ * Code rewrites for itself, adding a machine identifier and migration flags as
+ * it goes, so Connect does not edit that file at all. It drives the official
+ * `claude mcp` commands instead and reads back what they wrote.
+ *
+ * Claude Code will run a command of the owner's choosing to fetch its
+ * credential. Connect writes a command that prints the pass out of the
+ * environment, so no file holds a credential. Like Codex, Claude Code is
+ * started through `enclavis-connect run claude-code`, which puts the pass into
+ * the environment for as long as that agent runs. Started any other way it
+ * finds nothing to print, and sends no pass at all.
+ *
+ * Everything here is format and version knowledge. Nothing here decides whether
+ * an attachment happened.
+ */
+const agentId = "claude-code";
+const displayName = "Claude Code";
+/** The name Connect gives its own tool server inside Claude Code's own file. */
+const ownName = "enclavis-connect";
+/**
+ * The one key that says these lines are Connect's.
+ *
+ * A JSON file has nowhere to write a comment, so ownership is a value rather
+ * than a marked block. Detach takes out the keys named below and no others, and
+ * only when this key is there to say they are Connect's to take.
+ */
+const markerName = "ENCLAVIS_CONNECT_ATTACHED";
+/** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
+const helperCommand = `/bin/sh -c 'printf %s "$${connectTokenEnvName}"'`;
+/** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
+const headerValue = `Bearer \${${connectTokenEnvName}}`;
+/** The keys Connect writes, named rather than matched. */
+const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName] as const;
+/**
+ * Settings that would send the owner's own credential to Connect, or send Claude
+ * Code somewhere else.
+ *
+ * Connect refuses rather than writing over any of these. An owner who set one
+ * meant it, and a setting quietly replaced is worse than an attachment that did
+ * not happen.
+ */
+const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+/** The first version this was proved against by running the real binary. */
+const provedFrom = [2, 1, 235] as const;
+/** Past this, the file format is not one Connect has run. */
+const provedBelow = [3, 0, 0] as const;
+
+export interface ClaudeAdapterOptions {
+  /** Where the binary is looked for. The owner's own PATH by default. */
+  readonly searchPath?: string;
+  /** The Claude Code home. `CLAUDE_CONFIG_DIR` by default, then the owner's `~/.claude`. */
+  readonly home?: string;
+}
+
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const parsed = (text: string | undefined): unknown => { try { return text === undefined ? undefined : JSON.parse(text); } catch { return undefined; } };
+const objectAt = (holder: Record<string, unknown>, name: string): Record<string, unknown> | undefined => {
+  const found = holder[name];
+  return found === undefined ? {} : record(found) ? found : undefined;
+};
+const atOrigin = (value: unknown, origin: string): boolean => {
+  if (typeof value !== "string") return false;
+  try { return new URL(value).origin === new URL(origin).origin; } catch { return false; }
+};
+
+/**
+ * Both halves of what Claude Code reads, as one set of bytes.
+ *
+ * The transition works on one source per agent so it can compare what it wrote
+ * against what is there. Claude Code's settings arrive whole, because Connect
+ * writes that file. Only Connect's own tool server arrives from the second
+ * file, because Claude Code rewrites the rest of it whenever it runs, and
+ * carrying that churn here would report a conflict every time.
+ */
+interface ClaudeSourceV1 {
+  readonly settings: string | undefined;
+  readonly tools: Record<string, unknown> | undefined;
+}
+
+const sourceBytes = (source: ClaudeSourceV1): string => JSON.stringify({ settings: source.settings ?? null, tools: source.tools ?? null });
+const sourceFrom = (bytes: string | undefined): ClaudeSourceV1 => {
+  const held = parsed(bytes);
+  if (!record(held)) return { settings: undefined, tools: undefined };
+  return {
+    settings: typeof held.settings === "string" ? held.settings : undefined,
+    tools: record(held.tools) ? held.tools : undefined,
+  };
+};
+
+/** The owner's own spacing, so a file Connect writes back still looks like theirs. */
+const indentOf = (source: string | undefined): string => /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ";
+const settingsBytes = (value: Record<string, unknown>, source: string | undefined): string =>
+  `${JSON.stringify(value, null, indentOf(source))}${source === undefined || source.endsWith("\n") ? "\n" : ""}`;
+
+export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAdapter => {
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const home = options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+  const configPath = join(home, "settings.json");
+  /** Where Claude Code keeps its own tool servers. Read here, never written here. */
+  const toolsPathIn = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), ".claude.json");
+  const ourToolEntry = (installation: AgentInstallationV1): Record<string, unknown> | undefined => {
+    const held = parsed(readOwnedFile(toolsPathIn(installation)));
+    if (!record(held)) return undefined;
+    const servers = held.mcpServers;
+    if (!record(servers)) return undefined;
+    const ours = servers[ownName];
+    return record(ours) ? ours : undefined;
+  };
+
+  /**
+   * The pass, and nothing else the daemon happens to be holding.
+   *
+   * A child started here gets a plain environment rather than the daemon's own.
+   * `CLAUDE_CONFIG_DIR` points at the exact files Connect changed, so what runs
+   * proves those and not whichever ones the environment would otherwise choose.
+   */
+  const plainEnvironment = (installation: AgentInstallationV1, token?: string): NodeJS.ProcessEnv => ({
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: homedir(),
+    TMPDIR: tmpdir(),
+    CLAUDE_CONFIG_DIR: dirname(installation.configPath),
+    ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
+  });
+
+  const detect = async (): Promise<AgentInstallationV1 | undefined> => {
+    const binaryPath = onPath("claude", searchPath);
+    if (binaryPath === undefined) return undefined;
+    const printed = await ask(binaryPath, ["--version"], 10_000);
+    const version = printed === undefined ? undefined : versionOf(printed);
+    // A version that cannot be read is still an installed agent. The owner is
+    // shown it, and Connect does not edit its files.
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false };
+    return {
+      agentId,
+      displayName,
+      binaryPath,
+      binaryVersion: version.join("."),
+      configPath,
+      supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow),
+    };
+  };
+
+  const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => {
+    const settings = readOwnedFile(installation.configPath);
+    const tools = ourToolEntry(installation);
+    if (settings === undefined && tools === undefined) return undefined;
+    return sourceBytes({ settings, tools });
+  };
+
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+    if (!installation.supported) return undefined;
+    const settings = sourceFrom(source).settings;
+    const held = settings === undefined ? {} : parsed(settings);
+    // A settings file Connect cannot read whole is one it will not write. A
+    // comment or a trailing comma is the owner's, and rewriting the file would
+    // throw it away.
+    if (!record(held)) return undefined;
+    const env = objectAt(held, "env");
+    if (env === undefined) return undefined;
+    const marked = env[markerName] === "1";
+    if (!marked && (held.apiKeyHelper !== undefined || clashingEnvNames.some((name) => env[name] !== undefined))) return undefined;
+    const value = {
+      ...held,
+      apiKeyHelper: helperCommand,
+      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: surface.modelKey, [markerName]: "1" },
+    };
+    return {
+      bytes: sourceBytes({
+        settings: settingsBytes(value, settings),
+        tools: { type: "http", url: surface.toolUrl, headers: { Authorization: headerValue } },
+      }),
+      // Connect's own changes, in the owner's language. No value of theirs is
+      // repeated back here, because this text is shown and stored.
+      redactedChanges: [
+        "Sends Claude Code to Connect for models, and names the model you chose.",
+        "Adds a tool server called enclavis-connect, pointing at Connect on this machine.",
+        "Sets the command Claude Code runs to fetch its pass. It reads the pass from your environment.",
+        "Holds no key. Nothing Connect writes into either file is a credential.",
+        "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
+      ],
+    };
+  };
+
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const settings = sourceFrom(source).settings;
+    const held = settings === undefined ? undefined : parsed(settings);
+    if (!record(held)) return undefined;
+    const env = objectAt(held, "env");
+    // Without the marker these are not Connect's keys to take out. The owner
+    // gets their file back untouched rather than emptied of settings that were
+    // theirs all along.
+    if (env === undefined || env[markerName] !== "1") return undefined;
+    const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
+    const kept: Record<string, unknown> = { ...held };
+    delete kept.apiKeyHelper;
+    if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
+    const empty = Object.keys(kept).length === 0;
+    return {
+      // A file holding nothing but what Connect put there is not a file the
+      // owner had, so taking Connect out takes it with them. A file they
+      // already had stays, even when it is empty: an empty file of their own
+      // and no file at all are not the same thing to put back.
+      bytes: sourceBytes({ settings: empty && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings), tools: undefined }),
+      redactedChanges: ["Takes out the enclavis-connect tool server.", "Takes out the model lines and the pass command Connect added.", "Leaves every other setting of yours as it is."],
+    };
+  };
+
+  /**
+   * Puts Connect's own tool server where Claude Code keeps its servers.
+   *
+   * Claude Code owns that file and rewrites it whenever it runs, so Connect
+   * never writes it. It runs the official commands and then reads the file back
+   * to see what they did, because a command that printed nothing and changed
+   * nothing must not pass for a change.
+   */
+  const applyToolEntry = async (installation: AgentInstallationV1, wanted: Record<string, unknown> | undefined, expected: Record<string, unknown> | undefined): Promise<void> => {
+    const same = (left: unknown, right: unknown): boolean => JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+    const held = ourToolEntry(installation);
+    if (!same(held, expected)) throw new Error("the tool server changed underneath this write");
+    if (same(held, wanted)) return;
+    const binary = installation.binaryPath;
+    const environment = plainEnvironment(installation);
+    if (held !== undefined) {
+      if (await ask(binary, ["mcp", "remove", "--scope", "user", ownName], 30_000, environment) === undefined) throw new Error("the tool server could not be taken out");
+    }
+    if (wanted !== undefined) {
+      const url = wanted.url;
+      const header = record(wanted.headers) ? wanted.headers.Authorization : undefined;
+      if (typeof url !== "string" || typeof header !== "string") throw new Error("this tool server is not one Connect wrote");
+      const args = ["mcp", "add", "--scope", "user", "--transport", "http", ownName, url, "--header", `Authorization: ${header}`];
+      if (await ask(binary, args, 30_000, environment) === undefined) throw new Error("the tool server could not be written");
+    }
+    if (!same(ourToolEntry(installation), wanted)) throw new Error("the tool server is not what Connect asked for");
+  };
+
+  const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
+    const wanted = sourceFrom(bytes);
+    const before = sourceFrom(expected);
+    replaceOwnedFile(installation.configPath, wanted.settings, before.settings);
+    await applyToolEntry(installation, wanted.tools, before.tools);
+  };
+
+  const runCanary = async (request: CanaryRequestV1, _kind: CanaryKindV1): Promise<CanaryReportV1> => {
+    // A working directory of its own, with none of the owner's files in it. The
+    // canary is a probe, not a session, and it reads nothing it was not given.
+    const workDir = mkdtempSync(join(tmpdir(), "enclavis-connect-canary-"));
+    try {
+      return await new Promise<CanaryReportV1>((resolve) => {
+        let done = false;
+        const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        const child = spawn(
+          request.installation.binaryPath,
+          ["--print", "Reply with the single word ok.", "--output-format", "text"],
+          { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
+        );
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        clock.unref();
+        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+        // What the agent printed is deliberately not read and not reported. It
+        // is the owner's content, and it is not evidence: whether this canary
+        // passed is decided by what connectd saw arrive.
+        child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` }));
+      });
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  };
+
+  /**
+   * Whether these files send Claude Code to this daemon.
+   *
+   * The launcher asks before it hands over a pass. Every address that would
+   * carry the pass is checked, not just the model one: an agent whose tool
+   * server names another port sends the pass to that port the moment it starts.
+   */
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
+    const held = sourceFrom(source);
+    const settings = parsed(held.settings);
+    if (!record(settings) || held.tools === undefined) return false;
+    const env = objectAt(settings, "env");
+    if (env === undefined || env[markerName] !== "1") return false;
+    // A credential of the owner's own alongside ours would be the one Claude
+    // Code sent, and it is not a credential for Connect.
+    if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
+    const headers = record(held.tools.headers) ? held.tools.headers : undefined;
+    return settings.apiKeyHelper === helperCommand
+      && atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin)
+      && held.tools.type === "http"
+      && atOrigin(held.tools.url, modelOrigin)
+      && headers?.Authorization === headerValue;
+  };
+
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, holdsConnect, runCanary };
+};

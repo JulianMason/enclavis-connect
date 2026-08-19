@@ -347,6 +347,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     // through the one place built to keep it.
     const guard = createStreamGuard(secret);
     let fault: string | undefined;
+    let streamed = false;
     let answer;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
@@ -379,6 +380,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
             // Only these two forms are passed on, and only by name. A type the
             // upstream chooses is a type the upstream controls.
             if (type === undefined) { fault = "form"; stop.abort(); return; }
+            // An upstream may answer a request to stream with the whole answer
+            // at once, and several do. That is a whole answer, not a stream cut
+            // short, so the end marker is looked for only when a stream is what
+            // arrived. An agent given a broken connection here simply asks
+            // again, and again, and never gets an answer at all.
+            streamed = type.startsWith("text/event-stream");
             relay.head(status, type);
           },
           chunk: (bytes) => {
@@ -411,7 +418,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     }
     // A stream that stops early and closes tidily reads as a whole answer, so
     // the end has to be said, not merely reached.
-    if (!guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
+    if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
     return answer;
   };
 

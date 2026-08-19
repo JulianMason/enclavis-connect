@@ -1,0 +1,82 @@
+/**
+ * Writing one file that belongs to somebody else.
+ *
+ * Every adapter changes a file the owner keeps, so every adapter has to do the
+ * same careful things: follow a link rather than replace it, refuse a link
+ * pointing at nothing, read the file again as late as possible, write every
+ * byte, flush before renaming. Written once here so no adapter has to remember
+ * the list, and so a fix reaches all of them.
+ */
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { dirname } from "node:path";
+
+/** The bytes at this path now, or nothing when there is no file. */
+export const readOwnedFile = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);
+
+/**
+ * Puts these bytes at this path, or takes the file away when there are none.
+ *
+ * `expected` is what the file held when the caller last looked. The owner may
+ * have saved it in the moment since, and their work is not Connect's to
+ * discard, so this raises rather than writing over it.
+ */
+export const replaceOwnedFile = (path: string, bytes: string | undefined, expected: string | undefined): void => {
+  // Many owners keep their dotfiles somewhere else and link to them. Renaming
+  // over the link would replace the link with a plain file and quietly take the
+  // file out of the set they keep, so the real file is what is written.
+  //
+  // A link whose file is not there points into a set this machine cannot see at
+  // the moment. Connect writes nothing rather than turning the owner's link
+  // into a plain file of its own and losing where it pointed.
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true && !existsSync(path)) {
+    throw new Error("the configuration file is a link to something that is not there");
+  }
+  const target = existsSync(path) ? realpathSync(path) : path;
+  // Where the file lives can be changed as well as what is in it. Both are read
+  // again as late as they can be, so a link the owner points somewhere else
+  // while Connect is writing is a conflict, not a file overwritten in the wrong
+  // place.
+  const stillTheSource = (): boolean => (existsSync(path) ? realpathSync(path) : path) === target;
+  const read = (): string | undefined => readOwnedFile(target);
+  if (read() !== expected) throw new Error("the file changed underneath this write");
+  if (bytes === undefined) {
+    if (read() !== expected) throw new Error("the file changed underneath this write");
+    rmSync(target, { force: true });
+    return;
+  }
+  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  // Written beside the target and renamed over it, so an interrupted write
+  // leaves the old file whole rather than half of a new one. The bytes are
+  // flushed first: a rename that arrives before its contents would leave an
+  // empty configuration behind a power cut.
+  const beside = `${target}.enclavis-connect.${String(process.pid)}.tmp`;
+  const handle = openSync(beside, "w", 0o600);
+  try {
+    const whole = Buffer.from(bytes, "utf8");
+    let written = 0;
+    // A filesystem with little room left can take part of a write and say so by
+    // the count it returns rather than by failing. A part of a configuration
+    // renamed into place is a broken configuration, so every byte is accounted
+    // for before anything is put back.
+    while (written < whole.byteLength) {
+      const wrote = writeSync(handle, whole, written, whole.byteLength - written);
+      if (wrote <= 0) throw new Error("this file could not be written whole");
+      written += wrote;
+    }
+    fsyncSync(handle);
+  } catch (error) {
+    closeSync(handle);
+    rmSync(beside, { force: true });
+    throw error;
+  }
+  closeSync(handle);
+  // Read once more, as late as this can be read. The owner may have saved their
+  // file while Connect was writing its own, and the moment between this and the
+  // rename is the whole of the remaining window.
+  try {
+    if (read() !== expected) throw new Error("the file changed underneath this write");
+    if (!stillTheSource()) throw new Error("the file moved underneath this write");
+  } catch (error) { rmSync(beside, { force: true }); throw error; }
+  try { renameSync(beside, target); }
+  catch (error) { rmSync(beside, { force: true }); throw error; }
+};

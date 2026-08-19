@@ -1,4 +1,5 @@
 import type { AgentAdapter } from "../agent-adapter.js";
+import { createClaudeAdapter } from "./claude.js";
 import { createCodexAdapter } from "./codex.js";
 
 /**
@@ -7,4 +8,4 @@ import { createCodexAdapter } from "./codex.js";
  * An agent absent from this list is not an agent Connect refuses. It is one
  * Connect has never run, and it stays out until it has been.
  */
-export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter()];
+export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter(), createClaudeAdapter()];

@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
-import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { ask, atLeast, onPath, versionOf } from "./agent-binary.js";
+import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
@@ -61,49 +63,6 @@ export interface CodexAdapterOptions {
   readonly home?: string;
 }
 
-const versionOf = (text: string): readonly number[] | undefined => {
-  const found = /(\d+)\.(\d+)\.(\d+)/.exec(text);
-  return found === null ? undefined : [Number(found[1]), Number(found[2]), Number(found[3])];
-};
-
-const atLeast = (version: readonly number[], floor: readonly number[]): boolean => {
-  for (let part = 0; part < 3; part += 1) {
-    const left = version[part] ?? 0;
-    const right = floor[part] ?? 0;
-    if (left !== right) return left > right;
-  }
-  return true;
-};
-
-/** The first runnable file of this name on a search path. */
-const onPath = (name: string, searchPath: string): string | undefined => {
-  for (const folder of searchPath.split(delimiter)) {
-    if (folder.length === 0) continue;
-    const candidate = join(folder, name);
-    try {
-      if (!statSync(candidate).isFile()) continue;
-      accessSync(candidate, constants.X_OK);
-      return candidate;
-    } catch { continue; }
-  }
-  return undefined;
-};
-
-/** Runs a command and gives back what it printed, or nothing when it would not run. */
-const ask = (binaryPath: string, args: readonly string[], budgetMs: number): Promise<string | undefined> =>
-  new Promise((resolve) => {
-    let printed = "";
-    let done = false;
-    const finish = (value: string | undefined): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
-    const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"] });
-    const clock = setTimeout(() => { child.kill("SIGKILL"); finish(undefined); }, budgetMs);
-    clock.unref?.();
-    child.stdout.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
-    child.stderr.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
-    child.on("error", () => finish(undefined));
-    child.on("close", (code) => finish(code === 0 ? printed : undefined));
-  });
-
 /**
  * The pass, and nothing else the daemon happens to be holding.
  *
@@ -144,8 +103,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     };
   };
 
-  const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> =>
-    existsSync(installation.configPath) ? readFileSync(installation.configPath, "utf8") : undefined;
+  const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
 
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
     if (!installation.supported) return undefined;
@@ -201,66 +159,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
-    // Many owners keep their dotfiles somewhere else and link to them. Renaming
-    // over the link would replace the link with a plain file and quietly take
-    // the file out of the set they keep, so the real file is what is written.
-    //
-    // A link whose file is not there points into a set this machine cannot see
-    // at the moment. Connect writes nothing rather than turning the owner's
-    // link into a plain file of its own and losing where it pointed.
-    if (lstatSync(installation.configPath, { throwIfNoEntry: false })?.isSymbolicLink() === true && !existsSync(installation.configPath)) {
-      throw new Error("the configuration file is a link to something that is not there");
-    }
-    const target = existsSync(installation.configPath) ? realpathSync(installation.configPath) : installation.configPath;
-    // Where the file lives can be changed as well as what is in it. Both are
-    // read again as late as they can be, so a link the owner points somewhere
-    // else while Connect is writing is a conflict, not a file overwritten in
-    // the wrong place.
-    const stillTheSource = (): boolean => (existsSync(installation.configPath) ? realpathSync(installation.configPath) : installation.configPath) === target;
-    const read = (): string | undefined => (existsSync(target) ? readFileSync(target, "utf8") : undefined);
-    // The owner may have saved this file in the moment since Connect read it.
-    // Their work is not Connect's to discard.
-    if (read() !== expected) throw new Error("the file changed underneath this write");
-    if (bytes === undefined) {
-      if (read() !== expected) throw new Error("the file changed underneath this write");
-      rmSync(target, { force: true });
-      return;
-    }
-    mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-    // Written beside the target and renamed over it, so an interrupted write
-    // leaves the old file whole rather than half of a new one. The bytes are
-    // flushed first: a rename that arrives before its contents would leave an
-    // empty configuration behind a power cut.
-    const beside = `${target}.enclavis-connect.${String(process.pid)}.tmp`;
-    const handle = openSync(beside, "w", 0o600);
-    try {
-      const whole = Buffer.from(bytes, "utf8");
-      let written = 0;
-      // A filesystem with little room left can take part of a write and say so
-      // by the count it returns rather than by failing. A part of a
-      // configuration renamed into place is a broken configuration, so every
-      // byte is accounted for before anything is put back.
-      while (written < whole.byteLength) {
-        const wrote = writeSync(handle, whole, written, whole.byteLength - written);
-        if (wrote <= 0) throw new Error("this file could not be written whole");
-        written += wrote;
-      }
-      fsyncSync(handle);
-    } catch (error) {
-      closeSync(handle);
-      rmSync(beside, { force: true });
-      throw error;
-    }
-    closeSync(handle);
-    // Read once more, as late as this can be read. The owner may have saved
-    // their file while Connect was writing its own, and the moment between this
-    // and the rename is the whole of the remaining window.
-    try {
-      if (read() !== expected) throw new Error("the file changed underneath this write");
-      if (!stillTheSource()) throw new Error("the file moved underneath this write");
-    } catch (error) { rmSync(beside, { force: true }); throw error; }
-    try { renameSync(beside, target); }
-    catch (error) { rmSync(beside, { force: true }); throw error; }
+    replaceOwnedFile(installation.configPath, bytes, expected);
   };
 
   const runCanary = async (request: CanaryRequestV1, _kind: CanaryKindV1): Promise<CanaryReportV1> => {

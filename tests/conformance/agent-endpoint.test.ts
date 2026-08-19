@@ -306,6 +306,36 @@ describe("the endpoint an agent talks to", () => {
     expect(second.witness.sawCall(streamPass.token, "model", "small")).toBe(false);
   });
 
+  it("passes on a whole answer to a call that asked for a stream", async () => {
+    // Claude Code asks to stream and takes an answer in either shape, and some
+    // upstreams answer whole whatever was asked. A whole answer is not a stream
+    // that stopped early, so it must reach the agent rather than being cut off
+    // for having no end marker. An agent that meets a broken connection here
+    // simply asks again, and again, until the owner gives up.
+    const answer = { id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn" };
+    const server = await upstream((response) => {
+      const body = JSON.stringify(answer);
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      response.end(body);
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+    connect.witness.watch(grant.token);
+
+    const opened = await fetch(`${connect.origin}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const read = await drain(opened.body as ReadableStream<Uint8Array>);
+
+    expect(opened.status).toBe(200);
+    expect(read.broke).toBe(false);
+    expect(JSON.parse(read.text)).toEqual(answer);
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(true);
+  });
+
   it("ends a call whose pass is given back while the model is quiet", async () => {
     // The upstream writes the start of an answer and then says nothing more. A
     // pass given back at that moment leaves nothing arriving to notice it on.
