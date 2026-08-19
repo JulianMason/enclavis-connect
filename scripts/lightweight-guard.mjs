@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { uiFiles } from "./ui-build-digest.mjs";
 
@@ -198,25 +198,30 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // profile.fast.inherits = "dev" (top-level dotted key) and [profile] +
 // fast.inherits = "dev" all printed DA=ON, while the release baseline printed
 // DA=OFF.  All three pass today's guard because none contains the string
-// "debug-assertions" or "debug_assertions".  This rule treats a line as a
-// profile declaration if it matches /^\[\s*['"]?profile['"]?\s*[.\]]/ (a table
-// header: [profile], [profile.x], [ profile . x ]) or
-// /^['"]?profile['"]?\s*[.=]/ (a top-level dotted key or assignment).  The
-// table-header shape applies to every line: a header beginning with `profile`
-// is a profile table wherever it appears.  The assignment shape is applied
-// only while still in the root table: TOML bare and dotted keys are relative
-// to the current table, so `profile.x = y` under [package.metadata.tool] is
-// package.metadata.tool.profile.x, not a profile declaration.  One boolean
-// tracks whether a table header has been seen; no further TOML modelling is
-// attempted.  Every profile declaration must be the canonical release header:
-// trimmed text is exactly [profile.release] or matches
-// /^\[profile\.release\]\s*#/.  Any other fails, naming the line and the
+// "debug-assertions" or "debug_assertions".  A line is a table header only when
+// its trimmed text is a complete header ([name] or [[name]], optionally
+// followed by spaces and a # comment, and nothing after the closing bracket(s)
+// but that comment); only a line that passes this test is tested for being a
+// profile table.  This prevents a nested array value (e.g. ["profile"],) from
+// being mistaken for a table header, which both ended the root table early (a
+// bypass: a profile key in dotted form after the array went unchecked) and read
+// an array element as a profile declaration (a false rejection).  The root
+// table is refused outright: any non-blank, non-comment line before the first
+// table header is rejected, because this manifest begins with [package] and
+// nothing legitimate is lost.  This is the same allowlist decision the release
+// profile body already makes: refuse the construct rather than model it.  No
+// root key of any spelling survives, and the array continuation can no longer
+// corrupt the boundary.  A header whose first name segment is `profile`, in any
+// bracket spelling including [[profile.x]], must be the canonical release
+// header: trimmed text is exactly [profile.release] or matches
+// /^\[profile\.release\]\s*#/.  The array-of-tables form [[profile.x]] is
+// refused rather than reasoned about, because the guard will not decide whether
+// cargo honours it.  Any other profile header fails, naming the line and the
 // offending text, in the same pass that looks for the release header so the
 // manifest is walked once.  The absence of [profile.release] is reported
 // unconditionally when no canonical header is found: a missing release profile
 // is a fact on its own, not conditional on a different rule not having fired.
-// This deliberately
-// refuses by shape: [ profile.release ] with inner spaces,
+// This deliberately refuses by shape: [ profile.release ] with inner spaces,
 // [profile."release"], [profile.release.package."*"] and
 // [profile.release.build-override].  The first two are the same table to cargo
 // and this is a canonical-spelling policy, the same fail-closed decision the
@@ -225,19 +230,51 @@ if (/"""|'''/.test(cargo)) fail(`apps/desktop/src-tauri/Cargo.toml: contains a m
 // reason about them, which is a different statement.  This is a shape refusal,
 // not a TOML parser.
 const cargoLines = cargo.split("\n");
+// isTableHeader: a line is a TOML table header only when its trimmed text is
+// a complete header: [name] or [[name]], optionally followed by spaces and a
+// # comment, and nothing after the closing bracket(s) but that comment.  An
+// array element line such as ["profile"], starts with [ but is not a header:
+// it has a comma after the closing bracket.  Recognising only complete headers
+// prevents a nested array value from being mistaken for a table boundary,
+// which both ended the root table early (a bypass: a profile key in dotted
+// form after the array went unchecked) and read an array element as a profile
+// declaration (a false rejection).
+const isTableHeader = (trimmed) => {
+  const hashIndex = trimmed.indexOf("#");
+  const body = (hashIndex === -1 ? trimmed : trimmed.slice(0, hashIndex)).trimEnd();
+  if (body.startsWith("[[")) return body.endsWith("]]");
+  if (body.startsWith("[")) return body.endsWith("]");
+  return false;
+};
 let releaseHeaderIndex = -1;
-let inRootTable = true;
+let seenHeader = false;
 for (let i = 0; i < cargoLines.length; i++) {
   const trimmed = cargoLines[i].trim();
-  const isCanonicalRelease = trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed);
-  if (isCanonicalRelease) {
-    if (releaseHeaderIndex === -1) releaseHeaderIndex = i;
-    inRootTable = false;
-    continue;
-  }
-  if (trimmed.startsWith("[")) inRootTable = false;
-  if (/^\[\s*['"]?profile['"]?\s*[.\]]/.test(trimmed) || (inRootTable && /^['"]?profile['"]?\s*[.=]/.test(trimmed))) {
-    fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: profile declaration '${trimmed}' is not the canonical [profile.release] header; only [profile.release] (exact spelling) is permitted, because a profile that inherits from "dev" turns debug_assertions on without naming the key, disabling the compile_error! backstop`);
+  if (trimmed === "" || trimmed.startsWith("#")) continue;
+  if (isTableHeader(trimmed)) {
+    seenHeader = true;
+    const isCanonicalRelease = trimmed === "[profile.release]" || /^\[profile\.release\]\s*#/.test(trimmed);
+    if (isCanonicalRelease) {
+      if (releaseHeaderIndex === -1) releaseHeaderIndex = i;
+      continue;
+    }
+    // 1d: a header whose first name segment is `profile`, in any bracket
+    // spelling including [[profile.x]], must be refused.  Do not let the
+    // array-of-tables form become invisible: refuse it rather than reason
+    // about whether cargo honours it.  The optional second [ in the regex
+    // covers the array-of-tables form.
+    if (/^\[\[?\s*['"]?profile['"]?\s*[.\]]/.test(trimmed)) {
+      fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: profile declaration '${trimmed}' is not the canonical [profile.release] header; only [profile.release] (exact spelling) is permitted, because a profile that inherits from "dev" turns debug_assertions on without naming the key, disabling the compile_error! backstop`);
+    }
+  } else if (!seenHeader) {
+    // 1b: refuse any non-blank, non-comment line before the first table
+    // header.  This manifest begins with [package], so its root table is
+    // empty and nothing legitimate is lost.  This is the same allowlist
+    // decision the release profile body already makes: refuse the construct
+    // rather than model it.  It closes the bypass at the root, because no
+    // root key of any spelling survives, and the array continuation can no
+    // longer corrupt the boundary.
+    fail(`apps/desktop/src-tauri/Cargo.toml:${i + 1}: line '${trimmed}' appears before the first table header; the manifest must begin with a table header (e.g. [package]) because root-table dotted keys and assignments are refused outright, which closes the bypass where a nested array value ending the root table early let a profile key go unchecked`);
   }
 }
 if (releaseHeaderIndex === -1) {
@@ -254,7 +291,7 @@ if (releaseHeaderIndex === -1) {
   const seen = new Array(expected.length).fill(false);
   for (let i = releaseHeaderIndex + 1; i < cargoLines.length; i++) {
     const trimmed = cargoLines[i].trim();
-    if (trimmed.startsWith("[")) break;
+    if (isTableHeader(trimmed)) break;
     if (trimmed === "" || trimmed.startsWith("#")) continue;
     let matchedIndex = -1;
     for (let j = 0; j < patterns.length; j++) {
@@ -350,13 +387,23 @@ if (metadata) {
   // a repository-level workspace is ever added above this crate, the guard
   // would keep approving this manifest while cargo takes the effective release
   // profile from the ancestor manifest, which the guard never reads.  Assert
-  // that this manifest IS the workspace root by comparing resolved absolute
-  // paths (realpathSync resolves symlinks, so the comparison is canonical on
-  // both sides).  Build the expected value from the guard's existing `root`,
-  // because the repository path differs per machine.
+  // that this manifest IS the workspace root by comparing filesystem identity
+  // (statSync dev+ino on the Cargo.toml files) rather than string equality of
+  // resolved paths.  realpathSync performs no case conversion on a
+  // case-insensitive volume: realpathSync("/users") -> /users while
+  // realpathSync.native("/users") -> /Users, so a case-variant path describing
+  // the same checkout could compare unequal to the path cargo reports.  This
+  // is robustness rather than a live defect: both sides derive from the same
+  // `root` today, and cargo 1.97 preserves the case of the manifest path it
+  // was given, so the string comparison is not broken now.  The reason to make
+  // it anyway is that it removes the dependence on that cargo behaviour, which
+  // nothing in the repository pins.  Two paths naming the same file agree on
+  // dev and ino regardless of spelling.  Build the expected value from the
+  // guard's existing `root`, because the repository path differs per machine.
   const expectedWorkspaceRoot = realpathSync(join(root, "apps/desktop/src-tauri"));
-  const actualWorkspaceRoot = realpathSync(metadata.workspace_root);
-  if (actualWorkspaceRoot !== expectedWorkspaceRoot) {
+  const expectedStat = statSync(join(root, "apps/desktop/src-tauri/Cargo.toml"), { bigint: true });
+  const actualStat = statSync(join(metadata.workspace_root, "Cargo.toml"), { bigint: true });
+  if (expectedStat.dev !== actualStat.dev || expectedStat.ino !== actualStat.ino) {
     fail(`apps/desktop/src-tauri/Cargo.toml: cargo metadata reports workspace_root as ${metadata.workspace_root}, expected ${expectedWorkspaceRoot}; cargo honours [profile.*] only from the workspace-root manifest, so a [profile.release] in this manifest would be ignored if the workspace root differs`);
   }
   const rootPackage = metadata.packages.find((pkg) => metadata.workspace_members.includes(pkg.id) && pkg.name === "enclavis-connect-desktop");
@@ -495,6 +542,18 @@ for (let i = 0; i < libRsLines.length; i++) {
 if (backstopAttrIndex === -1) {
   fail('apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is absent; the release invariant loses its compile-time backstop without it');
 } else {
+  // Fix 4: the non-blank line immediately above the backstop attribute must
+  // not be an attribute, because a stacked cfg attribute such as
+  // #[cfg(any())] disables the item while the guard still finds the attribute
+  // and the backstop text.  Rust removes an item when any of its cfg
+  // attributes is false, and any() with no predicates is always false.
+  let aboveBackstop = -1;
+  for (let j = backstopAttrIndex - 1; j >= 0; j--) {
+    if (libRsLines[j].trim() !== "") { aboveBackstop = j; break; }
+  }
+  if (aboveBackstop !== -1 && libRsLines[aboveBackstop].trim().startsWith("#[")) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the non-blank line immediately above the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is itself an attribute ('${libRsLines[aboveBackstop].trim()}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the compile_error! while the guard still finds the attribute and the backstop text)`);
+  }
   let nextNonBlank = -1;
   for (let i = backstopAttrIndex + 1; i < libRsLines.length; i++) {
     if (libRsLines[i].trim() !== "") { nextNonBlank = i; break; }
@@ -504,21 +563,32 @@ if (backstopAttrIndex === -1) {
   }
 }
 // 4b: this is a canonical-text policy over the source of one file, not proof
-// that no ungated use of tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver::
-// exists.  Every line naming either path must have the gate attribute
-// #[cfg(all(debug_assertions, feature = "wdio"))] as its immediately preceding
-// non-blank line.  Whitespace is tolerated around = and after the comma.  The
+// that no ungated use of tauri_plugin_wdio or tauri_plugin_wdio_webdriver
+// exists.  Every line matching the bare identifier
+// /\btauri_plugin_wdio(?:_webdriver)?\b/ must be exactly one of the two
+// canonical registration lines, compared as trimmed text, and its immediately
+// preceding non-blank line must be the canonical gate attribute
+// #[cfg(all(debug_assertions, feature = "wdio"))].  Whitespace is tolerated
+// around = and after the comma (rustfmt may re-space an attribute).  The
 // condition is not negotiable: debug_assertions is the point.  This is not a
 // count: a count breaks when a plugin call is added or removed, and does not
-// say what is wrong.  The preceding-line rule is deliberately narrow: it
-// refuses a correct file in several ways, each a one-line reformat to satisfy,
-// and never accepts a wrong one.  The false rejections are: a rustfmt
-// continuation line (e.g. builder.plugin(\n    tauri_plugin_wdio::init(),\n);),
-// a comment or string containing either path, a use inside a gated mod, a
+// say what is wrong.  The old rule triggered on the literal adjacent text
+// tauri_plugin_wdio::, so a block comment between the identifier and the ::
+// (e.g. tauri_plugin_wdio /* gap */ :: init()) compiled invisibly while the
+// guard stayed clean.  Scanning for the bare identifier and requiring the
+// whole line to be canonical makes that impossible: a non-canonical spelling
+// is refused rather than ignored.  The preceding-line rule is deliberately
+// narrow: it refuses a correct file in several ways, each a one-line reformat
+// to satisfy, and never accepts a wrong one.  The false rejections are: a
+// rustfmt continuation line (e.g. builder.plugin(\n    tauri_plugin_wdio::init(),\n);),
+// a comment or string containing the identifier, a use inside a gated mod, a
 // reordered all(...), and an attribute or comment placed between the cfg and
 // the item.  Widening towards real Rust syntax would mean a parser, and this
-// guard's whole shape is the opposite decision.  A reviewer raised a gated
-// alias import with an ungated call as a possible hole:
+// guard's whole shape is the opposite decision.  Fix 4: the non-blank line
+// immediately above each gate attribute must not be an attribute, because a
+// stacked cfg attribute such as #[cfg(any())] disables the item while the
+// guard still finds the gate and the registration text.  A reviewer raised a
+// gated alias import with an ungated call as a possible hole:
 //   #[cfg(all(debug_assertions, feature = "wdio"))]
 //   use tauri_plugin_wdio::init as wdio_init;
 //   let builder = builder.plugin(wdio_init());   // no path token, rule never fires
@@ -529,14 +599,30 @@ if (backstopAttrIndex === -1) {
 // The alias cannot ship silently, because the import it depends on is compiled
 // out with it.  The rule does not need to see this case.
 const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
+const canonicalRegistrationLines = new Set([
+  "let builder = builder.plugin(tauri_plugin_wdio::init());",
+  "let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());",
+]);
 for (let i = 0; i < libRsLines.length; i++) {
-  if (/tauri_plugin_wdio::|tauri_plugin_wdio_webdriver::/.test(libRsLines[i])) {
-    let prevNonBlank = -1;
-    for (let j = i - 1; j >= 0; j--) {
-      if (libRsLines[j].trim() !== "") { prevNonBlank = j; break; }
+  if (!/\btauri_plugin_wdio(?:_webdriver)?\b/.test(libRsLines[i])) continue;
+  const trimmed = libRsLines[i].trim();
+  let prevNonBlank = -1;
+  for (let j = i - 1; j >= 0; j--) {
+    if (libRsLines[j].trim() !== "") { prevNonBlank = j; break; }
+  }
+  if (!canonicalRegistrationLines.has(trimmed)) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a line naming tauri_plugin_wdio or tauri_plugin_wdio_webdriver is not one of the two canonical registration lines ('${trimmed}'); the registration must be written in the canonical single-line form directly under the gate (let builder = builder.plugin(tauri_plugin_wdio::init()); or the _webdriver variant); a non-canonical spelling is refused rather than ignored, because the old trigger on the literal adjacent text tauri_plugin_wdio:: missed a block comment between the identifier and the ::`);
+  } else if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a canonical registration line is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate, with the gate attribute as the immediately preceding non-blank line`);
+  } else {
+    // Fix 4: the non-blank line immediately above the gate attribute must not
+    // be an attribute, because a stacked cfg attribute can disable the item.
+    let aboveGate = -1;
+    for (let j = prevNonBlank - 1; j >= 0; j--) {
+      if (libRsLines[j].trim() !== "") { aboveGate = j; break; }
     }
-    if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a line naming tauri_plugin_wdio:: or tauri_plugin_wdio_webdriver:: is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate (e.g. let builder = builder.plugin(tauri_plugin_wdio::init());); this is a canonical-text policy over one file, not proof the use is ungated -- reformat so the path token and the call are on one line, with the gate attribute as the immediately preceding non-blank line`);
+    if (aboveGate !== -1 && libRsLines[aboveGate].trim().startsWith("#[")) {
+      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute is itself an attribute ('${libRsLines[aboveGate].trim()}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line)`);
     }
   }
 }
