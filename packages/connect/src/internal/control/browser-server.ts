@@ -190,6 +190,6 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
-    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.closeAllConnections(); server.close((error) => error ? reject(error) : resolve()); }),
+    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); }),
   };
 };

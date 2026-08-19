@@ -225,14 +225,15 @@ describe("the owner socket transport of the agent command boundary", () => {
 });
 
 describe("a pass belongs to one agent", () => {
-  const served = async (attached = true) => {
+  const served = async (attached = true, duringRead?: (register: ReturnType<typeof createGrantRegister>) => Promise<void> | void) => {
     const home = mkdtempSync(join(tmpdir(), "connect-grants-"));
     const socketPath = join(home, "connectd.sock");
     const empty = {} as never;
     const grants = createGrantRegister();
     // Only the part of the projection a pass depends on: whether the owner has
-    // this agent attached right now.
-    const projection = { snapshot: async () => ({ agentAccess: { agents: [{ agentId: "test-agent", attached }] } }) } as never;
+    // this agent attached right now. Reading it takes time, and `duringRead`
+    // is what happens in that time.
+    const projection = { snapshot: async () => { await duringRead?.(grants); return { agentAccess: { agents: [{ agentId: "test-agent", attached }] } }; } } as never;
     const control = await startControlServer({ projection, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
     cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
     return { socketPath, grants, control };
@@ -290,6 +291,40 @@ describe("a pass belongs to one agent", () => {
     // hand straight back what a detach took away.
     expect(await asked(socketPath, "/v1/control/grants?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
     expect(await asked(socketPath, "/v1/control/grants/session?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
+  });
+
+  it("refuses a pass for an agent detached while the request was being answered", async () => {
+    // The record says attached at the moment it is read, and the detach lands
+    // inside that read. One reading cannot see it: the detach ends the agent's
+    // passes after it puts the file back, so what the reader saw was true and
+    // is not true any more.
+    const { socketPath, grants } = await served(true, (register) => register.revokeFor("test-agent"));
+
+    expect(await asked(socketPath, "/v1/control/grants?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
+    expect(await asked(socketPath, "/v1/control/grants/session?agent=test-agent")).toMatchObject({ status: 400, body: JSON.stringify({ error: "agent_not_attached" }) });
+    expect(grants.live()).toBe(0);
+  });
+
+  it("keeps no launcher's place for a caller that goes before its pass is minted", async () => {
+    let arrived = (): void => undefined;
+    const reading = new Promise<void>((resolve) => { arrived = resolve; });
+    let finish = (): void => undefined;
+    const held = new Promise<void>((resolve) => { finish = resolve; });
+    const { socketPath, grants } = await served(true, async () => { arrived(); await held; });
+
+    const call = httpRequest({ socketPath, path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } });
+    call.on("error", () => undefined);
+    call.end();
+    await reading;
+    // The launcher goes while the daemon is still reading the record. The pass
+    // it asked for ends when its connection ends, and that has already
+    // happened, so a pass minted now is one nobody ever gives back.
+    call.destroy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    finish();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(grants.live()).toBe(0);
   });
 
   it("issues a pass the agent it names can lose", async () => {

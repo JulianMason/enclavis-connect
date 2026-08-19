@@ -69,6 +69,15 @@ export interface GrantRegister {
   revokeFor(agentId: string): void;
   /** Ends every live grant at once, so nothing new starts while the daemon closes. */
   revokeAll(): void;
+  /**
+   * How many times passes for this agent have been taken back.
+   *
+   * A caller that must read something slow before it mints reads this first and
+   * again just before minting. A number that moved means a detach finished
+   * while it was reading, so the pass it was about to mint is one the owner has
+   * already taken away.
+   */
+  timesRevoked(agentId: string): number;
   live(): number;
 }
 
@@ -87,6 +96,11 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   const grants = new Map<string, number>();
   // Kept apart from the timed ones because no clock applies to these.
   const held = new Set<string>();
+  // How many times each agent's passes have been taken back, and how many times
+  // every pass at once was. Counting is enough: no caller needs to know when,
+  // only whether the number it read before still stands.
+  const revocations = new Map<string, number>();
+  let sweeps = 0;
   // Which agent each pass was issued for. A pass is here only while it is live,
   // in either of the two sets above, so this never grows past them.
   const owners = new Map<string, string>();
@@ -133,9 +147,11 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     holds: (token) => left(token) > 0,
     revoke: (token) => { grants.delete(token); held.delete(token); owners.delete(token); },
     revokeFor: (agentId) => {
+      revocations.set(agentId, (revocations.get(agentId) ?? 0) + 1);
       for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); }
     },
-    revokeAll: () => { grants.clear(); held.clear(); owners.clear(); },
+    revokeAll: () => { sweeps += 1; grants.clear(); held.clear(); owners.clear(); },
+    timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0),
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },
   };

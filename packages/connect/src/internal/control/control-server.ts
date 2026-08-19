@@ -93,6 +93,8 @@ export interface ControlServerParts {
   readonly socketPath?: string;
 }
 
+type Asked = { readonly agentId: string; readonly revokedBefore: number } | { readonly error: string };
+
 export const startControlServer = async ({
   projection,
   database,
@@ -114,15 +116,29 @@ export const startControlServer = async ({
    * asked for, so a detach that has already released the record closes this door
    * before it finishes putting the file back.
    */
-  const passFor = async (url: string | undefined): Promise<{ readonly agentId: string } | { readonly error: string }> => {
+  const passFor = async (url: string | undefined): Promise<Asked> => {
     const named = new URL(url ?? "/", "http://connect.invalid").searchParams.get("agent");
     if (named === null || !agentIds.includes(named)) return { error: "unknown_agent" };
+    // Reading the record takes time, and a detach can finish inside that time.
+    // A detach puts the file back first and ends the agent's passes last, so a
+    // count that has not moved by the time the pass is minted means no detach
+    // finished while this answer was being worked out. Without it, a read that
+    // said attached could be followed by the detach, and the pass minted after
+    // it would be one nothing takes away.
+    const revokedBefore = grants.timesRevoked(named);
     let attached: boolean;
     // A projection this daemon cannot read is not permission to issue a pass.
     try { attached = (await projection.snapshot()).agentAccess.agents.some((entry) => entry.agentId === named && entry.attached); }
     catch { return { error: "agent_not_attached" }; }
-    return attached ? { agentId: named } : { error: "agent_not_attached" };
+    return attached ? { agentId: named, revokedBefore } : { error: "agent_not_attached" };
   };
+  /**
+   * Whether the owner detached this agent while its pass was being worked out.
+   *
+   * Nothing may be awaited between this answer and the mint that follows it.
+   */
+  const detachedSince = (asked: { readonly agentId: string; readonly revokedBefore: number }): boolean =>
+    grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
@@ -153,6 +169,7 @@ export const startControlServer = async ({
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants")) {
       void passFor(req.url).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        if (detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
         const issued = grants.issue(asked.agentId);
         const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body);
@@ -166,8 +183,17 @@ export const startControlServer = async ({
     // when it stops, or is killed, or the terminal it ran in closes, the socket
     // closes and the pass ends here. Nothing has to be trusted to give it back.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants/session")) {
+      // Watched from here, before anything is read, so a caller that goes while
+      // the record is being read is still seen to have gone.
+      let gone = false;
+      res.once("close", () => { gone = true; });
       void passFor(req.url).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
+        if (detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
+        // This pass ends when the connection asking for it ends. A caller that
+        // has already gone will never end it again, so a pass minted for it
+        // would hold a launcher's place for as long as this daemon runs.
+        if (gone) return;
         let held;
         try { held = grants.issueHeld(asked.agentId); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
@@ -216,12 +242,15 @@ export const startControlServer = async ({
     // pass ends when the daemon does, so the connections carrying them end here
     // too.
     close: () => new Promise<void>((resolve, reject) => {
-      server.closeAllConnections();
+      // The door is shut before the sweep, not after it. A connection accepted
+      // between a sweep and the shutting would be missed, and one held pass on
+      // it is enough to keep the daemon serving.
       server.close((error) => {
         if (error) { reject(error); return; }
         if (existsSync(socketPath)) unlinkSync(socketPath);
         resolve();
       });
+      server.closeAllConnections();
     }),
   };
 };
