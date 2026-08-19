@@ -7,6 +7,10 @@
  * endpoint records what actually arrived and on which pass, and the attachment
  * transition reads that instead of believing a transcript.
  *
+ * A call counts only for the exact model or tool the plan named. An agent that
+ * reached this daemon for something else has not proved the configuration the
+ * owner approved.
+ *
  * Only passes something is watching are recorded, and only a few at a time, so
  * ordinary agent traffic leaves nothing behind here.
  */
@@ -14,20 +18,29 @@ export type WitnessedCallV1 = "model" | "tool";
 
 /** The endpoint's side: it reports, and knows nothing about why. */
 export interface EndpointWitness {
-  saw(token: string | undefined, kind: WitnessedCallV1): void;
+  saw(token: string | undefined, kind: WitnessedCallV1, operationKey: string): void;
 }
 
 export interface CanaryWitness extends EndpointWitness {
+  /**
+   * Starts a fresh window on this pass.
+   *
+   * Anything seen on it before is forgotten, so one canary can never be proved
+   * by a call another canary made.
+   */
   watch(token: string): void;
-  /** True when a call of this kind arrived on this exact pass. */
-  sawCall(token: string, kind: WitnessedCallV1): boolean;
+  /** True when a call of this kind, for this exact name, arrived in the open window. */
+  sawCall(token: string, kind: WitnessedCallV1, operationKey: string): boolean;
   forget(token: string): void;
 }
 
 const mostWatchedAtOnce = 8;
+/** Enough for one transition's calls. Anything more is traffic, not a canary. */
+const mostCallsPerWindow = 32;
 
 export const createCanaryWitness = (): CanaryWitness => {
-  const watched = new Map<string, Set<WitnessedCallV1>>();
+  const watched = new Map<string, Set<string>>();
+  const mark = (kind: WitnessedCallV1, operationKey: string): string => `${kind}:${operationKey}`;
   return {
     watch: (token) => {
       // One transition watches one pass. More than a handful here would mean
@@ -37,10 +50,15 @@ export const createCanaryWitness = (): CanaryWitness => {
         if (oldest.done === true) break;
         watched.delete(oldest.value);
       }
-      watched.set(token, new Set<WitnessedCallV1>());
+      watched.set(token, new Set<string>());
     },
-    saw: (token, kind) => { if (token !== undefined) watched.get(token)?.add(kind); },
-    sawCall: (token, kind) => watched.get(token)?.has(kind) === true,
+    saw: (token, kind, operationKey) => {
+      if (token === undefined) return;
+      const window = watched.get(token);
+      if (window === undefined || window.size >= mostCallsPerWindow) return;
+      window.add(mark(kind, operationKey));
+    },
+    sawCall: (token, kind, operationKey) => watched.get(token)?.has(mark(kind, operationKey)) === true,
     forget: (token) => { watched.delete(token); },
   };
 };

@@ -21,6 +21,8 @@ export interface GrantRegister {
   holds(token: string | undefined): boolean;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
   remainingMs(token: string | undefined): number;
+  /** Ends this one grant, for work that is over and must not be continued. */
+  revoke(token: string): void;
   /** Ends every live grant at once, so nothing new starts while the daemon closes. */
   revokeAll(): void;
   live(): number;
@@ -68,6 +70,7 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       return { token, expires_at: new Date(stamp() + grantLifetimeMs).toISOString() };
     },
     holds: (token) => left(token) > 0,
+    revoke: (token) => { grants.delete(token); },
     revokeAll: () => grants.clear(),
     remainingMs: left,
     live: () => { sweep(); return grants.size; },

@@ -17,7 +17,6 @@ import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
-import type { DatabaseSync } from "node:sqlite";
 
 /**
  * The one attachment transition, driven end to end.
@@ -74,7 +73,7 @@ const upstreams = async (): Promise<{ readonly models: string; readonly tools: s
   return { models: `http://127.0.0.1:${modelAddress.port}/v1`, tools: `http://127.0.0.1:${toolAddress.port}/mcp` };
 };
 
-type CanaryStyle = "call" | "silent" | "fail" | "hang";
+type CanaryStyle = "call" | "silent" | "fail" | "hang" | "wrong-tool" | "meddle";
 
 interface FakeAgent extends AgentAdapter {
   /** Resolves the first time the agent's configuration file is written. */
@@ -82,6 +81,8 @@ interface FakeAgent extends AgentAdapter {
   version: string;
   supported: boolean;
   style: CanaryStyle;
+  /** The pass the last canary was given, so a test can see whether it still works. */
+  lastPass: string | undefined;
 }
 
 const managedMarker = "# enclavis connect";
@@ -99,6 +100,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     version: "1.4.0",
     supported: true,
     style,
+    lastPass: undefined,
     written,
     detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
     readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
@@ -110,7 +112,11 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       const kept = (source ?? "").split(managedMarker)[0] ?? "";
       return { bytes: kept.length === 0 ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
     },
-    applyManagedFragment: async (_installation, bytes) => {
+    applyManagedFragment: async (_installation, bytes, expected) => {
+      // A real adapter refuses to write over anything but what it was told is
+      // there, so a file the owner saved in the moment between is not lost.
+      const onDisk = existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined;
+      if (onDisk !== expected) throw new Error("the file changed underneath this write");
       if (bytes === undefined) rmSync(configPath, { force: true });
       else writeFileSync(configPath, bytes, { mode: 0o600 });
       announce();
@@ -127,12 +133,16 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       const model = /model = "([^"]+)"/.exec(written)?.[1] ?? "";
       const tool = /tool = "([^"]+)"/.exec(written)?.[1] ?? "";
       const pass = { "content-type": "application/json", authorization: `Bearer ${request.grantToken}` };
+      agent.lastPass = request.grantToken;
+      // An agent that rewrites its own configuration while proving itself.
+      if (agent.style === "meddle" && kind === "tool") writeFileSync(configPath, `${written}other = "the agent edited this"\n`, { mode: 0o600 });
       if (kind === "model") {
         const answered = await fetch(`${modelUrl}/v1/chat/completions`, { method: "POST", headers: pass, body: JSON.stringify({ model, messages: [{ role: "user", content: "are you there" }] }) });
         return { ran: answered.status === 200, detail: `the model answered ${answered.status}` };
       }
       await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test agent", version: "1.4.0" } } }) });
-      const called = await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: {} } }) });
+      const asked = agent.style === "wrong-tool" ? "shout" : tool;
+      const called = await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: asked, arguments: {} } }) });
       return { ran: called.status === 200, detail: `the tool answered ${called.status}` };
     },
   };
@@ -161,7 +171,10 @@ const world = async () => {
     lifecycleState: "staging", credentialKind: "api_key", credentialLocator: toolLocator.account,
     accountLabel: undefined, planId: "tool-plan", planDigest: "b".repeat(64), revision: 2,
   }, at);
-  replaceCatalogueTools(owner.database, "tools-1", [{ connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) }], at);
+  replaceCatalogueTools(owner.database, "tools-1", [
+    { connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) },
+    { connectionId: "tools-1", connectionGeneration: 1, operationKey: "shout", label: "Shout", description: "Says it back loudly", inputSchema: JSON.stringify({ type: "object" }) },
+  ], at);
   settleStagedToolConnection(owner.database, "tools-1", at);
   const credentials: CredentialStore = {
     put: async () => undefined,
@@ -179,8 +192,8 @@ const world = async () => {
   writeFileSync(configPath, ownSettings, { mode: 0o600 });
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
-  const access = (chosen: FakeAgent = adapter, database: DatabaseSync = owner.database) =>
-    createLocalAgentAccess({ database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin });
+  const access = (chosen: FakeAgent = adapter, budgetMs = 60_000) =>
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs });
   return { owner, adapter, agent, access, configPath, ownSettings, grants, witness };
 };
 
@@ -308,6 +321,82 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents[0]).toMatchObject({ attached: false, generation: 0 });
+  });
+
+  it("repairs a file that drifted, and moves the agent to a new generation", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    const meddled = `${stage.ownSettings}someone_else = "edited this"\n`;
+    writeFileSync(stage.configPath, meddled, { mode: 0o600 });
+    const repair = ready(await connect.prepare({ kind: "repair", agentId: "test-agent" }));
+    const result = await connect.apply(repair.planId, approval(repair));
+
+    expect(result).toMatchObject({ status: "applied", currentGeneration: 2 });
+    const written = readFileSync(stage.configPath, "utf8");
+    expect(written.startsWith(meddled)).toBe(true);
+    expect(written).toContain(managedMarker);
+    const snapshot = await connect.snapshot({});
+    // One live attachment, at the new generation. Not two.
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 2 }]);
+  });
+
+  it("gives up on an agent that never comes back, and puts the file back", async () => {
+    const stage = await world();
+    const connect = stage.access(stage.agent("hang"), 200);
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "rolled_back", reason: "both_canaries_failed" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    // The next operation still answers, so one stuck agent cannot hold the rest.
+    await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready" });
+  });
+
+  it("does not count a call to a tool the plan did not name", async () => {
+    const stage = await world();
+    const connect = stage.access(stage.agent("wrong-tool"));
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+  });
+
+  it("does not attach when the agent rewrote its own file while proving itself", async () => {
+    const stage = await world();
+    const connect = stage.access(stage.agent("meddle"));
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    // The file is neither what Connect wrote nor what it found, so Connect will
+    // not write over it. The change is reported as unfinished and the record
+    // stays open, because the fragment is still in a file Connect does not own.
+    expect(result).toMatchObject({ status: "rejected", reason: "apply_failed" });
+    expect(readFileSync(stage.configPath, "utf8")).toContain("the agent edited this");
+    const snapshot = await connect.snapshot({});
+    expect(snapshot.agents[0]?.attached).toBe(false);
+    // The owner can still take it out.
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    await connect.apply(detach.planId, approval(detach));
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+  });
+
+  it("ends the canary's pass with the canary", async () => {
+    const stage = await world();
+    const agent = stage.agent("call");
+    const connect = stage.access(agent);
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(plan.planId, approval(plan));
+
+    expect(agent.lastPass).toBeTypeOf("string");
+    expect(stage.grants.holds(agent.lastPass)).toBe(false);
+    expect(stage.grants.live()).toBe(0);
   });
 
   it("changes nothing when the owner says no", async () => {

@@ -85,7 +85,12 @@ export interface AgentAdapter {
    * when there are none. The transition passes either the composed fragment or
    * the exact bytes that were there before, so a rollback restores the file as
    * it was found rather than as the adapter believes it should look.
+   *
+   * `expected` is what the file held when the transition last looked. The
+   * adapter must not write over anything else: the owner may have saved the
+   * file in the moment between, and their work is not Connect's to discard. It
+   * raises instead, and the transition treats that as a change underneath it.
    */
-  applyManagedFragment(installation: AgentInstallationV1, bytes: string | undefined): Promise<void>;
+  applyManagedFragment(installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void>;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }

@@ -58,7 +58,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // report. Neither of them takes an agent's word for a canary.
   const witness = createCanaryWitness();
   let agent: ModelEndpoint | undefined;
-  const agentAccess: AgentAccess = createLocalAgentAccess({
+  const agentAccess = createLocalAgentAccess({
     database: database.database,
     // No agent adapter has shipped yet, so nothing is detected and nothing can
     // be attached. The transition itself is the thing that is ready.
@@ -73,6 +73,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let control: ControlServer;
   try {
     agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue, witness });
+    // What the last run of this daemon did not finish is undone before anything
+    // is served. An agent's file is never left holding a fragment from a change
+    // that was never proved, and no owner has to ask for that to happen.
+    await agentAccess.recover();
     browser = await startBrowserServer(projection, database, connections, agent);
     control = await startControlServer({ projection, database, browser, connections, agent, grants });
   } catch (error) {

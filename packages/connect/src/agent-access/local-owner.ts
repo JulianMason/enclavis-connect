@@ -14,7 +14,7 @@ import type {
   PlanRejectReasonV1,
   ResultRejectReasonV1,
 } from "../contracts/types.js";
-import type { AgentAdapter, AgentInstallationV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryRequestV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import {
@@ -23,8 +23,10 @@ import {
   insertStagedAttachment,
   liveAttachments,
   nextAttachmentGeneration,
+  recordAttachmentCanaries,
   releaseAttachment,
   settleStagedAttachment,
+  supersedeAttachment,
   stagedAttachments,
   type AttachmentRow,
   type CanaryOutcomeV1,
@@ -60,10 +62,27 @@ const planTimeToLiveMs = 5 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
 /** The longest a canary may take. An agent that has not called by now is not attached. */
-const canaryBudgetMs = 60 * 1000;
+const defaultCanaryBudgetMs = 60 * 1000;
 /** The largest configuration file Connect will take responsibility for putting back. */
 const longestRestorableSource = 1024 * 1024;
 const tokenEnvName = "ENCLAVIS_CONNECT_TOKEN";
+
+/**
+ * Gives up on work that has taken its whole budget.
+ *
+ * An adapter runs somebody else's binary. One that never comes back would hold
+ * this transition, and with it every other agent operation, until the daemon is
+ * restarted. Waiting is bounded here rather than trusted to the adapter.
+ */
+const within = async <T>(work: Promise<T>, budgetMs: number): Promise<T | undefined> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clock = new Promise<undefined>((resolve) => {
+    timer = setTimeout(() => resolve(undefined), budgetMs);
+    timer.unref?.();
+  });
+  try { return await Promise.race([work.catch(() => undefined), clock]); }
+  finally { if (timer !== undefined) clearTimeout(timer); }
+};
 
 /** Elapsed time no clock change can move. A plan's five minutes are five real minutes. */
 const elapsedMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
@@ -80,6 +99,13 @@ interface PreparedPlan {
   readonly restoreBytes: string | undefined;
   /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
+  /**
+   * The address and names these bytes were composed against.
+   *
+   * The canaries prove exactly what the file says. Reading the catalogue again
+   * at apply time could prove a model the file does not name.
+   */
+  readonly surface: ConnectSurfaceV1 | undefined;
 }
 
 interface PendingPlan extends PreparedPlan {
@@ -90,6 +116,17 @@ interface PendingPlan extends PreparedPlan {
   readonly expiresAtMs: number;
 }
 
+/**
+ * The owner-local AgentAccess, plus the one thing a host must do at startup.
+ *
+ * Recovery is not a public product operation. It is what a new run of the
+ * daemon owes the last one, so it is offered here and nowhere else.
+ */
+export interface LocalAgentAccess extends AgentAccess {
+  /** Undoes any change the last run of this daemon did not finish. */
+  recover(): Promise<void>;
+}
+
 export interface LocalAgentAccessOptions {
   readonly database: DatabaseSync;
   readonly adapters: readonly AgentAdapter[];
@@ -98,6 +135,7 @@ export interface LocalAgentAccessOptions {
   /** The address this daemon serves agents on, known only once it is listening. */
   readonly modelOrigin: () => string;
   readonly verifyDatabaseIdentity?: () => void;
+  readonly canaryBudgetMs?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
 }
@@ -116,13 +154,18 @@ export const createLocalAgentAccess = ({
   witness,
   modelOrigin,
   verifyDatabaseIdentity = () => undefined,
+  canaryBudgetMs = defaultCanaryBudgetMs,
   now = () => new Date(),
   newId = randomUUID,
-}: LocalAgentAccessOptions): AgentAccess => {
+}: LocalAgentAccessOptions): LocalAgentAccess => {
   const pending = new Map<string, PendingPlan>();
   // A refusal changes nothing durable, so it is remembered for this run only. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, AgentResultV1>();
+  // A detach leaves no row of its own, so a repeated confirmation is answered
+  // from here. After a restart the owner is told the plan is unknown, and the
+  // snapshot already shows the agent detached.
+  const answered = new Map<string, AgentResultV1>();
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
@@ -170,7 +213,9 @@ export const createLocalAgentAccess = ({
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return "restored";
     if (sourceDigest(current) !== row.managedDigest) return "changed";
-    await adapter.applyManagedFragment(installation, row.restoreBytes);
+    // The bytes just read are handed back to the adapter, so a file saved in
+    // the moment between reading and writing is not overwritten.
+    try { await adapter.applyManagedFragment(installation, row.restoreBytes, current); } catch { return "changed"; }
     const after = await adapter.readSource(installation);
     return sourceDigest(after) === row.restoreDigest ? "restored" : "changed";
   };
@@ -188,11 +233,40 @@ export const createLocalAgentAccess = ({
     for (const row of stagedAttachments(database)) {
       try {
         const adapter = byId.get(row.agentId);
-        const installation = await adapter?.detect();
-        if (adapter !== undefined && installation !== undefined) await restore(adapter, installation, row);
-        releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
+        if (adapter === undefined) continue;
+        // The file to put back is the one the row names, not the one an agent
+        // reads today. An agent that moved its configuration since must not
+        // have the old bytes written into its new home, and the old file must
+        // not be left holding Connect's fragment.
+        const staged: AgentInstallationV1 = {
+          agentId: row.agentId,
+          displayName: adapter.displayName,
+          binaryPath: row.binaryPath,
+          binaryVersion: row.binaryVersion,
+          configPath: row.configPath,
+          supported: true,
+        };
+        // Only a file actually put back ends the record. Anything else stays
+        // staged, so the owner still sees the change and can detach it.
+        if (await restore(adapter, staged, row) === "restored") {
+          releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
+        }
       } catch { /* left staged, so the next call tries again */ }
     }
+  };
+
+  /**
+   * Whether one canary proved what it was meant to prove.
+   *
+   * The adapter's report is not the evidence. What this daemon saw arrive, on
+   * this exact pass and for this exact name, is: a command can print a
+   * convincing transcript without one call reaching connectd. Each canary gets
+   * a fresh window, so a call the other one made can never stand in for it.
+   */
+  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
+    witness.watch(request.grantToken);
+    const report = await within(adapter.runCanary(request, kind), request.budgetMs);
+    return report?.ran === true && witness.sawCall(request.grantToken, kind, operationKey) ? "pass" : "fail";
   };
 
   const summaries = async (query: AgentQueryV1): Promise<{ readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean }> => {
@@ -220,12 +294,23 @@ export const createLocalAgentAccess = ({
   /** The settled outcome of a plan that is already in the database. */
   const settledResult = (planId: string, planDigest: string): AgentResultV1 | undefined => {
     const row = findAttachmentByPlan(database, planId);
-    if (row === undefined || row.lifecycleState === "staging") return undefined;
+    if (row === undefined) return undefined;
     // The durable record answers only for the change the owner confirmed.
     if (row.planDigest !== planDigest) return rejectedResult(planId, "invalid_confirmation");
+    if (row.lifecycleState === "staging") {
+      // A change still in progress has no outcome to give. One whose canaries
+      // are already recorded is a rollback that could not put the file back:
+      // the record is deliberately still open, and saying it was rolled back
+      // would claim the owner's file is something it is not.
+      return row.modelCanary === "pending" && row.toolCanary === "pending" ? undefined : rejectedResult(planId, "apply_failed");
+    }
     if (row.lifecycleState === "attached") {
       return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
     }
+    // A released row whose canaries both passed was a real attachment that has
+    // since been detached or repaired. It was never rolled back, so the plan
+    // that made it is answered for what it is now: a generation that is gone.
+    if (row.modelCanary === "pass" && row.toolCanary === "pass") return rejectedResult(planId, "generation_conflict");
     return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest };
   };
 
@@ -260,7 +345,7 @@ export const createLocalAgentAccess = ({
     if (command.kind === "detach") {
       const removal = adapter.removeManagedFragment(installation, source);
       if (removal === undefined) return { reason: "conflict" };
-      return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges };
+      return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
     }
     // A canary calls a real model and a real tool. Without one of each there is
     // nothing to prove the attachment with, so nothing is promised.
@@ -268,10 +353,12 @@ export const createLocalAgentAccess = ({
     if (surface === undefined) return { reason: "conflict" };
     const fragment = adapter.compileManagedFragment(installation, source, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
-    return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges };
+    return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };
 
   return {
+    recover: () => serialize(recover),
+
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await serialize(recover);
       dropExpired(elapsedMs(), now().getTime());
@@ -293,7 +380,19 @@ export const createLocalAgentAccess = ({
       const expiresAtMs = at.getTime() + planTimeToLiveMs;
       const expiresAt = new Date(expiresAtMs).toISOString();
       const changeSummary = { redactedChanges: outcome.changes };
-      const planDigest = digest(JSON.stringify({ planId, command, expiresAt, expectedGeneration: outcome.expectedGeneration, expectedSourceDigest: outcome.expectedSourceDigest, changeSummary }));
+      // The digest covers what will actually be written and which binary it is
+      // for, not only the sentences shown. An approval is then an approval of
+      // one exact change and nothing else.
+      const planDigest = digest(JSON.stringify({
+        planId,
+        command,
+        expiresAt,
+        expectedGeneration: outcome.expectedGeneration,
+        expectedSourceDigest: outcome.expectedSourceDigest,
+        managedDigest: sourceDigest(outcome.bytes),
+        installation: { binaryPath: outcome.installation.binaryPath, binaryVersion: outcome.installation.binaryVersion, configPath: outcome.installation.configPath },
+        changeSummary,
+      }));
       pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
       return {
         schema: "AgentPlanV1",
@@ -317,7 +416,7 @@ export const createLocalAgentAccess = ({
         // The database answers next, so a lost response is answered with the
         // accepted outcome across a restart rather than repeated as a second
         // ambiguous change to the same file.
-        const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId);
+        const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
         if (already !== undefined) return already;
 
         const at = now();
@@ -347,11 +446,13 @@ export const createLocalAgentAccess = ({
 
         if (plan.command.kind === "detach") {
           if (live === undefined) return rejectedResult(planId, "generation_conflict");
-          try { await adapter.applyManagedFragment(installation, plan.bytes); }
+          try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
           catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
           releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
           const after = await adapter.readSource(installation);
-          return { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+          const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+          answered.set(planId, detached);
+          return detached;
         }
 
         // The durable record is written before the file is touched. From here
@@ -374,48 +475,75 @@ export const createLocalAgentAccess = ({
           planId,
           planDigest: plan.planDigest,
         };
-        try { insertStagedAttachment(database, row, at.toISOString()); }
+        try {
+          // One live attachment per agent is a database rule. A repair is a new
+          // generation for an agent that already has one, so the old record is
+          // released and the new one staged together.
+          if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
+          else supersedeAttachment(database, live, row, at.toISOString());
+        }
         catch { return rejectedResult(planId, "generation_conflict"); }
 
         let model: CanaryOutcomeV1 = "pending";
         let tool: CanaryOutcomeV1 = "pending";
+        let grantToken: string | undefined;
         try {
-          await adapter.applyManagedFragment(installation, plan.bytes);
-          const surface = surfaceNow();
+          // The surface is the one the owner's plan was composed against. The
+          // canaries must prove the model and the tool this file names, not
+          // whatever the catalogue happens to hold now.
+          const surface = plan.surface;
           if (surface === undefined) throw new Error("connectd has no model and tool to prove this attachment with");
+          await adapter.applyManagedFragment(installation, plan.bytes, source);
           // The pass is minted here and never written to a file. The agent
           // reads it from its own environment for the length of one canary.
           const grant = grants.issue();
-          witness.watch(grant.token);
-          try {
-            const request = { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs };
-            const modelReport = await adapter.runCanary(request, "model");
-            // The adapter's report is not the evidence. What this daemon saw
-            // arrive on this exact pass is, because a command can print a
-            // convincing transcript without one call reaching connectd.
-            model = modelReport.ran && witness.sawCall(grant.token, "model") ? "pass" : "fail";
-            const toolReport = await adapter.runCanary(request, "tool");
-            tool = toolReport.ran && witness.sawCall(grant.token, "tool") ? "pass" : "fail";
-          } finally {
-            witness.forget(grant.token);
-          }
+          grantToken = grant.token;
+          const request = { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs };
+          model = await proves(adapter, request, "model", surface.modelKey);
+          tool = await proves(adapter, request, "tool", surface.toolKey);
         } catch {
           model = model === "pass" ? "pass" : "fail";
           tool = "fail";
+        } finally {
+          // The canary is over, so its pass ends now rather than in five
+          // minutes. Nothing that ran for this proof keeps any authority.
+          if (grantToken !== undefined) { witness.forget(grantToken); grants.revoke(grantToken); }
         }
 
+        let holds = false;
         if (model === "pass" && tool === "pass") {
-          settleStagedAttachment(database, row.attachmentId, at.toISOString());
-          return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
+          // The file is read once more before anything is called attached. An
+          // agent that rewrote it while proving itself would leave the owner
+          // told they are attached through a file that no longer says so.
+          const after = await adapter.readSource(installation).catch(() => undefined);
+          holds = sourceDigest(after) === row.managedDigest;
+          if (holds) {
+            settleStagedAttachment(database, row.attachmentId, at.toISOString());
+            return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: "pass" } };
+          }
         }
 
-        // Nothing was proved, so nothing stays. The file goes back to the exact
-        // bytes that were there, and the generation is spent: it is never
+        // Nothing was proved, so nothing stays. What the canaries said is
+        // recorded before the file is touched, so a daemon that dies here still
+        // finds the truth. The generation is spent either way: it is never
         // handed out again, so a stale file can always be told from a live one.
+        recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString());
         let restored: "restored" | "changed" = "changed";
         try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
+        if (restored === "changed") {
+          // The file is not what Connect wrote and not what it found. It is not
+          // Connect's to overwrite, so the record stays open: the owner still
+          // sees the change, and a detach can still take the fragment out.
+          const failed = rejectedResult(planId, "apply_failed");
+          refused.set(planId, failed);
+          return failed;
+        }
         releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-        if (restored === "changed") { const failed = rejectedResult(planId, "generation_conflict"); refused.set(planId, failed); return failed; }
+        if (!holds && model === "pass" && tool === "pass") {
+          const changed = rejectedResult(planId, "generation_conflict");
+          refused.set(planId, changed);
+          return changed;
+        }
         return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest };
       });
     },

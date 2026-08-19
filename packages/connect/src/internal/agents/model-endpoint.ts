@@ -42,6 +42,15 @@ const asks = (message: unknown, method: string): boolean =>
   typeof message === "object" && message !== null && (message as { method?: unknown }).method === method;
 
 /** Whether a JSON-RPC answer carries an error rather than a result. */
+/** The tool a call names, when it names one as text. */
+const toolNamed = (message: unknown): string | undefined => {
+  if (typeof message !== "object" || message === null) return undefined;
+  const params = (message as { params?: unknown }).params;
+  if (typeof params !== "object" || params === null) return undefined;
+  const name = (params as { name?: unknown }).name;
+  return typeof name === "string" ? name : undefined;
+};
+
 const refuses = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { error?: unknown }).error !== undefined;
 
@@ -354,7 +363,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         }
         // A tool that ran and answered is the only thing that counts as a tool
         // call arriving. A listing, a greeting or a refusal is not.
-        if (asks(message, "tools/call") && answer.status >= 200 && answer.status <= 299 && !refuses(answer.value)) witness?.saw(token, "tool");
+        const calledTool = asks(message, "tools/call") ? toolNamed(message) : undefined;
+        if (calledTool !== undefined && answer.status >= 200 && answer.status <= 299 && !refuses(answer.value)) witness?.saw(token, "tool", calledTool);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
         response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
@@ -386,13 +396,13 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         carrying += 1;
         try {
           if (asked.stream === true) {
-            if (await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop)) witness?.saw(token, "model");
+            if (await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop)) witness?.saw(token, "model", model);
             return;
           }
           const answer = await forward(connection, upstreamPath, JSON.stringify(asked), token, stop);
           // Recorded only for an answer the agent actually received, because
           // this is the evidence an attachment is judged on.
-          if (answer.status >= 200 && answer.status <= 299) witness?.saw(token, "model");
+          if (answer.status >= 200 && answer.status <= 299) witness?.saw(token, "model", model);
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the

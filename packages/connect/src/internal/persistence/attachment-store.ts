@@ -128,6 +128,40 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
   );
 };
 
+/**
+ * Records what the canaries said, leaving the change staged.
+ *
+ * A rollback that could not put the file back must not be filed away as done.
+ * The row stays staging, which is the truth: Connect's fragment may still be in
+ * a file it does not own, and this row is the only record of how to remove it.
+ */
+export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
+  db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, at, attachmentId);
+};
+
+/**
+ * Stages a change that replaces the attachment an agent already has.
+ *
+ * A repair is exactly this: the same agent, a new generation, against a file
+ * that has drifted. One live attachment per agent is a database rule, so the
+ * old row is released and the new one staged together or not at all. Doing it
+ * in two steps would leave a moment where an agent has no record of the
+ * fragment sitting in its file.
+ */
+export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, row: AttachmentRow, at: string): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // The attachment being replaced keeps the outcomes it actually had. It is
+    // ending because the owner asked for a repair, not because it failed.
+    releaseAttachment(db, previous.attachmentId, { model: previous.modelCanary, tool: previous.toolCanary }, at);
+    insertStagedAttachment(db, row, at);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+};
+
 /** Turns a staged change into an attachment. Only two passed canaries get here. */
 export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, at: string): void => {
   const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', model_canary = 'pass', tool_canary = 'pass', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(at, attachmentId).changes;
