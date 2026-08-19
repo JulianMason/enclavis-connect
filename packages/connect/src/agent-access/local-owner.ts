@@ -63,6 +63,18 @@ const planTimeToLiveMs = 5 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
 /**
+ * The longest a confirmed change may wait for its turn before it is given up on.
+ *
+ * One change runs at a time, so a confirmation that arrives while another is
+ * running waits. The owner is waiting too, and their window gives up after
+ * seven minutes. A change that starts later than this cannot finish inside that
+ * window, and a change that lands after the owner was told their answer was
+ * lost is worse than one that never happened. Thirty seconds of waiting, six
+ * minutes of checks and half a minute for everything else is the whole of the
+ * seven minutes the owner waits.
+ */
+const longestWaitBeforeStartMs = 30 * 1000;
+/**
  * The longest a canary may take. An agent that has not called by now is not attached.
  *
  * An agent answering on a model the owner runs on this machine is the slow
@@ -144,6 +156,8 @@ export interface LocalAgentAccessOptions {
   readonly modelOrigin: () => string;
   readonly verifyDatabaseIdentity?: () => void;
   readonly canaryBudgetMs?: number;
+  /** How long a confirmed change may wait for its turn before it is given up on. */
+  readonly startWaitBudgetMs?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
 }
@@ -163,6 +177,7 @@ export const createLocalAgentAccess = ({
   modelOrigin,
   verifyDatabaseIdentity = () => undefined,
   canaryBudgetMs = defaultCanaryBudgetMs,
+  startWaitBudgetMs = longestWaitBeforeStartMs,
   now = () => new Date(),
   newId = randomUUID,
 }: LocalAgentAccessOptions): LocalAgentAccess => {
@@ -182,17 +197,21 @@ export const createLocalAgentAccess = ({
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 
   /**
-   * The plans whose confirmation is already here, waiting its turn.
+   * When each confirmation that is still waiting its turn arrived.
    *
    * A change can take minutes, and a confirmation that arrives during one waits
    * behind it. That wait is connectd's, not the owner's, so a plan named here is
-   * held for as long as the wait lasts and is judged by the moment its
-   * confirmation arrived. Otherwise an owner who answered at once would be told
-   * their answer came too late.
+   * held and judged by the moment its confirmation arrived. Otherwise an owner
+   * who answered at once would be told their answer came too late.
+   *
+   * Arrivals are kept rather than counted, because a plan is only worth holding
+   * while an arrival could still act on it. A stream of requests naming one plan
+   * would otherwise keep it out of the sweep for as long as the stream lasted.
    */
-  const arriving = new Map<string, number>();
+  const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
-  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!arriving.has(planId) && expired(plan, atMs, wallMs)) pending.delete(planId); };
+  const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
+  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
 
@@ -219,6 +238,13 @@ export const createLocalAgentAccess = ({
    * not ask for. Undoing that is not the next reader's work and not the next
    * caller's: it is this change's, so recovery is queued behind it here and
    * runs whatever the change returned or threw.
+   *
+   * Queued, not finished. The owner's answer does not wait for the tidying,
+   * because the tidying waits behind whatever else is already queued and that
+   * could be another change of minutes. So a change has been undone by the time
+   * the next change reads the world, which is what correctness needs, rather
+   * than by the time this caller is answered. A tidying that fails leaves the
+   * row staged, and the next change or the next idle read tries it again.
    */
   const change = <T>(work: () => Promise<T>): Promise<T> => {
     const run = serialize(work);
@@ -499,7 +525,7 @@ export const createLocalAgentAccess = ({
       // line may queue behind a change that runs for minutes.
       const arrivedMs = elapsedMs();
       const arrivedAt = now();
-      arriving.set(planId, (arriving.get(planId) ?? 0) + 1);
+      arriving.set(planId, [...(arriving.get(planId) ?? []), arrivedMs]);
       try {
         return await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
@@ -517,7 +543,11 @@ export const createLocalAgentAccess = ({
           const at = now();
           const plan = pending.get(planId);
           if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
-          if (expired(plan, arrivedMs, arrivedAt.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
+          // The wait is judged as well as the plan. A change that has waited
+          // this long can no longer finish inside the window the owner is
+          // waiting on, and connectd will not touch an agent's file after the
+          // owner has been told their answer was lost.
+          if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
           if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
           if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
@@ -650,8 +680,10 @@ export const createLocalAgentAccess = ({
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same
         // plan holds it too, and the last one out lets go.
-        const held = (arriving.get(planId) ?? 1) - 1;
-        if (held > 0) arriving.set(planId, held); else arriving.delete(planId);
+        const waiting = [...(arriving.get(planId) ?? [])];
+        const mine = waiting.indexOf(arrivedMs);
+        if (mine >= 0) waiting.splice(mine, 1);
+        if (waiting.length > 0) arriving.set(planId, waiting); else arriving.delete(planId);
       }
     },
   };

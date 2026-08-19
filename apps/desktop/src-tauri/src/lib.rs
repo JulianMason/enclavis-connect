@@ -466,10 +466,10 @@ fn connect_status() -> Result<serde_json::Value, String> {
     control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
 }
 
-/// How long the window waits on one command. It is the daemon's own bound plus
-/// room to answer, not a guess: the daemon gives each of the two agent checks
-/// three minutes of its own, so six minutes of checking has one more to answer
-/// in.
+/// How long the window waits on one command. It is what the daemon holds itself
+/// to, not a guess: the daemon gives each of the two agent checks three minutes
+/// of its own, and it gives up on a change that has waited more than half a
+/// minute for its turn rather than starting one it cannot finish in time.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 
 #[tauri::command]

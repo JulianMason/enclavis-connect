@@ -5,9 +5,10 @@ const invoke = window.__TAURI__?.core?.invoke;
 
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
-// without end. The clock is the daemon's own worst case with room to answer:
-// connecting an agent runs that agent's own binary twice, and each of those two
-// checks may take its whole three minute budget.
+// without end. The clock is what the daemon holds itself to: connecting an
+// agent runs that agent's own binary twice, each of those two checks may take
+// its whole three minute budget, and a change that has waited more than half a
+// minute for its turn is given up on rather than started late.
 const callTimeoutMs = 420_000;
 const maximumAnswerBytes = 1024 * 1024;
 

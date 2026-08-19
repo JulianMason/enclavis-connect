@@ -222,8 +222,8 @@ const world = async (options: { readonly twinSource?: boolean } = {}) => {
   writeFileSync(configPath, ownSettings, { mode: 0o600 });
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
-  const access = (chosen: FakeAgent = adapter, budgetMs = 60_000) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs });
+  const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number) =>
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs });
   return { owner, adapter, agent, access, configPath, ownSettings, grants, witness };
 };
 
@@ -470,6 +470,26 @@ describe("the one attachment transition", () => {
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await connect.apply(detach.planId, approval(detach));
     expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
+  });
+
+  it("gives up on a change that waited too long for its turn", async () => {
+    const stage = await world();
+    // One change at a time. This one holds the queue for two whole check
+    // budgets, which is longer than the second change is allowed to wait.
+    const slow = stage.agent("hang");
+    const connect = stage.access(slow, 400, 50);
+    const first = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const second = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const running = connect.apply(first.planId, approval(first));
+    await slow.written;
+
+    const late = await connect.apply(second.planId, approval(second));
+
+    // The owner's window would have given up before this could have finished,
+    // so connectd does not start it. Nothing of theirs is touched late.
+    expect(late).toMatchObject({ status: "rejected", reason: "plan_expired" });
+    expect(await running).toMatchObject({ status: "rolled_back" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
   });
 
   it("ends the canary's pass with the canary", async () => {
