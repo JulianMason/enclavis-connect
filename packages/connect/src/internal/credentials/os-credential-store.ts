@@ -29,6 +29,14 @@ export interface CredentialStore {
   put(locator: CredentialLocator, secret: string): Promise<void>;
   /** Reads the material. Only daemon-internal callers reach this. */
   read(locator: CredentialLocator): Promise<string | undefined>;
+  /**
+   * Whether material is stored at this locator.
+   *
+   * Separate from `read` because the answer has to tell "not there" apart from
+   * "cannot say". A caller that read a locked credential store as an empty one
+   * would end connections the owner still has.
+   */
+  present(locator: CredentialLocator): Promise<boolean>;
   /** Removes the material. Absent material is not an error, so disconnect is safely resumable. */
   remove(locator: CredentialLocator): Promise<void>;
 }
@@ -99,6 +107,15 @@ export const createOsCredentialStore = (): CredentialStore => ({
     const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]);
     if (outcome.code !== 0) return undefined;
     return storedValue(outcome.stdout);
+  },
+  present: async (locator) => {
+    // Attributes only. The question is whether material is there, not what it
+    // is, so the value is never printed. Exit 44 is `item not found`; any other
+    // failure is a store that cannot answer, and that is not an answer.
+    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName]);
+    if (outcome.code === 0) return true;
+    if (outcome.code === 44) return false;
+    throw new Error("the macOS credential store could not say whether the credential is stored");
   },
   remove: async (locator) => {
     const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);

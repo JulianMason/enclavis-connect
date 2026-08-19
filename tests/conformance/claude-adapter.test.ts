@@ -412,6 +412,7 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     const credentials: CredentialStore = {
       put: async () => undefined,
       read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
+      present: async (asked) => asked.account === modelLocator.account || asked.account === toolLocator.account,
       remove: async () => undefined,
     };
     const grants = createGrantRegister();

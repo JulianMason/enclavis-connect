@@ -68,6 +68,7 @@ const daemon = async (endpoint: string, clock: () => number = () => performance.
   const credentials: CredentialStore = {
     put: async () => undefined,
     read: async (asked) => (asked.account === locator.account ? secret : undefined),
+    present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
   const grants = createGrantRegister(clock);

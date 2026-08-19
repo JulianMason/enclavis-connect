@@ -156,6 +156,7 @@ const recordingStore = (): CredentialStore & { readonly writes: CredentialLocato
     removals,
     put: async (locator, secret) => { writes.push(locator); held.set(locator.account, secret); },
     read: async (locator) => held.get(locator.account),
+    present: async (locator) => held.has(locator.account),
     remove: async (locator) => { removals.push(locator); held.delete(locator.account); },
   };
 };

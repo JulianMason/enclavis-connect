@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
@@ -27,6 +27,7 @@ const recordingStore = (): CredentialStore & { readonly removals: CredentialLoca
     removals,
     put: async (locator, secret) => { held.set(locator.account, secret); },
     read: async (locator) => held.get(locator.account),
+    present: async (locator) => held.has(locator.account),
     remove: async (locator) => { removals.push(locator); held.delete(locator.account); },
   };
 };
@@ -149,6 +150,13 @@ describe("a connection the owner ends", () => {
       await expect(restarted.apply(ending.planId, confirmation)).resolves.toEqual(ended);
       expect(store.removals).toHaveLength(1);
       await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+
+      // A change made after that disconnect does not move the number the
+      // disconnect was given. Its answer is its own, not a reading of the
+      // authority whenever the owner happens to ask again.
+      const later = readyPlan(await restarted.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://later.example/v1", credential: { kind: "none" } }));
+      await expect(restarted.apply(later.planId, approve(later))).resolves.toMatchObject({ status: "applied", currentGeneration: 3 });
+      await expect(restarted.apply(ending.planId, confirmation)).resolves.toMatchObject({ status: "applied", currentGeneration: 2 });
     } finally {
       reopened.close();
       rmSync(directory, { recursive: true, force: true });
@@ -162,6 +170,7 @@ describe("a connection the owner ends", () => {
     const store: CredentialStore = {
       put: async (locator, secret) => { held.set(locator.account, secret); },
       read: async (locator) => held.get(locator.account),
+      present: async (locator) => held.has(locator.account),
       remove: async (locator) => {
         if (locked) throw new Error("keychain is locked");
         held.delete(locator.account);
@@ -184,6 +193,12 @@ describe("a connection the owner ends", () => {
       await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
       expect(storedCatalogueRows(database.database)).toBe(0);
       await expect(store.read(locator)).resolves.toBe("stuck-key");
+
+      // Every retry while the store stays locked gets that same answer. One
+      // plan collecting a different reason on each attempt would tell the owner
+      // the request was never made, or was never theirs.
+      await expect(owner.apply(ending.planId, confirmation)).resolves.toEqual({ schema: "ConnectionResultV1", planId: ending.planId, status: "rejected", reason: "apply_failed" });
+      await expect(owner.apply(ending.planId, confirmation)).resolves.toEqual({ schema: "ConnectionResultV1", planId: ending.planId, status: "rejected", reason: "apply_failed" });
 
       locked = false;
       await expect(owner.apply(ending.planId, confirmation)).resolves.toMatchObject({ status: "applied", planId: ending.planId });
@@ -215,6 +230,123 @@ describe("a connection the owner ends", () => {
     }
   });
 
+  it("will not remove material the row does not own, and does not call that done", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "api_key", value: "not-yours" } }));
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "applied" });
+      const connectionId = (await owner.snapshot({ authorityId: "local" })).models[0].connectionId;
+      const mine = credentialLocator(connectionId, "api_key", 1);
+
+      // A locator is derived from the row's own identity, so a row naming
+      // another is one nothing in this build wrote.
+      database.database.exec(`UPDATE model_connections SET credential_locator = '${"a".repeat(64)}' WHERE connection_id = '${connectionId}'`);
+      const ending = readyPlan(await owner.prepare({ kind: "disconnect", connectionId }));
+      await expect(owner.apply(ending.planId, approve(ending))).resolves.toEqual({ schema: "ConnectionResultV1", planId: ending.planId, status: "rejected", reason: "apply_failed" });
+
+      // Nothing was removed, the marker that says so is still there, and the
+      // owner was not told otherwise.
+      expect(store.removals).toEqual([]);
+      await expect(store.read(mine)).resolves.toBe("not-yours");
+      const left = database.database.prepare("SELECT lifecycle_state AS state, credential_locator AS locator FROM model_connections WHERE connection_id = ?").get(connectionId) as { state: string; locator: string | null };
+      expect(left).toEqual({ state: "disconnected", locator: "a".repeat(64) });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not come back from a database restored from before it ended", async () => {
+    const { directory, database } = ownerDatabase();
+    const path = database.path;
+    const backup = `${path}.backup`;
+    const store = recordingStore();
+    let reopened = database;
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "api_key", value: "old-key" } }));
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "applied" });
+      const connectionId = (await owner.snapshot({ authorityId: "local" })).models[0].connectionId;
+      database.close();
+      copyFileSync(path, backup);
+
+      reopened = openOwnerDatabase(path);
+      const ending2 = createLocalConnections({ database: reopened.database, credentials: store, probe: reachableUpstream });
+      const ending = readyPlan(await ending2.prepare({ kind: "disconnect", connectionId }));
+      await expect(ending2.apply(ending.planId, approve(ending))).resolves.toMatchObject({ status: "applied" });
+      reopened.close();
+
+      // The owner restores the machine from a copy taken while the connection
+      // was live. The row says connected and names a key that is not there.
+      copyFileSync(backup, path);
+      reopened = openOwnerDatabase(path);
+      const restarted = createLocalConnections({ database: reopened.database, credentials: store, probe: reachableUpstream });
+      await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+      expect(storedCatalogueRows(reopened.database)).toBe(0);
+    } finally {
+      reopened.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a connection whose credential store cannot answer", async () => {
+    const { directory, database } = ownerDatabase();
+    const path = database.path;
+    const held = new Map<string, string>();
+    let answering = true;
+    const store: CredentialStore = {
+      put: async (locator, secret) => { held.set(locator.account, secret); },
+      read: async (locator) => held.get(locator.account),
+      present: async (locator) => { if (!answering) throw new Error("keychain is locked"); return held.has(locator.account); },
+      remove: async (locator) => { held.delete(locator.account); },
+    };
+    let reopened = database;
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "api_key", value: "still-mine" } }));
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "applied" });
+      database.close();
+
+      // A store that cannot say is not a store saying no. Ending the owner's
+      // connection because the keychain was locked would lose them the
+      // connection and the reason for it at once.
+      answering = false;
+      reopened = openOwnerDatabase(path);
+      const restarted = createLocalConnections({ database: reopened.database, credentials: store, probe: reachableUpstream });
+      const kept = await restarted.snapshot({ authorityId: "local" });
+      expect(kept.models).toHaveLength(1);
+      expect(kept.models[0].enabled).toBe(true);
+    } finally {
+      reopened.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a plan made against a state that only looks like the one it is applied to", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      // Made against an authority with nothing in it.
+      const waiting = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "none" } }));
+
+      const other = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://other.example/v1", credential: { kind: "none" } }));
+      await expect(owner.apply(other.planId, approve(other))).resolves.toMatchObject({ status: "applied" });
+      const connectionId = (await owner.snapshot({ authorityId: "local" })).models[0].connectionId;
+      const ending = readyPlan(await owner.prepare({ kind: "disconnect", connectionId }));
+      await expect(owner.apply(ending.planId, approve(ending))).resolves.toMatchObject({ status: "applied" });
+
+      // The rows are back to none, so what the plan was shown looks unchanged.
+      // The authority is two changes older, and the owner approved the older one.
+      await expect(owner.apply(waiting.planId, approve(waiting))).resolves.toMatchObject({ status: "rejected", reason: "generation_conflict" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a database whose endpoint index would block that upstream out", () => {
     const { directory, database } = ownerDatabase();
     try {
@@ -222,7 +354,14 @@ describe("a connection the owner ends", () => {
       expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).not.toThrow();
       database.database.exec("DROP INDEX model_connections_endpoint");
       database.database.exec("CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint)");
-      expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies to every row/);
+      expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies where there is no condition/);
+
+      // A condition of the wrong shape is still a condition, and this one would
+      // hold the ended rows unique and let two live connections share an
+      // upstream. The check reads the condition, so it is refused too.
+      database.database.exec("DROP INDEX model_connections_endpoint");
+      database.database.exec("CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state = 'disconnected'");
+      expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies where lifecycle_state = 'disconnected'/);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

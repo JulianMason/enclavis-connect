@@ -71,6 +71,7 @@ const owner = (address: string, enabled = true) => {
   const credentials: CredentialStore = {
     put: async () => undefined,
     read: async (asked) => (asked.account === locator.account ? secret : undefined),
+    present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
   const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });

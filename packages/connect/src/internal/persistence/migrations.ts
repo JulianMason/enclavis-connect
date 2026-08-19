@@ -202,7 +202,11 @@ CREATE TABLE attachments (
  * "this credential is gone", and what stops a revision number that was once
  * live from being handed out a second time. But a connection the owner ended
  * must not stop them connecting that same upstream again, so the uniqueness of
- * an endpoint and of a tool source now covers the live rows only.
+ * an endpoint and of a tool source now covers every row except an ended one.
+ *
+ * A write still in progress keeps its claim. Staging is how a second write to
+ * the same upstream is refused before either of them creates any material, and
+ * an index that let go of it would give that away.
  */
 const disconnectedRowsFreeTheirUpstream: readonly string[] = [
   "DROP INDEX model_connections_endpoint",
@@ -269,8 +273,17 @@ interface IndexExpectation {
   readonly table: string;
   readonly columns: readonly string[];
   readonly unique: boolean;
-  /** Whether the index covers some of the rows. A full index that should be partial, or the reverse, changes which writes SQLite refuses. */
-  readonly partial: boolean;
+  /**
+   * The condition that decides which rows the index covers, exactly as the
+   * index states it, or nothing when it covers them all.
+   *
+   * Which rows an index covers is half of what it enforces. An endpoint index
+   * over every row would refuse an upstream the owner disconnected and wants
+   * back; one over the ended rows only would let two live connections claim the
+   * same upstream. Both of those are partial indexes, so the condition itself is
+   * what has to match.
+   */
+  readonly where: string | undefined;
 }
 
 interface SchemaExpectation {
@@ -311,18 +324,18 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
     version: 2,
     tables: [{ name: "model_connections", columns: modelConnectionColumns }],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["provider", "endpoint"], unique: true, partial: false },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["provider", "endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
     ],
   },
   {
     version: 3,
     tables: [{ name: "model_connections", columns: [...modelConnectionColumns, "revision"] }],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, partial: false },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, partial: true },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
     ],
   },
   {
@@ -333,14 +346,14 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "tool_catalogue", columns: toolCatalogueColumns },
     ],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, partial: false },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, partial: false },
-      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, partial: true },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
     ],
   },
   {
@@ -352,14 +365,14 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "model_catalogue", columns: modelCatalogueColumns },
     ],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, partial: false },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, partial: false },
-      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, partial: true },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
     ],
   },
   {
@@ -372,17 +385,17 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "attachments", columns: attachmentColumns },
     ],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, partial: false },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, partial: false },
-      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, partial: false },
-      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, partial: false },
-      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, partial: true },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
     ],
   },
   {
@@ -395,17 +408,17 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "attachments", columns: attachmentColumns },
     ],
     indexes: [
-      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, partial: true },
-      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, partial: true },
-      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, partial: false },
-      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, partial: true },
-      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, partial: true },
-      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, partial: false },
-      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, partial: false },
-      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, partial: true },
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
     ],
   },
 ];
@@ -422,18 +435,20 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
     if (columns.join(",") !== table.columns.join(",")) throw new Error(`connectd database table ${table.name} has columns ${columns.join(",") || "none"}, expected ${table.columns.join(",")}`);
   }
   for (const index of expectation.indexes) {
-    const found = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index.name) as { name?: string } | undefined;
+    const found = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(index.name) as { name?: string; sql?: string } | undefined;
     if (found?.name == null) throw new Error(`connectd database declares schema version ${version} but is missing index ${index.name}`);
     // A name proves nothing. An index that is not unique, or that covers other
     // columns, would let the writes this schema depends on succeed twice.
-    const listed = (db.prepare(`PRAGMA index_list(${index.table})`).all() as Array<{ name: string; unique: number; partial: number }>).find((entry) => String(entry.name) === index.name);
+    const listed = (db.prepare(`PRAGMA index_list(${index.table})`).all() as Array<{ name: string; unique: number }>).find((entry) => String(entry.name) === index.name);
     const columns = (db.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
     if (listed === undefined || (Number(listed.unique) === 1) !== index.unique) throw new Error(`connectd database index ${index.name} is not ${index.unique ? "unique" : "non-unique"}`);
-    // Which rows an index covers is half of what it enforces. An endpoint index
-    // that covers every row would refuse an upstream the owner disconnected and
-    // wants back; one that covers none of them would allow two live connections
-    // to the same upstream.
-    if ((Number(listed.partial) === 1) !== index.partial) throw new Error(`connectd database index ${index.name} applies to ${index.partial ? "every row" : "some rows only"}, expected ${index.partial ? "some rows only" : "every row"}`);
+    // The condition is read from the index itself rather than from a flag that
+    // says only whether there is one. A wrong condition is still a partial
+    // index, and it changes which writes SQLite refuses.
+    const statement = String((found as { sql?: string }).sql ?? "").replace(/\s+/g, " ").trim();
+    const marker = statement.indexOf(" WHERE ");
+    const applies = marker === -1 ? undefined : statement.slice(marker + " WHERE ".length);
+    if (applies !== index.where) throw new Error(`connectd database index ${index.name} applies where ${applies ?? "there is no condition"}, expected ${index.where ?? "no condition"}`);
     if (columns.join(",") !== index.columns.join(",")) throw new Error(`connectd database index ${index.name} covers ${columns.join(",") || "nothing"}, expected ${index.columns.join(",")}`);
   }
   // A trigger or a view can turn any statement below into a different one. The
