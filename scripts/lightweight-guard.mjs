@@ -613,50 +613,84 @@ if (metadata) {
 }
 
 // Fix 1: ask cargo whether the backstop fires, instead of asking a regex a
-// question only the compiler can answer.  The text rules this replaces (/*,
-// r#, stringify!, macro_rules!, the backstop-attribute and compile_error
-// exactly-once, the ::core::compile_error! adjacency) were each defeated by
-// whitespace before the bang, a #[cfg(any())] mod, extern crate self as core
-// with a sibling #[macro_export] macro, or a core = { package = "..." } dep.
+// question only the compiler can answer.  The text rules this replaces were
+// each defeated by whitespace before the bang, #[cfg(any())] mod, extern crate
+// self as core with a sibling #[macro_export] macro, or core = { package = ... }.
 //
-// The probe runs `cargo check --release --features wdio --offline` from
-// apps/desktop/src-tauri.  Pass only if BOTH hold: exit non-zero AND stderr
-// contains the exact `error: the wdio test feature must never be enabled in a
-// non-debug build`.  Exit code alone is not enough -- a deleted wdio feature or
-// an unrelated compile error is non-zero without that message.
+// The probe runs `cargo check --lib --release --features wdio --offline
+// --locked --target aarch64-apple-darwin --message-format=json` from
+// apps/desktop/src-tauri.  --lib skips decoy [[bin]] targets (defect 2).
+// --target pins to the shipping target, not the host, so a backstop gated on
+// target_arch = "x86_64" cannot be real on the probe and absent in the release.
+// --locked stops the lock rewrite (defect 5).  --message-format=json puts
+// diagnostics on stdout as structured records so the guard asks WHERE each error
+// came from.  The old probe authenticated the MESSAGE, not its ORIGIN: five
+// defects -- (1) build script forges with cargo::error=, (2) decoy [[bin]]
+// carries the message, (3) flooding stderr past maxBuffer kills the child
+// (status null, SIGTERM, ENOBUFS) and `probeExit !== 0` read null !== 0 as true,
+// (4) optional crates not in CI's offline cargo home, (5) stale lock rewritten.
 //
-// Void-control trap (why the message assertion is load-bearing): in a fresh
-// clone the probe exited 101 twice for the wrong reason -- a missing sidecar
-// (`binaries/connectd-aarch64-apple-darwin doesn't exist`, .gitignore:9) then a
-// missing generated LICENSE, both `failed to run custom build command` before
-// the backstop (tauri.conf.json:22 lists four gitignored bundle resources), so
-// an exit-code-only probe would have reported both as a pass.
+// Acceptance: process health (error == null, signal == null, integer status,
+// status !== 0 -- closes defect 3), then origin from stdout JSON: at least one
+// compiler-message with level "error", message === BACKSTOP_MESSAGE (equality,
+// not includes), target.src_path ending "apps/desktop/src-tauri/src/lib.rs",
+// and a span whose file_name is "src/lib.rs".  Not exactly one: a duplicated
+// backstop is not a bypass.  The message no longer reaches stderr under JSON,
+// so the old stderr substring test was removed.  spawnSync has a bounded
+// timeout; a timeout is an explicit probe failure.
 //
-// If stderr contains `doesn't exist` or `failed to run custom build command`,
-// report the probe could not run and name the missing prerequisite (neither
-// pass nor backstop failure); the probe must run after the build prerequisites
-// exist.  It proves the backstop fires for a release build with the feature on;
-// it says nothing about the shipping build (feature off, carried by the
-// environment and manifest rules) or the registrations (carried by the rule
-// below).
-const BACKSTOP_MESSAGE = "error: the wdio test feature must never be enabled in a non-debug build";
-const probeResult = spawnSync("cargo", ["check", "--release", "--features", "wdio", "--offline"], { cwd: join(root, "apps/desktop/src-tauri"), encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
+// Three outcomes: prerequisite missing (stderr has `doesn't exist`, `failed to
+// run custom build command`, or `attempting to make an HTTP request` -- defect
+// 4; match the offline sentence, not the crate name, because the crate name is
+// the thing under test; the message says to run `cargo fetch --locked`); probe
+// ran and did not see the backstop; backstop fired (pass).  Known limitation:
+// the prerequisite phrases can be injected (a second compile_error!("...
+// doesn't exist") makes a genuine backstop failure read as a missing
+// prerequisite); this cannot turn a failure into a pass, so it is a diagnosis
+// problem, not a safety problem.  The probe proves the backstop fires for a
+// release build with the feature on; the shipping build and registrations are
+// carried by other rules below.
+const BACKSTOP_MESSAGE = "the wdio test feature must never be enabled in a non-debug build";
+const PROBE_TIMEOUT_MS = 120_000;
+const probeResult = spawnSync(
+  "cargo",
+  ["check", "--lib", "--release", "--features", "wdio", "--offline", "--locked", "--target", "aarch64-apple-darwin", "--message-format=json"],
+  { cwd: join(root, "apps/desktop/src-tauri"), encoding: "utf8", maxBuffer: 20 * 1024 * 1024, timeout: PROBE_TIMEOUT_MS },
+);
+const probeStdout = probeResult.stdout ?? "";
 const probeStderr = probeResult.stderr ?? "";
-const probeExit = probeResult.status;
-const probeMissingPrereqLine = probeStderr.split("\n").find((line) => /doesn't exist|failed to run custom build command/.test(line));
-if (probeMissingPrereqLine) {
-  fail(`apps/desktop/src-tauri: the compile-fail probe could not run; cargo check --release --features wdio --offline did not reach the backstop because a desktop build prerequisite is missing ("${probeMissingPrereqLine.trim()}"); build the prerequisites first (the sidecar and generated resources in tauri.conf.json are gitignored, so a fresh clone does not have them)`);
-} else if (probeExit !== 0 && probeStderr.includes(BACKSTOP_MESSAGE)) {
-  // The backstop fired: the only outcome that satisfies the probe.
+if (probeResult.error?.code === "ETIMEDOUT") {
+  fail(`apps/desktop/src-tauri: the compile-fail probe timed out after ${PROBE_TIMEOUT_MS / 1000}s; a hanging build script or target directory lock can hold the guard open, so the probe has a bounded timeout and a timeout is an explicit failure`);
+} else if (probeResult.error != null || probeResult.signal != null || !Number.isInteger(probeResult.status) || probeResult.status === 0) {
+  fail(`apps/desktop/src-tauri: the compile-fail probe did not exit cleanly (status ${probeResult.status}, signal ${probeResult.signal}, error ${probeResult.error?.code ?? "<none>"}); a killed or timed-out child (null status) is refused so flooding stderr past maxBuffer or an external kill cannot turn a forged message into a pass`);
 } else {
-  fail(`apps/desktop/src-tauri: the compile-fail probe failed; cargo check --release --features wdio --offline did not fail with the backstop message (exit ${probeExit}, stderr did not contain "${BACKSTOP_MESSAGE}"). The probe proves the backstop fires for a release build with the feature on; a build that succeeds or fails for any other reason means the backstop did not fire. It does not prove anything about the shipping build (feature off); the environment and manifest rules still carry that. First stderr error line: ${(probeStderr.split("\n").find((line) => line.startsWith("error")) || "<none>").trim()}`);
+  const prereqLine = probeStderr.split("\n").find((l) => /doesn't exist|failed to run custom build command|attempting to make an HTTP request/.test(l));
+  if (prereqLine) {
+    fail(`apps/desktop/src-tauri: the compile-fail probe could not run; a build prerequisite is missing ("${prereqLine.trim()}"); build the prerequisites first, or for a missing crates.io download run \`cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml\`. Known limitation: the prerequisite phrases can be injected (e.g. a second compile_error!("... doesn't exist") makes a genuine backstop failure read as a missing prerequisite); this cannot turn a failure into a pass, so it is a diagnosis problem, not a safety problem`);
+  } else {
+    let backstopSeen = false;
+    for (const line of probeStdout.split("\n")) {
+      let record;
+      try { record = JSON.parse(line); } catch { continue; }
+      if (record.reason !== "compiler-message") continue;
+      const { message, target } = record;
+      if (!message || !target || message.level !== "error" || message.message !== BACKSTOP_MESSAGE) continue;
+      if (!String(target.src_path ?? "").endsWith("apps/desktop/src-tauri/src/lib.rs") || !message.spans?.some((s) => s?.file_name === "src/lib.rs")) continue;
+      backstopSeen = true;
+      break;
+    }
+    if (!backstopSeen) {
+      const firstErr = (probeStderr.split("\n").find((l) => l.startsWith("error")) || "<none>").trim();
+      fail(`apps/desktop/src-tauri: the compile-fail probe failed; no compiler-message record from the library target with the backstop message and a span in src/lib.rs (exit ${probeResult.status}). The probe authenticates the message's ORIGIN, not just the message: a build script forge or decoy binary cannot produce such a record. First stderr error: ${firstErr}`);
+    }
+  }
 }
 
-// The registration rule below reads lib.rs directly.  The probe above says
-// nothing about the registrations (it runs feature-on, never the shipping
-// build), so do not delete this rule on the strength of the probe.
-const libRs = read("apps/desktop/src-tauri/src/lib.rs");
-const libRsLines = libRs.split("\n");
+// The registration rule reads both src/lib.rs and src/main.rs directly (the
+// probe says nothing about registrations: it runs feature-on, never the
+// shipping build).  main.rs is two lines today, but an ungated plugin call
+// added there passes the lib.rs-only scan; it would still fail to compile in
+// a feature-off release, so severity is low -- a blind file, not a silent ship.
 // Fix 2: the non-blank line immediately above each gate attribute must not
 // start with `#`, `/` or `*`, and must not end with `]` (covers #[, # [, //,
 // ///, /*, */, a `*` block-comment body, and the closing `]` of a multi-line
@@ -717,22 +751,25 @@ const canonicalRegistrationLines = new Set([
   "let builder = builder.plugin(tauri_plugin_wdio::init());",
   "let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());",
 ]);
-for (let i = 0; i < libRsLines.length; i++) {
-  if (!/\btauri_plugin_wdio(?:_webdriver)?\b/.test(libRsLines[i])) continue;
-  const trimmed = libRsLines[i].trim();
-  let prevNonBlank = -1;
-  for (let j = i - 1; j >= 0; j--) {
-    if (libRsLines[j].trim() !== "") { prevNonBlank = j; break; }
-  }
-  if (!canonicalRegistrationLines.has(trimmed)) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a line naming tauri_plugin_wdio or tauri_plugin_wdio_webdriver is not one of the two canonical registration lines ('${trimmed}'); the registration must be written in the canonical single-line form directly under the gate (let builder = builder.plugin(tauri_plugin_wdio::init()); or the _webdriver variant); a non-canonical spelling is refused rather than ignored, because the old trigger on the literal adjacent text tauri_plugin_wdio:: missed a block comment between the identifier and the ::`);
-  } else if (prevNonBlank === -1 || !gateAttr.test(libRsLines[prevNonBlank].trim())) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: a canonical registration line is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate, with the gate attribute as the immediately preceding non-blank line`);
-  } else {
-    // Fix 2: see stackedAttributeAbove for the rule and reasoning.
-    const stackedGate = stackedAttributeAbove(libRsLines, prevNonBlank);
-    if (stackedGate) {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
+for (const rustFile of ["apps/desktop/src-tauri/src/lib.rs", "apps/desktop/src-tauri/src/main.rs"]) {
+  const rustLines = read(rustFile).split("\n");
+  for (let i = 0; i < rustLines.length; i++) {
+    if (!/\btauri_plugin_wdio(?:_webdriver)?\b/.test(rustLines[i])) continue;
+    const trimmed = rustLines[i].trim();
+    let prevNonBlank = -1;
+    for (let j = i - 1; j >= 0; j--) {
+      if (rustLines[j].trim() !== "") { prevNonBlank = j; break; }
+    }
+    if (!canonicalRegistrationLines.has(trimmed)) {
+      fail(`${rustFile}:${i + 1}: a line naming tauri_plugin_wdio or tauri_plugin_wdio_webdriver is not one of the two canonical registration lines ('${trimmed}'); the registration must be written in the canonical single-line form directly under the gate (let builder = builder.plugin(tauri_plugin_wdio::init()); or the _webdriver variant); a non-canonical spelling is refused rather than ignored, because the old trigger on the literal adjacent text tauri_plugin_wdio:: missed a block comment between the identifier and the ::`);
+    } else if (prevNonBlank === -1 || !gateAttr.test(rustLines[prevNonBlank].trim())) {
+      fail(`${rustFile}:${i + 1}: a canonical registration line is not on the line immediately after the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute; the registration must be written in the canonical single-line form directly under the gate, with the gate attribute as the immediately preceding non-blank line`);
+    } else {
+      // Fix 2: see stackedAttributeAbove for the rule and reasoning.
+      const stackedGate = stackedAttributeAbove(rustLines, prevNonBlank);
+      if (stackedGate) {
+        fail(`${rustFile}:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
+      }
     }
   }
 }
