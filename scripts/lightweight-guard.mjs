@@ -617,15 +617,17 @@ if (metadata) {
 // scripts/compile-fail-probe.mjs.  The probe runs `cargo check --bin
 // enclavis-connect-desktop --release --features wdio --offline --locked
 // --target aarch64-apple-darwin --message-format=json` from
-// apps/desktop/src-tauri and authenticates the backstop record's ORIGIN, not
-// just its message.  Slice 2c-1o hardened it against a proc-macro forgery
-// (defect 0: span.expansion == null), a lookalike path dependency (defect 3:
-// crate identity by cargo fields, not path suffix), a false failure from an
-// honest build-script warning (defect 1: authenticate first, classify second),
-// a timeout bound that was not real (defect 2: killSignal SIGKILL, 600 s) and
-// probed the shipping binary (defect 4: --bin in place of --lib), and added a
-// Cargo.lock digest check around the probe.  See that file for the full
-// reasoning; the function returns null on success or a failure message string.
+// apps/desktop/src-tauri.  It is a LIVENESS check: it proves a release build
+// with the wdio feature on fails to compile.  It does not authenticate the
+// record's origin (a proc macro in the same unit can write a record onto the
+// JSON stdout), so the backstop's presence in the source is asserted by the
+// rule below.  Prior slices hardened it against a lookalike path dependency
+// (crate identity by cargo fields), a false failure from an honest build-script
+// warning (record first, classify second), a timeout bound that was not real
+// (killSignal SIGKILL, 600 s), and probed the shipping binary (--bin in place
+// of --lib), and added a Cargo.lock digest check around the probe.  See that
+// file for the full reasoning; the function returns null on success or a
+// failure message string.
 const probeFailure = runCompileFailProbe(root);
 if (probeFailure) fail(probeFailure);
 
@@ -712,6 +714,52 @@ for (const rustFile of ["apps/desktop/src-tauri/src/lib.rs", "apps/desktop/src-t
       const stackedGate = stackedAttributeAbove(rustLines, prevNonBlank);
       if (stackedGate) {
         fail(`${rustFile}:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
+      }
+    }
+  }
+}
+
+// The backstop rule reads apps/desktop/src-tauri/src/lib.rs directly.  The
+// compile-fail probe above is a liveness check, not an authentication control
+// (a proc macro in the same unit can write a record onto cargo's JSON stdout),
+// so the security question, "is the backstop present and armed in the source
+// under review?", is answered here by reading the file a proc macro cannot
+// touch.  This is a canonical-text policy over one file, not proof that the
+// backstop is semantically armed.  It refuses some correct files (a rustfmt
+// continuation line, the message inside a comment or a string, or the backstop
+// refactored behind a macro_rules!), each a one-line reformat to satisfy and
+// none ever accepting a wrong file -- the same trade the registration rule above
+// makes, deliberately; do not widen it towards real Rust syntax, because that
+// means a parser and this guard's whole shape is the opposite decision.  This
+// rule does not stop debug_assertions being switched on, which would leave the
+// backstop present but inert: the manifest route ([profile.release]) and the
+// environment route (the rustflags variables refused by presence above) are
+// covered by other rules, but one route stays open and is the next slice's work
+// -- scripts/build-desktop.mjs:48 sets its own CARGO_ENCODED_RUSTFLAGS on the
+// tauri build child and no rule reads that value.
+const backstopMessage = "the wdio test feature must never be enabled in a non-debug build";
+const backstopGateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*feature\s*=\s*"wdio"\s*,\s*not\s*\(\s*debug_assertions\s*\)\s*\)\s*\)\s*\]\s*$/;
+const canonicalBackstopLine = `::core::compile_error!("${backstopMessage}");`;
+{
+  const rustFile = "apps/desktop/src-tauri/src/lib.rs";
+  const rustLines = read(rustFile).split("\n");
+  const matching = [];
+  for (let i = 0; i < rustLines.length; i++) if (rustLines[i].includes(backstopMessage)) matching.push(i);
+  if (matching.length !== 1) {
+    fail(`${rustFile}: expected exactly one line carrying the backstop message, found ${matching.length}; zero is the deletion case and more than one means a decoy carrying the same text while the real backstop is gone`);
+  } else {
+    const i = matching[0];
+    const trimmed = rustLines[i].trim();
+    if (trimmed !== canonicalBackstopLine) {
+      fail(`${rustFile}:${i + 1}: the line carrying the backstop message is not the canonical compile_error line ('${trimmed}'); the backstop must be the canonical single-line form so a comment, a string, a rustfmt continuation or a macro body is refused rather than read as armed`);
+    } else {
+      let prevNonBlank = -1;
+      for (let j = i - 1; j >= 0; j--) if (rustLines[j].trim() !== "") { prevNonBlank = j; break; }
+      if (prevNonBlank === -1 || !backstopGateAttr.test(rustLines[prevNonBlank].trim())) {
+        fail(`${rustFile}:${i + 1}: the canonical backstop line is not immediately after the #[cfg(all(feature = "wdio", not(debug_assertions)))] gate; the condition is not negotiable, not(debug_assertions) is the entire point and feature = "wdio" with it, so a weakened gate is refused`);
+      } else {
+        const stackedGate = stackedAttributeAbove(rustLines, prevNonBlank);
+        if (stackedGate) fail(`${rustFile}:${prevNonBlank + 1}: the non-blank line above the backstop gate starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute (e.g. #[cfg(any())]) deletes the backstop while the text still reads correctly`);
       }
     }
   }
