@@ -23,11 +23,18 @@ const asideOpens = "# enclavis-connect set this line aside and puts it back on d
  * looks like. A marked block holding anything else is not Connect's work, and
  * taking it out would take the owner's work with it.
  */
+/** A table Connect writes, and the keys it writes inside it. */
+export interface TomlOwnedTableV1 {
+  readonly name: string;
+  /** The keys Connect writes there. A key not named here is somebody else's. */
+  readonly keys: readonly string[];
+}
+
 export interface TomlOwnV1 {
   /** Top-level keys Connect writes. */
   readonly keys: readonly string[];
-  /** Tables Connect writes. Every key inside one of these is Connect's own. */
-  readonly tables: readonly string[];
+  /** Tables Connect writes, each with the keys it writes inside it. */
+  readonly tables: readonly TomlOwnedTableV1[];
 }
 
 export interface TomlFragmentPlanV1 {
@@ -35,11 +42,38 @@ export interface TomlFragmentPlanV1 {
   readonly preamble: readonly string[];
   /** Whole tables, written at the end of the file. */
   readonly tables: readonly string[];
-  /** Table names Connect owns. One of these already in the file, unmanaged, is somebody else's. */
-  readonly ownedTables: readonly string[];
+  /** Tables Connect owns. One of these already in the file, unmanaged, is somebody else's. */
+  readonly ownedTables: readonly TomlOwnedTableV1[];
   /** Top-level keys Connect owns. The owner's own line of the same name is set aside. */
   readonly ownedKeys: readonly string[];
 }
+
+/**
+ * Where a table header closes, or nothing when the line does not close one.
+ *
+ * The last bracket on the line is not the answer: a comment after the header
+ * may hold one, and reading that as the end of the header hides the header
+ * itself. So the line is read from the start, through its quotes, and the
+ * bracket that closes the one it opened with is the end.
+ */
+const headerEnds = (trimmed: string): number | undefined => {
+  let quote: string | undefined;
+  let depth = 0;
+  for (let at = 0; at < trimmed.length; at += 1) {
+    const character = trimmed[at];
+    if (quote !== undefined) {
+      if (character === "\\" && quote === "\"") { at += 1; continue; }
+      if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === "\"" || character === "'") { quote = character; continue; }
+    if (character === "[") { depth += 1; continue; }
+    if (character === "]") { depth -= 1; if (depth === 0) return at; continue; }
+    // A comment starts before this header closed, so the line closes none.
+    if (character === "#") return undefined;
+  }
+  return undefined;
+};
 
 /**
  * The table a line opens, with its name when Connect can read one.
@@ -49,20 +83,23 @@ export interface TomlFragmentPlanV1 {
  * end the top of the file, which is the part that decides where Connect's own
  * top-level keys can go.
  */
-const tableOn = (line: string): { readonly name: string | undefined } | undefined => {
+const tableOn = (line: string): { readonly name: string | undefined; readonly array: boolean } | undefined => {
   const trimmed = line.trim();
   if (!trimmed.startsWith("[")) return undefined;
-  const closed = trimmed.lastIndexOf("]");
-  if (closed <= 0) return undefined;
+  const closed = headerEnds(trimmed);
+  if (closed === undefined || closed <= 0) return undefined;
   // A comment after the closing bracket is the owner's own note. Reading it as
   // part of the line would hide a real table header from Connect, and a key
   // written after that header would land inside the table instead of above it.
   const after = trimmed.slice(closed + 1).trim();
   if (after.length > 0 && !after.startsWith("#")) return undefined;
   const inner = trimmed.slice(1, closed).trim();
-  // An array of tables opens with a second bracket. Connect owns none of those.
-  if (inner.startsWith("[")) return { name: undefined };
-  return { name: inner.split(".").map((part) => part.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join(".") };
+  // An array of tables opens with a second bracket. Connect writes none of
+  // those, and it is still named, because a file that already holds an array of
+  // tables under a name Connect writes is a file Connect must not add to.
+  const array = inner.startsWith("[");
+  const named = array ? inner.slice(1, inner.lastIndexOf("]")) : inner;
+  return { name: named.split(".").map((part) => part.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join("."), array };
 };
 
 /** The key a line sets, when the whole setting is on that one line. */
@@ -114,32 +151,46 @@ export const tomlString = (value: string): string | undefined => {
 export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): string | undefined => {
   if (source === undefined) return "";
   const keys = new Set(ours.keys);
-  const tables = new Set(ours.tables);
+  const tables = new Map(ours.tables.map((table) => [table.name, new Set(table.keys)] as const));
   const kept: string[] = [];
   let inside = false;
-  /** The table the marked block is currently writing into. */
-  let within: string | undefined;
+  /** The keys allowed where the marked block is currently writing. */
+  let within: ReadonlySet<string> | undefined;
   for (const line of source.split("\n")) {
     if (line.trim() === opens) { if (inside) return undefined; inside = true; within = undefined; continue; }
     if (line.trim() === closes) { if (!inside) return undefined; inside = false; continue; }
     if (inside) {
       const trimmed = line.trim();
-      if (trimmed.length === 0 || trimmed.startsWith("#")) continue;
+      if (trimmed.length === 0) continue;
+      // Connect writes no comment of its own inside a block, so a comment here
+      // is somebody's own words. Taking the block out would take them with it.
+      if (trimmed.startsWith("#")) return undefined;
       const table = tableOn(line);
       if (table !== undefined) {
-        if (table.name === undefined || !tables.has(table.name)) return undefined;
-        within = table.name;
+        // An array of tables is never Connect's, whatever it is called.
+        if (table.array || table.name === undefined) return undefined;
+        within = tables.get(table.name);
+        if (within === undefined) return undefined;
         continue;
       }
       const key = keyOn(line);
-      // Inside one of Connect's own tables every key is Connect's. Above the
-      // first table, only the keys Connect writes by name are.
+      // Every line in the block has to be a line Connect writes, named where
+      // Connect writes it. A key inside one of Connect's tables that Connect
+      // does not write there is somebody else's setting.
       if (key === undefined) return undefined;
-      if (within === undefined && !keys.has(key)) return undefined;
+      if (!(within ?? keys).has(key)) return undefined;
       continue;
     }
-    const aside = line.indexOf(asideOpens);
-    if (aside >= 0) { kept.push(line.slice(aside + asideOpens.length)); continue; }
+    // Only a line that is itself one of Connect's set-aside comments is put
+    // back, and only when what it holds is a setting Connect sets aside. The
+    // same words inside somebody's own value, or in front of their own text,
+    // stay exactly as they wrote them.
+    const trimmed = line.trim();
+    if (trimmed.startsWith(asideOpens)) {
+      const restored = line.slice(line.indexOf(asideOpens) + asideOpens.length);
+      const key = keyOn(restored);
+      if (key !== undefined && keys.has(key)) { kept.push(restored); continue; }
+    }
     kept.push(line);
   }
   if (inside) return undefined;
@@ -160,7 +211,7 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
   const base = stripTomlFragment(source, { keys: plan.ownedKeys, tables: plan.ownedTables });
   if (base === undefined) return undefined;
   const lines = base.split("\n");
-  const owned = new Set(plan.ownedTables);
+  const owned = new Set(plan.ownedTables.map((table) => table.name));
   const ownedKeys = new Set(plan.ownedKeys);
 
   let firstTable = lines.length;
@@ -202,6 +253,71 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
     ...body.slice(body.length - tail),
   ];
   return composed.join("\n");
+};
+
+/** The name a line assigns, dotted parts joined, or nothing when it assigns none. */
+const assignmentOn = (line: string): string | undefined => {
+  const trimmed = line.trim();
+  if (trimmed.startsWith("#") || trimmed.length === 0) return undefined;
+  const sign = trimmed.indexOf("=");
+  if (sign <= 0) return undefined;
+  const name = trimmed.slice(0, sign).trim();
+  if (!/^[A-Za-z0-9_."'.-]+$/.test(name)) return undefined;
+  return name.split(".").map((part) => part.trim().replace(/^"(.*)"$/, "$1").replace(/^'(.*)'$/, "$1")).join(".");
+};
+
+/** What a line assigns, with any comment after the value left off. */
+const valueOn = (line: string): string => {
+  const rest = line.slice(line.indexOf("=") + 1);
+  let quote: string | undefined;
+  for (let at = 0; at < rest.length; at += 1) {
+    const character = rest[at];
+    if (quote !== undefined) {
+      if (character === "\\" && quote === "\"") { at += 1; continue; }
+      if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === "\"" || character === "'") { quote = character; continue; }
+    if (character === "#") return rest.slice(0, at).trim();
+  }
+  return rest.trim();
+};
+
+/** A name no table header can produce, so no key can be read as being inside one. */
+const unreadableTable = "\u0000";
+
+/**
+ * The value this file finally gives a key, as the agent reading it would.
+ *
+ * Whether a file sends an agent to Connect is decided by what the agent reads,
+ * not by what text the file happens to hold. A setting inside a comment sets
+ * nothing. A setting written twice is the second one. A setting Connect cannot
+ * read whole is answered as nothing at all, so a caller that needs certainty
+ * gets none rather than a guess.
+ */
+export const tomlValueAt = (source: string, path: string): string | undefined => {
+  let table = "";
+  let found: string | undefined;
+  for (const line of source.split("\n")) {
+    const header = tableOn(line);
+    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; continue; }
+    const name = assignmentOn(line);
+    if (name === undefined) continue;
+    if ((table === "" ? name : `${table}.${name}`) !== path) continue;
+    if (!wholeLine(line)) return undefined;
+    found = valueOn(line);
+  }
+  return found;
+};
+
+/** Whether a TOML string value names an address at this origin, and nothing else. */
+export const tomlUrlAtOrigin = (value: string | undefined, origin: string): boolean => {
+  if (value === undefined) return false;
+  // Only a plain string is read. An escaped or otherwise clever spelling of the
+  // same address is a spelling Connect will not vouch for.
+  const text = /^"([^"\\]*)"$/.exec(value)?.[1] ?? /^'([^']*)'$/.exec(value)?.[1];
+  if (text === undefined) return false;
+  try { return new URL(text).origin === new URL(origin).origin; } catch { return false; }
 };
 
 /** Whether these bytes still hold Connect's lines. */

@@ -155,8 +155,14 @@ describe("the Codex configuration Connect writes", () => {
     // Connect knows what it wrote. A line it did not write, between its own
     // markers, is the owner's, and deleting the block would delete their line
     // with it. So Connect stops and says nothing rather than guess.
-    for (const typed of ['approval_policy = "on-request"', '[tui]', "sandbox_mode"]) {
+    for (const typed of ['approval_policy = "on-request"', '[tui]', "sandbox_mode", "# this comment is mine, keep it"]) {
       const meddled = written.replace('model_provider = "enclavis-connect"', `${typed}\nmodel_provider = "enclavis-connect"`);
+      expect(adapter.removeManagedFragment(installation, meddled, { fileExistedBefore: true })).toBeUndefined();
+    }
+    // The same goes inside Connect's own tables. Connect knows every key it
+    // writes there by name, so anything else in one is the owner's too.
+    for (const typed of ['owner_note = "keep this"', "# mine, inside their table"]) {
+      const meddled = written.replace("[model_providers.enclavis-connect]", `[model_providers.enclavis-connect]\n${typed}`);
       expect(adapter.removeManagedFragment(installation, meddled, { fileExistedBefore: true })).toBeUndefined();
     }
     // The same block, untouched, comes out cleanly.
@@ -169,7 +175,7 @@ describe("the Codex configuration Connect writes", () => {
     // Both of these are ordinary TOML that a header rule reading only the first
     // character would get wrong. A key placed after either one stops being a
     // top-level key, and Codex would then read a provider it was never given.
-    for (const own of ['[tui] # my colours\ntheme = "dark"\n', '[[shell_environment_policy.exclude]]\nname = "SECRET"\n', '# mine\n[tui]\ntheme = "dark"\n\n[[profiles]]\nname = "work"\n']) {
+    for (const own of ['[tui] # my colours\ntheme = "dark"\n', '[tui] # ] and a bracket in the note\ntheme = "dark"\n', '[[shell_environment_policy.exclude]]\nname = "SECRET"\n', '# mine\n[tui]\ntheme = "dark"\n\n[[profiles]]\nname = "work"\n']) {
       const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
       const firstTable = written.split("\n").findIndex((line) => line.trim().startsWith("["));
       const provider = written.split("\n").findIndex((line) => line.trim() === 'model_provider = "enclavis-connect"');
@@ -178,6 +184,31 @@ describe("the Codex configuration Connect writes", () => {
       expect(provider).toBeLessThan(firstTable);
       expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
     }
+  });
+
+  it("leaves a file alone when a name Connect writes is already there as an array of tables", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+
+    // Connect writes a table of this name. A file that already holds an array
+    // of tables under it is somebody else's, and adding to it would leave TOML
+    // that says one name is two different things.
+    expect(adapter.compileManagedFragment(installation, '[[model_providers.enclavis-connect]]\nname = "mine"\n', surface)).toBeUndefined();
+    expect(adapter.compileManagedFragment(installation, '[[mcp_servers.enclavis-connect]]\nurl = "http://elsewhere"\n', surface)).toBeUndefined();
+  });
+
+  it("puts back only the lines it set aside itself", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    // The owner wrote Connect's own words: once inside a value of theirs, once
+    // as a comment of their own about a setting Connect never sets aside.
+    const own = 'note = "# enclavis-connect set this line aside and puts it back on detach: model = \'theirs\'"\n'
+      + "# enclavis-connect set this line aside and puts it back on detach: approval_policy = \"never\"\n";
+    const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
+
+    // Detaching gives their file back exactly. Turning either line into a live
+    // setting would be Connect changing what their agent does.
+    expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
   });
 
   it("says whether this file actually points Codex at this Connect", async () => {
@@ -196,6 +227,17 @@ describe("the Codex configuration Connect writes", () => {
     // Somebody's own hand-written block, naming the same address, is not an
     // attachment Connect made and is not one it will act on.
     expect(adapter.holdsConnect(`[model_providers.enclavis-connect]\nbase_url = "${surface.modelOrigin}/v1"\n`, surface.modelOrigin)).toBe(false);
+
+    // The pass reaches two addresses, not one. A file whose tool server names
+    // another port sends the pass to that port as soon as Codex starts.
+    expect(adapter.holdsConnect(written.replace(surface.toolUrl, "http://127.0.0.1:61234/mcp"), surface.modelOrigin)).toBe(false);
+    // What Codex reads, not what the file mentions. The real address here is
+    // another one, and Connect's own is only text inside a comment.
+    const decoyed = `# base_url = "${surface.modelOrigin}/v1"\n${written.replace(`${surface.modelOrigin}/v1`, "http://127.0.0.1:61234/v1")}`;
+    expect(adapter.holdsConnect(decoyed, surface.modelOrigin)).toBe(false);
+    // A pass is read out of a named variable. Renaming it points Codex at some
+    // other value of the owner's, which is not the pass Connect issued.
+    expect(adapter.holdsConnect(written.replace("bearer_token_env_var = \"ENCLAVIS_CONNECT_TOKEN\"", "bearer_token_env_var = \"SOMETHING_ELSE\""), surface.modelOrigin)).toBe(false);
   });
 
   it("writes through a symbolic link instead of replacing it", async () => {
@@ -212,6 +254,21 @@ describe("the Codex configuration Connect writes", () => {
     // the link with a plain file takes that file out of it silently.
     expect(lstatSync(installation.configPath).isSymbolicLink()).toBe(true);
     expect(readFileSync(real, "utf8")).toBe("connect wrote this\n");
+  });
+
+  it("will not turn a link that points at nothing into a file of its own", async () => {
+    const home = temporary("connect-codex-home-");
+    const elsewhere = temporary("connect-codex-gone-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const missing = join(elsewhere, "config.toml");
+    symlinkSync(missing, installation.configPath);
+
+    // The folder they keep their files in is not on this machine right now.
+    // Writing here would replace their link with a plain file and lose where it
+    // pointed, so Connect writes nothing and says so.
+    await expect(adapter.applyManagedFragment(installation, "connect wrote this\n", undefined)).rejects.toThrow();
+    expect(lstatSync(installation.configPath).isSymbolicLink()).toBe(true);
+    expect(existsSync(missing)).toBe(false);
   });
 
   it("will not edit a version it has never run", async () => {

@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
-import { accessSync, closeSync, constants, existsSync, fsyncSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
-import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryReportV1, CanaryRequestV1, ConnectSurfaceV1, ManagedFragmentV1, ManagedRemovalV1, ManagedRemovalOptionsV1 } from "../agent-adapter.js";
-import { holdsTomlFragment, stripTomlFragment, tomlString, writeTomlFragment } from "./toml-fragment.js";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -38,7 +38,10 @@ const ownName = "enclavis-connect";
  */
 const ours = {
   keys: ["model_provider", "model"],
-  tables: [`model_providers.${ownName}`, `mcp_servers.${ownName}`],
+  tables: [
+    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "env_key"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var"] },
+  ],
 } as const;
 /**
  * The first version this fragment was proved against by running the real binary.
@@ -201,7 +204,19 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // Many owners keep their dotfiles somewhere else and link to them. Renaming
     // over the link would replace the link with a plain file and quietly take
     // the file out of the set they keep, so the real file is what is written.
+    //
+    // A link whose file is not there points into a set this machine cannot see
+    // at the moment. Connect writes nothing rather than turning the owner's
+    // link into a plain file of its own and losing where it pointed.
+    if (lstatSync(installation.configPath, { throwIfNoEntry: false })?.isSymbolicLink() === true && !existsSync(installation.configPath)) {
+      throw new Error("the configuration file is a link to something that is not there");
+    }
     const target = existsSync(installation.configPath) ? realpathSync(installation.configPath) : installation.configPath;
+    // Where the file lives can be changed as well as what is in it. Both are
+    // read again as late as they can be, so a link the owner points somewhere
+    // else while Connect is writing is a conflict, not a file overwritten in
+    // the wrong place.
+    const stillTheSource = (): boolean => (existsSync(installation.configPath) ? realpathSync(installation.configPath) : installation.configPath) === target;
     const read = (): string | undefined => (existsSync(target) ? readFileSync(target, "utf8") : undefined);
     // The owner may have saved this file in the moment since Connect read it.
     // Their work is not Connect's to discard.
@@ -240,8 +255,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // Read once more, as late as this can be read. The owner may have saved
     // their file while Connect was writing its own, and the moment between this
     // and the rename is the whole of the remaining window.
-    try { if (read() !== expected) throw new Error("the file changed underneath this write"); }
-    catch (error) { rmSync(beside, { force: true }); throw error; }
+    try {
+      if (read() !== expected) throw new Error("the file changed underneath this write");
+      if (!stillTheSource()) throw new Error("the file moved underneath this write");
+    } catch (error) { rmSync(beside, { force: true }); throw error; }
     try { renameSync(beside, target); }
     catch (error) { rmSync(beside, { force: true }); throw error; }
   };
@@ -281,8 +298,21 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
    */
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     if (!holdsTomlFragment(source) || source === undefined) return false;
-    const base = tomlString(`${modelOrigin}/v1`);
-    return base !== undefined && source.includes(`base_url = ${base}`);
+    // What Codex will read, not what the file happens to say somewhere. A line
+    // inside a comment points nowhere, and a line written twice points where
+    // the second one does.
+    //
+    // Every address that would carry the pass is checked, not just the model
+    // one: an agent whose tool server names another port sends the pass to that
+    // port the moment it starts.
+    const provider = tomlValueAt(source, "model_provider");
+    const envKey = tomlValueAt(source, `model_providers.${ownName}.env_key`);
+    const bearerEnv = tomlValueAt(source, `mcp_servers.${ownName}.bearer_token_env_var`);
+    return provider === tomlString(ownName)
+      && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
+      && tomlUrlAtOrigin(tomlValueAt(source, `mcp_servers.${ownName}.url`), modelOrigin)
+      && envKey === tomlString(connectTokenEnvName)
+      && bearerEnv === tomlString(connectTokenEnvName);
   };
 
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, applyManagedFragment, holdsConnect, runCanary };

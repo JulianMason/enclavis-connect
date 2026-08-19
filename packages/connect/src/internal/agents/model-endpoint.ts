@@ -69,6 +69,40 @@ const toolsListed = (value: unknown): readonly string[] => {
 const refuses = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { error?: unknown }).error !== undefined;
 
+/**
+ * Whether an answer that arrived whole says the model refused.
+ *
+ * An upstream may report a failure under a 200, and both dialects report it the
+ * same way: a body whose top level is an error. A canary counts an answer the
+ * agent received, so a refusal dressed as success counts as nothing.
+ */
+const bodyRefuses = (body: string): boolean => {
+  try { return refuses(JSON.parse(body) as unknown); } catch { return false; }
+};
+
+/**
+ * Watches a streamed answer for the model saying it refused.
+ *
+ * A failure can arrive inside a tidy stream sent with a 200, so the status
+ * alone does not say the agent was answered. This reads only the two words both
+ * dialects use to name a failure, and it reads across the seam between one
+ * piece of the stream and the next. It decides nothing the agent sees: every
+ * byte is passed on either way. It decides only whether Connect will say it
+ * watched a model answer this agent.
+ */
+const createRefusalWatch = () => {
+  let tail = "";
+  let refused = false;
+  return {
+    read: (bytes: Buffer): void => {
+      const text = tail + bytes.toString("utf8");
+      if (/^event:[ \t]*error[ \t]*$/m.test(text) || /"type"[ \t]*:[ \t]*"error"/.test(text)) refused = true;
+      tail = text.slice(-64);
+    },
+    refused: (): boolean => refused,
+  };
+};
+
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
 /** Where a caller with no pass is told how to get one. Public by design: it holds no secret. */
@@ -82,6 +116,8 @@ const maximumStreamBytes = 64 * 1024 * 1024;
 const upstreamTimeoutMs = 180_000;
 /** While a stream is still arriving the call has not hung. This is the quiet time allowed. */
 const streamIdleMs = 120_000;
+/** How often a call in flight looks again at whether it still has authority. */
+const grantWatchMs = 250;
 /**
  * How many model calls Connect carries at once.
  *
@@ -127,9 +163,33 @@ class EndpointRefusal extends Error {
   }
 }
 
+/** The named headers this request carried, and nothing besides. */
+const carriedFrom = (request: IncomingMessage): Readonly<Record<string, string>> => {
+  const named: Record<string, string> = {};
+  for (const name of carriedHeaders) {
+    const value = request.headers[name];
+    if (typeof value === "string") named[name] = value;
+  }
+  return named;
+};
+
+const passShape = /^[A-Za-z0-9_-]{43}$/;
+
+/**
+ * The pass this request carried, in whichever header its dialect uses.
+ *
+ * An Anthropic client sends its key as `x-api-key`, an OpenAI client as
+ * `Authorization: Bearer`, and Claude Code sends both. Two different values is
+ * not a client Connect can read: it would have to guess which one the caller
+ * meant, so it reads neither.
+ */
 const bearer = (request: IncomingMessage): string | undefined => {
-  const value = request.headers.authorization;
-  return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
+  const header = request.headers.authorization;
+  const authorization = typeof header === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(header) ? header.slice(7) : undefined;
+  const key = request.headers["x-api-key"];
+  const apiKey = typeof key === "string" && passShape.test(key) ? key : undefined;
+  if (authorization !== undefined && apiKey !== undefined) return authorization === apiKey ? authorization : undefined;
+  return authorization ?? apiKey;
 };
 
 const readBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
@@ -177,20 +237,68 @@ const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((re
   response.once("close", gone);
 });
 
-/** The upstream call address. The endpoint the owner approved is never rewritten, only extended. */
-const upstreamUrl = (endpoint: string, path: string): string => `${endpoint.replace(/\/+$/, "")}${path}`;
+/**
+ * The upstream call address. The endpoint the owner approved is never
+ * rewritten, only extended.
+ *
+ * The query is the agent's own: Claude Code names the parts of the API it wants
+ * in one, and dropping it would send the upstream a call the agent did not
+ * write.
+ */
+const upstreamUrl = (endpoint: string, path: string, search: string): string => `${endpoint.replace(/\/+$/, "")}${path}${search}`;
 
 /**
  * The calls an agent may make, and where each one goes upstream.
  *
- * Both shapes are the same conversation in different clothes: one agent asks
- * for a chat completion, another asks for a response. Connect carries either to
- * the endpoint the owner approved and does not rewrite what is inside.
+ * These are the same conversation in different clothes: one agent asks for a
+ * chat completion, one asks for a response, one asks for a message. Connect
+ * carries any of them to the endpoint the owner approved and does not rewrite
+ * what is inside.
  */
 const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/chat/completions": "/chat/completions",
   "/v1/responses": "/responses",
+  "/v1/messages": "/messages",
+  "/v1/messages/count_tokens": "/messages/count_tokens",
 };
+
+/**
+ * Whether a call is written in the Anthropic dialect.
+ *
+ * The path the agent chose says which dialect it speaks, and the dialect
+ * decides how the owner's key is carried: Anthropic reads a key from
+ * `x-api-key`, everything else from `Authorization`. Connect does not translate
+ * between the two. An upstream that speaks neither says so itself, and the
+ * agent is told what it said.
+ */
+const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
+
+/**
+ * The headers an agent may have carried upstream, by name.
+ *
+ * Anthropic refuses a call with no version, and an agent names the parts of the
+ * API it expects. Both belong to the request the agent wrote. Nothing else the
+ * agent sent is passed on: a header Connect does not know the meaning of is a
+ * header it cannot say is safe to repeat to the upstream.
+ */
+const carriedHeaders = ["anthropic-version", "anthropic-beta"] as const;
+
+/** Asking what a message would cost is not a model answering it. */
+const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens";
+
+/** One call an agent asked for, as it goes upstream. */
+interface UpstreamCallV1 {
+  readonly connection: ModelConnectionRow;
+  /** The upstream path, already mapped from the path the agent asked for. */
+  readonly path: string;
+  /** The query the agent wrote, carried whole or not at all. */
+  readonly search: string;
+  readonly body: string;
+  /** The named headers of the agent's own request that go with it. */
+  readonly carried: Readonly<Record<string, string>>;
+  /** True when the owner's key goes as `x-api-key` rather than `Authorization`. */
+  readonly anthropic: boolean;
+}
 
 /** Where an arriving answer is written as it arrives. */
 interface Relay {
@@ -212,7 +320,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
   };
 
-  const forward = async (connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController, relay?: Relay): Promise<{ status: number; body: string }> => {
+  const forward = async (call: UpstreamCallV1, token: string | undefined, stop: AbortController, relay?: Relay): Promise<{ status: number; body: string }> => {
+    const connection = call.connection;
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
     // request was still being sent, and the key must not be spent on an
@@ -239,16 +348,25 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     const guard = createStreamGuard(secret);
     let fault: string | undefined;
     let answer;
+    // A pass can be given back before it runs out, and an upstream that has
+    // gone quiet gives Connect nothing to notice that on. So the pass is read
+    // on a clock of its own for as long as the call is out, and a call whose
+    // authority has gone ends then, not when the next byte happens to arrive.
+    const watch = setInterval(() => { if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
+    watch.unref();
     try {
       answer = await sendOutbound({
-        url: upstreamUrl(connection.endpoint, path),
+        url: upstreamUrl(connection.endpoint, call.path, call.search),
         method: "POST",
         headers: {
           "content-type": "application/json",
           accept: relay === undefined ? "application/json" : "text/event-stream",
-          ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }),
+          // The agent's own named headers go first, so nothing it sends can
+          // stand in place of the credential Connect adds.
+          ...call.carried,
+          ...(secret === undefined ? {} : call.anthropic ? { "x-api-key": secret } : { authorization: `Bearer ${secret}` }),
         },
-        body,
+        body: call.body,
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
@@ -284,6 +402,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
       if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
       if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe");
       throw error;
+    } finally {
+      clearInterval(watch);
     }
     if (relay === undefined) {
       if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
@@ -302,19 +422,19 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createRefusalWatch>): Promise<number | undefined> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
     // their agent is working when it is not.
     let given: number | undefined;
     try {
-      await forward(connection, path, body, token, stop, {
+      await forward(call, token, stop, {
         head: (status, contentType) => {
           given = status;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
-        chunk: (bytes) => response.write(bytes),
+        chunk: (bytes) => { watch.read(bytes); return response.write(bytes); },
         drain: () => waitForRoom(response),
       });
       response.end();
@@ -338,7 +458,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
       // Only the address this endpoint listens on may reach it. A page in a
       // browser that resolves some other name to this port is not this endpoint.
       if (request.headers.host !== new URL(origin).host) { send(response, 400, failure("This is not the address Connect serves.", "invalid_host")); return; }
-      const path = new URL(request.url ?? "/", origin).pathname;
+      const askedUrl = new URL(request.url ?? "/", origin);
+      const path = askedUrl.pathname;
 
       // How to get a pass is not itself a secret, and a caller who cannot ask
       // has no way to start.
@@ -410,6 +531,17 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         return;
       }
 
+      // Every answer here comes back on the call that asked for it. A client
+      // that opens a stream to wait for messages Connect never sends is told
+      // so, in the words its protocol uses, rather than told there is nothing
+      // at this address.
+      if (path === toolPath && (request.method === "GET" || request.method === "DELETE")) {
+        const body = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect answers on the request that asked. It holds no stream open." } });
+        response.writeHead(405, { ...headers, allow: "POST", "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
+        response.end(body);
+        return;
+      }
+
       if (path === "/v1/models" && request.method === "GET") {
         const models = listCatalogueModels(database).map((row) => ({ id: row.operationKey, object: "model", owned_by: "enclavis-connect" }));
         send(response, 200, { object: "list", data: models });
@@ -431,19 +563,32 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
+        const call: UpstreamCallV1 = {
+          connection,
+          path: upstreamPath,
+          search: askedUrl.search,
+          body: JSON.stringify(asked),
+          carried: carriedFrom(request),
+          anthropic: anthropicDialect(path),
+        };
+        // A price is not an answer, so asking one proves nothing about whether
+        // this agent can reach a model.
+        const counted = countsTokensOnly(path);
         carrying += 1;
         try {
           if (asked.stream === true) {
-            const relayed = await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop);
+            const watch = createRefusalWatch();
+            const relayed = await relayAnswer(response, call, token, stop, watch);
             // Recorded on the same rule as an answer that arrives whole: the
-            // upstream said yes, or nothing is recorded at all.
-            if (relayed !== undefined && relayed >= 200 && relayed <= 299) witness?.saw(token, "model", model);
+            // upstream said yes, in the status and in what it then sent.
+            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) witness?.saw(token, "model", model);
             return;
           }
-          const answer = await forward(connection, upstreamPath, JSON.stringify(asked), token, stop);
+          const answer = await forward(call, token, stop);
           // Recorded only for an answer the agent actually received, because
-          // this is the evidence an attachment is judged on.
-          if (answer.status >= 200 && answer.status <= 299) witness?.saw(token, "model", model);
+          // this is the evidence an attachment is judged on. An upstream that
+          // reports a failure under a 200 has not answered the agent.
+          if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the

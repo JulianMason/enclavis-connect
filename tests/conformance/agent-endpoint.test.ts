@@ -260,6 +260,80 @@ describe("the endpoint an agent talks to", () => {
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
+  it("does not count a refusal an upstream dressed as a success", async () => {
+    // Both dialects report a failure the same way: a body whose top level is an
+    // error. A 200 on the front of one does not make it an answer, and counting
+    // it would attach an agent whose model turned it down.
+    const whole = await upstream((response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { message: "refused", type: "server_error" } }));
+    });
+    cleanup.push(() => whole.close());
+    const first = await daemon(whole.origin);
+    const wholePass = first.grants.issue();
+    first.witness.watch(wholePass.token);
+    const told = await fetch(`${first.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${wholePass.token}` },
+      body: JSON.stringify(ask),
+    });
+
+    // The agent is told exactly what the upstream said. Only Connect's own
+    // account of what it watched changes.
+    expect(told.status).toBe(200);
+    expect(await told.json()).toEqual({ error: { message: "refused", type: "server_error" } });
+    expect(first.witness.sawCall(wholePass.token, "model", "small")).toBe(false);
+
+    // The same refusal, written inside a stream that begins and ends tidily.
+    const streaming = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"refused\"}}\n\n");
+      response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
+    });
+    cleanup.push(() => streaming.close());
+    const second = await daemon(streaming.origin);
+    const streamPass = second.grants.issue();
+    second.witness.watch(streamPass.token);
+    const opened = await fetch(`${second.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${streamPass.token}` },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const read = await drain(opened.body as ReadableStream<Uint8Array>);
+
+    expect(opened.status).toBe(200);
+    expect(read.text).toContain("event: error");
+    expect(second.witness.sawCall(streamPass.token, "model", "small")).toBe(false);
+  });
+
+  it("ends a call whose pass is given back while the model is quiet", async () => {
+    // The upstream writes the start of an answer and then says nothing more. A
+    // pass given back at that moment leaves nothing arriving to notice it on.
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("data: one\n\n");
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    const opened = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const started = Date.now();
+    const reading = drain(opened.body as ReadableStream<Uint8Array>);
+    connect.grants.revoke(grant.token);
+    const read = await reading;
+
+    // Authority ended, so the call ended. Waiting for the quiet time to run out
+    // would keep spending the owner's key on a pass that is gone.
+    expect(read.text).toBe("data: one\n\n");
+    expect(read.broke).toBe(true);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
+
   it("says the model did not answer rather than inventing one", async () => {
     const server = await upstream((response) => { response.destroy(); });
     cleanup.push(() => server.close());
