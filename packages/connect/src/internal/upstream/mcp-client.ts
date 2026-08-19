@@ -1,4 +1,4 @@
-import { sendOutbound, type OutboundResponse } from "./http-request.js";
+import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 
 /**
  * The one outbound reader of a tool source.
@@ -200,6 +200,10 @@ const openConversation = async (talk: Conversation): Promise<{ readonly serverLa
 
 export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
   discoverTools: async (source, secret) => {
+    // A key only travels where nothing in between can read it or answer in the
+    // source's name. On this machine that is loopback; anywhere else it is
+    // HTTPS, or the call does not go.
+    if (secret !== undefined && !mayCarryCredential(source)) return undefined;
     const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
     try {
       const opened = await openConversation(talk);
@@ -267,6 +271,7 @@ const failureOf = (error: unknown): ToolCallResult => {
 
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
   callTool: async (source, secret, operationKey, input) => {
+    if (secret !== undefined && !mayCarryCredential(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
     // The conversation is opened for each call rather than kept. Nothing has
     // run at this point, so a failure here is still a failure before effect.

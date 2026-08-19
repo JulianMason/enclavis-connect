@@ -1,4 +1,4 @@
-import { sendOutbound } from "./http-request.js";
+import { mayCarryCredential, sendOutbound } from "./http-request.js";
 
 /**
  * The one outbound reader of a model upstream.
@@ -21,6 +21,10 @@ const maximumModels = 512;
 
 export const createHttpUpstreamProbe = (): UpstreamProbe => ({
   listModels: async (endpoint, secret) => {
+    // A key only travels where nothing in between can read it or answer in the
+    // name of the upstream. An endpoint that cannot keep a key never gets one,
+    // so this reads as an endpoint that did not answer, which is what it is.
+    if (secret !== undefined && !mayCarryCredential(endpoint)) return undefined;
     try {
       const response = await sendOutbound({
         url: `${endpoint}/models`,

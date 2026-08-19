@@ -85,9 +85,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       if (closed) return;
       closed = true;
       try {
-        await control.close();
-        await browser.close();
-        await agent.close();
+        // Authority ends first: no pass outlives the decision to stop, so a
+        // call cannot start while the doors are closing. Then every door is
+        // closed, whatever any one of them says, because one that refuses must
+        // not leave the others open and listening.
+        grants.revokeAll();
+        const closings = await Promise.allSettled([control.close(), browser.close(), agent.close()]);
+        const refused = closings.find((closing) => closing.status === "rejected");
+        if (refused !== undefined) throw refused.reason;
       } finally {
         database.close();
         lock.release();

@@ -27,20 +27,34 @@ export interface OutboundRequest {
   readonly method: "GET" | "POST";
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
+  /** The longest quiet time allowed. An answer still arriving resets it. */
   readonly timeoutMs: number;
+  /**
+   * The longest the whole call may take, whatever arrives.
+   *
+   * The quiet clock alone cannot end a call: an upstream sending one byte
+   * before every timeout would hold the daemon for as long as it liked. This
+   * clock is never reset, so every call has an end.
+   */
+  readonly overallTimeoutMs?: number;
   readonly maximumBytes: number;
   /**
    * Passes the answer on as it arrives, for a caller that is relaying it.
    *
    * A model answering a token at a time must reach the agent a token at a time,
    * so nothing is held here when this is set: the head goes out as soon as it
-   * is known, each piece follows, and the promise resolves with an empty body
-   * because the whole answer has already been delivered. The clock becomes an
-   * idle clock, because an answer still arriving is not a call that has hung.
+   * is known, each piece follows as raw bytes, and the promise resolves with an
+   * empty body because the whole answer has already been delivered.
+   *
+   * Bytes are passed on undecoded. Decoding here would turn a character split
+   * across two network reads into a character the upstream never sent.
    */
   readonly incremental?: {
     head(status: number, headers: Readonly<Record<string, string>>): void;
-    chunk(text: string): void;
+    /** False when the receiver cannot take more for now. */
+    chunk(bytes: Buffer): boolean;
+    /** Resolves when the receiver can take more. Required to honour a false above. */
+    drain?(): Promise<void>;
   };
   /**
    * Ends the read early once the answer is complete.
@@ -50,13 +64,16 @@ export interface OutboundRequest {
    * would wait for a close that never comes and fail on time instead.
    */
   readonly complete?: (soFar: string) => boolean;
+  /** Stops the call from outside, for a caller whose own reader has gone. */
+  readonly stop?: AbortSignal;
 }
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maximumBytes, complete, incremental }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new Error("the address is not a URL")); return; }
     if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new Error("only HTTP addresses can be called")); return; }
+    if (stop?.aborted === true) { reject(new Error("the call was stopped before it was sent")); return; }
 
     // One answer only. Ending a stream early destroys the request, and a
     // destroyed request raises afterwards; that raise must not overturn an
@@ -66,7 +83,10 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
     const request = send(
       {
         protocol: target.protocol,
-        hostname: target.hostname,
+        // An address written in IPv6 form arrives with its brackets. The core
+        // client wants the address without them, and would otherwise look up
+        // the brackets as if they were a name.
+        hostname: target.hostname.replace(/^\[|\]$/g, ""),
         port: target.port,
         path: `${target.pathname}${target.search}`,
         method,
@@ -75,18 +95,26 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
       (response) => {
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
-        // A character may be split across two network chunks. Decoding each
-        // chunk on its own would turn both halves into replacement characters,
-        // and a name or a schema would be stored as something the upstream never
-        // sent, so the decoder carries the remainder between chunks.
-        const decoder = new StringDecoder("utf8");
+        // The bytes are kept as they arrived and read as text once, at the end.
+        // A character may be split across two network reads, and decoding each
+        // read on its own would store a name or a schema the upstream never
+        // sent.
+        const chunks: Buffer[] = [];
+        // Only the early-stop predicate needs the answer as it grows.
+        const decoder = complete === undefined ? undefined : new StringDecoder("utf8");
         let text = "";
         let read = 0;
         const answer = (): void => {
           if (settled) return;
+          let value = "";
+          if (incremental === undefined) {
+            try { value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
+            catch { fail(new Error("the answer was not valid text")); return; }
+          }
           settled = true;
           clearTimeout(deadline);
-          resolve({ status: response.statusCode ?? 0, headers: received, body: text + decoder.end() });
+          clearTimeout(ceiling);
+          resolve({ status: response.statusCode ?? 0, headers: received, body: value });
         };
         // Nothing may be delivered to the caller before the head, because the
         // caller cannot send a status after it has sent a byte.
@@ -97,17 +125,25 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
           // the read stops at the cap and the call fails rather than truncating
           // into something that might still parse.
           if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
-          const piece = decoder.write(chunk);
           if (incremental !== undefined) {
-            // An answer still arriving is not a call that has hung, so the clock
-            // starts again with every piece.
+            // An answer still arriving is not a call that has hung, so the quiet
+            // clock starts again with every piece. The whole-call clock does not.
             clearTimeout(deadline);
             deadline = setTimeout(expire, timeoutMs);
-            if (piece.length !== 0) incremental.chunk(piece);
+            const room = incremental.chunk(chunk);
+            // A receiver that cannot keep up must not have bytes piled up for
+            // it. The upstream waits instead.
+            if (room === false && incremental.drain !== undefined) {
+              response.pause();
+              incremental.drain().then(() => { if (!settled) response.resume(); }, () => { request.destroy(new Error("the receiver stopped reading")); });
+            }
             return;
           }
-          text += piece;
-          if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
+          chunks.push(chunk);
+          if (decoder !== undefined) {
+            text += decoder.write(chunk);
+            if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
+          }
         });
         response.on("end", answer);
         response.on("error", fail);
@@ -118,15 +154,36 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
+      clearTimeout(ceiling);
       reject(error);
     }
 
-    // Two clocks: one for a socket that goes quiet, and one for the whole call,
-    // so an upstream that answers one slow byte at a time still ends.
+    // Three clocks: one for a socket that goes quiet, one for the whole call,
+    // and the socket's own. The middle one is never reset, so an upstream that
+    // answers one slow byte at a time still ends.
     const expire = (): void => { request.destroy(new Error("the address did not answer in time")); };
     let deadline = setTimeout(expire, timeoutMs);
+    const ceiling = overallTimeoutMs === undefined ? undefined : setTimeout(() => { request.destroy(new Error("the call reached the longest time allowed")); }, overallTimeoutMs);
     request.setTimeout(timeoutMs, expire);
     request.on("error", fail);
+    stop?.addEventListener("abort", () => { request.destroy(new Error("the call was stopped")); }, { once: true });
 
     request.end(body ?? undefined);
   });
+
+/**
+ * Whether the owner's credential may travel to this address.
+ *
+ * Plain HTTP puts a credential on the wire for anything on the path to take,
+ * and lets anything on the path answer in the upstream's name. The one address
+ * where that cannot happen is this machine, and that is also where a local
+ * model runs, so loopback is the single exception.
+ */
+export const mayCarryCredential = (url: string): boolean => {
+  let target: URL;
+  try { target = new URL(url); } catch { return false; }
+  if (target.protocol === "https:") return true;
+  if (target.protocol !== "http:") return false;
+  const host = target.hostname.replace(/^\[|\]$/g, "");
+  return host === "127.0.0.1" || host === "::1" || host === "localhost";
+};

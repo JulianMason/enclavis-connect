@@ -2,10 +2,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import { answerMcpMessage, mcpProtocolVersion } from "./mcp-resource.js";
-import type { GrantRegister } from "./grants.js";
+import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 
 /**
  * The endpoint an attached agent talks to.
@@ -43,6 +44,14 @@ const maximumStreamBytes = 64 * 1024 * 1024;
 const upstreamTimeoutMs = 180_000;
 /** While a stream is still arriving the call has not hung. This is the quiet time allowed. */
 const streamIdleMs = 120_000;
+/**
+ * How many model calls Connect carries at once.
+ *
+ * One pass may start any number of calls, and each held call holds a socket to
+ * the upstream and memory here. A bound means a careless or hostile agent
+ * slows itself down rather than the daemon.
+ */
+const maximumCallsAtOnce = 8;
 
 const headers = {
   "content-type": "application/json",
@@ -63,6 +72,13 @@ const sendRaw = (response: ServerResponse, status: number, body: string): void =
 
 const failure = (message: string, type: string): { error: { message: string; type: string } } => ({ error: { message, type } });
 
+/** A refusal this endpoint decided on, with the words the agent is given. */
+class EndpointRefusal extends Error {
+  constructor(readonly status: number, readonly plain: string, readonly kind: string) {
+    super(plain);
+  }
+}
+
 const bearer = (request: IncomingMessage): string | undefined => {
   const value = request.headers.authorization;
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
@@ -77,6 +93,14 @@ const readBody = (request: IncomingMessage): Promise<string> => new Promise((res
   });
   request.on("end", () => resolve(value));
   request.on("error", reject);
+});
+
+/** Waits until the agent's own connection can take more bytes. */
+const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((resolve, reject) => {
+  const ready = (): void => { response.off("close", gone); resolve(); };
+  const gone = (): void => { response.off("drain", ready); reject(new Error("the agent stopped reading")); };
+  response.once("drain", ready);
+  response.once("close", gone);
 });
 
 /** The upstream call address. The endpoint the owner approved is never rewritten, only extended. */
@@ -96,12 +120,15 @@ const relayedPaths: Readonly<Record<string, string>> = {
 
 /** Where an arriving answer is written as it arrives. */
 interface Relay {
-  head(status: number, headers: Readonly<Record<string, string>>): void;
-  chunk(text: string): void;
+  head(status: number, contentType: string): void;
+  /** False when the agent's connection cannot take more for now. */
+  chunk(bytes: Buffer): boolean;
+  drain(): Promise<void>;
 }
 
 export const startModelEndpoint = async ({ database, credentials, grants, catalogue }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
+  let carrying = 0;
 
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
@@ -110,24 +137,72 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
   };
 
-  const forward = async (connection: ModelConnectionRow, path: string, body: string, relay?: Relay): Promise<{ status: number; body: string }> => {
+  const forward = async (connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController, relay?: Relay): Promise<{ status: number; body: string }> => {
+    // The pass is read again here, immediately before the owner's key is. A
+    // pass that was live when the request arrived may have ended while the
+    // request was still being sent, and the key must not be spent on an
+    // authority that has already run out.
+    const lease = grants.remainingMs(token);
+    if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const secret = connection.credentialKind === "api_key" && connection.credentialLocator !== undefined
       ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
       : undefined;
-    const answer = await sendOutbound({
-      url: upstreamUrl(connection.endpoint, path),
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: relay === undefined ? "application/json" : "text/event-stream",
-        ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }),
-      },
-      body,
-      timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
-      maximumBytes: relay === undefined ? maximumAnswerBytes : maximumStreamBytes,
-      incremental: relay,
-    });
-    return { status: answer.status, body: answer.body };
+    // A key only travels where nothing in between can read it or answer in the
+    // upstream's name. On this machine that is loopback; anywhere else it is
+    // HTTPS, or the call does not go.
+    if (secret !== undefined && !mayCarryCredential(connection.endpoint)) {
+      throw new EndpointRefusal(502, "This model address cannot carry your key safely, so Connect did not call it.", "insecure_endpoint");
+    }
+    // Nothing the upstream says reaches the agent unread. An upstream that
+    // echoes the request it received would hand the owner's key straight back
+    // through the one place built to keep it.
+    const guard = createStreamGuard(secret);
+    let fault: string | undefined;
+    let answer;
+    try {
+      answer = await sendOutbound({
+        url: upstreamUrl(connection.endpoint, path),
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: relay === undefined ? "application/json" : "text/event-stream",
+          ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }),
+        },
+        body,
+        timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
+        // Authority bounds duration. No call outlives the pass that began it,
+        // however much the upstream keeps sending.
+        overallTimeoutMs: Math.max(1, Math.min(relay === undefined ? upstreamTimeoutMs : grantLifetimeMs, lease)),
+        maximumBytes: relay === undefined ? maximumAnswerBytes : maximumStreamBytes,
+        stop: stop.signal,
+        incremental: relay === undefined ? undefined : {
+          head: (status, upstream) => {
+            const type = allowedContentType(upstream["content-type"]);
+            // Only these two forms are passed on, and only by name. A type the
+            // upstream chooses is a type the upstream controls.
+            if (type === undefined) { fault = "form"; stop.abort(); return; }
+            relay.head(status, type);
+          },
+          chunk: (bytes) => {
+            if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
+            return relay.chunk(bytes);
+          },
+          drain: relay.drain,
+        },
+      });
+    } catch (error) {
+      if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
+      if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe");
+      throw error;
+    }
+    if (relay === undefined) {
+      if (carriesSecret(answer.body, secret)) throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect withheld it.", "upstream_unsafe");
+      return answer;
+    }
+    // A stream that stops early and closes tidily reads as a whole answer, so
+    // the end has to be said, not merely reached.
+    if (!guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
+    return answer;
   };
 
   /**
@@ -137,23 +212,21 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string): Promise<void> => {
+  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<void> => {
     let opened = false;
     try {
-      await forward(connection, path, body, {
-        head: (status, upstream) => {
+      await forward(connection, path, body, token, stop, {
+        head: (status, contentType) => {
           opened = true;
-          response.writeHead(status, {
-            "content-type": upstream["content-type"] ?? "text/event-stream",
-            "cache-control": "no-store",
-            "x-content-type-options": "nosniff",
-          });
+          response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
-        chunk: (piece) => { response.write(piece); },
+        chunk: (bytes) => response.write(bytes),
+        drain: () => waitForRoom(response),
       });
       response.end();
-    } catch {
+    } catch (error) {
       if (opened) response.destroy();
+      else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
     }
   };
@@ -180,7 +253,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         return;
       }
 
-      if (!grants.holds(bearer(request))) {
+      const token = bearer(request);
+      if (!grants.holds(token)) {
         // A tool client is told where to ask, in the words its protocol uses.
         const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
@@ -219,14 +293,25 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         if (model === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
-        if (asked.stream === true) { await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked)); return; }
+        if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+        // An agent that walks away must not leave a call running upstream in
+        // its name, so its going stops the call it started.
+        const stop = new AbortController();
+        const halt = (): void => { if (!response.writableEnded) stop.abort(); };
+        response.once("close", halt);
+        carrying += 1;
         try {
-          const answer = await forward(connection, upstreamPath, JSON.stringify(asked));
+          if (asked.stream === true) { await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop); return; }
+          const answer = await forward(connection, upstreamPath, JSON.stringify(asked), token, stop);
           sendRaw(response, answer.status, answer.body);
-        } catch {
+        } catch (error) {
           // What the upstream said is never invented here. The agent is told the
           // call did not complete rather than handed an answer nobody gave.
-          send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+          if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
+          else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+        } finally {
+          carrying -= 1;
+          response.off("close", halt);
         }
         return;
       }
