@@ -82,6 +82,14 @@ export interface ControlServerParts {
   readonly agents: AgentAccess;
   readonly agent: AgentOrigin;
   readonly grants: GrantRegister;
+  /**
+   * The agents this daemon knows how to attach.
+   *
+   * A pass is asked for by name, and the name is checked against this. A caller
+   * that could invent a name would hold a pass belonging to no agent, which no
+   * detach could ever end.
+   */
+  readonly agentIds: readonly string[];
   readonly socketPath?: string;
 }
 
@@ -93,8 +101,21 @@ export const startControlServer = async ({
   agents,
   agent,
   grants,
+  agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
+  /**
+   * The agent a pass is being asked for.
+   *
+   * Undefined means the request did not name one this daemon knows, and no pass
+   * is issued: an unnamed pass would outlive the detach that should have ended
+   * it.
+   */
+  const askedFor = (url: string | undefined): string | undefined => {
+    const named = new URL(url ?? "/", "http://connect.invalid").searchParams.get("agent");
+    return named !== null && agentIds.includes(named) ? named : undefined;
+  };
+  const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
     if (req.method === "GET" && req.url === "/v1/control/status") {
       void createControlStatus(projection, database, browser, agent).then((status) => {
@@ -121,8 +142,10 @@ export const startControlServer = async ({
     // A grant is minted here and nowhere else. The socket is the owner's own
     // door, so a helper that can open it is already the owner; what it receives
     // is not the owner's key but a five minute pass to this daemon.
-    if (req.method === "POST" && req.url === "/v1/control/grants") {
-      const issued = grants.issue();
+    if (req.method === "POST" && routeIs(req.url, "/v1/control/grants")) {
+      const agentId = askedFor(req.url);
+      if (agentId === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "unknown_agent" })); return; }
+      const issued = grants.issue(agentId);
       const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); return;
     }
@@ -132,9 +155,11 @@ export const startControlServer = async ({
     // what the pass is bound to: while the launcher runs, it holds the socket;
     // when it stops, or is killed, or the terminal it ran in closes, the socket
     // closes and the pass ends here. Nothing has to be trusted to give it back.
-    if (req.method === "POST" && req.url === "/v1/control/grants/session") {
+    if (req.method === "POST" && routeIs(req.url, "/v1/control/grants/session")) {
+      const agentId = askedFor(req.url);
+      if (agentId === undefined) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "unknown_agent" })); return; }
       let held;
-      try { held = grants.issueHeld(); }
+      try { held = grants.issueHeld(agentId); }
       catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
       // No content-length and no end: the body is one line now, and the rest of

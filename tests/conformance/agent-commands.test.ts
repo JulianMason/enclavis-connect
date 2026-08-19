@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startBrowserServer } from "../../packages/connect/src/internal/control/browser-server.js";
 import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
+import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
 import { handleAgentApply, handleAgentPrepare, parseAgentCommand } from "../../packages/connect/src/internal/control/agent-commands.js";
 import { validateOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
@@ -183,7 +184,7 @@ describe("the owner socket transport of the agent command boundary", () => {
     const home = mkdtempSync(join(tmpdir(), "connect-control-"));
     const socketPath = join(home, "connectd.sock");
     const empty = {} as never;
-    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: access, agent: empty, grants: empty, socketPath });
+    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: access, agent: empty, grants: empty, agentIds: ["test-agent"], socketPath });
     cleanup.push(async () => { await control.close(); rmSync(home, { recursive: true, force: true }); });
     return socketPath;
   };
@@ -220,5 +221,52 @@ describe("the owner socket transport of the agent command boundary", () => {
     const applyBroke = await overSocket(socketPath, "/v1/control/agents/apply", { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" });
     expect(applyBroke.status).toBe(500);
     expect(JSON.parse(applyBroke.body).error).toBe("internal_error");
+  });
+});
+
+describe("a pass belongs to one agent", () => {
+  const served = async () => {
+    const home = mkdtempSync(join(tmpdir(), "connect-grants-"));
+    const socketPath = join(home, "connectd.sock");
+    const empty = {} as never;
+    const grants = createGrantRegister();
+    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
+    cleanup.push(async () => { await control.close(); rmSync(home, { recursive: true, force: true }); });
+    return { socketPath, grants };
+  };
+
+  const asked = (socketPath: string, path: string): Promise<{ readonly status: number; readonly body: string }> =>
+    new Promise((resolve, reject) => {
+      const outgoing = httpRequest({ socketPath, path, method: "POST", timeout: 5_000, headers: { host: "connectd" } }, (response) => {
+        let value = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => { value += chunk; });
+        response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value }));
+      });
+      outgoing.on("error", reject);
+      outgoing.end();
+    });
+
+  it("refuses to issue a pass that names no agent this daemon knows", async () => {
+    const { socketPath } = await served();
+
+    // No name at all, and a name that is not an agent here. Neither may hold a
+    // pass: a pass belonging to nobody is one no detach could ever end.
+    expect(await asked(socketPath, "/v1/control/grants")).toMatchObject({ status: 400 });
+    expect(await asked(socketPath, "/v1/control/grants?agent=not-an-agent")).toMatchObject({ status: 400 });
+    expect(await asked(socketPath, "/v1/control/grants/session")).toMatchObject({ status: 400 });
+    expect(await asked(socketPath, "/v1/control/grants/session?agent=not-an-agent")).toMatchObject({ status: 400 });
+  });
+
+  it("issues a pass the agent it names can lose", async () => {
+    const { socketPath, grants } = await served();
+
+    const answer = await asked(socketPath, "/v1/control/grants?agent=test-agent");
+    expect(answer.status).toBe(200);
+    const { token } = JSON.parse(answer.body) as { token: string };
+    expect(grants.holds(token)).toBe(true);
+
+    grants.revokeFor("test-agent");
+    expect(grants.holds(token)).toBe(false);
   });
 });

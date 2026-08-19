@@ -30,7 +30,7 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
       process.exitCode = 1;
     } else {
       try {
-        const held = await holdGrant();
+        const held = await holdGrant(adapter.agentId);
         // A pass this command issued and did not hand over is a pass nobody is
         // using, so it goes back at once rather than sitting live until it runs
         // out. Only a started agent keeps it, and only until that agent ends.
@@ -74,12 +74,22 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
 } else if (command === "token") {
   // One line, the token alone. An agent that asks for a key by running a
   // command reads exactly this, so nothing else may share the stream.
-  try {
-    const grant = await requestGrant();
-    process.stdout.write(`${grant.token}\n`);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : "connectd grant failed");
-    process.exitCode = 1;
+  //
+  // The agent is named, because a pass belongs to one agent: detaching that
+  // agent ends it. A caller that names nothing is told which names work rather
+  // than handed a pass no detach could take back.
+  const agentId = process.argv[3];
+  if (createAgentAdapters().every((candidate) => candidate.agentId !== agentId)) {
+    console.error(`Usage: enclavis-connect token <agent>\nAgents Connect can issue a pass for: ${createAgentAdapters().map((candidate) => candidate.agentId).join(", ")}`);
+    process.exitCode = 2;
+  } else {
+    try {
+      const grant = await requestGrant(agentId);
+      process.stdout.write(`${grant.token}\n`);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : "connectd grant failed");
+      process.exitCode = 1;
+    }
   }
 } else if (command === "install" || command === "start") {
   try {

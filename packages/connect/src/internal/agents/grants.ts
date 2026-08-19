@@ -34,7 +34,14 @@ export interface HeldGrant {
 }
 
 export interface GrantRegister {
-  issue(): IssuedGrant;
+  /**
+   * A pass that ends in five minutes, for one named agent.
+   *
+   * The name matters because a pass that names nobody cannot be taken back
+   * when that agent is detached. A pass with no name is still a pass, and it
+   * still ends on its own; it simply cannot be ended early by agent.
+   */
+  issue(agentId?: string): IssuedGrant;
   /**
    * A pass for an agent the launcher starts, living as long as that launcher.
    *
@@ -45,13 +52,22 @@ export interface GrantRegister {
    * agent it started goes away. If the launcher is killed, the socket it held
    * closes, and the pass ends with it.
    */
-  issueHeld(): HeldGrant;
+  issueHeld(agentId?: string): HeldGrant;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
   remainingMs(token: string | undefined): number;
   /** Ends this one grant, for work that is over and must not be continued. */
   revoke(token: string): void;
+  /**
+   * Ends every pass issued for one agent.
+   *
+   * Detaching an agent takes back the file Connect wrote. This takes back what
+   * that file was for. Without it, an agent already running would keep reaching
+   * this daemon on a pass issued before the owner detached it, which is not
+   * what the owner asked for when they detached.
+   */
+  revokeFor(agentId: string): void;
   /** Ends every live grant at once, so nothing new starts while the daemon closes. */
   revokeAll(): void;
   live(): number;
@@ -72,9 +88,12 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   const grants = new Map<string, number>();
   // Kept apart from the timed ones because no clock applies to these.
   const held = new Set<string>();
+  // Which agent each pass was issued for. A pass is here only while it is live,
+  // in either of the two sets above, so this never grows past them.
+  const owners = new Map<string, string>();
   const sweep = (): void => {
     const at = elapsed();
-    for (const [token, endsAt] of grants) if (endsAt <= at) grants.delete(token);
+    for (const [token, endsAt] of grants) if (endsAt <= at) { grants.delete(token); owners.delete(token); }
   };
   const left = (token: string | undefined): number => {
     if (token === undefined) return 0;
@@ -86,11 +105,11 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     const remaining = endsAt - elapsed();
     // An expired grant is removed on sight, so a stolen one cannot be replayed
     // later against a daemon that simply never swept.
-    if (remaining <= 0) { grants.delete(token); return 0; }
+    if (remaining <= 0) { grants.delete(token); owners.delete(token); return 0; }
     return remaining;
   };
   return {
-    issue: () => {
+    issue: (agentId) => {
       sweep();
       // A helper an agent calls in a loop must not become a way to fill this
       // process. The oldest grant goes first, so the newest one still works.
@@ -98,20 +117,26 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
         const oldest = grants.keys().next();
         if (oldest.done === true) break;
         grants.delete(oldest.value);
+        owners.delete(oldest.value);
       }
       const token = randomBytes(32).toString("base64url");
       grants.set(token, elapsed() + grantLifetimeMs);
+      if (agentId !== undefined) owners.set(token, agentId);
       return { token, expires_at: new Date(stamp() + grantLifetimeMs).toISOString() };
     },
-    issueHeld: () => {
+    issueHeld: (agentId) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
       const token = randomBytes(32).toString("base64url");
       held.add(token);
-      return { token, release: () => { held.delete(token); } };
+      if (agentId !== undefined) owners.set(token, agentId);
+      return { token, release: () => { held.delete(token); owners.delete(token); } };
     },
     holds: (token) => left(token) > 0,
-    revoke: (token) => { grants.delete(token); held.delete(token); },
-    revokeAll: () => { grants.clear(); held.clear(); },
+    revoke: (token) => { grants.delete(token); held.delete(token); owners.delete(token); },
+    revokeFor: (agentId) => {
+      for (const [token, owner] of owners) if (owner === agentId) { grants.delete(token); held.delete(token); owners.delete(token); }
+    },
+    revokeAll: () => { grants.clear(); held.clear(); owners.clear(); },
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },
   };

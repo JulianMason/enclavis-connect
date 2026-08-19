@@ -69,10 +69,10 @@ export interface AgentGrantV1 {
   readonly expires_at: string;
 }
 
-export const requestGrant = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<AgentGrantV1> => new Promise((resolve, reject) => {
+export const requestGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<AgentGrantV1> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: "/v1/control/grants", method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath, path: `/v1/control/grants?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 16_384) fail(new Error("grant response exceeded limit")); });
     res.on("end", () => {
       if (settled) return;
@@ -103,10 +103,10 @@ export interface HeldAgentGrant {
   release(): void;
 }
 
-export const holdGrant = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+export const holdGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: "/v1/control/grants/session", method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads

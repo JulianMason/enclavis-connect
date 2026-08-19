@@ -577,6 +577,30 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
   });
 
+  it("ends the passes that agent was using when it is detached, and nobody else's", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    expect(await connect.apply(attach.planId, approval(attach))).toMatchObject({ status: "applied" });
+
+    // One pass a launcher is holding for this agent, and one for another agent
+    // the owner has not touched. Detaching is about one agent, not all of them.
+    const mine = stage.grants.issueHeld("test-agent");
+    const someoneElse = stage.grants.issueHeld("other-agent");
+    const timed = stage.grants.issue("test-agent");
+    expect(stage.grants.holds(mine.token)).toBe(true);
+    expect(stage.grants.holds(timed.token)).toBe(true);
+
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    expect(await connect.apply(detach.planId, approval(detach))).toMatchObject({ status: "detached" });
+
+    // The file came back and so did the authority. An agent still running on a
+    // pass issued while it was attached can no longer reach this daemon.
+    expect(stage.grants.holds(mine.token)).toBe(false);
+    expect(stage.grants.holds(timed.token)).toBe(false);
+    expect(stage.grants.holds(someoneElse.token)).toBe(true);
+  });
+
   it("answers a repeated apply with the outcome the first one had", async () => {
     const stage = await world();
     const connect = stage.access();

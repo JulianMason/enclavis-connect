@@ -357,6 +357,7 @@ export const createLocalAgentAccess = ({
         // staged, so the owner still sees the change and can detach it.
         if (await restore(adapter, staged, row) === "restored") {
           releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
+          grants.revokeFor(row.agentId);
         }
       } catch { /* left staged, so the next call tries again */ }
     }
@@ -580,6 +581,11 @@ export const createLocalAgentAccess = ({
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
             catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+            // The file is back, so the passes that file was for end here. An
+            // agent already running would otherwise keep reaching this daemon
+            // on a pass issued while it was attached, which is not what the
+            // owner asked for when they detached it.
+            grants.revokeFor(plan.command.agentId);
             const after = await adapter.readSource(installation);
             const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
             answered.set(planId, detached);
@@ -635,7 +641,7 @@ export const createLocalAgentAccess = ({
             // The pass ends with its own check rather than five minutes later, so
             // nothing that ran for this proof keeps any authority.
             const prove = async (kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
-              const grant = grants.issue();
+              const grant = grants.issue(plan.command.agentId);
               try { return await proves(adapter, { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs }, kind, operationKey); }
               finally { witness.forget(grant.token); grants.revoke(grant.token); }
             };
@@ -675,6 +681,9 @@ export const createLocalAgentAccess = ({
             return failed;
           }
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
+          // Nothing was proved and the file is back, so nothing this attempt
+          // issued may still be used.
+          grants.revokeFor(plan.command.agentId);
           if (!holds && model === "pass" && tool === "pass") {
             const changed = rejectedResult(planId, "generation_conflict");
             refused.set(planId, changed);

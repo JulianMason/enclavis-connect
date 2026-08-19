@@ -60,9 +60,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // report. Neither of them takes an agent's word for a canary.
   const witness = createCanaryWitness();
   let agent: ModelEndpoint | undefined;
+  const adapters = createAgentAdapters();
   const agentAccess = createLocalAgentAccess({
     database: database.database,
-    adapters: createAgentAdapters(),
+    adapters,
     grants,
     witness,
     modelOrigin: () => agent?.origin ?? "",
@@ -82,7 +83,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
     browser = await startBrowserServer(projection, database, connections, agentAccess, agent);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants });
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, agentIds: adapters.map((adapter) => adapter.agentId) });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
