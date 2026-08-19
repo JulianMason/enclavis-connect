@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { AgentAccess } from "../../agent-access/index.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
@@ -10,7 +11,7 @@ import { controlSocketPath } from "../control/control-client.js";
 import { dataDirectory, openOwnerDatabase, type OwnerDatabase } from "../persistence/owner-database.js";
 import { createProductProjection, type ProductProjection } from "../projection/product-projection.js";
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
-import { ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
+import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createCanaryWitness } from "../agents/canary-witness.js";
@@ -71,7 +72,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue, witness });
+    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    // An agent holds this address in its own configuration file. If another
+    // program took it while Connect was stopped, the owner is told plainly
+    // rather than left with agents that quietly cannot reach Connect.
+    if (agent.moved) console.error("Connect is serving agents at a new address because the one it used before was taken. Attach each agent again.");
     // What the last run of this daemon did not finish is undone before anything
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.

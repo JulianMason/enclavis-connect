@@ -1,4 +1,6 @@
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
@@ -23,6 +25,13 @@ import { grantLifetimeMs, type GrantRegister } from "./grants.js";
  */
 export interface ModelEndpoint {
   readonly origin: string;
+  /**
+   * True when this daemon served on another address last time and could not
+   * have it back. Every agent attached before now names the old address in its
+   * own configuration, so those agents cannot reach Connect until they are
+   * attached again. Nothing pretends otherwise.
+   */
+  readonly moved: boolean;
   close(): Promise<void>;
 }
 
@@ -36,6 +45,15 @@ export interface ModelEndpointOptions {
    * rather than by what an agent's command printed.
    */
   readonly witness?: EndpointWitness;
+  /**
+   * Where the served address is remembered between runs.
+   *
+   * An attached agent holds this address in its own configuration file, so a
+   * daemon that took a new port on every start would break every agent it had
+   * ever attached. Left out, the endpoint takes any free port and remembers
+   * nothing, which is what a test wants.
+   */
+  readonly addressFile?: string;
 }
 
 /** Whether this message is a call of the named method. */
@@ -309,7 +327,53 @@ interface Relay {
   drain(): Promise<void>;
 }
 
-export const startModelEndpoint = async ({ database, credentials, grants, catalogue, witness }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+/** The port this daemon served on last, when one was written and is usable. */
+const rememberedPort = (file: string | undefined): number | undefined => {
+  if (file === undefined) return undefined;
+  try {
+    const held = JSON.parse(readFileSync(file, "utf8")) as { readonly port?: unknown };
+    const port = typeof held.port === "number" ? held.port : Number.NaN;
+    // Below 1024 needs privilege this daemon does not have and must never ask
+    // for, so such a number is treated as nothing written at all.
+    return Number.isInteger(port) && port >= 1024 && port <= 65_535 ? port : undefined;
+  } catch { return undefined; }
+};
+
+/**
+ * Writes the served address whole or not at all.
+ *
+ * A half written file would read back as no address, which would send the next
+ * start to a new port and break every attached agent. The rename is the commit.
+ */
+const rememberPort = (file: string | undefined, port: number): void => {
+  if (file === undefined) return;
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  const beside = `${file}.tmp-${process.pid}`;
+  writeFileSync(beside, `${JSON.stringify({ port })}\n`, { mode: 0o600 });
+  renameSync(beside, file);
+};
+
+/**
+ * Takes one address, and says whether it could be had.
+ *
+ * A port another program holds is an answer, not a failure: the caller then
+ * takes a free one. Anything else is thrown, because a daemon that cannot bind
+ * loopback at all must not carry on as though it had.
+ */
+const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
+  await new Promise<boolean>((resolve, reject) => {
+    const refused = (error: NodeJS.ErrnoException): void => {
+      server.off("listening", ready);
+      if (error.code === "EADDRINUSE" || error.code === "EACCES") resolve(false);
+      else reject(error);
+    };
+    const ready = (): void => { server.off("error", refused); resolve(true); };
+    server.once("error", refused);
+    server.once("listening", ready);
+    server.listen(port, "127.0.0.1");
+  });
+
+export const startModelEndpoint = async ({ database, credentials, grants, catalogue, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -628,15 +692,19 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
   server.maxConnections = 128;
   server.requestTimeout = upstreamTimeoutMs + 20_000;
   server.maxHeadersCount = 64;
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => resolve());
-  });
+  // The address an agent was attached to comes first, so a restart leaves every
+  // attached agent talking to the same place. A free port is the fallback, not
+  // the habit.
+  const wanted = rememberedPort(addressFile);
+  const kept = wanted !== undefined && await bindLoopback(server, wanted);
+  if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the agent model endpoint");
   const address = server.address();
   if (address === null || typeof address === "string") { await new Promise<void>((resolve) => server.close(() => resolve())); throw new Error("connectd could not open the agent model endpoint"); }
   origin = `http://127.0.0.1:${address.port}`;
+  rememberPort(addressFile, address.port);
   return {
     origin,
+    moved: wanted !== undefined && !kept,
     close: () => new Promise<void>((resolve, reject) => { server.closeAllConnections(); server.close((error) => (error ? reject(error) : resolve())); }),
   };
 };

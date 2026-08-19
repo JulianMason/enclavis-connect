@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server, type ServerResponse } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -49,7 +49,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 /** A daemon with one connected model, its catalogue and its stored key. */
-const daemon = async (endpoint: string, now: () => number = Date.now) => {
+const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string) => {
   const directory = mkdtempSync(join(tmpdir(), "connect-agent-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -72,9 +72,11 @@ const daemon = async (endpoint: string, now: () => number = Date.now) => {
   };
   const grants = createGrantRegister(now);
   const witness = createCanaryWitness();
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, witness });
-  cleanup.push(() => endpointServer.close());
-  return { origin: endpointServer.origin, grants, witness };
+  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, witness, ...(addressFile === undefined ? {} : { addressFile }) });
+  // A test may close the endpoint itself to restart it, so closing twice is
+  // not a failure of the thing under test.
+  cleanup.push(() => endpointServer.close().catch(() => undefined));
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -414,5 +416,57 @@ describe("the endpoint an agent talks to", () => {
     expect(named).toHaveLength(2);
     expect(new Set(named.map((one) => one.name)).size).toBe(2);
     for (const one of named) expect(one.name).toContain(one.item.address.connectionId.slice(0, 8));
+  });
+});
+
+/**
+ * An attached agent holds Connect's address in its own configuration file. The
+ * daemon that hands out that address must still answer at it after a restart,
+ * or every agent it ever attached is quietly cut off.
+ */
+describe("the address the endpoint serves on", () => {
+  const port = (origin: string): number => Number(new URL(origin).port);
+
+  it("comes back at the address it served on before, so an attached agent still finds it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, "runtime", "agent-endpoint.json");
+    const first = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(first.origin));
+    await first.endpoint.close();
+    const second = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(second.origin).toBe(first.origin);
+    expect(second.endpoint.moved).toBe(false);
+  });
+
+  it("takes another address and says so when the one it served on is taken", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, "runtime", "agent-endpoint.json");
+    const first = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    const held = port(first.origin);
+    await first.endpoint.close();
+    // Another program on this machine now holds that address.
+    const blocker = createServer(() => undefined);
+    await new Promise<void>((resolve) => blocker.listen(held, "127.0.0.1", () => resolve()));
+    cleanup.push(() => new Promise<void>((resolve) => { blocker.close(() => resolve()); }));
+    const second = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(port(second.origin)).not.toBe(held);
+    expect(second.endpoint.moved).toBe(true);
+    // The new address is the one it will ask for next time.
+    expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(second.origin));
+  });
+
+  it("takes a free address when what was written cannot be served", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "connect-address-"));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const file = join(directory, "runtime", "agent-endpoint.json");
+    mkdirSync(join(directory, "runtime"), { recursive: true });
+    writeFileSync(file, "not json at all");
+    const started = await daemon("http://127.0.0.1:1/v1", Date.now, file);
+    expect(port(started.origin)).toBeGreaterThan(0);
+    // Nothing was remembered, so nothing was lost, and it does not claim it moved.
+    expect(started.endpoint.moved).toBe(false);
+    expect(Number(JSON.parse(readFileSync(file, "utf8")).port)).toBe(port(started.origin));
   });
 });
