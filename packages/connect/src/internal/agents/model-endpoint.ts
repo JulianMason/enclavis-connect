@@ -5,7 +5,7 @@ import { listCatalogueModels, listModelConnections, type ModelConnectionRow } fr
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
-import { answerMcpMessage, mcpProtocolVersion } from "./mcp-resource.js";
+import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 
 /**
@@ -52,6 +52,16 @@ const streamIdleMs = 120_000;
  * slows itself down rather than the daemon.
  */
 const maximumCallsAtOnce = 8;
+/**
+ * How many requests this endpoint reads at once.
+ *
+ * A request is counted before its body is read, because a body may be a
+ * megabyte and the cost of holding it starts long before the call it asks for
+ * is admitted.
+ */
+const maximumRequestsAtOnce = 32;
+/** A read from the credential store that takes longer than this is a read that has stalled. */
+const credentialReadMs = 10_000;
 
 const headers = {
   "content-type": "application/json",
@@ -85,15 +95,41 @@ const bearer = (request: IncomingMessage): string | undefined => {
 };
 
 const readBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
-  let value = "";
-  request.setEncoding("utf8");
-  request.on("data", (chunk: string) => {
-    value += chunk;
-    if (Buffer.byteLength(value) > maximumRequestBytes) { request.destroy(); reject(new Error("request body exceeded 1 MiB")); }
+  const chunks: Buffer[] = [];
+  let read = 0;
+  request.on("data", (chunk: Buffer) => {
+    // Counted as it arrives. Measuring the whole body again for every piece
+    // would let a caller who sends one byte at a time spend this daemon's time
+    // in proportion to the square of what they sent.
+    read += chunk.byteLength;
+    if (read > maximumRequestBytes) { request.destroy(); reject(new Error("request body exceeded 1 MiB")); return; }
+    chunks.push(chunk);
   });
-  request.on("end", () => resolve(value));
+  request.on("end", () => {
+    // Read once, at the end, and only if it is text. Decoding as it arrives
+    // would put a replacement character where a malformed byte was, and Connect
+    // would send the upstream a request the agent never wrote.
+    try { resolve(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+    catch { reject(new Error("the request was not valid text")); }
+  });
   request.on("error", reject);
 });
+
+/**
+ * Refuses work that outlives the time it was given.
+ *
+ * A call slot is held for as long as the work inside it runs. Anything that can
+ * hang, including a read from the credential store, must therefore have an end,
+ * or one stalled call would hold a slot for the life of the daemon.
+ */
+const beforeDeadline = async <T>(work: Promise<T>, ms: number, refusal: EndpointRefusal): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(refusal), Math.max(1, ms)); })]);
+  } finally {
+    clearTimeout(timer);
+  }
+};
 
 /** Waits until the agent's own connection can take more bytes. */
 const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((resolve, reject) => {
@@ -129,6 +165,7 @@ interface Relay {
 export const startModelEndpoint = async ({ database, credentials, grants, catalogue }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
   let carrying = 0;
+  let reading = 0;
 
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
@@ -144,9 +181,14 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     // authority that has already run out.
     const lease = grants.remainingMs(token);
     if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
+    const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const secret = connection.credentialKind === "api_key" && connection.credentialLocator !== undefined
-      ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
+      ? await beforeDeadline(credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation)), Math.min(credentialReadMs, lease), stale)
       : undefined;
+    // Reading the key took time out of the same pass. What is left of it now,
+    // not what was left before, is what this call may have.
+    const left = grants.remainingMs(token);
+    if (left <= 0) throw stale;
     // A key only travels where nothing in between can read it or answer in the
     // upstream's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
@@ -172,7 +214,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
-        overallTimeoutMs: Math.max(1, Math.min(relay === undefined ? upstreamTimeoutMs : grantLifetimeMs, lease)),
+        overallTimeoutMs: Math.max(1, Math.min(relay === undefined ? upstreamTimeoutMs : grantLifetimeMs, left)),
         maximumBytes: relay === undefined ? maximumAnswerBytes : maximumStreamBytes,
         stop: stop.signal,
         incremental: relay === undefined ? undefined : {
@@ -188,6 +230,9 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
             return relay.chunk(bytes);
           },
           drain: relay.drain,
+          // An upstream may hold a finished stream open. The answer is whole,
+          // so nothing is gained by waiting for a close that may never come.
+          done: () => guard.complete(),
         },
       });
     } catch (error) {
@@ -232,6 +277,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
   };
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => {
+    // Counted here, before a single byte of the body is read. A caller who
+    // opens more requests than this endpoint will serve is told so straight
+    // away rather than after Connect has held a megabyte for each of them.
+    if (reading >= maximumRequestsAtOnce) { send(response, 503, failure("Connect is reading as many requests as it can. Ask again in a moment.", "too_many_calls")); return; }
+    reading += 1;
+    response.once("close", () => { reading -= 1; });
     void (async () => {
       // Only the address this endpoint listens on may reach it. A page in a
       // browser that resolves some other name to this port is not this endpoint.
@@ -267,10 +318,24 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         let message: unknown;
         try { message = JSON.parse(await readBody(request)) as unknown; }
         catch { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Connect could not read that message." } }); return; }
-        // Every agent at this address is one caller for now. Telling them apart
-        // is the attachment's job, and no part of a pass belongs in a call's
-        // stored identity.
-        const answer = await answerMcpMessage(catalogue, "local-agent", message);
+        // The pass is read again now the body is here. A request may be sent
+        // slowly enough that the pass it arrived with has since ended, and work
+        // done after that is work nobody authorized.
+        if (!grants.holds(token)) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect grant ended before its message arrived." } }); return; }
+        // A tool call holds a socket to the source while it runs, exactly as a
+        // model call does, so the same bound answers both.
+        if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }
+        carrying += 1;
+        let answer: McpAnswer;
+        try {
+          // Every agent at this address is one caller for now. Telling them
+          // apart is the attachment's job, and no part of a pass belongs in a
+          // call's stored identity. What is left of that pass is the time the
+          // call has: authority ends when the pass does.
+          answer = await answerMcpMessage(catalogue, "local-agent", message, grants.remainingMs(token));
+        } finally {
+          carrying -= 1;
+        }
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
         response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
@@ -320,6 +385,9 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     })().catch(() => { if (!response.headersSent) send(response, 500, failure("Connect could not answer that.", "internal")); });
   });
   server.headersTimeout = 10_000;
+  // Loopback, one owner, a handful of agents. A caller opening more sockets
+  // than this is not doing work this endpoint exists for.
+  server.maxConnections = 128;
   server.requestTimeout = upstreamTimeoutMs + 20_000;
   server.maxHeadersCount = 64;
   await new Promise<void>((resolve, reject) => {

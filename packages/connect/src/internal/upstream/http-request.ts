@@ -55,6 +55,14 @@ export interface OutboundRequest {
     chunk(bytes: Buffer): boolean;
     /** Resolves when the receiver can take more. Required to honour a false above. */
     drain?(): Promise<void>;
+    /**
+     * True once the answer is whole.
+     *
+     * A server may hold a stream open after it has said everything the caller
+     * asked for. Without this the read would wait for a close that never comes
+     * and end on time instead, turning a complete answer into a failure.
+     */
+    done?(): boolean;
   };
   /**
    * Ends the read early once the answer is complete.
@@ -131,6 +139,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
             clearTimeout(deadline);
             deadline = setTimeout(expire, timeoutMs);
             const room = incremental.chunk(chunk);
+            // The answer is whole. Nothing more is waited for, and the read is
+            // ended here rather than by a clock.
+            if (incremental.done?.() === true) { response.destroy(); request.destroy(); answer(); return; }
             // A receiver that cannot keep up must not have bytes piled up for
             // it. The upstream waits instead.
             if (room === false && incremental.drain !== undefined) {

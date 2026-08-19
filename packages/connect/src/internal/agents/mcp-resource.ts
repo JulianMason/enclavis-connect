@@ -68,7 +68,12 @@ const result = (id: unknown, value: Record<string, unknown>): McpAnswer =>
 const toolTrouble = (id: unknown, message: string): McpAnswer =>
   result(id, { content: [{ type: "text", text: message }], isError: true });
 
-export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown): Promise<McpAnswer> => {
+/**
+ * `budgetMs` is what is left of the pass the caller sent. Every call this
+ * message starts finishes inside it, because authority to act ends when the
+ * pass does, and a call still running upstream is still acting.
+ */
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -97,8 +102,12 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
 
   if (method === "tools/call") {
     const asked = typeof params.name === "string" ? params.name : undefined;
-    const input = asRecord(params.arguments) ?? {};
+    // Arguments that are not an object are refused rather than replaced with
+    // none. A tool called with no arguments may do something broader than the
+    // caller asked for, and the caller would never learn its input was dropped.
+    const input = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the tool to call.");
+    if (input === undefined) return error(id, -32602, "The arguments must be an object.");
     const page = await catalogue.search({ resourceKind: "tool" });
     const found = agentToolNames(page.items).find((one) => one.name === asked);
     if (found === undefined) return error(id, -32602, `No connected tool is named ${asked}.`);
@@ -112,7 +121,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: strin
       address,
       catalogueRevision: page.authorityRevision,
       input,
-    });
+    }, budgetMs);
     if (outcome.status === "completed") {
       if (outcome.output.kind !== "inline_json") return toolTrouble(id, "The tool answered with something too large to return here.");
       const answered = asRecord(JSON.parse(outcome.output.canonicalJson));

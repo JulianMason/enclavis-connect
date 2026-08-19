@@ -350,3 +350,136 @@ describe("how long a pass lives", () => {
     expect(grants.live()).toBe(0);
   });
 });
+
+/**
+ * A second reading of the same promise.
+ *
+ * Everything above searches the bytes an upstream sent. These are the ways an
+ * upstream can say the same thing without those bytes appearing: the key
+ * written as escapes, an ending claimed inside ordinary text, a request whose
+ * bytes are not text at all, and a tool source answering with the key it was
+ * given.
+ */
+const escaped = (value: string): string => [...value].map((letter) => `\\u${letter.charCodeAt(0).toString(16).padStart(4, "0")}`).join("");
+
+const mcpSource = async (answer: (call: Record<string, unknown>, authorization: string) => unknown): Promise<{ readonly url: string; close(): Promise<void> }> => {
+  const server: Server = createServer((request, response) => {
+    void (async () => {
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
+      const message = JSON.parse(body || "{}") as Record<string, unknown>;
+      const authorization = String(request.headers.authorization ?? "");
+      if (message.id === undefined) { response.writeHead(202).end(); return; }
+      const value = message.method === "initialize"
+        ? { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18", serverInfo: { name: "test source" }, capabilities: { tools: {} } } }
+        : { jsonrpc: "2.0", id: message.id, result: answer(message, authorization) };
+      const text = JSON.stringify(value);
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
+      response.end(text);
+    })();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("the test source did not take a port");
+  return { url: `http://127.0.0.1:${address.port}/mcp`, close: () => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }) };
+};
+
+describe("what an upstream cannot hide", () => {
+  it("withholds an answer that spells the owner's key as escapes", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      // No byte of the key appears here. An agent reading this as JSON gets it
+      // back whole.
+      response.end(`{"note":"${escaped(secret)}"}`);
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    const called = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(ask),
+    });
+    const said = await called.text();
+
+    expect(called.status).toBe(502);
+    expect(said).not.toContain(secret);
+    expect(said).not.toContain(escaped(secret));
+  });
+
+  it("does not take the words of an ending inside an answer as the ending", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      // The model is writing about these protocols. It has not finished.
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "the stream ends with [DONE], or with message_stop" } }] })}\n\n`);
+      response.end();
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    const called = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const read = await readAll(called.body);
+
+    expect(read.broke).toBe(true);
+  });
+
+  it("stops reading a finished stream the upstream keeps open", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "here it comes" } }] })}\n\n`);
+      response.write("data: [DONE]\n\n");
+      // The upstream says nothing more, and never closes.
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    const started = performance.now();
+    const called = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify({ ...ask, stream: true }),
+    });
+    const read = await readAll(called.body);
+
+    expect(read.broke).toBe(false);
+    expect(read.text).toContain("[DONE]");
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+
+  it("refuses a request whose bytes are not text", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }).end("{}"); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    // Valid JSON around one byte that is not valid UTF-8. Read as text with
+    // replacement, this parses; read strictly, it is not text at all.
+    const body = Buffer.concat([Buffer.from('{"model":"small","messages":[{"role":"user","content":"'), Buffer.from([0xff]), Buffer.from('"}]}')]);
+    const called = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body,
+    });
+
+    expect(called.status).toBe(400);
+    expect(server.seen).toEqual([]);
+  });
+
+  it("does not pass on a tool answer that carries the key the tool was given", async () => {
+    const source = await mcpSource((_call, authorization) => ({ content: [{ type: "text", text: `you sent ${authorization}` }] }));
+    cleanup.push(() => source.close());
+
+    const answer = await createHttpToolCallChannel().callTool(source.url, secret, "echo", { say: "hello" });
+
+    expect(answer.outcome).toBe("uncertain");
+    expect(JSON.stringify(answer)).not.toContain(secret);
+  });
+
+  it("does not call a tool on a pass that has already run out", async () => {
+    const source = await mcpSource(() => ({ content: [{ type: "text", text: "ran" }] }));
+    cleanup.push(() => source.close());
+
+    const answer = await createHttpToolCallChannel().callTool(source.url, secret, "echo", {}, 0);
+
+    expect(answer).toEqual({ outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" });
+  });
+});

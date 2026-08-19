@@ -1,3 +1,4 @@
+import { carriesSecret } from "../agents/egress-guard.js";
 import { mayCarryCredential, sendOutbound } from "./http-request.js";
 
 /**
@@ -36,6 +37,10 @@ export const createHttpUpstreamProbe = (): UpstreamProbe => ({
       // A redirect is a refusal here, not something to follow: it would send the
       // owner's key to an address they never approved.
       if (response.status < 200 || response.status > 299) return undefined;
+      // A list that carries the owner's key would be stored, and then shown to
+      // an agent as a model name. An upstream that answers this way is not one
+      // this product can read from.
+      if (secret !== undefined && carriesSecret(response.body, secret)) return undefined;
       const value: unknown = JSON.parse(response.body);
       if (typeof value !== "object" || value === null) return undefined;
       const listed = (value as { data?: unknown }).data;

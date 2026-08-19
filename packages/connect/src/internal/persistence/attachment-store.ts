@@ -1,0 +1,147 @@
+import type { DatabaseSync } from "node:sqlite";
+
+/**
+ * The typed reader and writer for `attachments`.
+ *
+ * A row here is the durable record of a change Connect made to a file it does
+ * not own. It is written before that file is touched and it carries the exact
+ * bytes that were there before, so a daemon that dies halfway through has
+ * everything it needs to put the file back exactly as it found it.
+ *
+ * The row never says attached until both canaries have passed. Until then it
+ * says staging, which means a change is in progress and may still be undone.
+ */
+export type AttachmentStateV1 = "staging" | "attached" | "detached";
+export type CanaryOutcomeV1 = "pending" | "pass" | "fail";
+
+export interface AttachmentRow {
+  readonly attachmentId: string;
+  readonly agentId: string;
+  readonly generation: number;
+  readonly lifecycleState: AttachmentStateV1;
+  readonly binaryPath: string;
+  readonly binaryVersion: string;
+  readonly configPath: string;
+  /** The file as Connect found it, before the managed fragment was added. */
+  readonly sourceDigest: string;
+  /** The file as Connect wrote it. Anything else means someone else has edited it. */
+  readonly managedDigest: string;
+  readonly restoreDigest: string;
+  /** Nothing when there was no file at all, which is not the same as an empty one. */
+  readonly restoreBytes: string | undefined;
+  readonly modelCanary: CanaryOutcomeV1;
+  readonly toolCanary: CanaryOutcomeV1;
+  readonly planId: string;
+  readonly planDigest: string;
+}
+
+interface RawRow {
+  readonly attachment_id: string;
+  readonly agent_id: string;
+  readonly generation: number;
+  readonly lifecycle_state: string;
+  readonly binary_path: string;
+  readonly binary_version: string;
+  readonly config_path: string;
+  readonly source_digest: string;
+  readonly managed_digest: string;
+  readonly restore_digest: string;
+  readonly restore_bytes: string | null;
+  readonly model_canary: string;
+  readonly tool_canary: string;
+  readonly plan_id: string;
+  readonly plan_digest: string;
+}
+
+const toRow = (raw: RawRow): AttachmentRow => ({
+  attachmentId: raw.attachment_id,
+  agentId: raw.agent_id,
+  generation: Number(raw.generation),
+  lifecycleState: raw.lifecycle_state as AttachmentStateV1,
+  binaryPath: raw.binary_path,
+  binaryVersion: raw.binary_version,
+  configPath: raw.config_path,
+  sourceDigest: raw.source_digest,
+  managedDigest: raw.managed_digest,
+  restoreDigest: raw.restore_digest,
+  restoreBytes: raw.restore_bytes ?? undefined,
+  modelCanary: raw.model_canary as CanaryOutcomeV1,
+  toolCanary: raw.tool_canary as CanaryOutcomeV1,
+  planId: raw.plan_id,
+  planDigest: raw.plan_digest,
+});
+
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest";
+
+/** Every attachment that still holds an agent's configuration, staged or settled. */
+export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
+  (db.prepare(`SELECT ${columns} FROM attachments WHERE lifecycle_state <> 'detached' ORDER BY created_at, attachment_id`).all() as unknown as RawRow[]).map(toRow);
+
+/** The unfinished changes a start must finish or undo. */
+export const stagedAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
+  (db.prepare(`SELECT ${columns} FROM attachments WHERE lifecycle_state = 'staging' ORDER BY created_at, attachment_id`).all() as unknown as RawRow[]).map(toRow);
+
+export const findLiveAttachment = (db: DatabaseSync, agentId: string): AttachmentRow | undefined => {
+  const raw = db.prepare(`SELECT ${columns} FROM attachments WHERE agent_id = ? AND lifecycle_state <> 'detached'`).get(agentId) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
+export const findAttachmentByPlan = (db: DatabaseSync, planId: string): AttachmentRow | undefined => {
+  const raw = db.prepare(`SELECT ${columns} FROM attachments WHERE plan_id = ?`).get(planId) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
+/**
+ * The number the next attachment of this agent carries.
+ *
+ * Generations count every attempt, including the ones that were rolled back. A
+ * number that was once written to a configuration file is never handed out
+ * again, so a stale file can always be told apart from the current one.
+ */
+export const nextAttachmentGeneration = (db: DatabaseSync, agentId: string): number => {
+  const raw = db.prepare("SELECT MAX(generation) AS highest FROM attachments WHERE agent_id = ?").get(agentId) as { highest?: number | null } | undefined;
+  const highest = Number(raw?.highest ?? 0);
+  if (!Number.isSafeInteger(highest) || highest < 0) throw new Error("connectd found an attachment generation outside the safe integer range");
+  return highest + 1;
+};
+
+export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
+  if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused an attachment generation outside the safe integer range");
+  db.prepare(
+    "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at)"
+    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)",
+  ).run(
+    row.attachmentId,
+    row.agentId,
+    row.generation,
+    row.binaryPath,
+    row.binaryVersion,
+    row.configPath,
+    row.sourceDigest,
+    row.managedDigest,
+    row.restoreDigest,
+    row.restoreBytes ?? null,
+    row.planId,
+    row.planDigest,
+    at,
+    at,
+  );
+};
+
+/** Turns a staged change into an attachment. Only two passed canaries get here. */
+export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', model_canary = 'pass', tool_canary = 'pass', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(at, attachmentId).changes;
+  if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
+};
+
+/**
+ * Ends an attachment, recording what the canaries actually said.
+ *
+ * This is the one way out of both staging and attached, because a change that
+ * was undone and a change the owner asked to remove leave the same thing
+ * behind: an agent whose file is back as Connect found it.
+ */
+export const releaseAttachment = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'detached', model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state <> 'detached'").run(canaries.model, canaries.tool, at, attachmentId).changes;
+  if (Number(changes) !== 1) throw new Error("connectd could not release the attachment");
+};

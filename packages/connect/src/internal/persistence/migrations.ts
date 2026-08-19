@@ -152,6 +152,48 @@ CREATE TABLE model_catalogue (
 ) STRICT
 `.trim();
 
+/**
+ * `attachments` holds what Connect changed in an agent's own configuration, and
+ * what it must put back.
+ *
+ * The row is written before the file is touched, so a daemon that dies mid
+ * attachment still finds the exact fragment it staged and the exact bytes that
+ * were there before. Without the previous bytes stored here, a rollback would
+ * be a guess.
+ *
+ * A staging row is not an attachment. Both canaries must pass before the row
+ * says attached, because an agent configured to reach a daemon that never
+ * answered is not attached to anything.
+ *
+ * A null `restore_bytes` means there was no file before Connect wrote one, so
+ * rolling back means removing the file rather than writing an empty one.
+ *
+ * One live row per agent is a database rule, not a code rule. That is what
+ * stops a second generation from ever being issued for the same agent.
+ */
+const attachmentsTable = `
+CREATE TABLE attachments (
+  attachment_id   TEXT    NOT NULL PRIMARY KEY,
+  agent_id        TEXT    NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  generation      INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  lifecycle_state TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'attached', 'detached')),
+  binary_path     TEXT    NOT NULL CHECK (length(binary_path) BETWEEN 1 AND 1024),
+  binary_version  TEXT    NOT NULL CHECK (length(binary_version) BETWEEN 1 AND 128),
+  config_path     TEXT    NOT NULL CHECK (length(config_path) BETWEEN 1 AND 1024),
+  source_digest   TEXT    NOT NULL CHECK (length(source_digest) = 64),
+  managed_digest  TEXT    NOT NULL CHECK (length(managed_digest) = 64),
+  restore_digest  TEXT    NOT NULL CHECK (length(restore_digest) = 64),
+  restore_bytes   TEXT             CHECK (restore_bytes IS NULL OR length(restore_bytes) <= 1048576),
+  model_canary    TEXT    NOT NULL CHECK (model_canary IN ('pending', 'pass', 'fail')),
+  tool_canary     TEXT    NOT NULL CHECK (tool_canary IN ('pending', 'pass', 'fail')),
+  plan_id         TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
+  plan_digest     TEXT    NOT NULL CHECK (length(plan_digest) = 64),
+  created_at      TEXT    NOT NULL,
+  updated_at      TEXT    NOT NULL,
+  CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
+) STRICT
+`.trim();
+
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
   {
@@ -175,6 +217,18 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ],
   },
   { version: 5, statements: [modelCatalogueTable] },
+  {
+    version: 6,
+    statements: [
+      attachmentsTable,
+      "CREATE UNIQUE INDEX attachments_generation ON attachments (agent_id, generation)",
+      "CREATE UNIQUE INDEX attachments_plan ON attachments (plan_id)",
+      // At most one attachment per agent is live at a time. A second generation
+      // cannot be issued while one is staged or attached, whatever the caller
+      // believes.
+      "CREATE UNIQUE INDEX attachments_live ON attachments (agent_id) WHERE lifecycle_state <> 'detached'",
+    ],
+  },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -223,6 +277,12 @@ const toolCatalogueColumns: readonly string[] = [
 
 const modelCatalogueColumns: readonly string[] = [
   "connection_id", "connection_generation", "operation_key", "label", "description", "created_at",
+];
+
+const attachmentColumns: readonly string[] = [
+  "attachment_id", "agent_id", "generation", "lifecycle_state", "binary_path", "binary_version",
+  "config_path", "source_digest", "managed_digest", "restore_digest", "restore_bytes",
+  "model_canary", "tool_canary", "plan_id", "plan_digest", "created_at", "updated_at",
 ];
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
@@ -280,6 +340,29 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true },
       { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true },
       { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true },
+    ],
+  },
+  {
+    version: 6,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true },
     ],
   },
 ];

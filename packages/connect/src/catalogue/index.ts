@@ -11,7 +11,8 @@ import type {
 export interface Catalogue {
   search(query: SearchQueryV1): Promise<SearchPageV1>;
   describe(address: ResourceAddressV1, revision: number): Promise<ResourceDescriptionV1>;
-  invoke(request: InvocationRequestV1): Promise<InvocationOutcomeV1>;
+  /** `budgetMs` is what is left of the caller's pass, when the caller holds one. */
+  invoke(request: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
 }
 

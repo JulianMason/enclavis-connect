@@ -128,7 +128,7 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
      * The credential belongs to the owner and reaches the source only. It is
      * never in the request the agent sent, and never in what is returned.
      */
-    invoke: async (request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
+    invoke: async (request: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
       const input = request.input ?? {};
       const canonicalInput = canonicalJson(input);
       const inputDigest = canonicalInput === undefined ? "" : digest(canonicalInput);
@@ -153,10 +153,23 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
       if (!connection.enabled) return failed(invocationId, "permission_denied", "the owner has turned this tool source off");
       const offered = listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return failed(invocationId, "stale_address", "this tool is not in the current catalogue");
-      const secret = connection.credentialKind === "api_key" && connection.credentialLocator !== undefined
+      const wantsKey = connection.credentialKind === "api_key";
+      const secret = wantsKey && connection.credentialLocator !== undefined
         ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
         : undefined;
-      const answer = await tools.callTool(connection.source, secret, address.operationKey, input);
+      // A source the owner connected with a key is not called without it. An
+      // unauthenticated call to the same address can be answered by a public or
+      // default identity, and this product would report that as the owner's own
+      // tool having run.
+      if (wantsKey && secret === undefined) return failed(invocationId, "dispatch_failed", "the key this tool source needs could not be read, so Connect did not call it");
+      // Reading the key went to the credential store and came back. The owner
+      // may have turned the source off while it did, and a call sent after that
+      // is a call they did not allow.
+      if (request.catalogueRevision !== currentAuthorityRevision(database)) return failed(invocationId, "stale_address", "the catalogue changed while this call was being prepared");
+      const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
+      if (still === undefined || still.lifecycleState !== "connected") return failed(invocationId, "stale_address", "this tool source is not connected");
+      if (!still.enabled) return failed(invocationId, "permission_denied", "the owner has turned this tool source off");
+      const answer = await tools.callTool(connection.source, secret, address.operationKey, input, budgetMs);
       if (answer.outcome === "unreachable") return failed(invocationId, "dispatch_failed", answer.message);
       if (answer.outcome === "refused") return failed(invocationId, "dispatch_failed", answer.message);
       if (answer.outcome === "uncertain") {

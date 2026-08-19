@@ -1,3 +1,4 @@
+import { carriesSecret } from "../agents/egress-guard.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 
 /**
@@ -30,6 +31,16 @@ export interface ToolSourceProbe {
   /** The tools a source offers, or nothing when the source did not answer as one. */
   discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
 }
+
+/**
+ * What is left of the caller's own time.
+ *
+ * A tool call is made on an agent's pass, and that pass has an end. Measured on
+ * the steady clock, because a wall clock that steps back would give a call more
+ * time than the pass it was started with.
+ */
+const timeLeft = (endsAt: number | undefined, fallbackMs: number): number =>
+  endsAt === undefined ? fallbackMs : Math.min(fallbackMs, endsAt - performance.now());
 
 const clientProtocolVersion = "2025-06-18";
 /**
@@ -106,10 +117,14 @@ interface Conversation {
   readonly secret: string | undefined;
   sessionId: string | undefined;
   negotiatedVersion: string;
+  /** When the caller's time runs out. Nothing when this call sets its own bound. */
+  readonly endsAt: number | undefined;
 }
 
-const post = async (talk: Conversation, payload: Record<string, unknown>, awaiting?: number): Promise<OutboundResponse> =>
-  sendOutbound({
+const post = async (talk: Conversation, payload: Record<string, unknown>, awaiting?: number): Promise<OutboundResponse> => {
+  const budget = timeLeft(talk.endsAt, callTimeoutMs);
+  if (budget <= 0) throw new Error("the pass that started this call has run out");
+  return sendOutbound({
     url: talk.source,
     method: "POST",
     headers: {
@@ -120,15 +135,22 @@ const post = async (talk: Conversation, payload: Record<string, unknown>, awaiti
       ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
     },
     body: JSON.stringify(payload),
-    timeoutMs: callTimeoutMs,
+    timeoutMs: budget,
+    // A server sending one byte before every timeout must not be able to hold
+    // this call past the end of the pass that started it.
+    overallTimeoutMs: budget,
     maximumBytes: maximumAnswerBytes,
     complete: awaiting === undefined ? eventDelivered : answerDelivered(awaiting),
   });
+};
 
 /** Sends one request and returns its result, or nothing when the server refused it. */
 const ask = async (talk: Conversation, id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
   const response = await post(talk, { jsonrpc: "2.0", id, method, params }, id);
   if (response.status < 200 || response.status > 299) return undefined;
+  // A server that sends the owner's key back is not a source Connect can read
+  // from: everything read here is stored, and then shown to an agent.
+  if (talk.secret !== undefined && carriesSecret(response.body, talk.secret)) return undefined;
   const envelope = answerFor(response, id);
   // The envelope must be JSON-RPC, and it must carry a result. Anything else is
   // a service answering in its own language, not this protocol.
@@ -204,7 +226,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
     // source's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
     if (secret !== undefined && !mayCarryCredential(source)) return undefined;
-    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
+    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion, endsAt: undefined };
     try {
       const opened = await openConversation(talk);
       if (opened === undefined) return undefined;
@@ -253,7 +275,8 @@ export type ToolCallResult =
   | { readonly outcome: "uncertain"; readonly message: string };
 
 export interface ToolCallChannel {
-  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>): Promise<ToolCallResult>;
+  /** `budgetMs` is what is left of the caller's pass. The whole call fits inside it. */
+  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
 }
 
 const toolCallTimeoutMs = 60_000;
@@ -270,9 +293,11 @@ const failureOf = (error: unknown): ToolCallResult => {
 };
 
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
-  callTool: async (source, secret, operationKey, input) => {
+  callTool: async (source, secret, operationKey, input, budgetMs) => {
     if (secret !== undefined && !mayCarryCredential(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
-    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
+    const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
+    if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
+    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion, endsAt };
     // The conversation is opened for each call rather than kept. Nothing has
     // run at this point, so a failure here is still a failure before effect.
     try {
@@ -281,6 +306,10 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       return failureOf(error);
     }
     const id = 2;
+    // The greeting took time the pass may not have had. Nothing has been sent
+    // to the tool itself yet, so this is still a refusal before any effect.
+    const remaining = timeLeft(endsAt, toolCallTimeoutMs);
+    if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
     let response: OutboundResponse;
     try {
       response = await sendOutbound({
@@ -294,7 +323,8 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
           ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
         },
         body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: operationKey, arguments: input } }),
-        timeoutMs: toolCallTimeoutMs,
+        timeoutMs: remaining,
+        overallTimeoutMs: remaining,
         maximumBytes: maximumAnswerBytes,
         complete: answerDelivered(id),
       });
@@ -303,6 +333,11 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       // here, and a lost answer is not a refusal.
       return failureOf(error);
     }
+    // The tool ran, and its answer carries the owner's key. Passing it on
+    // would hand an agent the credential this whole endpoint exists to keep
+    // from it, so the answer is dropped and the effect is reported as unknown,
+    // which is what it now is.
+    if (secret !== undefined && carriesSecret(response.body, secret)) return { outcome: "uncertain", message: "the tool source sent your key back in its answer, so Connect could not pass that answer on" };
     // A server that turned the call down said so. A server that broke may have
     // run it first, so those two statuses are not the same answer.
     if (response.status >= 400 && response.status < 500) return { outcome: "refused", message: `the tool source answered ${response.status}` };
