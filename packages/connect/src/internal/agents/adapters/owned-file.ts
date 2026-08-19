@@ -7,7 +7,8 @@
  * byte, flush before renaming. Written once here so no adapter has to remember
  * the list, and so a fix reaches all of them.
  */
-import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** The bytes at this path now, or nothing when there is no file. */
@@ -41,16 +42,28 @@ export const replaceOwnedFile = (path: string, bytes: string | undefined, expect
   if (read() !== expected) throw new Error("the file changed underneath this write");
   if (bytes === undefined) {
     if (read() !== expected) throw new Error("the file changed underneath this write");
+    // Taking a file away is as final as writing one, so where it lives is read
+    // again here too. A link moved in the moment before this must not cost the
+    // owner a file Connect never managed.
+    if (!stillTheSource()) throw new Error("the file moved underneath this write");
     rmSync(target, { force: true });
     return;
   }
   mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
+  // The owner's own permissions, so a file Connect writes back is still as open
+  // or as closed as they left it. A file Connect makes is theirs alone.
+  const mode = existsSync(target) ? statSync(target).mode & 0o777 : 0o600;
   // Written beside the target and renamed over it, so an interrupted write
   // leaves the old file whole rather than half of a new one. The bytes are
   // flushed first: a rename that arrives before its contents would leave an
   // empty configuration behind a power cut.
-  const beside = `${target}.enclavis-connect.${String(process.pid)}.tmp`;
-  const handle = openSync(beside, "w", 0o600);
+  //
+  // The name cannot be guessed and the file must not already be there. Another
+  // program on this machine can write in this folder, and a name it can work
+  // out ahead of time is a name it can leave a link under. Connect would then
+  // follow that link and write the owner's settings wherever it pointed.
+  const beside = `${target}.enclavis-connect.${randomBytes(8).toString("hex")}.tmp`;
+  const handle = openSync(beside, "wx", mode);
   try {
     const whole = Buffer.from(bytes, "utf8");
     let written = 0;
@@ -79,4 +92,11 @@ export const replaceOwnedFile = (path: string, bytes: string | undefined, expect
   } catch (error) { rmSync(beside, { force: true }); throw error; }
   try { renameSync(beside, target); }
   catch (error) { rmSync(beside, { force: true }); throw error; }
+  // The rename itself is flushed as well. Without this the new name can be lost
+  // to a power cut while its contents survive, and the owner comes back to the
+  // old file and a stray temporary one beside it.
+  try {
+    const folder = openSync(dirname(target), "r");
+    try { fsyncSync(folder); } finally { closeSync(folder); }
+  } catch { /* A folder that cannot be flushed is not a write that failed. */ }
 };

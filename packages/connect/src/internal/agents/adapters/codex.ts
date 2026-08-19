@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, versionOf } from "./agent-binary.js";
+import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
@@ -88,7 +88,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
     const binaryPath = onPath("codex", searchPath);
     if (binaryPath === undefined) return undefined;
-    const printed = await ask(binaryPath, ["--version"], 10_000);
+    const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its file.

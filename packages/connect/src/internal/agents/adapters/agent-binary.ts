@@ -7,7 +7,21 @@
  */
 import { spawn } from "node:child_process";
 import { accessSync, constants, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
+
+/**
+ * What a binary gets to see when Connect only wants its version.
+ *
+ * The daemon holds the owner's keys in its own environment. A binary Connect
+ * merely found on this machine is not one it trusts, so it is asked in an
+ * environment of three plain values and nothing else.
+ */
+export const probeEnvironment = (): NodeJS.ProcessEnv => ({
+  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  HOME: homedir(),
+  TMPDIR: tmpdir(),
+});
 
 export const versionOf = (text: string): readonly number[] | undefined => {
   const found = /(\d+)\.(\d+)\.(\d+)/.exec(text);

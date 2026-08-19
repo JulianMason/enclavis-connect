@@ -5,3 +5,15 @@ C0 exposes the daemon control contract only over a Unix-domain socket with owner
 No upstream credential, bearer token, private registry URL, Clavis import, or durable Connect token is accepted or persisted by C0. The credential adapter reports platform capability without reading or writing secret material.
 
 The browser server binds only to `127.0.0.1`, requires the exact Host and same-origin Origin, applies bounded Node HTTP limits and a restrictive CSP, and serves product status/lifecycle only after a one-use short-lived capability issued over the owner-only Unix socket. Missing, wrong, expired and replayed capabilities are rejected; no permissive CORS or unauthenticated localhost admin route exists. A hostile same-user process could scrape and replay a capability; the product does not claim hostile same-user process isolation, and that limitation is outside the declared C0 threat model. A later milestone must implement the OS credential namespace, attachment grants and agent-facing authentication before real connections are enabled.
+
+## What agent attachment does not claim
+
+Attaching an agent edits a file that belongs to the owner and then runs the agent's own binary, so the following limits are stated rather than fixed.
+
+Claude Code owns its tool server file and rewrites it whenever it runs. Connect never writes that file; it runs the official `claude mcp` commands and reads the result back. Those commands read the whole file and write it again, so an owner running Claude Code at the same moment as an attach can lose an unrelated edit to that file. Connect writes the settings file itself, and that file is compared before and after and given back byte for byte.
+
+A canary proves that a process holding the pass reached this daemon on the address Connect wrote. It does not prove that the detected binary itself made the call. The owner's own hooks and their other tool servers run inside that process tree and inherit the environment, so any of them could carry the pass. This is a limit of running a real agent as the proof, and it is the same limit for every agent Connect certifies.
+
+Connect reads and writes the settings file as JSON. Detach restores every value the owner had, but a file that used exotic spacing, or held an integer too large for a double, comes back with that detail changed. A file Connect cannot read whole is a file Connect will not write at all.
+
+Each adapter names the versions it was proved against by running the real binary. Versions inside that range that were not run are accepted on the strength of the format staying the same. The binary is detected before the plan is shown and run again after the owner approves; a binary replaced in the moment between those two points is not detected.

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server } from "node:http";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -177,6 +177,44 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.removeManagedFragment(installation, await adapter.readSource(installation), { fileExistedBefore: true })).toBeUndefined();
   });
 
+  it("will not stand where a tool server of the owner's already stands", async () => {
+    const home = temporary("connect-claude-home-");
+    const { adapter, installation } = await installed("2.1.235", home);
+    const theirs = { type: "http", url: "http://127.0.0.1:9/theirs", headers: { Authorization: "Bearer a key of their own" } };
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { "enclavis-connect": theirs } }, null, 2), { mode: 0o600 });
+    // The name is Connect's by habit, not by right. Attaching here would take
+    // their server out to put Connect's in, and detaching would then give them
+    // back neither.
+    expect(adapter.compileManagedFragment(installation, await adapter.readSource(installation), surface)).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers["enclavis-connect"]).toStrictEqual(theirs);
+  });
+
+  it("leaves a pass command the owner wrote after they attached", async () => {
+    const home = temporary("connect-claude-home-");
+    const { adapter, installation } = await installed("2.1.235", home);
+    const fragment = adapter.compileManagedFragment(installation, undefined, surface);
+    await adapter.applyManagedFragment(installation, fragment?.bytes, undefined);
+    const path = join(home, "settings.json");
+    const held = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    writeFileSync(path, JSON.stringify({ ...held, apiKeyHelper: "/usr/local/bin/their-helper" }, null, 2), { mode: 0o600 });
+
+    const attached = await adapter.readSource(installation);
+    const removal = adapter.removeManagedFragment(installation, attached, { fileExistedBefore: false });
+    await adapter.applyManagedFragment(installation, removal?.bytes, attached);
+    expect(JSON.parse(readFileSync(path, "utf8")).apiKeyHelper).toBe("/usr/local/bin/their-helper");
+  });
+
+  it("keeps the permissions the owner set on their own file", async () => {
+    const home = temporary("connect-claude-home-");
+    const { adapter, installation } = await installed("2.1.235", home);
+    const path = join(home, "settings.json");
+    writeFileSync(path, JSON.stringify({ model: "a model of theirs" }, null, 2), { mode: 0o600 });
+    chmodSync(path, 0o644);
+    const source = await adapter.readSource(installation);
+    await adapter.applyManagedFragment(installation, adapter.compileManagedFragment(installation, source, surface)?.bytes, source);
+    expect(statSync(path).mode & 0o777).toBe(0o644);
+  });
+
   it("takes the settings file away again when the owner had none", async () => {
     const home = temporary("connect-claude-home-");
     const { adapter, installation } = await installed("2.1.235", home);
@@ -347,7 +385,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
-  it("attaches only after connectd has seen Claude Code's own calls, and detaches leaving the files as they were", async () => {
+  it("attaches only after connectd has seen Claude Code's own calls, and detaches giving back the settings byte for byte and every tool server of the owner's", async () => {
     const addresses = await messagesUpstream();
     const directory = temporary("connect-claude-owner-");
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -409,6 +447,10 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     // Nothing Connect made survives the canary: the pass it issued is spent.
     expect(grants.live()).toBe(0);
 
+    // The settings file is Connect's to give back whole. The tool server file
+    // is not: Claude Code writes its own bookkeeping there every time it runs,
+    // and that churn is Claude Code's, not Connect's. What is checked is that
+    // Connect's own server is gone and the owner's is untouched.
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "claude-code" }));
     expect(await connect.apply(detach.planId, approval(detach))).toMatchObject({ status: "detached" });
     expect(readFileSync(join(home, "settings.json"), "utf8")).toBe(own);

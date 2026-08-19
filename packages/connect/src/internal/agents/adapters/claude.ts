@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, versionOf } from "./agent-binary.js";
+import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 
 /**
@@ -72,6 +72,18 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
   const found = holder[name];
   return found === undefined ? {} : record(found) ? found : undefined;
 };
+/**
+ * Whether a tool server under Connect's name is one Connect wrote.
+ *
+ * The name is Connect's by convention, not by right. An owner may already keep
+ * a server of their own called this, and Connect writing over it would leave
+ * them with neither server once they detach. Connect's own entry is known by
+ * its shape: it speaks HTTP and its credential is the launcher's, which holds
+ * no value of the owner's.
+ */
+const ourToolShape = (entry: Record<string, unknown>): boolean =>
+  entry.type === "http" && typeof entry.url === "string" && record(entry.headers) && entry.headers.Authorization === headerValue;
+
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
   try { return new URL(value).origin === new URL(origin).origin; } catch { return false; }
@@ -139,7 +151,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
     const binaryPath = onPath("claude", searchPath);
     if (binaryPath === undefined) return undefined;
-    const printed = await ask(binaryPath, ["--version"], 10_000);
+    const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its files.
@@ -173,6 +185,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
     if (!marked && (held.apiKeyHelper !== undefined || clashingEnvNames.some((name) => env[name] !== undefined))) return undefined;
+    // A tool server of the owner's already stands under this name. Connect will
+    // not take it out to stand there itself.
+    const standing = sourceFrom(source).tools;
+    if (standing !== undefined && !ourToolShape(standing)) return undefined;
     const value = {
       ...held,
       apiKeyHelper: helperCommand,
@@ -196,7 +212,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const settings = sourceFrom(source).settings;
+    const { settings, tools: standing } = sourceFrom(source);
     const held = settings === undefined ? undefined : parsed(settings);
     if (!record(held)) return undefined;
     const env = objectAt(held, "env");
@@ -206,7 +222,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (env === undefined || env[markerName] !== "1") return undefined;
     const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
     const kept: Record<string, unknown> = { ...held };
-    delete kept.apiKeyHelper;
+    // The owner may have written their own command here since they attached.
+    // Only the command Connect wrote is Connect's to take out again.
+    if (kept.apiKeyHelper === helperCommand) delete kept.apiKeyHelper;
     if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
     const empty = Object.keys(kept).length === 0;
     return {
@@ -214,7 +232,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // owner had, so taking Connect out takes it with them. A file they
       // already had stays, even when it is empty: an empty file of their own
       // and no file at all are not the same thing to put back.
-      bytes: sourceBytes({ settings: empty && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings), tools: undefined }),
+      // A server standing under Connect's name that Connect did not write stays
+      // where it is. Detach gives the owner their machine back, and taking away
+      // something of theirs is not that.
+      bytes: sourceBytes({ settings: empty && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings), tools: standing === undefined || ourToolShape(standing) ? undefined : standing }),
       redactedChanges: ["Takes out the enclavis-connect tool server.", "Takes out the model lines and the pass command Connect added.", "Leaves every other setting of yours as it is."],
     };
   };
