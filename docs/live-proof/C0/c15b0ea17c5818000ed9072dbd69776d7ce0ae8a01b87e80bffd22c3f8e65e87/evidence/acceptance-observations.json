@@ -1,0 +1,90 @@
+{
+  "preflight": {
+    "production": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+      "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+      "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+      "install_destination": {
+        "path": "<absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    },
+    "sandbox": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "install_destination": {
+        "path": "<private-redacted><absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    }
+  },
+  "lock_probes": {
+    "initial": "contended",
+    "recovery": "contended",
+    "terminal": "acquired"
+  },
+  "listener_observations": {
+    "initial": {
+      "daemon_pid": 26927,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "pid=26927 loopback=true listening=true"
+      ],
+      "observations": [
+        {
+          "pid": 26927,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    },
+    "recovery": {
+      "daemon_pid": 29966,
+      "available": true,
+      "count": 0,
+      "observed_count": 1,
+      "allowed_loopback_count": 1,
+      "connections": [
+        "pid=29966 loopback=true listening=true"
+      ],
+      "observations": [
+        {
+          "pid": 29966,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    }
+  },
+  "process_executable_hashes": {
+    "initial": {
+      "tauri": {
+        "pid": 28669,
+        "sha256": "73e7d378b695c8143d20a69c9e4c7eff1edf6820d1775acc69b51e0c2030fb75"
+      },
+      "daemon": {
+        "pid": 26927,
+        "sha256": "cbae107b4999215f1354cbe299589a095eec5f7a8cdbb077ab09c398a3e45232"
+      }
+    },
+    "recovery": {
+      "tauri": {
+        "pid": 30036,
+        "sha256": "73e7d378b695c8143d20a69c9e4c7eff1edf6820d1775acc69b51e0c2030fb75"
+      },
+      "daemon": {
+        "pid": 29966,
+        "sha256": "cbae107b4999215f1354cbe299589a095eec5f7a8cdbb077ab09c398a3e45232"
+      }
+    }
+  }
+}
