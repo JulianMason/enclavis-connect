@@ -1,3 +1,6 @@
+#[cfg(all(feature = "wdio", not(debug_assertions)))]
+const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a non-debug build";
+
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -26,9 +29,6 @@ use objc2_foundation::{NSData, NSError};
 use objc2_web_kit::{WKSnapshotConfiguration, WKWebView};
 
 include!(concat!(env!("OUT_DIR"), "/lifecycle_actions.rs"));
-
-#[cfg(all(feature = "wdio", not(debug_assertions)))]
-::core::compile_error!("the wdio test feature must never be enabled in a non-debug build");
 
 static C0_OBSERVATION_PATH: OnceLock<PathBuf> = OnceLock::new();
 static C0_SCREENSHOT_PATH: OnceLock<PathBuf> = OnceLock::new();

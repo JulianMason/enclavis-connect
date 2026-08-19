@@ -34,8 +34,8 @@ import { join } from "node:path";
 // can re-span its output onto real source, and cargo does not control what a
 // proc macro prints, so a macro can write a whole record onto the JSON stdout
 // this probe reads.  The backstop's presence is asserted from the source by the
-// lightweight guard (scripts/lightweight-guard.mjs), which reads the file a proc
-// macro cannot touch.  A proc-macro allowlist was considered and rejected: with
+// wdio source rules (scripts/wdio-source-rules.mjs), which check the text
+// independently of the compilation.  A proc-macro allowlist was considered and rejected: with
 // the source rule in place the injection no longer converts into a bypass on its
 // own, because the attacker must still delete or disarm the backstop and the
 // source rule catches that, and an allowlist would buy defence against a
@@ -54,8 +54,9 @@ import { join } from "node:path";
 // canonical, and a symlinked checkout would give a false failure on the equality
 // checks; the repository root is not a symlink today (measured), so this is
 // latent, not live.  This does NOT authenticate against a proc macro in the same
-// unit, which passes every field here; it closes the lookalike crate only.  Keep
-// the existing span file_name equality; do not replace one check with another.
+// unit, which passes every field here; it closes the lookalike crate only.  The
+// span check requires file_name === "src/lib.rs", is_primary === true,
+// line_start === 2, and span text containing the backstop const name.
 //
 // Defect 1 (prior slice, false failure): the code classified a missing
 // prerequisite BEFORE looking for the record.  Any stderr line matching
@@ -99,15 +100,17 @@ import { join } from "node:path";
 // Acceptance: process health (error == null, signal == null, integer status,
 // status !== 0 -- closes prior slice defect 3), then look for the record from
 // stdout JSON (defect 1 order: record first, classify second): at least one
-// compiler-message with message.level === "error", message.message ===
-// BACKSTOP_MESSAGE (equality, not includes), target.name ===
-// "enclavis_connect_desktop_lib", target.kind includes "rlib", record.
-// manifest_path and target.src_path realpath-resolve to the repo paths above,
-// and a span with file_name === "src/lib.rs" and is_primary === true.  Not
-// exactly one: a duplicated backstop is not a bypass.  The message no longer
-// reaches stderr under JSON, so the old stderr substring test was removed.
-// spawnSync has a bounded timeout with killSignal SIGKILL; a timeout is an
-// explicit probe failure.
+// compiler-message with message.level === "error", message.code.code ===
+// "E0308", target.name === "enclavis_connect_desktop_lib", target.kind
+// includes "rlib", record.manifest_path and target.src_path realpath-resolve
+// to the repo paths above (each required non-null), and a primary span with
+// file_name === "src/lib.rs", line_start === 2, and span text containing the
+// backstop const name.  Not exactly one: a duplicated backstop is not a bypass.
+// The line_start === 2 term pins the position a second time, from a different
+// source.  Keep the probe's demotion honest: it is still a liveness check and
+// none of these fields authenticates anything, because the stream carries
+// whatever a proc macro prints.  spawnSync has a bounded timeout with
+// killSignal SIGKILL; a timeout is an explicit probe failure.
 //
 // Three outcomes: prerequisite missing (stderr has `doesn't exist`, `failed to
 // run custom build command`, or `attempting to make an HTTP request`; match the
@@ -115,9 +118,10 @@ import { join } from "node:path";
 // under test; the message says to run `cargo fetch --locked`); probe ran and did
 // not see the backstop; backstop fired (pass).  The probe proves the backstop
 // fires for a release build with the feature on; the backstop's presence in the
-// source is carried by the lightweight guard's source rule.
+// source is carried by the wdio source rules.
 
-const BACKSTOP_MESSAGE = "the wdio test feature must never be enabled in a non-debug build";
+const BACKSTOP_CONST_NAME = "WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD";
+const BACKSTOP_ERROR_CODE = "E0308";
 const PROBE_TIMEOUT_MS = 600_000;
 const PROBE_TARGET = "aarch64-apple-darwin";
 const PROBE_BIN = "enclavis-connect-desktop";
@@ -162,40 +166,48 @@ export function runCompileFailProbe(root) {
     const realManifest = realpathIfExists(join(root, "apps/desktop/src-tauri/Cargo.toml"));
     const realSrc = realpathIfExists(join(root, "apps/desktop/src-tauri/src/lib.rs"));
     let backstopSeen = false;
-    for (const line of probeStdout.split("\n")) {
-      let record;
-      try { record = JSON.parse(line); } catch { continue; }
-      if (record.reason !== "compiler-message") continue;
-      const { message, target, manifest_path } = record;
-      if (!message || !target) continue;
-      if (message.level !== "error") continue;
-      if (message.message !== BACKSTOP_MESSAGE) continue;
-      // Identify the crate by fields cargo supplies, not by path text.  Compare
-      // with realpathSync on both sides where the file exists: node:path resolve
-      // is lexical, not canonical, and a symlinked checkout would give a false
-      // failure on the equality checks (latent, not live: the repo root is not a
-      // symlink today).  This refuses the lookalike path dependency; it does NOT
-      // authenticate against a proc macro in the same unit, which passes every
-      // field here.
-      if (target.name !== LIB_TARGET_NAME) continue;
-      if (!Array.isArray(target.kind) || !target.kind.includes("rlib")) continue;
-      if (realpathIfExists(manifest_path) !== realManifest) continue;
-      if (realpathIfExists(target.src_path) !== realSrc) continue;
-      // Span check: file_name and is_primary only.  The prior slice's
-      // span.expansion == null term is removed: a proc macro can re-span its
-      // output onto real source, and cargo does not control what a proc macro
-      // prints, so the term accepted a re-spanned forgery and rejected the real
-      // backstop refactored behind a macro_rules!.  The probe is a liveness
-      // check; the backstop's presence is asserted from the source by the
-      // lightweight guard.
-      if (!message.spans?.some((s) => s?.file_name === "src/lib.rs" && s?.is_primary === true)) continue;
-      backstopSeen = true;
-      break;
+    if (realManifest == null || realSrc == null) {
+      const side = realManifest == null && realSrc == null ? "both" : realManifest == null ? "Cargo.toml" : "src/lib.rs";
+      failures.push(`apps/desktop/src-tauri: the compile-fail probe could not resolve the ${side} path; realManifest and realSrc are required non-null before the record loop, because when both sides fail to resolve null !== null is false and the old code accepted the record rather than skipping it -- this is a fail-open that was latent rather than live (a missing lib.rs fails cargo and the source rule first), but the comment claiming a missing path is refused was wrong`);
+    } else {
+      for (const line of probeStdout.split("\n")) {
+        let record;
+        try { record = JSON.parse(line); } catch { continue; }
+        if (record.reason !== "compiler-message") continue;
+        const { message, target, manifest_path } = record;
+        if (!message || !target) continue;
+        if (message.level !== "error") continue;
+        if (message.code?.code !== BACKSTOP_ERROR_CODE) continue;
+        // Identify the crate by fields cargo supplies, not by path text.  Compare
+        // with realpathSync on both sides where the file exists: node:path resolve
+        // is lexical, not canonical, and a symlinked checkout would give a false
+        // failure on the equality checks (latent, not live: the repo root is not
+        // a symlink today).  This refuses the lookalike path dependency; it does
+        // NOT authenticate against a proc macro in the same unit, which passes
+        // every field here.  Require each candidate resolution to be non-null as
+        // well, so a record with a missing path is refused rather than accepted
+        // by null !== null.
+        if (target.name !== LIB_TARGET_NAME) continue;
+        if (!Array.isArray(target.kind) || !target.kind.includes("rlib")) continue;
+        const candidateManifest = realpathIfExists(manifest_path);
+        if (candidateManifest == null || candidateManifest !== realManifest) continue;
+        const candidateSrc = realpathIfExists(target.src_path);
+        if (candidateSrc == null || candidateSrc !== realSrc) continue;
+        // Span check: file_name, is_primary, line_start === 2, and span text
+        // containing the backstop const name.  The line_start === 2 term pins
+        // the position a second time, from a different source.  The const name
+        // in the span text ties the diagnostic to the backstop declaration.  The
+        // probe is a liveness check; the backstop's presence is asserted from
+        // the source by the wdio source rules.
+        if (!message.spans?.some((s) => s?.file_name === "src/lib.rs" && s?.is_primary === true && s?.line_start === 2 && Array.isArray(s?.text) && s.text.some((fragment) => typeof fragment?.text === "string" && fragment.text.includes(BACKSTOP_CONST_NAME)))) continue;
+        backstopSeen = true;
+        break;
+      }
     }
     if (backstopSeen) {
       // The backstop record is present; the probe passes.  Defect 1: stderr is
       // not inspected when a record is found.
-    } else {
+    } else if (realManifest != null && realSrc != null) {
       // Defect 1: only if no record was found, inspect stderr and classify a
       // likely prerequisite failure.  Known limitation: the prerequisite phrases
       // can be injected (a second compile_error!("... doesn't exist") makes a
@@ -207,7 +219,7 @@ export function runCompileFailProbe(root) {
         failures.push(`apps/desktop/src-tauri: the compile-fail probe could not run; a build prerequisite is missing ("${prereqLine.trim()}"); build the prerequisites first, or for a missing crates.io download run \`cargo fetch --locked --manifest-path apps/desktop/src-tauri/Cargo.toml\`. Known limitation: the prerequisite phrases can be injected (e.g. a second compile_error!("... doesn't exist") makes a genuine backstop failure read as a missing prerequisite); this cannot turn a failure into a pass, so it is a diagnosis problem, not a safety problem`);
       } else {
         const firstErr = (probeStderr.split("\n").find((l) => l.startsWith("error")) || "<none>").trim();
-        failures.push(`apps/desktop/src-tauri: the compile-fail probe failed; the release build with the wdio feature on did not fail as expected (exit ${probeResult.status}, no compiler-message record from the library target with the backstop message and a primary span in src/lib.rs). The probe is a liveness check; it does not authenticate the record's origin. The backstop's presence in the source is asserted by the lightweight guard's source rule in scripts/lightweight-guard.mjs. First stderr error: ${firstErr}`);
+        failures.push(`apps/desktop/src-tauri: the compile-fail probe failed; the release build with the wdio feature on did not fail as expected (exit ${probeResult.status}, no compiler-message record from the library target with error code ${BACKSTOP_ERROR_CODE} and a primary span at src/lib.rs:2 carrying the backstop const name). The probe is a liveness check; it does not authenticate the record's origin. The backstop's presence in the source is asserted by the wdio source rules in scripts/wdio-source-rules.mjs. First stderr error: ${firstErr}`);
       }
     }
   }
