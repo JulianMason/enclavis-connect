@@ -1,5 +1,5 @@
 import type { AgentAccess } from "../../agent-access/index.js";
-import { createEmptyAgentAccess } from "../../agent-access/empty-owner.js";
+import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
@@ -12,6 +12,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
@@ -50,16 +51,28 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
   const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });
-  const agentAccess: AgentAccess = createEmptyAgentAccess();
-  const projection = createProductProjection(connections, catalogue, agentAccess);
   // Grants live in this process only, so every one of them dies with it. That
   // is the restart rule the plan asks for, and it costs nothing to keep.
   const grants = createGrantRegister();
+  // The endpoint reports what arrived; the attachment transition reads that
+  // report. Neither of them takes an agent's word for a canary.
+  const witness = createCanaryWitness();
   let agent: ModelEndpoint | undefined;
+  const agentAccess: AgentAccess = createLocalAgentAccess({
+    database: database.database,
+    // No agent adapter has shipped yet, so nothing is detected and nothing can
+    // be attached. The transition itself is the thing that is ready.
+    adapters: [],
+    grants,
+    witness,
+    modelOrigin: () => agent?.origin ?? "",
+    verifyDatabaseIdentity: () => database.verifyIdentity(),
+  });
+  const projection = createProductProjection(connections, catalogue, agentAccess);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue });
+    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue, witness });
     browser = await startBrowserServer(projection, database, connections, agent);
     control = await startControlServer({ projection, database, browser, connections, agent, grants });
   } catch (error) {

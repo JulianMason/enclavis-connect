@@ -1,0 +1,91 @@
+/**
+ * What Connect needs to know about one kind of agent.
+ *
+ * An adapter holds format and version knowledge and nothing else. It can find
+ * an installed binary, read the configuration that binary actually reads,
+ * compose Connect's own lines for it, write them, and run the real binary once
+ * to see whether it works. It never decides whether an attachment happened,
+ * never stores state, never issues a credential and never chooses a scope. All
+ * of that belongs to the one transition that drives every adapter the same way.
+ */
+export interface AgentInstallationV1 {
+  readonly agentId: string;
+  readonly displayName: string;
+  readonly binaryPath: string;
+  readonly binaryVersion: string;
+  /** The exact file Connect would change. */
+  readonly configPath: string;
+  /** False when this version is known about but not one Connect can safely edit. */
+  readonly supported: boolean;
+}
+
+/**
+ * The one address every attached agent is given.
+ *
+ * No upstream address and no key appear here. The pass an agent needs is read
+ * from the environment at the moment the agent runs, so a configuration file
+ * Connect writes never holds credential material, and a file copied elsewhere
+ * grants nothing.
+ */
+export interface ConnectSurfaceV1 {
+  readonly modelOrigin: string;
+  readonly toolUrl: string;
+  readonly tokenEnvName: string;
+  /** The model an agent is pointed at, named as the catalogue names it. */
+  readonly modelKey: string;
+  /** The tool the canary calls, named as the catalogue names it. */
+  readonly toolKey: string;
+}
+
+/** The whole configuration file as Connect would write it, and what to tell the owner. */
+export interface ManagedFragmentV1 {
+  readonly bytes: string;
+  /** Connect-owned changes only, with every unrelated value left out. */
+  readonly redactedChanges: readonly string[];
+}
+
+/** The file with Connect's own lines taken out. Nothing means the file itself goes. */
+export interface ManagedRemovalV1 {
+  readonly bytes: string | undefined;
+  readonly redactedChanges: readonly string[];
+}
+
+export type CanaryKindV1 = "model" | "tool";
+
+export interface CanaryRequestV1 {
+  readonly installation: AgentInstallationV1;
+  readonly surface: ConnectSurfaceV1;
+  /** The pass the agent must use. It is placed in the child's environment, never in a file. */
+  readonly grantToken: string;
+  readonly budgetMs: number;
+}
+
+/**
+ * What the adapter saw when it ran the binary.
+ *
+ * This is a report, not a verdict. Whether the canary passed is decided by what
+ * connectd itself saw arrive, because a command can print a convincing
+ * transcript without a single call reaching this daemon.
+ */
+export interface CanaryReportV1 {
+  readonly ran: boolean;
+  readonly detail: string;
+}
+
+export interface AgentAdapter {
+  readonly agentId: string;
+  readonly displayName: string;
+  detect(): Promise<AgentInstallationV1 | undefined>;
+  /** The bytes at the configuration source, or nothing when there is no file. */
+  readSource(installation: AgentInstallationV1): Promise<string | undefined>;
+  compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined;
+  removeManagedFragment(installation: AgentInstallationV1, source: string | undefined): ManagedRemovalV1 | undefined;
+  /**
+   * Writes exactly these bytes to the configuration source, or removes the file
+   * when there are none. The transition passes either the composed fragment or
+   * the exact bytes that were there before, so a rollback restores the file as
+   * it was found rather than as the adapter believes it should look.
+   */
+  applyManagedFragment(installation: AgentInstallationV1, bytes: string | undefined): Promise<void>;
+  runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
+}

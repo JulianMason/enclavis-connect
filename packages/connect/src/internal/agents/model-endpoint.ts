@@ -5,6 +5,7 @@ import { listCatalogueModels, listModelConnections, type ModelConnectionRow } fr
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
+import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 
@@ -29,7 +30,20 @@ export interface ModelEndpointOptions {
   readonly credentials: CredentialStore;
   readonly grants: GrantRegister;
   readonly catalogue: Catalogue;
+  /**
+   * Told what arrived, so an attachment is proved by this daemon's own reading
+   * rather than by what an agent's command printed.
+   */
+  readonly witness?: EndpointWitness;
 }
+
+/** Whether this message is a call of the named method. */
+const asks = (message: unknown, method: string): boolean =>
+  typeof message === "object" && message !== null && (message as { method?: unknown }).method === method;
+
+/** Whether a JSON-RPC answer carries an error rather than a result. */
+const refuses = (value: unknown): boolean =>
+  typeof value === "object" && value !== null && (value as { error?: unknown }).error !== undefined;
 
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
@@ -162,7 +176,7 @@ interface Relay {
   drain(): Promise<void>;
 }
 
-export const startModelEndpoint = async ({ database, credentials, grants, catalogue }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, grants, catalogue, witness }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
   let carrying = 0;
   let reading = 0;
@@ -257,7 +271,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<void> => {
+  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string, token: string | undefined, stop: AbortController): Promise<boolean> => {
     let opened = false;
     try {
       await forward(connection, path, body, token, stop, {
@@ -269,10 +283,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         drain: () => waitForRoom(response),
       });
       response.end();
+      return true;
     } catch (error) {
       if (opened) response.destroy();
       else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+      return false;
     }
   };
 
@@ -336,6 +352,9 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         } finally {
           carrying -= 1;
         }
+        // A tool that ran and answered is the only thing that counts as a tool
+        // call arriving. A listing, a greeting or a refusal is not.
+        if (asks(message, "tools/call") && answer.status >= 200 && answer.status <= 299 && !refuses(answer.value)) witness?.saw(token, "tool");
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
         response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
@@ -366,8 +385,14 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         response.once("close", halt);
         carrying += 1;
         try {
-          if (asked.stream === true) { await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop); return; }
+          if (asked.stream === true) {
+            if (await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked), token, stop)) witness?.saw(token, "model");
+            return;
+          }
           const answer = await forward(connection, upstreamPath, JSON.stringify(asked), token, stop);
+          // Recorded only for an answer the agent actually received, because
+          // this is the evidence an attachment is judged on.
+          if (answer.status >= 200 && answer.status <= 299) witness?.saw(token, "model");
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the

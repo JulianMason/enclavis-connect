@@ -1,0 +1,338 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createServer, type Server, type ServerResponse } from "node:http";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
+import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { nextAttachmentGeneration } from "../../packages/connect/src/internal/persistence/attachment-store.js";
+import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
+import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
+import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
+import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
+import type { DatabaseSync } from "node:sqlite";
+
+/**
+ * The one attachment transition, driven end to end.
+ *
+ * The claim this file measures is narrow and the whole product rests on it: an
+ * agent counts as attached only when its own run reached this daemon. So a
+ * canary that says it worked without calling Connect must not attach, an
+ * interrupted attachment must leave the agent's file exactly as it was found,
+ * and a spent generation must never be handed out again.
+ *
+ * The adapter here stands in for a real agent binary. It writes a real file,
+ * reads its own configuration back and makes real calls to the running
+ * endpoint, so everything the transition depends on is exercised.
+ */
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
+
+const ownerKey = "sk-owner-key-2b71ff";
+const toolKey = "mcp-owner-key-8c04";
+
+/** An upstream model that answers, and an MCP source that has one tool. */
+const upstreams = async (): Promise<{ readonly models: string; readonly tools: string }> => {
+  const modelServer: Server = createServer((request, response: ServerResponse) => {
+    void (async () => {
+      for await (const chunk of request) void chunk;
+      const body = JSON.stringify({ id: "answer-1", choices: [{ message: { role: "assistant", content: "hello back" } }] });
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      response.end(body);
+    })();
+  });
+  const toolServer: Server = createServer((request, response) => {
+    void (async () => {
+      let text = "";
+      for await (const chunk of request) text += String(chunk);
+      const message = JSON.parse(text || "{}") as Record<string, unknown>;
+      if (message.id === undefined) { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "Test tool source", version: "1.0.0" } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "echo", description: "Says back what it was given", inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: "echoed" }] };
+      const body = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      response.end(body);
+    })();
+  });
+  for (const server of [modelServer, toolServer]) {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  }
+  const modelAddress = modelServer.address();
+  const toolAddress = toolServer.address();
+  if (modelAddress === null || typeof modelAddress === "string" || toolAddress === null || typeof toolAddress === "string") throw new Error("a test upstream did not take a port");
+  return { models: `http://127.0.0.1:${modelAddress.port}/v1`, tools: `http://127.0.0.1:${toolAddress.port}/mcp` };
+};
+
+type CanaryStyle = "call" | "silent" | "fail" | "hang";
+
+interface FakeAgent extends AgentAdapter {
+  /** Resolves the first time the agent's configuration file is written. */
+  readonly written: Promise<void>;
+  version: string;
+  supported: boolean;
+  style: CanaryStyle;
+}
+
+const managedMarker = "# enclavis connect";
+
+/**
+ * An adapter that behaves like a real one: it writes a real file, and its
+ * canary reads that file back and calls whatever address it finds there.
+ */
+const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent => {
+  let announce: () => void = () => undefined;
+  const written = new Promise<void>((resolve) => { announce = resolve; });
+  const agent: FakeAgent = {
+    agentId: "test-agent",
+    displayName: "Test agent",
+    version: "1.4.0",
+    supported: true,
+    style,
+    written,
+    detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
+    readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
+    compileManagedFragment: (_installation, source, surface: ConnectSurfaceV1) => ({
+      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntoken_env = "${surface.tokenEnvName}"\n`,
+      redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
+    }),
+    removeManagedFragment: (_installation, source) => {
+      const kept = (source ?? "").split(managedMarker)[0] ?? "";
+      return { bytes: kept.length === 0 ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
+    },
+    applyManagedFragment: async (_installation, bytes) => {
+      if (bytes === undefined) rmSync(configPath, { force: true });
+      else writeFileSync(configPath, bytes, { mode: 0o600 });
+      announce();
+    },
+    runCanary: async (request, kind: CanaryKindV1): Promise<CanaryReportV1> => {
+      if (agent.style === "fail") return { ran: false, detail: "the agent would not start" };
+      if (agent.style === "silent") return { ran: true, detail: "the agent said it worked" };
+      if (agent.style === "hang") return new Promise<CanaryReportV1>(() => undefined);
+      // A real binary reads its own configuration. So does this one, which is
+      // what makes the call proof that the file was written.
+      const written = readFileSync(configPath, "utf8");
+      const modelUrl = /model_url = "([^"]+)"/.exec(written)?.[1] ?? "";
+      const toolUrl = /tool_url = "([^"]+)"/.exec(written)?.[1] ?? "";
+      const model = /model = "([^"]+)"/.exec(written)?.[1] ?? "";
+      const tool = /tool = "([^"]+)"/.exec(written)?.[1] ?? "";
+      const pass = { "content-type": "application/json", authorization: `Bearer ${request.grantToken}` };
+      if (kind === "model") {
+        const answered = await fetch(`${modelUrl}/v1/chat/completions`, { method: "POST", headers: pass, body: JSON.stringify({ model, messages: [{ role: "user", content: "are you there" }] }) });
+        return { ran: answered.status === 200, detail: `the model answered ${answered.status}` };
+      }
+      await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test agent", version: "1.4.0" } } }) });
+      const called = await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: tool, arguments: {} } }) });
+      return { ran: called.status === 200, detail: `the tool answered ${called.status}` };
+    },
+  };
+  return agent;
+};
+
+/** One owner with a connected model, a connected tool source and a running endpoint. */
+const world = async () => {
+  const addresses = await upstreams();
+  const directory = mkdtempSync(join(tmpdir(), "connect-attach-"));
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
+  cleanup.push(() => owner.close());
+  const at = new Date(0).toISOString();
+  const modelLocator = credentialLocator("models-1", "api_key", 1);
+  const toolLocator = credentialLocator("tools-1", "api_key", 1);
+  insertStagedModelConnection(owner.database, {
+    connectionId: "models-1", provider: "test", endpoint: addresses.models, label: "Test models", enabled: true, generation: 1,
+    lifecycleState: "staging", credentialKind: "api_key", credentialLocator: modelLocator.account,
+    accountLabel: undefined, planId: "model-plan", planDigest: "a".repeat(64), revision: 1,
+  }, at);
+  replaceCatalogueModels(owner.database, "models-1", [{ connectionId: "models-1", connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
+  settleStagedModelConnection(owner.database, "models-1", at);
+  insertStagedToolConnection(owner.database, {
+    connectionId: "tools-1", protocol: "mcp", source: addresses.tools, label: "Test tool source", enabled: true, generation: 1,
+    lifecycleState: "staging", credentialKind: "api_key", credentialLocator: toolLocator.account,
+    accountLabel: undefined, planId: "tool-plan", planDigest: "b".repeat(64), revision: 2,
+  }, at);
+  replaceCatalogueTools(owner.database, "tools-1", [{ connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) }], at);
+  settleStagedToolConnection(owner.database, "tools-1", at);
+  const credentials: CredentialStore = {
+    put: async () => undefined,
+    read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
+    remove: async () => undefined,
+  };
+  const grants = createGrantRegister();
+  const witness = createCanaryWitness();
+  const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
+  const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness });
+  cleanup.push(() => endpoint.close());
+
+  const configPath = join(directory, "agent.toml");
+  const ownSettings = "# the owner's own settings\ntheme = \"quiet\"\n";
+  writeFileSync(configPath, ownSettings, { mode: 0o600 });
+  const adapter = fakeAgent(configPath);
+  const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
+  const access = (chosen: FakeAgent = adapter, database: DatabaseSync = owner.database) =>
+    createLocalAgentAccess({ database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin });
+  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness };
+};
+
+const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
+  if (plan.status !== "ready") throw new Error(`the plan was ${plan.status}`);
+  return plan;
+};
+
+const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
+  planId: plan.planId,
+  planDigest: plan.planDigest,
+  decision: "approve",
+  confirmationContext: "test",
+  confirmedAt: new Date().toISOString(),
+});
+
+describe("the one attachment transition", () => {
+  it("attaches only after this daemon has seen the agent's own model and tool calls", async () => {
+    const stage = await world();
+    const connect = stage.access();
+
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    expect(plan.expectedGeneration).toBe(0);
+    expect(plan.changeSummary.redactedChanges.join(" ")).not.toContain(ownerKey);
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "applied", currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    const written = readFileSync(stage.configPath, "utf8");
+    expect(written.startsWith(stage.ownSettings)).toBe(true);
+    expect(written).toContain(managedMarker);
+    // No upstream address and no key ever reach the agent's file.
+    expect(written).not.toContain(ownerKey);
+    expect(written).not.toContain(toolKey);
+    const snapshot = await connect.snapshot({});
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1 }]);
+  });
+
+  it("does not attach an agent whose canary says it worked without calling Connect", async () => {
+    const stage = await world();
+    const connect = stage.access(stage.agent("silent"));
+
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "rolled_back", reason: "both_canaries_failed" });
+    // The file is exactly what it was, byte for byte.
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    const snapshot = await connect.snapshot({});
+    expect(snapshot.agents[0]?.attached).toBe(false);
+  });
+
+  it("undoes an interrupted attachment at the next start, and never reissues its generation", async () => {
+    const stage = await world();
+    // This adapter never comes back from its canary, so the daemon is left
+    // where a kill would leave it: the file written, nothing settled.
+    const stalled = stage.agent("hang");
+    const first = stage.access(stalled);
+    const plan = ready(await first.prepare({ kind: "attach", agentId: "test-agent" }));
+    void first.apply(plan.planId, approval(plan));
+    await stalled.written;
+    expect(readFileSync(stage.configPath, "utf8")).toContain(managedMarker);
+
+    // A new run of the daemon, over the same database and the same file.
+    const restarted = stage.access(stage.agent("call"));
+    const snapshot = await restarted.snapshot({});
+
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    expect(snapshot.agents[0]).toMatchObject({ attached: false, generation: 0 });
+    // The number that was written into a file is spent, whatever happened next.
+    expect(nextAttachmentGeneration(stage.owner.database, "test-agent")).toBe(2);
+    const second = ready(await restarted.prepare({ kind: "attach", agentId: "test-agent" }));
+    const done = await restarted.apply(second.planId, approval(second));
+    expect(done).toMatchObject({ status: "applied", currentGeneration: 2 });
+  });
+
+  it("refuses to apply a plan against a file that changed after the owner saw it", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    const meanwhile = `${stage.ownSettings}theme = "loud"\n`;
+    writeFileSync(stage.configPath, meanwhile, { mode: 0o600 });
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toEqual({ schema: "AgentResultV1", status: "rejected", planId: plan.planId, reason: "generation_conflict" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(meanwhile);
+  });
+
+  it("refuses to apply a plan against an agent that was upgraded after the owner saw it", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    stage.adapter.version = "2.0.0";
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "rejected", reason: "generation_conflict" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+  });
+
+  it("repairs only a file that has drifted", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    const settled = await connect.prepare({ kind: "repair", agentId: "test-agent" });
+    expect(settled).toMatchObject({ status: "rejected", reason: "conflict" });
+
+    writeFileSync(stage.configPath, `${stage.ownSettings}someone_else = "edited this"\n`, { mode: 0o600 });
+    const drifted = await connect.prepare({ kind: "repair", agentId: "test-agent" });
+    expect(drifted.status).toBe("ready");
+  });
+
+  it("puts the file back and gives up the generation when the owner detaches", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    const result = await connect.apply(detach.planId, approval(detach));
+
+    expect(result).toMatchObject({ status: "detached", releasedGeneration: 1 });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    const snapshot = await connect.snapshot({});
+    expect(snapshot.agents[0]).toMatchObject({ attached: false, generation: 0 });
+  });
+
+  it("changes nothing when the owner says no", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    const denial = createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "deny", confirmationContext: "test", confirmedAt: new Date().toISOString() });
+    const result = await connect.apply(plan.planId, denial);
+
+    expect(result).toMatchObject({ status: "rejected", reason: "owner_denied" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+  });
+
+  it("answers a repeated apply with the outcome the first one had", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const confirmation = approval(plan);
+
+    const first = await connect.apply(plan.planId, confirmation);
+    const second = await connect.apply(plan.planId, confirmation);
+
+    expect(first).toMatchObject({ status: "applied", currentGeneration: 1 });
+    expect(second).toEqual(first);
+    expect(nextAttachmentGeneration(stage.owner.database, "test-agent")).toBe(2);
+  });
+});

@@ -6,7 +6,6 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { composeProductionHost, type ProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
-import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { requestStatus } from "../../packages/connect/src/internal/control/control-client.js";
@@ -50,7 +49,8 @@ describe("sole C0 composition path", () => {
       expect(host.database.schemaVersion).toBe(latestSchemaVersion);
       expect(host.database.path).toContain("connect.sqlite");
       await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).resolves.toEqual({ schema: "ConnectionPlanV1", planId: expect.any(String), status: "rejected", reason: "unsupported_in_c0" });
-      await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).rejects.toBeInstanceOf(C0BoundaryError);
+      // No agent adapter is registered yet, so there is no such agent to attach.
+      await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).resolves.toEqual({ schema: "AgentPlanV1", planId: expect.any(String), status: "rejected", reason: "invalid_command" });
       // An owner with nothing connected has no tool to call, and says so
       // rather than reaching out to find that out.
       await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).resolves.toMatchObject({ schema: "InvocationResultV1", status: "failed", reason: "stale_address" });
