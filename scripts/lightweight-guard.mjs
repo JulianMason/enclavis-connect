@@ -508,18 +508,21 @@ if (metadata) {
   // guard's comment at the manifest rules claims a rename cannot disguise a
   // forbidden crate.  That claim is true for the metadata rules and false for
   // the source rule.  Close the gap: assert that each plugin package appears in
-  // the resolved dependency set under a dependency key equal to its own package
+  // the package's declared dependency array (rootDeps, from cargo metadata,
+  // which reproduces the manifest unaltered) under a dependency key equal to its
+  // own package
   // name (dep.rename is null).  On its own this is not a shipping bypass: the
   // feature is still off by default, and with the feature on in a release build
   // the backstop still fires.  It becomes one when combined with Fix 1, 2 or 3.
   // Fix 5: check every matching entry, not just the first.  rootDeps.find
-  // returns the first match; if a plugin appears unrenamed in [dependencies]
-  // and renamed in [dev-dependencies], the rename is missed.  This is a false
-  // negative, not a shipping bypass, because dev-dependencies do not ship.
+  // returns the first match; the first match could be an unrenamed
+  // dev-dependency or target-specific entry while a later renamed normal entry
+  // is the shipping one, so stopping at the first match would miss the rename
+  // on exactly the entry that ships.
   for (const pluginName of ["tauri-plugin-wdio", "tauri-plugin-wdio-webdriver"]) {
     const deps = rootDeps.filter((d) => d.name === pluginName);
     if (!deps.length) {
-      fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} does not appear in the resolved dependency set; the source rule scans for the bare identifier derived from this package name, and an absent dependency makes the registration invisible`);
+      fail(`apps/desktop/src-tauri/Cargo.toml: ${pluginName} does not appear in the package's declared dependency array; the source rule scans for the bare identifier derived from this package name, and an absent dependency makes the registration invisible`);
     }
     for (const dep of deps) {
       if (dep.rename != null) {
@@ -609,107 +612,61 @@ if (metadata) {
   }
 }
 
-// Fix 1: ask cargo whether the backstop actually fires, instead of asking a
-// regular expression a question only the compiler can answer.  The text rules
-// below (/*, r#, stringify!, macro_rules!, the backstop attribute exactly once,
-// compile_error exactly once, the ::core::compile_error! adjacency) were each
-// defeated at least once: whitespace before the bang (stringify !, macro_rules !),
-// a #[cfg(any())] mod hiding the stacked attribute, extern crate self as core
-// plus a sibling #[macro_export] macro, and a Cargo dependency keyed
-// core = { package = "..." } that redirects ::core to a decoy crate.
-// Whitespace, token trees, cfg-disabled items, extern prelude replacement and
-// the manifest are five different mechanisms, and a text rule sees none of them.
+// Fix 1: ask cargo whether the backstop fires, instead of asking a regex a
+// question only the compiler can answer.  The text rules this replaces (/*,
+// r#, stringify!, macro_rules!, the backstop-attribute and compile_error
+// exactly-once, the ::core::compile_error! adjacency) were each defeated by
+// whitespace before the bang, a #[cfg(any())] mod, extern crate self as core
+// with a sibling #[macro_export] macro, or a core = { package = "..." } dep.
 //
 // The probe runs `cargo check --release --features wdio --offline` from
-// apps/desktop/src-tauri.  --offline matches the prerequisite the existing
-// `cargo metadata --offline --locked` call already imposes.  The guard passes
-// only if BOTH hold: the exit code is non-zero, AND stderr contains the exact
-// string `error: the wdio test feature must never be enabled in a non-debug
-// build`.  Exit code alone is not enough: deleting the wdio feature from the
-// manifest also gives a non-zero exit (cargo reports the feature is absent),
-// and an unrelated compile error gives a non-zero exit too; both must fail the
-// guard rather than satisfy it, and only the message assertion tells them from
-// a real backstop firing.
+// apps/desktop/src-tauri.  Pass only if BOTH hold: exit non-zero AND stderr
+// contains the exact `error: the wdio test feature must never be enabled in a
+// non-debug build`.  Exit code alone is not enough -- a deleted wdio feature or
+// an unrelated compile error is non-zero without that message.
 //
-// The probe has build prerequisites, and they are real.  In a fresh clone it
-// exited 101 twice, which looks like a pass both times, for the wrong reason
-// both times: run 1, empty target dir, 21 seconds, `failed to run custom build
-// command for enclavis-connect-desktop` / `resource path
-// binaries/connectd-aarch64-apple-darwin doesn't exist`; run 2, after copying
-// the 120 MB sidecar in, empty target dir, 21 seconds, `failed to run custom
-// build command` / `resource path LICENSE doesn't exist`.  tauri.conf.json:22
-// lists four bundle resources; the sidecar is gitignored at .gitignore:9 and
-// apps/desktop/src-tauri/LICENSE is gitignored and generated, so a clone has
-// neither.  Neither run reached the backstop at all.  This is the void-control
-// trap in its purest form: the exit code says failure while nothing was proven
-// about the backstop, and only the message assertion tells the difference.  An
-// exit-code-only probe would have reported both cold runs as a pass.  Keep this
-// example in mind whenever the probe is touched.
+// Void-control trap (why the message assertion is load-bearing): in a fresh
+// clone the probe exited 101 twice for the wrong reason -- a missing sidecar
+// (`binaries/connectd-aarch64-apple-darwin doesn't exist`, .gitignore:9) then a
+// missing generated LICENSE, both `failed to run custom build command` before
+// the backstop (tauri.conf.json:22 lists four gitignored bundle resources), so
+// an exit-code-only probe would have reported both as a pass.
 //
-// So handle the third outcome explicitly.  If stderr contains `doesn't exist`
-// for a resource path, or `failed to run custom build command`, the guard
-// reports the probe could not run and names the missing prerequisite, rather
-// than reporting either a pass or a backstop failure.  The probe must run after
-// the desktop build prerequisites exist.
-//
-// What the probe proves and what it does not.  It proves the backstop fires
-// for a release build with the feature on.  It does not prove anything about
-// the ordinary shipping build, which has the feature off; the environment and
-// manifest rules still carry that.  It says nothing about the registrations:
-// it runs with the feature on, where the gates are a separate question, and it
-// never runs the shipping configuration.  The registration rules below still
-// carry that.
+// If stderr contains `doesn't exist` or `failed to run custom build command`,
+// report the probe could not run and name the missing prerequisite (neither
+// pass nor backstop failure); the probe must run after the build prerequisites
+// exist.  It proves the backstop fires for a release build with the feature on;
+// it says nothing about the shipping build (feature off, carried by the
+// environment and manifest rules) or the registrations (carried by the rule
+// below).
 const BACKSTOP_MESSAGE = "error: the wdio test feature must never be enabled in a non-debug build";
 const probeResult = spawnSync("cargo", ["check", "--release", "--features", "wdio", "--offline"], { cwd: join(root, "apps/desktop/src-tauri"), encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
 const probeStderr = probeResult.stderr ?? "";
 const probeExit = probeResult.status;
 const probeMissingPrereqLine = probeStderr.split("\n").find((line) => /doesn't exist|failed to run custom build command/.test(line));
 if (probeMissingPrereqLine) {
-  fail(`apps/desktop/src-tauri: the compile-fail probe could not run; \`cargo check --release --features wdio --offline\` did not reach the backstop because a desktop build prerequisite is missing ("${probeMissingPrereqLine.trim()}"); the probe proves the backstop fires for a release build with the feature on, and it cannot report that here -- build the prerequisites first (the sidecar and generated resources listed in tauri.conf.json are gitignored, so a fresh clone does not have them)`);
+  fail(`apps/desktop/src-tauri: the compile-fail probe could not run; cargo check --release --features wdio --offline did not reach the backstop because a desktop build prerequisite is missing ("${probeMissingPrereqLine.trim()}"); build the prerequisites first (the sidecar and generated resources in tauri.conf.json are gitignored, so a fresh clone does not have them)`);
 } else if (probeExit !== 0 && probeStderr.includes(BACKSTOP_MESSAGE)) {
-  // The backstop fired: the release+feature-on build failed with the canonical
-  // message.  This is the only outcome that satisfies the probe.
+  // The backstop fired: the only outcome that satisfies the probe.
 } else {
-  fail(`apps/desktop/src-tauri: the compile-fail probe failed; \`cargo check --release --features wdio --offline\` did not fail with the backstop message (exit ${probeExit}, stderr did not contain "${BACKSTOP_MESSAGE}"). The probe proves the backstop fires for a release build with the feature on; a build that succeeds, or that fails for any other reason, means the backstop did not fire. The probe does not prove anything about the ordinary shipping build (feature off); the environment and manifest rules still carry that. First stderr error line: ${(probeStderr.split("\n").find((line) => line.startsWith("error")) || "<none>").trim()}`);
+  fail(`apps/desktop/src-tauri: the compile-fail probe failed; cargo check --release --features wdio --offline did not fail with the backstop message (exit ${probeExit}, stderr did not contain "${BACKSTOP_MESSAGE}"). The probe proves the backstop fires for a release build with the feature on; a build that succeeds or fails for any other reason means the backstop did not fire. It does not prove anything about the shipping build (feature off); the environment and manifest rules still carry that. First stderr error line: ${(probeStderr.split("\n").find((line) => line.startsWith("error")) || "<none>").trim()}`);
 }
 
-// Change 4: the guard protects a compile-time backstop it never reads.  No
-// other gate opens lib.rs, so deleting the backstop or removing a gate passed
-// every gate.  These two rules read the file directly.
+// The registration rule below reads lib.rs directly.  The probe above says
+// nothing about the registrations (it runs feature-on, never the shipping
+// build), so do not delete this rule on the strength of the probe.
 const libRs = read("apps/desktop/src-tauri/src/lib.rs");
 const libRsLines = libRs.split("\n");
-// Refuse four constructs lib.rs does not use, each of which can hold the
-// canonical backstop text while no backstop exists.  macro_rules! shadows the
-// built-in compile_error!; /* nests without depth; r# opens a raw string of any
-// hash count (r#", r##", ...) or a raw identifier (r#type); stringify! makes the
-// text a string argument to a no-op const.  Each refuses a legitimate Rust
-// construct, lib.rs uses none of them, and // comments are unaffected (they are
-// single-line and their leading // breaks the line-start regex).  Refusal is the
-// right direction because the guard stops having an opinion about where a block
-// comment or raw string ends, so every shape nobody has thought of is closed too.
-// The two-character sequence r# is refused, not the three-character r#": a raw
-// string may carry any number of hashes, and r##" does not contain r#".  A
-// zero-hash raw string r"..." needs no rule: it ends at the first " so it cannot
-// hold feature = "wdio".  The sibling file is never read for any of these: the
-// guard refuses the construct in this file's own text.
-if (/macro_rules!/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: macro_rules! is refused outright in this file; a local macro that shadows the built-in compile_error! expands to nothing, so the canonical compile_error! invocation compiles invisibly while the guard still finds the text; lib.rs contains zero occurrences of macro_rules! today, and a macro that shadows a built-in is exactly the construct a text rule cannot see through');
-if (/\/\*/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: block comments (/*) are refused outright in this file; a block comment nests without depth and can hold the canonical backstop text while no backstop exists; lib.rs contains zero occurrences of /* today, // comments are unaffected, and refusal is the right direction because the guard stops having an opinion about where a block comment ends');
-if (/r#/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: the two-character sequence r# is refused outright in this file; a raw string of any hash count (r#", r##", ...) or a raw identifier (r#type) can hold or name the canonical backstop text while no backstop exists; lib.rs contains zero occurrences of r# today; a zero-hash r"..." needs no rule because it ends at the first " and cannot hold feature = "wdio"; the two-character r# is refused, not the three-character r#", because r##" does not contain r#"');
-if (/stringify!/.test(libRs)) fail('apps/desktop/src-tauri/src/lib.rs: stringify! is refused outright in this file; a stringify! decoy makes the canonical backstop text a string argument to a no-op const while the guard still finds it; lib.rs contains zero occurrences of stringify! today');
-// Fix 2: the non-blank line immediately above the backstop attribute (and
-// above each gate) must not start with `#`, `/` or `*`, and must not end with
-// `]`.  This covers #[, # [, //, ///, /*, */, a block-comment body line
-// starting with `*`, and the closing `]` of a multi-line attribute, without
-// the guard reasoning about any of them.  The previous rule checked only `#[`
-// and was defeated by a // comment, a /// doc, a space in # [cfg(any())], and
-// a multi-line attribute -- each measured in a scratch crate where the
-// backstop was removed while the guard stayed clean.  Do not extend the rule
-// to skip comments (that models what Rust ignores, and the next spelling
-// wins); refuse the position instead.  This refuses a legitimate doc comment
-// above the backstop, because the guard cannot tell a comment that is only a
-// comment from one that hides an attribute above it.  The real file passes:
-// the line above the backstop is an include!(...) ending with `;`, and the
-// lines above the two gates are let-builder assignments ending with `;`.
+// Fix 2: the non-blank line immediately above each gate attribute must not
+// start with `#`, `/` or `*`, and must not end with `]` (covers #[, # [, //,
+// ///, /*, */, a `*` block-comment body, and the closing `]` of a multi-line
+// attribute).  The previous `#[`-only rule was defeated by a // comment, a ///
+// doc, a space in # [cfg(any())], and a multi-line attribute -- each measured
+// in a scratch crate where the registration was removed while the guard stayed
+// clean.  Refuse the position rather than modelling comments (the next spelling
+// wins); this refuses a legitimate doc comment above a gate, because the guard
+// cannot tell a plain comment from one hiding an attribute.  The real file
+// passes: the lines above the two gates are let-builder assignments ending `;`.
 const stackedAttributeAbove = (lines, index) => {
   for (let j = index - 1; j >= 0; j--) {
     const trimmed = lines[j].trim();
@@ -722,47 +679,6 @@ const stackedAttributeAbove = (lines, index) => {
   }
   return null;
 };
-// 4a: the backstop attribute #[cfg(all(feature = "wdio", not(debug_assertions)))]
-// must be present exactly once and immediately followed by ::core::compile_error!
-// on the next non-blank line.  not(debug_assertions) is the point.
-const backstopAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*feature\s*=\s*"wdio"\s*,\s*not\s*\(\s*debug_assertions\s*\)\s*\)\s*\)\s*\]\s*$/;
-// Fix 4: the backstop attribute must appear exactly once.  A decoy needs a
-// second occurrence for the guard to find first.
-const backstopAttrLines = [];
-for (let i = 0; i < libRsLines.length; i++) {
-  if (backstopAttr.test(libRsLines[i].trim())) backstopAttrLines.push(i);
-}
-if (backstopAttrLines.length !== 1) {
-  fail(`apps/desktop/src-tauri/src/lib.rs: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must appear exactly once in this file (found ${backstopAttrLines.length} at lines [${backstopAttrLines.map((i) => i + 1).join(", ")}]); a decoy needs a second occurrence for the guard to find first, so refusing any count other than one closes that hiding place; the release invariant loses its compile-time backstop without it`);
-} else {
-  const backstopAttrIndex = backstopAttrLines[0];
-  // Fix 2: see stackedAttributeAbove for the rule and reasoning.
-  const stackedBackstop = stackedAttributeAbove(libRsLines, backstopAttrIndex);
-  if (stackedBackstop) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the non-blank line immediately above the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute starts with '#', '/' or '*' or ends with ']' ('${stackedBackstop.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the compile_error! while the guard still finds the attribute and the backstop text), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
-  }
-  let nextNonBlank = -1;
-  for (let i = backstopAttrIndex + 1; i < libRsLines.length; i++) {
-    if (libRsLines[i].trim() !== "") { nextNonBlank = i; break; }
-  }
-  if (nextNonBlank === -1 || !/^\s*::core::compile_error!\s*\(/.test(libRsLines[nextNonBlank])) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by ::core::compile_error!; the release invariant loses its compile-time backstop without it`);
-  }
-}
-// Fix 1: compile_error must appear exactly once in this file, at the canonical
-// backstop line.  ::core::compile_error! resolves to the built-in and ignores
-// any use import, so the import needed to shadow it cannot be written without
-// this rule seeing it.  The sibling file is never read, and that is the point:
-// the guard refuses the construct in this file's own text rather than scanning
-// another file for a macro definition.  One occurrence today; the rule costs
-// nothing.
-const compileErrorLines = [];
-for (let i = 0; i < libRsLines.length; i++) {
-  if (/\bcompile_error\b/.test(libRsLines[i])) compileErrorLines.push(i + 1);
-}
-if (compileErrorLines.length !== 1) {
-  fail(`apps/desktop/src-tauri/src/lib.rs: compile_error must appear exactly once in this file (found ${compileErrorLines.length} at lines [${compileErrorLines.join(", ")}]); the path-qualified ::core::compile_error! resolves to the built-in and ignores any use import, so the import needed to shadow it cannot be written without this rule seeing it; the sibling file is never read, and that is the point -- the guard refuses the construct in this file's own text rather than scanning another file for a macro definition`);
-}
 // 4b: this is a canonical-text policy over the source of one file, not proof
 // that no ungated use of tauri_plugin_wdio or tauri_plugin_wdio_webdriver
 // exists.  Every line matching the bare identifier
@@ -784,18 +700,18 @@ if (compileErrorLines.length !== 1) {
 // string containing the identifier, a use inside a gated mod, a reordered
 // all(...), and an attribute or comment placed between the cfg and the item.
 // Widening towards real Rust syntax would mean a parser, and this guard's
-// whole shape is the opposite decision.  Fix 2: the non-blank line
-// immediately above each gate attribute must not start with `#`, `/` or `*`,
-// and must not end with `]`, for the same reason as the backstop: a stacked
-// cfg attribute such as #[cfg(any())] disables the item while the guard still
-// finds the gate and the registration text.  A reviewer raised a gated alias
-// import with an ungated call as a possible hole (use
-// tauri_plugin_wdio::init as wdio_init; then wdio_init()).  In the shipping
-// configuration, --release with the feature off, it fails: error[E0425],
-// cargo exit 101.  The alias cannot ship silently, but the mechanism is not
-// that the import is compiled out with it: the guard catches it because the use
-// line contains tauri_plugin_wdio and fails the canonical-line check below.
-// The rule does not need to see this case.
+// whole shape is the opposite decision.  Fix 2: the non-blank line above each
+// gate attribute must not start with `#`, `/` or `*` or end with `]` -- a
+// stacked #[cfg(any())] disables the item while the guard still finds the gate
+// and registration text.  A reviewer raised a gated alias import with an
+// ungated call (use tauri_plugin_wdio::init as wdio_init; then wdio_init()).
+// Two independent facts close it: in an ordinary release build (feature off)
+// the gated import is compiled out, so the ungated call fails error[E0425]
+// (cargo exit 101); and the guard separately rejects the use line because it
+// contains tauri_plugin_wdio and fails the canonical-line check below.  The
+// earlier wording framed the compiled-out import as the guard's mechanism --
+// the wrong mechanism (the guard reads text), though it is the real cause of
+// the E0425.  Both hold, independently.
 const gateAttr = /^#\[\s*cfg\s*\(\s*all\s*\(\s*debug_assertions\s*,\s*feature\s*=\s*"wdio"\s*\)\s*\)\s*\]\s*$/;
 const canonicalRegistrationLines = new Set([
   "let builder = builder.plugin(tauri_plugin_wdio::init());",
