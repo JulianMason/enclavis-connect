@@ -24,7 +24,12 @@ export interface McpAnswer {
   readonly value?: unknown;
 }
 
-interface Named { readonly name: string; readonly item: ResourceSummaryV1 }
+/** All a name needs to know about a tool: which source offers it, and what that source calls it. */
+export interface ToolAddressed {
+  readonly address: { readonly connectionId: string; readonly operationKey: string };
+}
+
+interface Named<T> { readonly name: string; readonly item: T }
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -40,7 +45,7 @@ const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/
  * connection's identifier joins both of them: a name that reads badly still
  * reaches its tool, and a tool with no name reaches nothing.
  */
-const sourcePrefixes = (items: readonly ResourceSummaryV1[], sourceNames: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
+const sourcePrefixes = (items: readonly ToolAddressed[], sourceNames: ReadonlyMap<string, string>): ReadonlyMap<string, string> => {
   const sharing = new Map<string, Set<string>>();
   for (const item of items) {
     const id = item.address.connectionId;
@@ -54,6 +59,9 @@ const sourcePrefixes = (items: readonly ResourceSummaryV1[], sourceNames: Readon
   return prefixes;
 };
 
+/** A name an agent's client is able to send. */
+const nameable = (candidate: string): boolean => /^[A-Za-z0-9_-]+$/.test(candidate) && candidate.length <= maximumToolNameLength;
+
 /**
  * The name each tool answers to here.
  *
@@ -65,28 +73,52 @@ const sourcePrefixes = (items: readonly ResourceSummaryV1[], sourceNames: Readon
  * The source is what qualifies them, never the tool's own display name. Two
  * sources offering the same tool give it the same display name, so that name
  * separates nothing, and one of the two would answer to nothing at all.
+ *
+ * Two promises hold whatever the tools are called. Every tool gets a name: a
+ * last resort name reads poorly, but the listing carries the tool's own title
+ * and description beside it, and a poorly reading name still reaches its tool
+ * while a missing one reaches nothing. And the same set of tools gets the same
+ * names every time, whatever order they arrived in, so a name an agent listed
+ * still reaches the tool it listed when the agent calls it.
  */
-export const agentToolNames = (items: readonly ResourceSummaryV1[], sourceNames: ReadonlyMap<string, string>): readonly Named[] => {
-  const count = new Map<string, number>();
-  for (const item of items) count.set(item.address.operationKey, (count.get(item.address.operationKey) ?? 0) + 1);
+export const agentToolNames = <T extends ToolAddressed>(items: readonly T[], sourceNames: ReadonlyMap<string, string>): readonly Named<T>[] => {
+  // Named in a settled order, so the same set of tools is named the same way
+  // however the catalogue handed it over. The names are decided here; the agent
+  // is still shown the tools in the order they arrived.
+  const order = items.map((_, slot) => slot).sort((left, right) =>
+    items[left].address.connectionId.localeCompare(items[right].address.connectionId)
+    || items[left].address.operationKey.localeCompare(items[right].address.operationKey)
+    || left - right);
+  const offering = new Map<string, Set<string>>();
+  for (const item of items) {
+    const sources = offering.get(item.address.operationKey) ?? new Set<string>();
+    sources.add(item.address.connectionId);
+    offering.set(item.address.operationKey, sources);
+  }
   const prefixes = sourcePrefixes(items, sourceNames);
   const used = new Set<string>();
-  const named: Named[] = [];
-  for (const item of items) {
+  // The last resort. Numbered rather than named, and always a number nothing
+  // else has taken, so there is one of these free for every tool left to name.
+  let seat = 0;
+  const freeSeat = (): string => {
+    while (used.has(`tool-${seat.toString(36)}`)) seat += 1;
+    return `tool-${seat.toString(36)}`;
+  };
+  const names: string[] = [];
+  for (const slot of order) {
+    const item = items[slot];
     const plain = item.address.operationKey;
     const qualified = `${prefixes.get(item.address.connectionId) ?? "source"}__${plain}`;
     // The plain name where it is the only one of its name, its source's name
     // where it is not, and the connection's own identifier where even that is
-    // taken. A name that reads badly still reaches its tool, and a name an
-    // agent cannot send is worse than one that reads badly, so a name the
-    // protocol cannot carry is the only reason left to pass a tool over.
-    const name = [(count.get(plain) ?? 0) > 1 ? qualified : plain, qualified, `${item.address.connectionId}__${plain}`]
-      .find((candidate) => /^[A-Za-z0-9_-]+$/.test(candidate) && candidate.length <= maximumToolNameLength && !used.has(candidate));
-    if (name === undefined) continue;
+    // taken. Where none of the three can be sent or none is free, a numbered
+    // name, because a tool an agent cannot reach is the one outcome ruled out.
+    const name = [(offering.get(plain)?.size ?? 0) > 1 ? qualified : plain, qualified, `${item.address.connectionId}__${plain}`]
+      .find((candidate) => nameable(candidate) && !used.has(candidate)) ?? freeSeat();
     used.add(name);
-    named.push({ name, item });
+    names[slot] = name;
   }
-  return named;
+  return items.map((item, slot) => ({ name: names[slot], item }));
 };
 
 /** How many pages of tools this surface will follow before it says it cannot finish. */

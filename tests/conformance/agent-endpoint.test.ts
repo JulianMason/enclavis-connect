@@ -409,6 +409,36 @@ describe("the endpoint an agent talks to", () => {
     expect(named.map((one) => one.item.address.connectionId)).toEqual(["connection-a", "connection-b", "connection-b"]);
   });
 
+  it("still names a tool whose every obvious name is taken", () => {
+    // The first tool is called what the third tool's qualified name would be,
+    // and the second is called what the third's connection qualified name would
+    // be. Every candidate for the third tool is gone.
+    const items = [
+      tool("connection-x", "red__echo", "Echo Tool"),
+      tool("connection-b", "connection-b__echo", "Echo Tool"),
+      tool("connection-b", "echo", "Echo Tool"),
+      tool("connection-c", "echo", "Echo Tool"),
+    ];
+    const named = agentToolNames(items, new Map([["connection-b", "Red"], ["connection-c", "Blue"], ["connection-x", "Green"]]));
+
+    expect(named).toHaveLength(4);
+    // Every name is different, so no call can reach a tool it did not name.
+    expect(new Set(named.map((one) => one.name)).size).toBe(4);
+    for (const one of named) expect(one.name).toMatch(/^[A-Za-z0-9_-]+$/);
+  });
+
+  it("names the same tools the same way whatever order they arrive in", () => {
+    const items = [tool("connection-a", "echo", "Echo Tool"), tool("connection-b", "echo", "Echo Tool"), tool("connection-b", "add", "Add Tool"), tool("connection-c", "echo", "Echo Tool")];
+    const sources = new Map([["connection-a", "Everything"], ["connection-b", "Everything"], ["connection-c", "Blue"]]);
+    const naming = (order: readonly ResourceSummaryV1[]): ReadonlyMap<string, string> =>
+      new Map(agentToolNames(order, sources).map((one) => [`${one.item.address.connectionId}/${one.item.address.operationKey}`, one.name]));
+
+    // A tool an agent listed must still reach that tool when the agent calls it,
+    // however the catalogue happened to hand the list over that time.
+    expect(naming([...items].reverse())).toEqual(naming(items));
+    expect(naming([items[2], items[0], items[3], items[1]])).toEqual(naming(items));
+  });
+
   it("tells two sources apart even where the owner gave them one name", () => {
     const items = [tool("connection-a", "echo", "Echo Tool"), tool("connection-b", "echo", "Echo Tool")];
     const named = agentToolNames(items, new Map([["connection-a", "Everything"], ["connection-b", "Everything"]]));

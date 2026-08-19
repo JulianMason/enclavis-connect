@@ -17,6 +17,7 @@ import type {
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { grantLifetimeMs, type GrantRegister } from "../internal/agents/grants.js";
+import { agentToolNames } from "../internal/agents/mcp-resource.js";
 import {
   findAttachmentByPlan,
   findLiveAttachment,
@@ -32,7 +33,7 @@ import {
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
 import { listCatalogueModels } from "../internal/persistence/model-connection-store.js";
-import { listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
+import { listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
 
 /**
  * The one attachment transition.
@@ -249,11 +250,17 @@ export const createLocalAgentAccess = ({
    */
   const surfaceNow = (): ConnectSurfaceV1 | undefined => {
     const model = listCatalogueModels(database)[0];
-    const tool = listCatalogueTools(database)[0];
+    // The check asks the agent to call one tool by name, so the name has to be
+    // the one the tool answers to. That is decided by the namer the tool
+    // surface itself uses: a key taken straight from the catalogue names
+    // nothing as soon as two sources offer a tool of the same name, and a
+    // working attachment would then fail its own check.
+    const sourceNames = new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
+    const tool = agentToolNames(listCatalogueTools(database).map((row) => ({ address: { connectionId: row.connectionId, operationKey: row.operationKey } })), sourceNames)[0];
     if (model === undefined || tool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: tool.operationKey };
+    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: tool.name };
   };
 
   /**

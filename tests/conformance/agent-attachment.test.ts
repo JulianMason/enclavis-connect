@@ -150,7 +150,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
 };
 
 /** One owner with a connected model, a connected tool source and a running endpoint. */
-const world = async () => {
+const world = async (options: { readonly twinSource?: boolean } = {}) => {
   const addresses = await upstreams();
   const directory = mkdtempSync(join(tmpdir(), "connect-attach-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -176,6 +176,19 @@ const world = async () => {
     { connectionId: "tools-1", connectionGeneration: 1, operationKey: "shout", label: "Shout", description: "Says it back loudly", inputSchema: JSON.stringify({ type: "object" }) },
   ], at);
   settleStagedToolConnection(owner.database, "tools-1", at);
+  // A second source offering a tool of the same name. This is the ordinary case
+  // once an owner connects more than one source, not an exotic one.
+  if (options.twinSource === true) {
+    insertStagedToolConnection(owner.database, {
+      connectionId: "tools-2", protocol: "mcp", source: `${addresses.tools}?second=1`, label: "Other tool source", enabled: true, generation: 1,
+      lifecycleState: "staging", credentialKind: "none", credentialLocator: undefined,
+      accountLabel: undefined, planId: "tool-plan-2", planDigest: "c".repeat(64), revision: 3,
+    }, at);
+    replaceCatalogueTools(owner.database, "tools-2", [
+      { connectionId: "tools-2", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) },
+    ], at);
+    settleStagedToolConnection(owner.database, "tools-2", at);
+  }
   const credentials: CredentialStore = {
     put: async () => undefined,
     read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
@@ -230,6 +243,20 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1 }]);
+  });
+
+  it("checks the attach against the name the tool actually answers to", async () => {
+    // Two sources offer a tool called echo, so neither answers to the plain
+    // name any more. An attach that asked the agent for the plain name would
+    // fail against a working agent, a working endpoint and a working tool.
+    const stage = await world({ twinSource: true });
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const result = await connect.apply(plan.planId, approval(plan));
+    expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    // The name written into the agent's file is the qualified one, because that
+    // is the only name that reaches this tool.
+    expect(readFileSync(stage.configPath, "utf8")).toContain("tool = \"test-tool-source__echo\"");
   });
 
   it("does not attach an agent whose canary says it worked without calling Connect", async () => {
