@@ -14,6 +14,7 @@ import { startBrowserServer, type BrowserServer } from "../control/browser-serve
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
+import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -48,7 +49,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     credentials,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database });
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
   // Grants live in this process only, so every one of them dies with it. That
@@ -58,7 +59,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, grants });
+    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue });
     browser = await startBrowserServer(projection, database, connections, agent);
     control = await startControlServer({ projection, database, browser, connections, agent, grants });
   } catch (error) {

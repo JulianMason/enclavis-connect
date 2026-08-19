@@ -3,17 +3,20 @@ import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { sendOutbound } from "../upstream/http-request.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import { answerMcpMessage, mcpProtocolVersion } from "./mcp-resource.js";
 import type { GrantRegister } from "./grants.js";
 
 /**
- * The model endpoint an attached agent talks to.
+ * The endpoint an attached agent talks to.
  *
- * It speaks the OpenAI shape, because that is what the agents this product
- * attaches already speak. It binds loopback only, it answers nothing without a
- * live grant, and it is the only place an upstream key is added to a call. The
- * agent sends its short lived grant; Connect sends the owner's key. That
- * exchange is the whole point of this endpoint: the key never reaches an agent's
- * configuration, its prompts or its logs.
+ * One address carries both authorities an agent needs: the models, in the
+ * OpenAI shape those agents already speak, and the tools, as one MCP server.
+ * It binds loopback only, it answers nothing without a live grant, and it is
+ * the only place an upstream key is added to a call. The agent sends its short
+ * lived grant; Connect sends the owner's key. That exchange is the whole point
+ * of this endpoint: the key never reaches an agent's configuration, its prompts
+ * or its logs.
  */
 export interface ModelEndpoint {
   readonly origin: string;
@@ -24,7 +27,13 @@ export interface ModelEndpointOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly grants: GrantRegister;
+  readonly catalogue: Catalogue;
 }
+
+/** The one tool address. An agent's configuration names this and nothing else. */
+const toolPath = "/mcp";
+/** Where a caller with no pass is told how to get one. Public by design: it holds no secret. */
+const discoveryPaths = new Set(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]);
 
 const maximumRequestBytes = 1024 * 1024;
 const maximumAnswerBytes = 8 * 1024 * 1024;
@@ -91,7 +100,7 @@ interface Relay {
   chunk(text: string): void;
 }
 
-export const startModelEndpoint = async ({ database, credentials, grants }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, grants, catalogue }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
 
   /** The settled connection that serves this model, and the model's own name. */
@@ -155,7 +164,45 @@ export const startModelEndpoint = async ({ database, credentials, grants }: Mode
       // browser that resolves some other name to this port is not this endpoint.
       if (request.headers.host !== new URL(origin).host) { send(response, 400, failure("This is not the address Connect serves.", "invalid_host")); return; }
       const path = new URL(request.url ?? "/", origin).pathname;
-      if (!grants.holds(bearer(request))) { send(response, 401, failure("This request carried no live Connect grant.", "invalid_grant")); return; }
+
+      // How to get a pass is not itself a secret, and a caller who cannot ask
+      // has no way to start.
+      if (discoveryPaths.has(path) && request.method === "GET") {
+        send(response, 200, {
+          resource: `${origin}${toolPath}`,
+          resource_name: "Enclavis Connect",
+          bearer_methods_supported: ["header"],
+          authorization_servers: [],
+          // The pass comes from the owner's own machine, over the control
+          // socket only they can reach. There is no authorization server.
+          token_command: "enclavis-connect token",
+        });
+        return;
+      }
+
+      if (!grants.holds(bearer(request))) {
+        // A tool client is told where to ask, in the words its protocol uses.
+        const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
+        const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
+        response.writeHead(401, { ...headers, ...advertise, "content-length": Buffer.byteLength(body) });
+        response.end(body);
+        return;
+      }
+
+      if (path === toolPath && request.method === "POST") {
+        let message: unknown;
+        try { message = JSON.parse(await readBody(request)) as unknown; }
+        catch { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Connect could not read that message." } }); return; }
+        // Every agent at this address is one caller for now. Telling them apart
+        // is the attachment's job, and no part of a pass belongs in a call's
+        // stored identity.
+        const answer = await answerMcpMessage(catalogue, "local-agent", message);
+        if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
+        const body = JSON.stringify(answer.value);
+        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
+        response.end(body);
+        return;
+      }
 
       if (path === "/v1/models" && request.method === "GET") {
         const models = listCatalogueModels(database).map((row) => ({ id: row.operationKey, object: "model", owned_by: "enclavis-connect" }));

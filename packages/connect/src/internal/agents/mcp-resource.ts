@@ -1,0 +1,137 @@
+import type { Catalogue } from "../../catalogue/index.js";
+import type { ResourceAddressV1, ResourceSummaryV1 } from "../../contracts/types.js";
+
+/**
+ * The one tool address an attached agent points at.
+ *
+ * An agent already knows how to speak MCP, so Connect answers as one server
+ * holding every tool the owner has connected. The agent's configuration names
+ * this address and nothing else: adding or removing a source behind it changes
+ * what the agent can do without rewriting a line of that configuration.
+ *
+ * This speaks streamable HTTP without a session. There is one address, one
+ * message per POST, and no state to carry between calls, so there is no session
+ * to expire, leak or confuse after a restart.
+ */
+export const mcpProtocolVersion = "2025-06-18";
+const serverName = "Enclavis Connect";
+const serverVersion = "0.1.0";
+const maximumToolNameLength = 128;
+
+export interface McpAnswer {
+  readonly status: number;
+  /** Nothing to say. A notification is acknowledged and that is all. */
+  readonly value?: unknown;
+}
+
+interface Named { readonly name: string; readonly item: ResourceSummaryV1 }
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+/** Everything outside the character set an agent may use in a tool name. */
+const slug = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+
+/**
+ * The name each tool answers to here.
+ *
+ * A tool keeps the name its own source gave it, because that is the name the
+ * agent's training and the owner's documentation both use. Two sources offering
+ * the same name is the one case that cannot stand, so in that case, and only
+ * then, both are qualified by their source.
+ */
+export const agentToolNames = (items: readonly ResourceSummaryV1[]): readonly Named[] => {
+  const count = new Map<string, number>();
+  for (const item of items) count.set(item.address.operationKey, (count.get(item.address.operationKey) ?? 0) + 1);
+  const used = new Set<string>();
+  const named: Named[] = [];
+  for (const item of items) {
+    const plain = item.address.operationKey;
+    const name = (count.get(plain) ?? 0) > 1 ? `${slug(item.label)}__${plain}` : plain;
+    // A name an agent cannot send is worse than a tool it cannot see, and a
+    // second tool answering to a name already taken would route calls to the
+    // wrong source.
+    if (!/^[A-Za-z0-9_-]+$/.test(name) || name.length > maximumToolNameLength || used.has(name)) continue;
+    used.add(name);
+    named.push({ name, item });
+  }
+  return named;
+};
+
+const error = (id: unknown, code: number, message: string): McpAnswer =>
+  ({ status: 200, value: { jsonrpc: "2.0", id: id ?? null, error: { code, message } } });
+
+const result = (id: unknown, value: Record<string, unknown>): McpAnswer =>
+  ({ status: 200, value: { jsonrpc: "2.0", id: id ?? null, result: value } });
+
+/** A message an agent could not have meant, answered as text it can act on. */
+const toolTrouble = (id: unknown, message: string): McpAnswer =>
+  result(id, { content: [{ type: "text", text: message }], isError: true });
+
+export const answerMcpMessage = async (catalogue: Catalogue, attachmentId: string, message: unknown): Promise<McpAnswer> => {
+  const envelope = asRecord(message);
+  if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
+  const id = envelope.id;
+  const method = envelope.method;
+  const params = asRecord(envelope.params) ?? {};
+
+  if (method === "initialize") {
+    // The version the agent asked for is answered with the one this server
+    // speaks. An agent that cannot speak it will say so and stop.
+    return result(id, { protocolVersion: mcpProtocolVersion, capabilities: { tools: { listChanged: false } }, serverInfo: { name: serverName, version: serverVersion } });
+  }
+  // A notification carries no identifier and expects no answer.
+  if (id === undefined || id === null) return { status: 202 };
+  if (method === "ping") return result(id, {});
+
+  if (method === "tools/list") {
+    const page = await catalogue.search({ resourceKind: "tool" });
+    const tools = [];
+    for (const { name, item } of agentToolNames(page.items)) {
+      const described = await catalogue.describe(item.address, page.authorityRevision);
+      if (described.status !== "available") continue;
+      tools.push({ name, title: item.label, description: item.description, inputSchema: described.inputSchema });
+    }
+    return result(id, { tools, nextCursor: undefined });
+  }
+
+  if (method === "tools/call") {
+    const asked = typeof params.name === "string" ? params.name : undefined;
+    const input = asRecord(params.arguments) ?? {};
+    if (asked === undefined) return error(id, -32602, "Name the tool to call.");
+    const page = await catalogue.search({ resourceKind: "tool" });
+    const found = agentToolNames(page.items).find((one) => one.name === asked);
+    if (found === undefined) return error(id, -32602, `No connected tool is named ${asked}.`);
+    const address: ResourceAddressV1 = found.item.address;
+    const outcome = await catalogue.invoke({
+      schema: "InvocationRequestV1",
+      // The agent's own identifier for this call, where it gave one. Two calls
+      // with the same identifier and the same content are the same call.
+      clientRequestId: typeof id === "string" || typeof id === "number" ? `mcp-${String(id)}` : "mcp",
+      attachmentId,
+      address,
+      catalogueRevision: page.authorityRevision,
+      input,
+    });
+    if (outcome.status === "completed") {
+      if (outcome.output.kind !== "inline_json") return toolTrouble(id, "The tool answered with something too large to return here.");
+      const answered = asRecord(JSON.parse(outcome.output.canonicalJson));
+      // What the source said is passed on as it said it.
+      return answered === undefined ? toolTrouble(id, "The tool answered with something this address cannot pass on.") : result(id, answered);
+    }
+    if (outcome.status === "effect_unknown") {
+      // The most dangerous answer to get wrong. An agent told "failed" will try
+      // again, and the tool may have already done what it was asked.
+      return toolTrouble(id, "The call was sent and the answer was lost. It may have run. Check before asking again.");
+    }
+    // Nothing here waits for the owner yet. When it does, this is where the
+    // agent learns it is waiting rather than being told the call failed.
+    if (outcome.status === "continuation") return toolTrouble(id, "This call is waiting for the owner to decide in Connect.");
+    if (outcome.reason === "permission_denied") return error(id, -32001, outcome.message);
+    if (outcome.reason === "stale_address") return error(id, -32002, `${outcome.message} Ask for the tool list again.`);
+    if (outcome.reason === "invalid_request") return error(id, -32602, outcome.message);
+    return toolTrouble(id, outcome.message);
+  }
+
+  return error(id, -32601, `Connect does not answer ${method}.`);
+};

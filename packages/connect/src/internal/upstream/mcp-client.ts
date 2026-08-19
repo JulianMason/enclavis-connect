@@ -168,31 +168,43 @@ const readTool = (value: unknown): McpToolDescriptor | undefined => {
   };
 };
 
+/**
+ * Opens one conversation: the greeting, the agreement and the acknowledgement.
+ *
+ * Both readers below start here, because a server may refuse work until it has
+ * heard all three, and because a server that does not agree a protocol version
+ * this client speaks is not a source Connect can use.
+ */
+const openConversation = async (talk: Conversation): Promise<{ readonly serverLabel: string; readonly negotiated: string } | undefined> => {
+  const opening = await ask(talk, 1, "initialize", {
+    protocolVersion: clientProtocolVersion,
+    capabilities: {},
+    clientInfo: { name: "Enclavis Connect", version: "0.1.0" },
+  });
+  if (opening === undefined) return undefined;
+  const negotiated = text(opening.protocolVersion);
+  if (negotiated === undefined || !supportedProtocolVersions.has(negotiated)) return undefined;
+  // A tool source says it serves tools. Without that, and without a server
+  // naming itself, the address has not proved it is one.
+  const capabilities = asRecord(opening.capabilities);
+  if (capabilities === undefined || asRecord(capabilities.tools) === undefined) return undefined;
+  const serverLabel = text(asRecord(opening.serverInfo)?.name);
+  if (serverLabel === undefined) return undefined;
+  talk.negotiatedVersion = negotiated;
+  // The server is told the opening is complete before it is asked anything
+  // else. A server is within its rights to refuse work until it hears this.
+  const acknowledged = await post(talk, { jsonrpc: "2.0", method: "notifications/initialized" });
+  if (acknowledged.status < 200 || acknowledged.status > 299) return undefined;
+  return { serverLabel, negotiated };
+};
+
 export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
   discoverTools: async (source, secret) => {
     const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
     try {
-      const opening = await ask(talk, 1, "initialize", {
-        protocolVersion: clientProtocolVersion,
-        capabilities: {},
-        clientInfo: { name: "Enclavis Connect", version: "0.1.0" },
-      });
-      if (opening === undefined) return undefined;
-      const negotiated = text(opening.protocolVersion);
-      if (negotiated === undefined || !supportedProtocolVersions.has(negotiated)) return undefined;
-      // A tool source says it serves tools. Without that, and without a server
-      // naming itself, the address has not proved it is one.
-      const capabilities = asRecord(opening.capabilities);
-      if (capabilities === undefined || asRecord(capabilities.tools) === undefined) return undefined;
-      const serverName = text(asRecord(opening.serverInfo)?.name);
-      if (serverName === undefined) return undefined;
-      talk.negotiatedVersion = negotiated;
-      const serverLabel = serverName;
-
-      // The server is told the opening is complete before it is asked anything
-      // else. A server within its rights to refuse work until it hears this.
-      const acknowledged = await post(talk, { jsonrpc: "2.0", method: "notifications/initialized" });
-      if (acknowledged.status < 200 || acknowledged.status > 299) return undefined;
+      const opened = await openConversation(talk);
+      if (opened === undefined) return undefined;
+      const { serverLabel, negotiated } = opened;
 
       const tools: McpToolDescriptor[] = [];
       let cursor: string | undefined;
@@ -218,5 +230,86 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
     } catch {
       return undefined;
     }
+  },
+});
+
+/**
+ * What one tool call did, as far as Connect can honestly tell.
+ *
+ * `answered` and `refused` are both facts: the server spoke. `unreachable`
+ * means the call never left this machine's reach, so nothing ran. `uncertain`
+ * means the request went out and the answer was lost, so the tool may have run
+ * and may have changed something. Connect never turns that into either of the
+ * other three, because a caller told "failed" will try again.
+ */
+export type ToolCallResult =
+  | { readonly outcome: "answered"; readonly result: Readonly<Record<string, unknown>> }
+  | { readonly outcome: "refused"; readonly message: string }
+  | { readonly outcome: "unreachable"; readonly message: string }
+  | { readonly outcome: "uncertain"; readonly message: string };
+
+export interface ToolCallChannel {
+  callTool(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>): Promise<ToolCallResult>;
+}
+
+const toolCallTimeoutMs = 60_000;
+
+/** Errors that prove the request never arrived, so nothing upstream ran. */
+const neverArrived = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "EHOSTUNREACH", "ENETUNREACH", "ECONNABORTED"]);
+
+const failureOf = (error: unknown): ToolCallResult => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const message = error instanceof Error ? error.message : "the tool source could not be called";
+  return code !== undefined && neverArrived.has(code)
+    ? { outcome: "unreachable", message }
+    : { outcome: "uncertain", message };
+};
+
+export const createHttpToolCallChannel = (): ToolCallChannel => ({
+  callTool: async (source, secret, operationKey, input) => {
+    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion };
+    // The conversation is opened for each call rather than kept. Nothing has
+    // run at this point, so a failure here is still a failure before effect.
+    try {
+      if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
+    } catch (error) {
+      return failureOf(error);
+    }
+    const id = 2;
+    let response: OutboundResponse;
+    try {
+      response = await sendOutbound({
+        url: talk.source,
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json, text/event-stream",
+          "mcp-protocol-version": talk.negotiatedVersion,
+          ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }),
+          ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: operationKey, arguments: input } }),
+        timeoutMs: toolCallTimeoutMs,
+        maximumBytes: maximumAnswerBytes,
+        complete: answerDelivered(id),
+      });
+    } catch (error) {
+      // The request was written. Whether the tool ran is now unknowable from
+      // here, and a lost answer is not a refusal.
+      return failureOf(error);
+    }
+    // A server that turned the call down said so. A server that broke may have
+    // run it first, so those two statuses are not the same answer.
+    if (response.status >= 400 && response.status < 500) return { outcome: "refused", message: `the tool source answered ${response.status}` };
+    if (response.status < 200 || response.status > 299) return { outcome: "uncertain", message: `the tool source answered ${response.status}` };
+    const envelope = answerFor(response, id);
+    if (envelope === undefined || envelope.jsonrpc !== "2.0") return { outcome: "uncertain", message: "the tool source did not answer this call" };
+    if (envelope.error !== undefined) {
+      const error = asRecord(envelope.error);
+      return { outcome: "refused", message: text(error?.message) ?? "the tool source refused this call" };
+    }
+    const result = asRecord(envelope.result);
+    if (result === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
+    return { outcome: "answered", result };
   },
 });

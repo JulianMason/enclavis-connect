@@ -51,7 +51,9 @@ describe("sole C0 composition path", () => {
       expect(host.database.path).toContain("connect.sqlite");
       await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).resolves.toEqual({ schema: "ConnectionPlanV1", planId: expect.any(String), status: "rejected", reason: "unsupported_in_c0" });
       await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).rejects.toBeInstanceOf(C0BoundaryError);
-      await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).rejects.toBeInstanceOf(C0BoundaryError);
+      // An owner with nothing connected has no tool to call, and says so
+      // rather than reaching out to find that out.
+      await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).resolves.toMatchObject({ schema: "InvocationResultV1", status: "failed", reason: "stale_address" });
     } finally {
       await host.close();
     }
