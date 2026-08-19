@@ -200,10 +200,17 @@ export const startControlServer = async ({
   return {
     socketPath,
     server,
-    close: () => new Promise<void>((resolve, reject) => server.close((error) => {
-      if (error) { reject(error); return; }
-      if (existsSync(socketPath)) unlinkSync(socketPath);
-      resolve();
-    })),
+    // A held pass is an open connection that never ends by itself, so waiting
+    // for it would mean the daemon never stops when the owner asks it to. Every
+    // pass ends when the daemon does, so the connections carrying them end here
+    // too.
+    close: () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections();
+      server.close((error) => {
+        if (error) { reject(error); return; }
+        if (existsSync(socketPath)) unlinkSync(socketPath);
+        resolve();
+      });
+    }),
   };
 };

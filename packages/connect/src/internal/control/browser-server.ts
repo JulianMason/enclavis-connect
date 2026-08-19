@@ -187,6 +187,9 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (receipt.expiresAt <= Date.now()) { receipts.delete(ticketSha256); return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "expired", session_issued: false }; }
       return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: receipt.redeemed_at ? "redeemed" : "pending", issued_at: receipt.issued_at, ...(receipt.redeemed_at ? { redeemed_at: receipt.redeemed_at } : {}), session_issued: receipt.session_issued };
     },
-    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.close((error) => error ? reject(error) : resolve()); }),
+    // The window polls, so there is nearly always a connection open. Waiting for
+    // it to close by itself would keep the daemon serving after the owner asked
+    // it to stop.
+    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.closeAllConnections(); server.close((error) => error ? reject(error) : resolve()); }),
   };
 };

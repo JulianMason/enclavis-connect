@@ -231,8 +231,8 @@ describe("a pass belongs to one agent", () => {
     const empty = {} as never;
     const grants = createGrantRegister();
     const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
-    cleanup.push(async () => { await control.close(); rmSync(home, { recursive: true, force: true }); });
-    return { socketPath, grants };
+    cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
+    return { socketPath, grants, control };
   };
 
   const asked = (socketPath: string, path: string): Promise<{ readonly status: number; readonly body: string }> =>
@@ -256,6 +256,28 @@ describe("a pass belongs to one agent", () => {
     expect(await asked(socketPath, "/v1/control/grants?agent=not-an-agent")).toMatchObject({ status: 400 });
     expect(await asked(socketPath, "/v1/control/grants/session")).toMatchObject({ status: 400 });
     expect(await asked(socketPath, "/v1/control/grants/session?agent=not-an-agent")).toMatchObject({ status: 400 });
+  });
+
+  it("stops when the owner asks, while an agent still holds a pass open", async () => {
+    const { socketPath, control } = await served();
+
+    // A held pass is a connection that stays open for as long as the agent
+    // runs. Stopping must not wait for it: the owner asked the daemon to stop.
+    const holding = new Promise<void>((resolve, reject) => {
+      const call = httpRequest({ socketPath, path: "/v1/control/grants/session?agent=test-agent", method: "POST", headers: { host: "connectd" } }, (answer) => {
+        answer.setEncoding("utf8");
+        answer.once("data", () => resolve());
+      });
+      call.on("error", reject);
+      call.end();
+    });
+    await holding;
+
+    const raced = await Promise.race([
+      control.close().then(() => "stopped"),
+      new Promise((resolve) => setTimeout(() => resolve("still running"), 3_000)),
+    ]);
+    expect(raced).toBe("stopped");
   });
 
   it("issues a pass the agent it names can lose", async () => {
