@@ -61,8 +61,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let agent: ModelEndpoint | undefined;
   const agentAccess = createLocalAgentAccess({
     database: database.database,
-    // No agent adapter has shipped yet, so nothing is detected and nothing can
-    // be attached. The transition itself is the thing that is ready.
     adapters: createAgentAdapters(),
     grants,
     witness,
@@ -78,8 +76,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
-    browser = await startBrowserServer(projection, database, connections, agent);
-    control = await startControlServer({ projection, database, browser, connections, agent, grants });
+    browser = await startBrowserServer(projection, database, connections, agentAccess, agent);
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);

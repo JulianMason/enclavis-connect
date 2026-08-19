@@ -57,6 +57,20 @@
         </div>
         <p id="tool-message" class="hint" role="status"></p>
       </section>
+      <section class="agents" aria-label="Your agents">
+        <h2>Your agents</h2>
+        <p class="hint">Connect changes the agent's own settings so it uses the models and tools above. You see the exact change first. Connect keeps it only if the agent then answers on it, and puts the settings back if it does not.</p>
+        <ul id="agent-list" class="agent-list"><li>Loading owner snapshot…</li></ul>
+        <div id="agent-plan" class="plan" hidden>
+          <p class="plan-title">Connect will make this change.</p>
+          <ul id="agent-plan-changes"></ul>
+          <div class="plan-actions">
+            <button id="agent-approve" type="button" class="primary">Approve</button>
+            <button id="agent-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+        <p id="agent-message" class="hint" role="status"></p>
+      </section>
       <div class="lifecycle-actions" aria-label="Connect daemon lifecycle">
         <button id="stop" type="button">Stop connectd</button>
         <button id="uninstall-preserve" type="button">Remove connectd, keep data</button>

@@ -1,5 +1,45 @@
 const count = (total, one, many) => `${total} ${total === 1 ? one : many}`;
 
+/**
+ * One line for each agent Connect knows how to attach.
+ *
+ * The state is what is true of that agent now, and the button offers the one
+ * change that is available from it. The rows are rebuilt only when what they say
+ * changes, so a button the owner is reaching for does not move under their hand
+ * on every refresh.
+ */
+const agentRows = (agents, unavailable) => {
+  const list = document.querySelector("#agent-list");
+  if (!list) return;
+  const signature = unavailable ? "unavailable" : agents.map((agent) => `${agent.agentId}\u0000${agent.displayName}\u0000${agent.installed}\u0000${agent.attached}`).join("\u0001");
+  if (list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  const line = (text) => { const item = document.createElement("li"); item.textContent = text; return item; };
+  if (unavailable) { list.replaceChildren(line("Unavailable while connectd is stopped")); return; }
+  if (agents.length === 0) { list.replaceChildren(line("No agents Connect knows about are installed on this machine.")); return; }
+  list.replaceChildren(...agents.map((agent) => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.className = "agent-name";
+    name.textContent = agent.displayName;
+    const state = document.createElement("span");
+    state.className = "agent-state";
+    state.textContent = agent.attached ? "Connected" : agent.installed ? "Found on this machine" : "Not found on this machine";
+    item.append(name, state);
+    if (agent.installed) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.agentId = agent.agentId;
+      button.dataset.agentName = agent.displayName;
+      button.dataset.agentAction = agent.attached ? "detach" : "attach";
+      if (!agent.attached) button.className = "primary";
+      button.textContent = agent.attached ? "Disconnect" : "Connect";
+      item.append(button);
+    }
+    return item;
+  }));
+};
+
 export const render = (value) => {
   const healthy = value?.product.daemon.status === "healthy";
   const projection = {
@@ -25,6 +65,7 @@ export const render = (value) => {
     "#catalogue": "Unavailable while connectd is stopped",
     "#agents": "Unavailable while connectd is stopped",
   };
+  agentRows(agents, value === undefined);
   for (const [selector, text] of Object.entries({ "#daemon-status": projection.status, ...details })) {
     const node = document.querySelector(selector);
     if (node.textContent !== text) node.textContent = text;

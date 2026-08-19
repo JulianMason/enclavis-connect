@@ -5,9 +5,10 @@ const invoke = window.__TAURI__?.core?.invoke;
 
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
-// without end. The clock is generous because connecting an upstream is a real
-// network call the daemon makes while this one waits.
-const callTimeoutMs = 120_000;
+// without end. The clock is generous because the daemon does real work while
+// this one waits: connecting an upstream is a network call, and connecting an
+// agent runs that agent's own binary twice.
+const callTimeoutMs = 180_000;
 const maximumAnswerBytes = 1024 * 1024;
 
 const boundedText = async (response) => {
@@ -70,6 +71,8 @@ const browserHost = async () => {
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
+    prepareAgent: (command) => post("/v1/ui/agents/prepare", command),
+    applyAgent: (planId, planDigest, decision) => post("/v1/ui/agents/apply", { planId, planDigest, decision }),
   };
 };
 
@@ -79,6 +82,8 @@ const host = invoke
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
+      prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
+      applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
     }
   : await browserHost();
 const status = document.querySelector("#daemon-status");
@@ -90,9 +95,11 @@ const refresh = async () => {
   try {
     const value = await host.status();
     projection = render(value);
+    reflectAgentWork();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
+    reflectAgentWork();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
   }
@@ -123,6 +130,19 @@ window.addEventListener("blur", () => refreshController.handleBlur());
 
 const value = (id) => document.querySelector(id).value;
 const failureText = (error) => (error instanceof Error ? error.message : String(error));
+const agentRejectionText = {
+  invalid_command: "Connect could not find that agent on this machine.",
+  conflict: "Connect could not read that agent's settings. Nothing was changed.",
+  source_changed: "That agent's settings changed while this was open. Review the change again.",
+  not_authorized: "Connect is not allowed to change that agent's settings.",
+  unsupported_in_c0: "Connect does not know this version of that agent, so it will not touch its settings.",
+  invalid_confirmation: "That change is no longer on screen. Review it again.",
+  owner_denied: "Nothing was changed.",
+  plan_expired: "That change waited too long. Review it again.",
+  generation_conflict: "That agent changed while this was open. Review the change again.",
+  verification_failed: "That agent did not answer on your models and tools. Nothing was kept.",
+  apply_failed: "Connect could not finish that change. Check that agent's settings before trying again.",
+};
 const rejectionText = {
   invalid_command: "Check what you typed. The address must be a plain web address such as http://127.0.0.1:11434/v1, with no question mark, no hash and no sign in details. An address outside this machine must use https. A key must have no spaces around it, and must not appear in any other field.",
   conflict: "You are already connected to that address.",
@@ -237,5 +257,109 @@ connectPanel({
   draft: () => ({ kind: "add_tool_source", protocol: "mcp", source: value("#tool-source").trim(), ...named("#tool-name") }),
   success: "Connected. Your agents can use these tools.",
 });
+
+/**
+ * The agents panel.
+ *
+ * It is the same review then approve shape as the two connect panels, with one
+ * difference: there is nothing to type. The rows come from the owner snapshot,
+ * so the only thing the owner chooses is which agent, and whether to go ahead.
+ */
+const agentPanel = () => {
+  const list = document.querySelector("#agent-list");
+  const planBox = document.querySelector("#agent-plan");
+  const changes = document.querySelector("#agent-plan-changes");
+  const message = document.querySelector("#agent-message");
+  const approve = document.querySelector("#agent-approve");
+  if (!list || !planBox) return () => undefined;
+  let pending;
+  let working;
+
+  const clearPlan = () => {
+    pending = undefined;
+    planBox.hidden = true;
+    changes.replaceChildren();
+  };
+
+  // A row is rebuilt whenever the snapshot changes, so the button that belongs
+  // to work already under way is found again and held, rather than offering the
+  // owner a second go at a change that is still happening.
+  const reflect = () => {
+    for (const button of list.querySelectorAll("button")) {
+      const busy = working !== undefined && button.dataset.agentId === working.agentId;
+      button.disabled = working !== undefined;
+      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : "Connect";
+    }
+  };
+
+  const decide = async (decision) => {
+    if (!pending) return;
+    const { planId, planDigest, agentId, name, kind } = pending;
+    approve.disabled = true;
+    working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : "Connecting…") : "Cancelling…" };
+    reflect();
+    message.textContent = decision !== "approve" ? "Cancelling…"
+      : kind === "detach" ? `Putting ${name}'s own settings back…`
+      : `Checking that ${name} can use your models and tools. This runs ${name} once and can take a minute.`;
+    try {
+      const result = await host.applyAgent(planId, planDigest, decision);
+      clearPlan();
+      // The answer must be about the change that was on screen. Anything else is
+      // not this approval, whatever it says about itself.
+      if (result.planId !== planId || (result.status !== "rejected" && result.planDigest !== planDigest)) {
+        message.textContent = "That answer was about a different change. Review this one again.";
+        return;
+      }
+      if (result.status === "applied") message.textContent = `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
+      else if (result.status === "detached") message.textContent = `${name} is disconnected. Its own settings were put back.`;
+      else if (result.status === "rolled_back") message.textContent = `${name} did not answer on your models and tools, so nothing was kept and its own settings were put back.`;
+      else message.textContent = agentRejectionText[result.reason] ?? "Connect refused that change.";
+    } catch (error) {
+      // The daemon may have finished this before the answer was lost, so the
+      // owner is pointed at what is true now rather than told it failed.
+      message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check your agents above before trying again.`;
+    } finally {
+      working = undefined;
+      approve.disabled = false;
+      reflect();
+      refreshController.reconcile();
+    }
+  };
+
+  list.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-agent-action]");
+    if (!button || working !== undefined) return;
+    const { agentId, agentName: name, agentAction: kind } = button.dataset;
+    void (async () => {
+      clearPlan();
+      working = { agentId, label: "Preparing…" };
+      reflect();
+      message.textContent = "Preparing this change…";
+      try {
+        const plan = await host.prepareAgent({ kind, agentId });
+        if (plan.status !== "ready") { message.textContent = agentRejectionText[plan.reason] ?? "Connect refused that change."; return; }
+        message.textContent = "";
+        pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
+        changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          return item;
+        }));
+        planBox.hidden = false;
+      } catch (error) {
+        message.textContent = `Connect could not prepare that change: ${failureText(error)}`;
+      } finally {
+        working = undefined;
+        reflect();
+      }
+    })();
+  });
+
+  approve.addEventListener("click", () => void decide("approve"));
+  document.querySelector("#agent-cancel").addEventListener("click", () => void decide("deny"));
+  return reflect;
+};
+
+const reflectAgentWork = agentPanel();
 
 refreshController.start();

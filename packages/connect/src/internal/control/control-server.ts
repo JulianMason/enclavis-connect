@@ -9,6 +9,8 @@ import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
+import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
+import type { AgentAccess } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
 
 /** Where an attached agent sends its model calls. Metadata, never a secret. */
@@ -51,6 +53,7 @@ export interface ControlServerParts {
   readonly database: OwnerDatabase;
   readonly browser: BrowserServer;
   readonly connections: Connections;
+  readonly agents: AgentAccess;
   readonly agent: AgentOrigin;
   readonly grants: GrantRegister;
   readonly socketPath?: string;
@@ -61,6 +64,7 @@ export const startControlServer = async ({
   database,
   browser,
   connections,
+  agents,
   agent,
   grants,
   socketPath = controlSocketPath(),
@@ -128,6 +132,26 @@ export const startControlServer = async ({
           if (res.headersSent) return;
           res.writeHead(400, { "content-type": "application/json" });
           res.end(JSON.stringify({ error: "invalid_connection_request" }));
+        });
+      return;
+    }
+    // Attaching an agent runs that agent's own binary twice and waits for both
+    // calls to arrive here, so this answer can be a minute or more in coming.
+    // The caller is told nothing until the change has settled one way or the
+    // other, because a half told attachment is the one thing the owner must
+    // never be shown.
+    if (req.method === "POST" && (req.url === "/v1/control/agents/prepare" || req.url === "/v1/control/agents/apply")) {
+      const apply = req.url.endsWith("/apply");
+      void readCommandBody(req)
+        .then((raw): Promise<CommandResponse> => apply ? handleAgentApply(agents, raw, "desktop-window") : handleAgentPrepare(agents, raw))
+        .then((outcome) => {
+          res.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
+          res.end(outcome.body);
+        })
+        .catch(() => {
+          if (res.headersSent) return;
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ error: "invalid_agent_request" }));
         });
       return;
     }

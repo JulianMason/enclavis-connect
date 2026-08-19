@@ -410,8 +410,16 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
 /// and returns the parsed body. The window keeps no product state of its own, so
 /// every answer it shows comes from the daemon that owns it.
 fn control_request(request: &[u8]) -> Result<serde_json::Value, String> {
+    control_request_within(request, Duration::from_secs(5))
+}
+
+/// The window waits as long as the daemon may honestly take. Reading the owner
+/// snapshot is quick. A command is not: connecting an upstream is a real network
+/// call, and attaching an agent runs that agent's own binary twice and waits for
+/// both calls to arrive. Giving up early would leave the owner told nothing
+/// while the daemon carried on and finished the change.
+fn control_request_within(request: &[u8], timeout: Duration) -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
-    let timeout = std::time::Duration::from_secs(5);
     stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.write_all(request).map_err(|error| error.to_string())?;
@@ -427,7 +435,7 @@ fn control_request(request: &[u8]) -> Result<serde_json::Value, String> {
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -437,17 +445,35 @@ fn connect_status() -> Result<serde_json::Value, String> {
     control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
 }
 
+/// How long the window waits on one command. It is the daemon's own bound plus
+/// room to answer, not a guess: the daemon gives each of the two agent checks a
+/// minute of its own.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(180);
+
 #[tauri::command]
 fn connect_connection_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
     let body = serde_json::to_string(&command).map_err(|_| "invalid Connect command".to_string())?;
-    control_request(&control_post_request("/v1/control/connections/prepare", &body)?)
+    control_request_within(&control_post_request("/v1/control/connections/prepare", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
 fn connect_connection_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
     let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
-    control_request(&control_post_request("/v1/control/connections/apply", &body)?)
+    control_request_within(&control_post_request("/v1/control/connections/apply", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_agent_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect command".to_string())?;
+    control_request_within(&control_post_request("/v1/control/agents/prepare", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_agent_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
+    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
+    control_request_within(&control_post_request("/v1/control/agents/apply", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
@@ -576,7 +602,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, connect_agent_prepare, connect_agent_apply, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

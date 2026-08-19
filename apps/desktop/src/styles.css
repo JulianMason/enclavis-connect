@@ -26,6 +26,13 @@ input:focus-visible { border-color: #88d5a7; outline: none; }
 button.primary { border-color: #88d5a7; color: #101312; background: #88d5a7; font-weight: 600; }
 button.primary:hover { background: #9ee0b8; }
 button:disabled { opacity: .55; cursor: default; }
+.agents { margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid #3b4a40; }
+.agents h2 { margin: 0 0 .4rem; }
+.agent-list { margin: 1.2rem 0 0; padding: 0; list-style: none; }
+.agent-list li { display: flex; flex-wrap: wrap; gap: .75rem 1rem; align-items: center; justify-content: space-between; padding: .8rem 0; border-top: 1px solid #263129; color: #b6c5bb; }
+.agent-list li:first-child { border-top: none; }
+.agent-name { color: #eef3ee; font-weight: 600; }
+.agent-state { color: #8f9f94; font-size: .9rem; }
 .plan { margin-top: 1.4rem; padding: 1rem 1.2rem; border: 1px solid #52685a; border-radius: .35rem; background: #151b18; }
 .plan-title { margin: 0 0 .6rem; color: #eef3ee; font-weight: 600; }
 .plan ul { margin: 0; padding-left: 1.1rem; color: #b6c5bb; line-height: 1.6; }

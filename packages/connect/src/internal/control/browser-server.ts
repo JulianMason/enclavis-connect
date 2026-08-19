@@ -9,6 +9,8 @@ import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createControlStatus, type AgentOrigin } from "./control-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare } from "./connection-commands.js";
+import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
+import type { AgentAccess } from "../../agent-access/index.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -18,6 +20,17 @@ type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: strin
 export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
 export type BrowserReceiptStatus = { schema: "BrowserReceiptStatusV1"; ticket_sha256: string; state: "pending" | "redeemed" | "expired" | "unknown"; issued_at?: string; redeemed_at?: string; session_issued: boolean };
 const maxTicketReceipts = 1024;
+/**
+ * How long a socket may sit quiet while the daemon works on one command.
+ *
+ * Every other exchange here is short, so the idle clock is short. Attaching an
+ * agent is not: it runs that agent's own binary twice and waits for both calls
+ * to arrive. On the ordinary clock the page would lose the connection while the
+ * work was still going, and be left unable to say what happened.
+ */
+const agentCommandQuietMs = 180_000;
+/** The ordinary idle clock, restored as soon as the long command is answered. */
+const quietMs = 5_000;
 
 export interface BrowserServer {
   readonly origin: string;
@@ -55,7 +68,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agent: AgentOrigin): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
@@ -100,6 +113,18 @@ export const startBrowserServer = async (projection: ProductProjection, database
           : await handleConnectionPrepare(connections, await body(request));
         send(response, outcome.status, outcome.body); return;
       }
+      if ((path === "/v1/ui/agents/prepare" || path === "/v1/ui/agents/apply") && request.method === "POST") {
+        // The same handler the installed window reaches over the unix socket.
+        const raw = await body(request);
+        request.socket.setTimeout(agentCommandQuietMs);
+        try {
+          const outcome = path.endsWith("/apply")
+            ? await handleAgentApply(agents, raw, "desktop-browser")
+            : await handleAgentPrepare(agents, raw);
+          send(response, outcome.status, outcome.body);
+        } finally { request.socket.setTimeout(quietMs); }
+        return;
+      }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;
         try { action = JSON.parse(await body(request)).action; } catch { send(response, 400, JSON.stringify({ error: "invalid_json" })); return; }
@@ -119,7 +144,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   server.requestTimeout = 5_000;
   server.keepAliveTimeout = 1_000;
   server.maxHeadersCount = 32;
-  server.setTimeout(5_000, (socket) => socket.destroy());
+  server.setTimeout(quietMs, (socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("browser server did not expose a loopback port");
