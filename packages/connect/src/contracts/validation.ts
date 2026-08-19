@@ -2,8 +2,14 @@ import { createHash } from "node:crypto";
 import type { BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-const canonicalDecision = (planId: string, planDigest: string, decision: OwnerDecisionV1, confirmationContext: string): string =>
-  JSON.stringify({ planId, planDigest, decision, confirmationContext });
+/**
+ * Every field of the decision, so no field can be changed without invalidating
+ * it. This binds an approval to the exact plan the owner was shown; it is not an
+ * authentication token. Who may speak at all is decided by the 0600 control
+ * socket and the browser session, and both of those are the owner.
+ */
+const canonicalDecision = (planId: string, planDigest: string, decision: OwnerDecisionV1, confirmationContext: string, confirmedAt: string): string =>
+  JSON.stringify({ planId, planDigest, decision, confirmationContext, confirmedAt });
 
 /** The sole constructor for content-bound owner confirmation. */
 export const createOwnerConfirmation = (input: {
@@ -15,14 +21,14 @@ export const createOwnerConfirmation = (input: {
 }): OwnerConfirmationV1 => ({
   schema: "OwnerConfirmationV1",
   ...input,
-  decisionDigest: digest(canonicalDecision(input.planId, input.planDigest, input.decision, input.confirmationContext)),
+  decisionDigest: digest(canonicalDecision(input.planId, input.planDigest, input.decision, input.confirmationContext, input.confirmedAt)),
 });
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const validateOwnerConfirmation = (input: unknown): input is OwnerConfirmationV1 => {
   if (!record(input) || input.schema !== "OwnerConfirmationV1" || typeof input.planId !== "string" || typeof input.planDigest !== "string" || !/^[0-9a-f]{64}$/.test(input.planDigest) || !["approve", "deny"].includes(String(input.decision)) || typeof input.confirmationContext !== "string" || typeof input.confirmedAt !== "string" || typeof input.decisionDigest !== "string") return false;
-  return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext));
+  return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext, input.confirmedAt));
 };
 
 /** Runtime boundary validation for JSON/control responses. */

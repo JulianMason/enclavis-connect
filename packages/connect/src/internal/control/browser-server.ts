@@ -7,6 +7,8 @@ import { uiAssets } from "../../ui-assets.js";
 import { lifecycleCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createControlStatus } from "./control-server.js";
+import type { Connections } from "../../connections/index.js";
+import { handleConnectionApply, handleConnectionPrepare } from "./connection-commands.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -53,7 +55,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
@@ -89,6 +91,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (path === "/v1/ui/status") {
         if (request.method !== "POST") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
         send(response, 200, JSON.stringify(await status())); return;
+      }
+      if ((path === "/v1/ui/connections/prepare" || path === "/v1/ui/connections/apply") && request.method === "POST") {
+        // The same handler the installed window reaches over the unix socket, so
+        // the browser cannot be given a wider or narrower command surface.
+        const outcome = path.endsWith("/apply")
+          ? await handleConnectionApply(connections, await body(request), "desktop-browser")
+          : await handleConnectionPrepare(connections, await body(request));
+        send(response, outcome.status, outcome.body); return;
       }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;

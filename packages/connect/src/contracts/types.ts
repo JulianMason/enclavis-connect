@@ -13,13 +13,30 @@ export interface ResourceAddressV1 {
   readonly operationKey: string;
 }
 
+/**
+ * What the owner types once. `value` is upstream credential material: it exists
+ * only on the way in, is moved straight into the OS credential store, and never
+ * reaches a plan, a snapshot, a database row, a log line or a UI.
+ */
+export type ConnectionCredentialInputV1 =
+  | { readonly kind: "api_key"; readonly value: string }
+  | { readonly kind: "none" };
+
+/** What a plan, a result or a rendered surface may carry: the kind, never the material. */
+export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" };
+
 export type ConnectionCommandV1 =
-  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string }
+  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom"; readonly source: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
   | { readonly kind: "disconnect"; readonly connectionId: string };
+
+/** The command as a plan records it. Structurally unable to hold credential material. */
+export type RedactedConnectionCommandV1 =
+  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
+  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" }>;
 
 export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string }
@@ -174,7 +191,7 @@ export interface ReadyConnectionPlanV1 {
   readonly schema: "ConnectionPlanV1";
   readonly planId: string;
   readonly status: "ready";
-  readonly command: ConnectionCommandV1;
+  readonly command: RedactedConnectionCommandV1;
   readonly planDigest: string;
   readonly expiresAt: string;
   readonly expectedGeneration: number;
@@ -200,7 +217,7 @@ export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly 
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentPlanV1;
 
-export type ResultRejectReasonV1 = "invalid_confirmation" | "plan_expired" | "generation_conflict" | "verification_failed" | "unsupported_in_c0";
+export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "unsupported_in_c0";
 export interface AppliedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly currentStateDigest: string }
 export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
 export type ConnectionResultV1 = AppliedConnectionResultV1 | RejectedConnectionResultV1;
@@ -236,7 +253,7 @@ export type ProductDaemonV1 =
   | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain" }
   | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery" };
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1 }
-export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: 1 }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" } }
+export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" } }
 
 export interface BrowserOpenReceiptV1 {
   readonly schema: "BrowserOpenReceiptV1";

@@ -11,6 +11,7 @@ import { containsHostPath } from "./host-path.mjs";
 import { parseJsonWithoutDuplicateKeys } from "./strict-json.mjs";
 import { isAllowedLoopbackListener, parseNetworkConnection, processMembershipComparison, processSnapshotComparison } from "./idle-resource-measure.mjs";
 import { validateV9Diagnostic, validateV9SuccessMeasurement } from "./live-proof-v9-validation.mjs";
+import { LATEST_SCHEMA_VERSION } from "./schema-version.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -508,7 +509,10 @@ const checkBundle = async (dir, tierB) => {
       { label: `${label}.product.connections`, pass: snapshot?.product?.connections?.schema === "ConnectionSnapshotV1" && snapshot.product.connections.authorityId === "local" && snapshot.product.connections.status === "empty" && snapshot.product.connections.generation === 0 && Array.isArray(snapshot.product.connections.models) && snapshot.product.connections.models.length === 0 && Array.isArray(snapshot.product.connections.toolSources) && snapshot.product.connections.toolSources.length === 0, observed: snapshot?.product?.connections, expected: "empty local connection snapshot at generation 0" },
       { label: `${label}.product.catalogue`, pass: snapshot?.product?.catalogue?.schema === "CatalogueSnapshotV1" && snapshot.product.catalogue.status === "empty" && snapshot.product.catalogue.authorityRevision === 0 && Array.isArray(snapshot.product.catalogue.models) && snapshot.product.catalogue.models.length === 0 && Array.isArray(snapshot.product.catalogue.tools) && snapshot.product.catalogue.tools.length === 0, observed: snapshot?.product?.catalogue, expected: "empty catalogue snapshot at revision 0" },
       { label: `${label}.product.agentAccess`, pass: snapshot?.product?.agentAccess?.schema === "AgentSnapshotV1" && snapshot.product.agentAccess.status === "empty" && Array.isArray(snapshot.product.agentAccess.agents) && snapshot.product.agentAccess.agents.length === 0, observed: snapshot?.product?.agentAccess, expected: "empty agent snapshot" },
-      { label: `${label}.database`, pass: snapshot?.database?.owner === "connectd" && snapshot.database.schemaVersion === 1, observed: snapshot?.database, expected: { owner: "connectd", schemaVersion: 1 } },
+      // A bundle records the schema version the build it proved actually served.
+      // So the check is the supported range, not one frozen number; an older passing
+      // bundle stays valid and a version this validator does not understand still fails.
+      { label: `${label}.database`, pass: snapshot?.database?.owner === "connectd" && Number.isInteger(snapshot.database.schemaVersion) && snapshot.database.schemaVersion >= 1 && snapshot.database.schemaVersion <= LATEST_SCHEMA_VERSION, observed: snapshot?.database, expected: { owner: "connectd", schemaVersion: `1..${LATEST_SCHEMA_VERSION}` } },
       { label: `${label}.credentialStore`, pass: snapshot?.credentialStore?.mode === "os-credential-store" && snapshot.credentialStore.available === true && snapshot.credentialStore.secretMaterialRead === false, observed: snapshot?.credentialStore, expected: { mode: "os-credential-store", available: true, secretMaterialRead: false } },
       { label: `${label}.browser`, pass: /^http:\/\/127\.0\.0\.1:\d+$/.test(snapshot?.browser?.origin ?? "") && snapshot.browser.transport === "authenticated-same-origin", observed: snapshot?.browser, expected: "authenticated same-origin loopback browser" },
     ]);

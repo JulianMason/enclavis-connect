@@ -1,0 +1,94 @@
+import type { Connections } from "../../connections/index.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1 } from "../../contracts/types.js";
+import { createOwnerConfirmation } from "../../contracts/validation.js";
+
+/**
+ * The one request-to-command boundary.
+ *
+ * The unix control socket and the loopback browser server both call this, so the
+ * two transports cannot drift into two different notions of what a command is.
+ * Neither transport ever sees credential material after it is handed over: the
+ * plan and the result the caller gets back are the redacted contract objects the
+ * owner produced.
+ */
+export interface CommandResponse {
+  readonly status: number;
+  readonly body: string;
+}
+
+const json = (status: number, value: unknown): CommandResponse => ({ status, body: `${JSON.stringify(value)}\n` });
+const invalid = (error: string): CommandResponse => json(400, { error });
+
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (value: unknown): value is string => typeof value === "string";
+
+const parseCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
+  if (!record(value)) return undefined;
+  if (value.kind === "none") return { kind: "none" };
+  if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
+  return undefined;
+};
+
+const toolProtocols = ["mcp", "openapi", "graphql", "discovery", "website", "custom"] as const;
+
+/**
+ * Reads one closed-union command out of an untrusted body.
+ *
+ * A shape this does not recognise is refused here. A shape it recognises is
+ * passed on unjudged, so the decision about what this milestone supports stays
+ * with the owner rather than being duplicated at the transport.
+ */
+export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | undefined => {
+  if (!record(value)) return undefined;
+  switch (value.kind) {
+    case "add_model": {
+      const credential = parseCredential(value.credential);
+      if (!text(value.provider) || !text(value.endpoint) || credential === undefined) return undefined;
+      if (value.label !== undefined && !text(value.label)) return undefined;
+      return value.label === undefined
+        ? { kind: "add_model", provider: value.provider, endpoint: value.endpoint, credential }
+        : { kind: "add_model", provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
+    }
+    case "add_tool_source":
+      return text(value.source) && toolProtocols.includes(value.protocol as (typeof toolProtocols)[number])
+        ? { kind: "add_tool_source", protocol: value.protocol as (typeof toolProtocols)[number], source: value.source }
+        : undefined;
+    case "reauthorize":
+    case "enable":
+    case "disable":
+    case "disconnect":
+      return text(value.connectionId) ? { kind: value.kind, connectionId: value.connectionId } : undefined;
+    default:
+      return undefined;
+  }
+};
+
+const parsed = (raw: string): unknown => {
+  try { return JSON.parse(raw); } catch { return undefined; }
+};
+
+export const handleConnectionPrepare = async (connections: Connections, raw: string): Promise<CommandResponse> => {
+  const command = parseConnectionCommand(parsed(raw));
+  if (command === undefined) return invalid("invalid_connection_command");
+  return json(200, await connections.prepare(command));
+};
+
+/**
+ * Applies a plan the owner confirmed.
+ *
+ * The caller returns the digest it displayed, not one the daemon looks up. So an
+ * approval names the exact change the owner was shown; if the plan behind that
+ * identifier is not the plan on screen, the owner refuses it.
+ */
+export const handleConnectionApply = async (connections: Connections, raw: string, confirmationContext: string): Promise<CommandResponse> => {
+  const value = parsed(raw);
+  if (!record(value) || !text(value.planId) || !text(value.planDigest) || (value.decision !== "approve" && value.decision !== "deny")) return invalid("invalid_owner_confirmation");
+  const confirmation = createOwnerConfirmation({
+    planId: value.planId,
+    planDigest: value.planDigest,
+    decision: value.decision,
+    confirmationContext,
+    confirmedAt: new Date().toISOString(),
+  });
+  return json(200, await connections.apply(value.planId, confirmation));
+};

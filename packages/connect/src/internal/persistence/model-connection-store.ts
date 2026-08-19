@@ -1,0 +1,140 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ConnectionModelSummaryV1 } from "../../contracts/types.js";
+
+/**
+ * The typed reader and writer for `model_connections`.
+ *
+ * Everything in a row is safe metadata. The credential locator is opaque and
+ * resolves only inside the daemon's credential store; no column ever holds
+ * credential material, and no caller outside this seam holds the handle.
+ */
+export interface ModelConnectionRow {
+  readonly connectionId: string;
+  readonly provider: string;
+  readonly endpoint: string;
+  readonly label: string;
+  readonly enabled: boolean;
+  readonly generation: number;
+  readonly lifecycleState: "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
+  readonly credentialKind: "api_key" | "none";
+  readonly credentialLocator: string | undefined;
+  readonly accountLabel: string | undefined;
+  readonly planId: string;
+  readonly planDigest: string;
+}
+
+interface RawRow {
+  readonly connection_id: string;
+  readonly provider: string;
+  readonly endpoint: string;
+  readonly label: string;
+  readonly enabled: number;
+  readonly generation: number;
+  readonly lifecycle_state: string;
+  readonly credential_kind: string;
+  readonly credential_locator: string | null;
+  readonly account_label: string | null;
+  readonly plan_id: string;
+  readonly plan_digest: string;
+}
+
+const toRow = (raw: RawRow): ModelConnectionRow => ({
+  connectionId: raw.connection_id,
+  provider: raw.provider,
+  endpoint: raw.endpoint,
+  label: raw.label,
+  enabled: raw.enabled === 1,
+  generation: Number(raw.generation),
+  lifecycleState: raw.lifecycle_state as ModelConnectionRow["lifecycleState"],
+  credentialKind: raw.credential_kind as ModelConnectionRow["credentialKind"],
+  credentialLocator: raw.credential_locator ?? undefined,
+  accountLabel: raw.account_label ?? undefined,
+  planId: raw.plan_id,
+  planDigest: raw.plan_digest,
+});
+
+const selectColumns = "connection_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
+
+/**
+ * Every settled connection. A staging row is a write in progress, not a
+ * connection, so it never reaches a projection.
+ */
+export const listModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
+  (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state <> 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+
+/** The unfinished writes a previous run left behind. Startup recovery reads these. */
+export const listStagedModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
+  (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+
+/**
+ * The settled connection to one upstream, if there is one.
+ *
+ * Staging rows are ignored here so a write that failed to clean itself up
+ * cannot tell the owner they are already connected to something they are not.
+ * The unique `(provider, endpoint)` index stays the arbiter at insert time.
+ */
+export const findModelConnectionByEndpoint = (db: DatabaseSync, provider: string, endpoint: string): ModelConnectionRow | undefined => {
+  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE provider = ? AND endpoint = ? AND lifecycle_state <> 'staging'`).get(provider, endpoint) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
+/** The durable record of one applied plan. This is what answers a retry after a restart. */
+export const findModelConnectionByPlan = (db: DatabaseSync, planId: string): ModelConnectionRow | undefined => {
+  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE plan_id = ?`).get(planId) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
+/**
+ * Writes the staging half of the two-store write.
+ *
+ * The row is written before the credential so that the locator is durable
+ * before the material exists. A crash then leaves a row that names exactly what
+ * to remove. Written the other way round, a crash leaves credential material no
+ * row can ever name.
+ *
+ * The unique `(provider, endpoint)` index makes a repeat of the same apply fail
+ * here rather than create a second connection to the same upstream, and the
+ * unique `plan_id` index makes a repeat of the same plan fail rather than create
+ * a second connection.
+ */
+export const insertStagedModelConnection = (db: DatabaseSync, row: ModelConnectionRow, at: string): void => {
+  if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused a model connection generation outside the safe integer range");
+  db.prepare(
+    "INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at)"
+    + " VALUES (?, 'local', ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?)",
+  ).run(
+    row.connectionId,
+    row.provider,
+    row.endpoint,
+    row.label,
+    row.enabled ? 1 : 0,
+    row.generation,
+    row.credentialKind,
+    row.credentialLocator ?? null,
+    row.accountLabel ?? null,
+    row.planId,
+    row.planDigest,
+    at,
+    at,
+  );
+};
+
+/** Settles a staging row once its credential is written and verified. */
+export const settleStagedModelConnection = (db: DatabaseSync, connectionId: string, at: string): void => {
+  const changes = db.prepare("UPDATE model_connections SET lifecycle_state = 'connected', updated_at = ? WHERE connection_id = ? AND lifecycle_state = 'staging'").run(at, connectionId).changes;
+  if (Number(changes) !== 1) throw new Error("connectd could not settle the staged model connection");
+};
+
+/** Removes an unfinished write. Used by the failure path and by startup recovery. */
+export const deleteStagedModelConnection = (db: DatabaseSync, connectionId: string): void => {
+  db.prepare("DELETE FROM model_connections WHERE connection_id = ? AND lifecycle_state = 'staging'").run(connectionId);
+};
+
+export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 => ({
+  connectionId: row.connectionId,
+  authorityId: "local",
+  provider: row.provider,
+  label: row.label,
+  enabled: row.enabled,
+  generation: row.generation,
+});

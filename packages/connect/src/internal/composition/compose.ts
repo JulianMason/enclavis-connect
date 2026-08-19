@@ -2,7 +2,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import { createEmptyAgentAccess } from "../../agent-access/empty-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
-import { createEmptyConnections } from "../../connections/empty-owner.js";
+import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
 import { controlSocketPath } from "../control/control-client.js";
@@ -11,6 +11,7 @@ import { createProductProjection, type ProductProjection } from "../projection/p
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
+import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -37,15 +38,15 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
-  const connections: Connections = createEmptyConnections();
+  const connections: Connections = createLocalConnections({ database: database.database, credentials: createOsCredentialStore() });
   const catalogue: Catalogue = createEmptyCatalogue();
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    browser = await startBrowserServer(projection, database);
-    control = await startControlServer(projection, database, browser);
+    browser = await startBrowserServer(projection, database, connections);
+    control = await startControlServer(projection, database, browser, connections);
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     database.close();

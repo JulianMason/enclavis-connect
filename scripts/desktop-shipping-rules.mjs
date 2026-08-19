@@ -157,8 +157,15 @@ export function checkDesktopShippingRules(root, read, rootPackage) {
       if (value.includes("\x1f")) {
         fail(`scripts/desktop-build-command.mjs: the shipping build CARGO_ENCODED_RUSTFLAGS value must not contain a U+001F unit separator (found ${JSON.stringify(value)}); CARGO_ENCODED_RUSTFLAGS separates units with U+001F, so a separator means a second unit that could carry -C debug-assertions=on, so remove the second unit`);
       }
-      if (value.includes("-A") || value.includes("--cap-lints")) {
-        fail(`scripts/desktop-build-command.mjs: the shipping build CARGO_ENCODED_RUSTFLAGS value must not contain "-A" or "--cap-lints" (found ${JSON.stringify(value)}); these are rustc flags a second unit could carry, and the value must be exactly one --remap-path-prefix= unit, so remove them`);
+      // Each unit is judged on its flag, not on its argument.  The remap unit's
+      // argument is a filesystem path the build did not choose, so scanning the
+      // whole value made an ordinary directory name holding the two characters
+      // "-A" fail the gate.  Every other unit is scanned whole, because a unit
+      // such as "-Awarnings" carries the flag and its argument together.
+      const flagOf = (unit) => (unit.startsWith("--remap-path-prefix=") ? "--remap-path-prefix" : unit);
+      const smuggled = value.split("\x1f").map(flagOf).find((flag) => flag.includes("-A") || flag.includes("--cap-lints"));
+      if (smuggled !== undefined) {
+        fail(`scripts/desktop-build-command.mjs: the shipping build CARGO_ENCODED_RUSTFLAGS value must not contain "-A" or "--cap-lints" (found ${JSON.stringify(smuggled)}); these are rustc flags a second unit could carry, and the value must be exactly one --remap-path-prefix= unit, so remove them`);
       }
     }
   }

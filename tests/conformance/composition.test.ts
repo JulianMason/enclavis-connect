@@ -5,12 +5,18 @@ import { readFileSync, rmSync, mkdtempSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { composeProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
+import { composeProductionHost, type ProductionHost } from "../../packages/connect/src/internal/composition/compose.js";
 import { C0BoundaryError } from "../../packages/connect/src/contracts/errors.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { acquireOwnerLock, ownerLockIsHeld } from "../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { requestStatus } from "../../packages/connect/src/internal/control/control-client.js";
 import { requestBrowserReceipt, requestBrowserTicket } from "../../packages/connect/src/internal/control/control-client.js";
+import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
+import { credentialLocator, createOsCredentialStore, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
+import { insertStagedModelConnection, listStagedModelConnections } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
+import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 
 describe("sole C0 composition path", () => {
   it.each(["malformed JSON", "an invalid product projection"])("rejects a 200 control status response with %s within the timeout", async (kind) => {
@@ -41,9 +47,9 @@ describe("sole C0 composition path", () => {
         catalogue: { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] },
         agentAccess: { schema: "AgentSnapshotV1", status: "empty", agents: [] },
       });
-      expect(host.database.schemaVersion).toBe(1);
+      expect(host.database.schemaVersion).toBe(latestSchemaVersion);
       expect(host.database.path).toContain("connect.sqlite");
-      await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).rejects.toBeInstanceOf(C0BoundaryError);
+      await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).resolves.toEqual({ schema: "ConnectionPlanV1", planId: expect.any(String), status: "rejected", reason: "unsupported_in_c0" });
       await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).rejects.toBeInstanceOf(C0BoundaryError);
       await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).rejects.toBeInstanceOf(C0BoundaryError);
     } finally {
@@ -118,6 +124,353 @@ describe("private persistence seam exercised only by composition tests", () => {
     expect((verify.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(0);
     expect(verify.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='foreign_state'").all()).toHaveLength(1);
     verify.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+});
+
+const readyPlan = (plan: ConnectionPlanV1): Extract<ConnectionPlanV1, { status: "ready" }> => {
+  if (plan.status !== "ready") throw new Error(`expected a ready plan, got ${plan.status}`);
+  return plan;
+};
+
+const approve = (plan: Extract<ConnectionPlanV1, { status: "ready" }>) =>
+  createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "conformance", confirmedAt: new Date().toISOString() });
+
+/** Records what reached the credential store so a test can prove nothing was written. */
+const recordingStore = (): CredentialStore & { readonly writes: CredentialLocator[]; readonly removals: CredentialLocator[] } => {
+  const writes: CredentialLocator[] = [];
+  const removals: CredentialLocator[] = [];
+  const held = new Map<string, string>();
+  return {
+    writes,
+    removals,
+    put: async (locator, secret) => { writes.push(locator); held.set(locator.account, secret); },
+    read: async (locator) => held.get(locator.account),
+    remove: async (locator) => { removals.push(locator); held.delete(locator.account); },
+  };
+};
+
+const isolatedDataDirectory = (): string => {
+  const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-model-"));
+  process.env.ENCLAVIS_CONNECT_DATA_DIR = directory;
+  process.env.ENCLAVIS_CONNECT_SOCKET = join(directory, "connectd.sock");
+  return directory;
+};
+
+describe("a model connection survives a daemon restart", () => {
+  it("moves the product from empty to active and keeps the connection across a restart", async () => {
+    const directory = isolatedDataDirectory();
+    let host: ProductionHost = await composeProductionHost();
+    try {
+      await expect(host.projection.snapshot()).resolves.toMatchObject({ daemon: { mode: "empty" }, connections: { status: "empty", generation: 0 } });
+
+      const plan = readyPlan(await host.connections.prepare({ kind: "add_model", provider: "ollama", endpoint: "http://127.0.0.1:11434/v1", credential: { kind: "none" } }));
+      expect(plan.command).toEqual({ kind: "add_model", provider: "ollama", endpoint: "http://127.0.0.1:11434/v1", label: "ollama at 127.0.0.1:11434", credential: { kind: "none" } });
+      expect(plan.expectedGeneration).toBe(0);
+
+      const result = await host.connections.apply(plan.planId, approve(plan));
+      expect(result).toMatchObject({ schema: "ConnectionResultV1", status: "applied", planId: plan.planId, currentGeneration: 1 });
+
+      // A lost response is answered with the settled outcome, not a second effect.
+      await expect(host.connections.apply(plan.planId, approve(plan))).resolves.toEqual(result);
+
+      const active = await host.projection.snapshot();
+      expect(active.daemon).toMatchObject({ status: "healthy", mode: "active" });
+      expect(active.connections).toMatchObject({ status: "ready", generation: 1 });
+      expect(active.connections.models).toHaveLength(1);
+      expect(active.connections.models[0]).toMatchObject({ authorityId: "local", provider: "ollama", label: "ollama at 127.0.0.1:11434", enabled: true, generation: 1 });
+
+      await host.close();
+      host = await composeProductionHost();
+      const restarted = await host.projection.snapshot();
+      expect(restarted.daemon.mode).toBe("active");
+      expect(restarted.connections.models).toEqual(active.connections.models);
+    } finally {
+      await host.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a second connection to the same upstream and never leaves credential material behind", async () => {
+    const directory = isolatedDataDirectory();
+    const host = await composeProductionHost();
+    const store = recordingStore();
+    const owner = createLocalConnections({ database: host.database.database, credentials: store });
+    try {
+      const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-key" } }));
+      // Both plans are prepared before either applies, so both bind to the same
+      // source state. The second must lose rather than write a second connection.
+      const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "second-key" } }));
+      expect(JSON.stringify([first, second])).not.toContain("first-key");
+      expect(JSON.stringify([first, second])).not.toContain("second-key");
+
+      await expect(owner.apply(first.planId, approve(first))).resolves.toMatchObject({ status: "applied" });
+      expect(store.writes).toHaveLength(1);
+
+      await expect(owner.apply(second.planId, approve(second))).resolves.toEqual({ schema: "ConnectionResultV1", planId: second.planId, status: "rejected", reason: "generation_conflict" });
+      // The losing plan wrote nothing, so no credential outlives a change that never happened.
+      expect(store.writes).toHaveLength(1);
+      expect(store.removals).toHaveLength(0);
+
+      // A fresh attempt at the same upstream is refused before any effect at all.
+      await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "third-key" } }))
+        .resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", generation: 1 });
+      // Only the opaque locator is persisted; the key itself never reaches a row.
+      expect(readFileSync(host.database.path).includes("first-key")).toBe(false);
+    } finally {
+      await host.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an unusable endpoint, and an owner denial applies nothing", async () => {
+    const directory = isolatedDataDirectory();
+    const host = await composeProductionHost();
+    const store = recordingStore();
+    const owner = createLocalConnections({ database: host.database.database, credentials: store });
+    try {
+      for (const endpoint of ["http://models.example/v1", "https://user:secret@models.example/v1", "ftp://models.example", "not a url"]) {
+        await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
+      }
+
+      const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "denied-key" } }));
+      const denial = createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "deny", confirmationContext: "conformance", confirmedAt: new Date().toISOString() });
+      await expect(owner.apply(plan.planId, denial)).resolves.toEqual({ schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason: "owner_denied" });
+      expect(store.writes).toHaveLength(0);
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+    } finally {
+      await host.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("expires a plan the owner leaves unconfirmed", async () => {
+    const directory = isolatedDataDirectory();
+    const host = await composeProductionHost();
+    let clock = new Date("2026-08-19T09:00:00.000Z");
+    const owner = createLocalConnections({ database: host.database.database, credentials: recordingStore(), now: () => clock });
+    try {
+      const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "none" } }));
+      clock = new Date("2026-08-19T09:05:01.000Z");
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toEqual({ schema: "ConnectionResultV1", planId: plan.planId, status: "rejected", reason: "plan_expired" });
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty" });
+    } finally {
+      await host.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the macOS credential adapter", () => {
+  it("stores, reads back and removes credential material", async () => {
+    const store = createOsCredentialStore();
+    const locator = credentialLocator(`conformance-${process.pid}`, "api_key", 1);
+    try {
+      await expect(store.read(locator)).resolves.toBeUndefined();
+      await store.put(locator, "sk-conformance-value");
+      await expect(store.read(locator)).resolves.toBe("sk-conformance-value");
+      await store.put(locator, "sk-conformance-rotated");
+      await expect(store.read(locator)).resolves.toBe("sk-conformance-rotated");
+      await expect(store.put(locator, "")).rejects.toThrow(/empty credential material/);
+      await expect(store.put(locator, "line\nbreak")).rejects.toThrow(/line break/);
+    } finally {
+      await store.remove(locator);
+    }
+    await expect(store.read(locator)).resolves.toBeUndefined();
+    // Removing what is already gone is the intended terminal state, so a repeated
+    // disconnect settles instead of failing.
+    await expect(store.remove(locator)).resolves.toBeUndefined();
+  });
+});
+
+describe("the packaged schema version constant", () => {
+  it("matches the migration chain, so a shipped artifact check cannot drift from the source", () => {
+    // Scripts run against artifacts and cannot import the TypeScript chain, so
+    // the one duplicated number is pinned here rather than trusted.
+    const source = readFileSync(new URL("../../scripts/schema-version.mjs", import.meta.url), "utf8");
+    const declared = /LATEST_SCHEMA_VERSION = (\d+)/.exec(source);
+    expect(declared).not.toBeNull();
+    expect(Number(declared?.[1])).toBe(latestSchemaVersion);
+  });
+});
+
+/**
+ * The two-store write and what happens when it is interrupted.
+ *
+ * A model connection lives in two places: a row in SQLite and material in the
+ * macOS credential store. Every test below is one way that pair can be torn
+ * apart, and each has a positive control so a rule that stopped working would
+ * be visible rather than silently passing.
+ */
+describe("an interrupted model connection write", () => {
+  const ownerDatabase = () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-durability-"));
+    return { directory, database: openOwnerDatabase(join(directory, "connect.sqlite")) };
+  };
+
+  it("clears an unfinished write and its material at the next start", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const locator = credentialLocator("interrupted", "api_key", 1);
+      await store.put(locator, "orphan-key");
+      insertStagedModelConnection(database.database, {
+        connectionId: "interrupted", provider: "vllm", endpoint: "https://models.example/v1", label: "interrupted",
+        enabled: true, generation: 1, lifecycleState: "staging", credentialKind: "api_key",
+        credentialLocator: locator.account, accountLabel: undefined, planId: "interrupted-plan", planDigest: "0".repeat(64),
+      }, "2026-08-19T09:00:00.000Z");
+      // Control: the unfinished write is really there before the next start runs.
+      expect(listStagedModelConnections(database.database)).toHaveLength(1);
+      await expect(store.read(locator)).resolves.toBe("orphan-key");
+
+      const owner = createLocalConnections({ database: database.database, credentials: store });
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+      expect(listStagedModelConnections(database.database)).toHaveLength(0);
+      await expect(store.read(locator)).resolves.toBeUndefined();
+      expect(store.removals).toEqual([{ kind: "api_key", account: locator.account }]);
+      // The upstream is free again, so the owner can simply connect a second time.
+      await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "none" } })).resolves.toMatchObject({ status: "ready" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("clears an unfinished write that the first attempt could not remove", async () => {
+    const { directory, database } = ownerDatabase();
+    // A store that fails the write and then fails to clean up after itself. That
+    // pair is what leaves a staging row behind while the daemon keeps running.
+    const held = new Map();
+    let failing = true;
+    const store = {
+      put: async (locator, secret) => { if (failing) throw new Error("keychain is locked"); held.set(locator.account, secret); },
+      read: async (locator) => held.get(locator.account),
+      remove: async (locator) => { if (failing) throw new Error("keychain is locked"); held.delete(locator.account); },
+    };
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-attempt-key" } }));
+      await expect(owner.apply(first.planId, approve(first))).rejects.toThrow(/keychain is locked/);
+      // The unfinished write is still there, still holding the unique index on
+      // this upstream, and the daemon has not restarted.
+      expect(listStagedModelConnections(database.database)).toHaveLength(1);
+
+      failing = false;
+      const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "second-attempt-key" } }));
+      await expect(owner.apply(second.planId, approve(second))).resolves.toMatchObject({ status: "applied" });
+      expect(listStagedModelConnections(database.database)).toHaveLength(0);
+      expect((await owner.snapshot({ authorityId: "local" })).models).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("answers a repeated apply after a restart with the settled outcome", async () => {
+    const { directory, database } = ownerDatabase();
+    const path = database.path;
+    const store = recordingStore();
+    let reopened = database;
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "restart-key" } }));
+      const confirmation = approve(plan);
+      const first = await owner.apply(plan.planId, confirmation);
+      expect(first).toMatchObject({ status: "applied" });
+      expect(store.writes).toHaveLength(1);
+
+      database.close();
+      reopened = openOwnerDatabase(path);
+      const restarted = createLocalConnections({ database: reopened.database, credentials: store });
+      // The plan is gone from memory, so only the database can answer. It must
+      // answer with the outcome, not with a second connection.
+      await expect(restarted.apply(plan.planId, confirmation)).resolves.toEqual(first);
+      expect(store.writes).toHaveLength(1);
+      await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", generation: 1 });
+      expect((await restarted.snapshot({ authorityId: "local" })).models).toHaveLength(1);
+    } finally {
+      reopened.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("settles one of two applies that run at the same time", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://one.example/v1", credential: { kind: "api_key", value: "one-key" } }));
+      const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://two.example/v1", credential: { kind: "api_key", value: "two-key" } }));
+      // Both were prepared against the empty state, so both believe they may write.
+      expect(first.expectedSourceDigest).toBe(second.expectedSourceDigest);
+
+      const outcomes = await Promise.all([owner.apply(first.planId, approve(first)), owner.apply(second.planId, approve(second))]);
+      expect(outcomes.filter((outcome) => outcome.status === "applied")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome.status === "rejected" && outcome.reason === "generation_conflict")).toHaveLength(1);
+      expect(store.writes).toHaveLength(1);
+      expect((await owner.snapshot({ authorityId: "local" })).models).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses an endpoint or a secret that could carry credential material somewhere it must not go", async () => {
+    const { directory, database } = ownerDatabase();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: recordingStore() });
+      for (const endpoint of ["https://models.example/v1?api-key=leak", "https://models.example/v1#api-key=leak"]) {
+        await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
+      }
+      for (const value of [" padded-key", "padded-key ", "padded-key\t"]) {
+        await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
+      }
+      // Control: the same endpoint and the same key without the padding are accepted.
+      const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "padded-key" } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+      // A trailing slash names the same upstream, so it is a repeat, not a second connection.
+      await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1/", credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a database whose version number claims a schema it does not have", () => {
+    const { directory, database } = ownerDatabase();
+    const path = database.path;
+    database.close();
+    // Control: untouched, the same file opens.
+    openOwnerDatabase(path).close();
+    const tamper = new DatabaseSync(path);
+    tamper.exec("ALTER TABLE model_connections DROP COLUMN plan_digest;");
+    tamper.close();
+    expect(() => openOwnerDatabase(path)).toThrow(/model_connections has columns/);
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("refuses an unbranded database that already holds another program's tables", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-unbranded-"));
+    const path = join(directory, "connect.sqlite");
+    const foreign = new DatabaseSync(path);
+    foreign.exec("CREATE TABLE notes (id TEXT);");
+    foreign.close();
+    expect(() => openOwnerDatabase(path)).toThrow(/foreign database/);
+    // Schema that is not a table is still somebody's schema. Only a file holding
+    // nothing at all can be the remains of a start that died before branding.
+    const viewPath = join(directory, "view.sqlite");
+    const view = new DatabaseSync(viewPath);
+    view.exec("CREATE VIEW notes AS SELECT 1 AS id;");
+    view.close();
+    expect(() => openOwnerDatabase(viewPath)).toThrow(/foreign database/);
+    // Control: a file with no schema at all is a start that died before branding, so it is adopted.
+    const emptyPath = join(directory, "empty.sqlite");
+    new DatabaseSync(emptyPath).close();
+    const adopted = openOwnerDatabase(emptyPath);
+    expect(adopted.schemaVersion).toBe(latestSchemaVersion);
+    adopted.close();
     rmSync(directory, { recursive: true, force: true });
   });
 });

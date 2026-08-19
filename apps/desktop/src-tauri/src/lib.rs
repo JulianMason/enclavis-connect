@@ -406,20 +406,48 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
     invoke_sidecar(&app, args)
 }
 
-#[tauri::command]
-fn connect_status() -> Result<serde_json::Value, String> {
+/// Sends one bounded request to the one local `connectd` over its owned socket
+/// and returns the parsed body. The window keeps no product state of its own, so
+/// every answer it shows comes from the daemon that owns it.
+fn control_request(request: &[u8]) -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
-    let timeout = std::time::Duration::from_secs(2);
+    let timeout = std::time::Duration::from_secs(5);
     stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
     stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
-    stream.write_all(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n").map_err(|error| error.to_string())?;
+    stream.write_all(request).map_err(|error| error.to_string())?;
     let mut response = Vec::with_capacity(4096);
     let mut limited = stream.take(1_048_577);
     limited.read_to_end(&mut response).map_err(|error| error.to_string())?;
-    if response.len() > 1_048_576 { return Err("connectd status response exceeded 1 MiB".to_string()); }
+    if response.len() > 1_048_576 { return Err("connectd response exceeded 1 MiB".to_string()); }
     let response = String::from_utf8(response).map_err(|error| error.to_string())?;
     let body = response.split("\r\n\r\n").nth(1).ok_or_else(|| "invalid connectd response".to_string())?;
     serde_json::from_str(body).map_err(|error| error.to_string())
+}
+
+/// Builds the POST for a command path. The body can carry an API key on its way
+/// to the daemon, so it is never written to a log, a title or an error string.
+pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply") { return Err("unsupported connectd command path".to_string()); }
+    if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
+    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
+}
+
+#[tauri::command]
+fn connect_status() -> Result<serde_json::Value, String> {
+    control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
+}
+
+#[tauri::command]
+fn connect_connection_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect command".to_string())?;
+    control_request(&control_post_request("/v1/control/connections/prepare", &body)?)
+}
+
+#[tauri::command]
+fn connect_connection_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
+    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
+    control_request(&control_post_request("/v1/control/connections/apply", &body)?)
 }
 
 #[tauri::command]
@@ -548,7 +576,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -585,6 +613,19 @@ mod tests {
         assert_eq!(last, 1);
         assert!(accept_reported_generation(&mut last, 3).is_ok());
         assert_eq!(last, 3);
+    }
+
+    #[test]
+    fn command_posts_are_confined_to_the_two_connection_paths() {
+        let ok = super::control_post_request("/v1/control/connections/prepare", "{\"kind\":\"add_model\"}").expect("known path");
+        let text = String::from_utf8(ok).expect("ascii request");
+        assert!(text.starts_with("POST /v1/control/connections/prepare HTTP/1.1\r\n"));
+        assert!(text.contains("content-length: 20\r\n"));
+        assert!(text.ends_with("\r\n\r\n{\"kind\":\"add_model\"}"));
+        for path in ["/v1/control/status", "/v1/control/lifecycle", "/v1/control/connections/prepare/../status", ""] {
+            assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
+        }
+        assert!(super::control_post_request("/v1/control/connections/apply", &"a".repeat(8 * 1024 + 1)).is_err());
     }
 
     #[test]

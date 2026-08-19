@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { invokeMacosBrowserOpen, registrationDirectoryForHome, waitForBrowserTicketRedemption } from "../../apps/daemon/src/lifecycle.ts";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.ts";
+import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
 import { readonlySqliteArguments } from "../../scripts/c0-live.mjs";
@@ -260,7 +261,9 @@ describe("lifecycle data-directory ownership", () => {
       const database = join(data, "connect.sqlite");
       const owner = openOwnerDatabase(database);
       const writer = new DatabaseSync(database);
-      writer.exec("CREATE TABLE model_connections (value TEXT); INSERT INTO model_connections VALUES ('closed-last-writer');");
+      // The migration chain already owns this table, so the probe writes a real
+      // row. That is what preserve has to carry through untouched.
+      writer.exec("INSERT INTO model_connections VALUES ('probe', 'local', 'ollama', 'http://127.0.0.1:11434/v1', 'closed-last-writer', 1, 1, 'connected', 'none', NULL, NULL, 'probe-plan', '0000000000000000000000000000000000000000000000000000000000000000', '2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z');");
       writer.close();
       owner.close();
       const before = readFileSync(database);
@@ -276,10 +279,10 @@ describe("lifecycle data-directory ownership", () => {
       expect(after[19]).toBe(1);
       expect(existsSync(`${database}-wal`)).toBe(false);
       expect(existsSync(`${database}-shm`)).toBe(false);
-      const readOnly = () => execFileSync(evidenceToolPaths.sqlite3, readonlySqliteArguments(database, "PRAGMA application_id; PRAGMA user_version; PRAGMA integrity_check; SELECT value FROM model_connections;"), { encoding: "utf8" }).trim().split(/\s+/);
-      expect(readOnly()).toEqual([String(0x45434f4e), "1", "ok", "closed-last-writer"]);
+      const readOnly = () => execFileSync(evidenceToolPaths.sqlite3, readonlySqliteArguments(database, "PRAGMA application_id; PRAGMA user_version; PRAGMA integrity_check; SELECT label FROM model_connections;"), { encoding: "utf8" }).trim().split(/\s+/);
+      expect(readOnly()).toEqual([String(0x45434f4e), String(latestSchemaVersion), "ok", "closed-last-writer"]);
       const first = { hash: createHash("sha256").update(readFileSync(database)).digest("hex"), mtimeMs: lstatSync(database).mtimeMs };
-      expect(readOnly()).toEqual([String(0x45434f4e), "1", "ok", "closed-last-writer"]);
+      expect(readOnly()).toEqual([String(0x45434f4e), String(latestSchemaVersion), "ok", "closed-last-writer"]);
       const second = { hash: createHash("sha256").update(readFileSync(database)).digest("hex"), mtimeMs: lstatSync(database).mtimeMs };
       expect(second).toEqual(first);
     });

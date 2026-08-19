@@ -82,8 +82,8 @@ describe("desktop shipping rules (slice 2c-1t part B)", () => {
   // The clean control: the new module returns no failures on a clean tree.  The
   // existing "passes the lightweight guard on the integrated C0 tree" test above
   // is the process level clean control; this one pins the module directly.
-  const makeShippingTree = () => {
-    const tree = mkdtempSync(join(tmpdir(), "enclavis-shipping-"));
+  const makeShippingTree = (prefix = "enclavis-shipping-") => {
+    const tree = mkdtempSync(join(tmpdir(), prefix));
     mkdirSync(join(tree, "scripts"), { recursive: true });
     mkdirSync(join(tree, "apps", "desktop", "src-tauri"), { recursive: true });
     cpSync(join(repoRoot, "scripts", "build-desktop.mjs"), join(tree, "scripts", "build-desktop.mjs"));
@@ -115,6 +115,19 @@ describe("desktop shipping rules (slice 2c-1t part B)", () => {
 
   it("passes the desktop shipping rules on a clean tree", () => {
     const tree = makeShippingTree();
+    try {
+      const failures = checkDesktopShippingRules(tree, readFrom(tree), fakeRootPackage(tree, join(tree, "apps", "desktop", "src-tauri", "build.rs")));
+      expect(failures).toEqual([]);
+    } finally { rmSync(tree, { recursive: true, force: true }); }
+  });
+
+  // The same clean control with "-A" in the root path.  The shipping build's
+  // CARGO_ENCODED_RUSTFLAGS value embeds the cargo home path, so scanning the
+  // whole value for "-A" judged a directory name as a rustc flag.  Measured: a
+  // macOS temporary directory such as enclavis-shipping-AH2r7s failed the gate
+  // at random.  The remap unit's argument is a path the build did not choose.
+  it("passes the desktop shipping rules when the root path contains -A", () => {
+    const tree = makeShippingTree("enclavis-shipping-Applied-");
     try {
       const failures = checkDesktopShippingRules(tree, readFrom(tree), fakeRootPackage(tree, join(tree, "apps", "desktop", "src-tauri", "build.rs")));
       expect(failures).toEqual([]);
@@ -166,6 +179,21 @@ describe("desktop shipping rules (slice 2c-1t part B)", () => {
       const stderr = runGuardStderr(repoRoot);
       expect(stderr).toMatch(/must not contain a U\+001F unit separator/);
       expect(stderr.trim().split("\n").length).toBe(1);
+    } finally { writeFileSync(path, original); }
+  }, 120_000);
+
+  // Step 3, process based: a smuggled "-A" unit in the env value.  This is the
+  // positive control for the rule above: the mutation adds a second unit, so the
+  // U+001F rule fires as well, and two lines is the honest count.  The line under
+  // test is the one naming the flag.
+  it("Step 3: refuses a smuggled -A unit in the shipping build env value", () => {
+    const path = join(repoRoot, "scripts", "desktop-build-command.mjs");
+    const original = readFileSync(path, "utf8");
+    try {
+      writeFileSync(path, original.replace("CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${cargoHome}/registry=/cargo/registry`,", "CARGO_ENCODED_RUSTFLAGS: `--remap-path-prefix=${cargoHome}/registry=/cargo/registry\\x1f-Awarnings`,"));
+      const stderr = runGuardStderr(repoRoot);
+      expect(stderr).toMatch(/must not contain "-A" or "--cap-lints" \(found "-Awarnings"\)/);
+      expect(stderr.trim().split("\n").length).toBe(2);
     } finally { writeFileSync(path, original); }
   }, 120_000);
 
