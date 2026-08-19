@@ -18,6 +18,20 @@
         <article><span>02</span><h2>Catalogue</h2><p id="catalogue">Loading owner snapshot…</p></article>
         <article><span>03</span><h2>Agents</h2><p id="agents">Loading owner snapshot…</p></article>
       </div>
+      <section class="connections" aria-label="Your connections">
+        <h2>Your connections</h2>
+        <p class="hint">What your agents reach through Connect. Ending a connection takes it back from every agent and removes the key you gave for it from the macOS keychain. Connect shows you the exact change first.</p>
+        <ul id="connection-list" class="row-list"><li>Loading owner snapshot…</li></ul>
+        <div id="connection-plan" class="plan" hidden>
+          <p class="plan-title">Connect will make this change.</p>
+          <ul id="connection-plan-changes"></ul>
+          <div class="plan-actions">
+            <button id="connection-approve" type="button" class="primary">Approve</button>
+            <button id="connection-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+        <p id="connection-message" class="hint" role="status"></p>
+      </section>
       <section class="connect-model" aria-label="Connect a model">
         <h2>Connect a model</h2>
         <p class="hint">Point Connect at an OpenAI compatible endpoint. Your key is kept in the macOS keychain on this machine. Connect shows you the exact change before anything is saved.</p>
@@ -60,7 +74,7 @@
       <section class="agents" aria-label="Your agents">
         <h2>Your agents</h2>
         <p class="hint">Connect changes the agent's own settings so it uses the models and tools above. You see the exact change first. Connect keeps it only if the agent then answers on it, and puts the settings back if it does not.</p>
-        <ul id="agent-list" class="agent-list"><li>Loading owner snapshot…</li></ul>
+        <ul id="agent-list" class="row-list"><li>Loading owner snapshot…</li></ul>
         <div id="agent-plan" class="plan" hidden>
           <p class="plan-title">Connect will make this change.</p>
           <ul id="agent-plan-changes"></ul>

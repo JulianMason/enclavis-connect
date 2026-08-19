@@ -1,47 +1,94 @@
 const count = (total, one, many) => `${total} ${total === 1 ? one : many}`;
 
+const line = (text) => { const item = document.createElement("li"); item.textContent = text; return item; };
+
+/**
+ * A list that is rebuilt only when what it says changes.
+ *
+ * A page that redraws every row on every refresh moves a button under the hand
+ * of an owner reaching for it, so the same words leave the same nodes in place.
+ */
+const rows = (selector, signature, build) => {
+  const list = document.querySelector(selector);
+  if (!list || list.dataset.signature === signature) return;
+  list.dataset.signature = signature;
+  list.replaceChildren(...build());
+};
+
+/**
+ * One line for each model and tool source the owner connected.
+ *
+ * The one change on offer is ending it, because that is the only one Connect
+ * makes to a connection so far. Ending takes it back from every agent, so the
+ * button is not the encouraged direction and is not styled as one.
+ */
+const connectionRows = (models, toolSources, unavailable) => {
+  const entries = [
+    ...models.map((model) => ({ connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}` })),
+    ...toolSources.map((source) => ({ connectionId: source.connectionId, label: source.label, kind: `Tool source · ${source.protocol}` })),
+  ];
+  // The signature is written as data, not as one joined string: a label the
+  // owner typed cannot then run two rows together into the words of a third.
+  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind]));
+  rows("#connection-list", signature, () => {
+    if (unavailable) return [line("Unavailable while connectd is stopped")];
+    if (entries.length === 0) return [line("Nothing is connected yet.")];
+    return entries.map((entry) => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "row-name";
+      name.textContent = entry.label;
+      const state = document.createElement("span");
+      state.className = "row-state";
+      state.textContent = entry.kind;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.connectionId = entry.connectionId;
+      button.dataset.connectionName = entry.label;
+      button.textContent = "Disconnect";
+      item.append(name, state, button);
+      return item;
+    });
+  });
+};
+
 /**
  * One line for each agent Connect knows how to attach.
  *
  * The state is what is true of that agent now, and the button offers the one
- * change that is available from it. The rows are rebuilt only when what they say
- * changes, so a button the owner is reaching for does not move under their hand
- * on every refresh.
+ * change that is available from it.
  */
 const agentRows = (agents, unavailable) => {
-  const list = document.querySelector("#agent-list");
-  if (!list) return;
-  const signature = unavailable ? "unavailable" : agents.map((agent) => `${agent.agentId}\u0000${agent.displayName}\u0000${agent.installed}\u0000${agent.attached}`).join("\u0001");
-  if (list.dataset.signature === signature) return;
-  list.dataset.signature = signature;
-  const line = (text) => { const item = document.createElement("li"); item.textContent = text; return item; };
-  if (unavailable) { list.replaceChildren(line("Unavailable while connectd is stopped")); return; }
-  if (agents.length === 0) { list.replaceChildren(line("No agents Connect knows about are installed on this machine.")); return; }
-  list.replaceChildren(...agents.map((agent) => {
-    const item = document.createElement("li");
-    const name = document.createElement("span");
-    name.className = "agent-name";
-    name.textContent = agent.displayName;
-    const state = document.createElement("span");
-    state.className = "agent-state";
-    state.textContent = agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
-    item.append(name, state);
-    // An agent the owner connected keeps its button even if its own program is
-    // later moved or removed. Disconnecting only puts that agent's settings
-    // back, and leaving the owner attached with no way to undo it would be the
-    // one state this surface must never reach.
-    if (agent.installed || agent.attached) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.dataset.agentId = agent.agentId;
-      button.dataset.agentName = agent.displayName;
-      button.dataset.agentAction = agent.attached ? "detach" : "attach";
-      if (!agent.attached) button.className = "primary";
-      button.textContent = agent.attached ? "Disconnect" : "Connect";
-      item.append(button);
-    }
-    return item;
-  }));
+  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached]));
+  rows("#agent-list", signature, () => {
+    if (unavailable) return [line("Unavailable while connectd is stopped")];
+    if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
+    return agents.map((agent) => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "row-name";
+      name.textContent = agent.displayName;
+      const state = document.createElement("span");
+      state.className = "row-state";
+      state.textContent = agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
+      item.append(name, state);
+      // An agent the owner connected keeps its button even if its own program is
+      // later moved or removed. Disconnecting only puts that agent's settings
+      // back, and leaving the owner attached with no way to undo it would be the
+      // one state this surface must never reach.
+      if (agent.installed || agent.attached) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.agentId = agent.agentId;
+        button.dataset.agentName = agent.displayName;
+        button.dataset.agentAction = agent.attached ? "detach" : "attach";
+        if (!agent.attached) button.className = "primary";
+        button.textContent = agent.attached ? "Disconnect" : "Connect";
+        item.append(button);
+      }
+      return item;
+    });
+  });
 };
 
 export const render = (value) => {
@@ -69,6 +116,7 @@ export const render = (value) => {
     "#catalogue": "Unavailable while connectd is stopped",
     "#agents": "Unavailable while connectd is stopped",
   };
+  connectionRows(value?.product.connections.models ?? [], value?.product.connections.toolSources ?? [], value === undefined);
   agentRows(agents, value === undefined);
   for (const [selector, text] of Object.entries({ "#daemon-status": projection.status, ...details })) {
     const node = document.querySelector(selector);

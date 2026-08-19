@@ -95,11 +95,11 @@ const refresh = async () => {
   try {
     const value = await host.status();
     projection = render(value);
-    reflectAgentWork();
+    reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
-    reflectAgentWork();
+    reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
   }
@@ -152,6 +152,19 @@ const rejectionText = {
   plan_expired: "That change waited too long. Review it again.",
   generation_conflict: "Your connections changed while this was open. Review the change again.",
   verification_failed: "That address did not answer, or it refused the key. Nothing was saved.",
+};
+
+const disconnectRejectionText = {
+  invalid_command: "Connect could not find that connection.",
+  conflict: "Your connections changed while this was open. Review the change again.",
+  generation_conflict: "Your connections changed while this was open. Review the change again.",
+  invalid_confirmation: "That change is no longer on screen. Review it again.",
+  owner_denied: "Nothing was changed.",
+  plan_expired: "That change waited too long. Review it again.",
+  unsupported_in_c0: "Connect cannot end that connection yet.",
+  // The connection is over either way. What did not happen is the removal of
+  // the key, and the owner is told that rather than told it all worked.
+  apply_failed: "That connection is ended, but Connect could not remove your key from the macOS keychain, so the key is still there.",
 };
 
 /**
@@ -376,6 +389,114 @@ const agentPanel = () => {
   return reflect;
 };
 
+/**
+ * The connections panel.
+ *
+ * The same review then approve shape as the agents panel. The only change on
+ * offer from a row is ending it, because that is the only change Connect makes
+ * to a connection so far.
+ */
+const connectionPanel = () => {
+  const list = document.querySelector("#connection-list");
+  const planBox = document.querySelector("#connection-plan");
+  const changes = document.querySelector("#connection-plan-changes");
+  const message = document.querySelector("#connection-message");
+  const approve = document.querySelector("#connection-approve");
+  const cancel = document.querySelector("#connection-cancel");
+  if (!list || !planBox) return () => undefined;
+  let pending;
+  let working;
+
+  const clearPlan = () => {
+    pending = undefined;
+    planBox.hidden = true;
+    changes.replaceChildren();
+  };
+
+  // A row is rebuilt whenever the snapshot changes, so the button that belongs
+  // to work already under way is found again and held, rather than offering the
+  // owner a second go at a change that is still happening.
+  const reflect = () => {
+    for (const button of list.querySelectorAll("button")) {
+      const busy = working !== undefined && button.dataset.connectionId === working.connectionId;
+      button.disabled = working !== undefined;
+      button.textContent = busy ? working.label : "Disconnect";
+    }
+  };
+
+  // One answer settles one plan. Both buttons stay on screen while the first
+  // answer is being carried out, so a second one is refused here rather than
+  // sent.
+  const decide = async (decision) => {
+    if (!pending || working !== undefined) return;
+    const { planId, planDigest, connectionId, name } = pending;
+    approve.disabled = true;
+    cancel.disabled = true;
+    working = { connectionId, label: decision === "approve" ? "Disconnecting…" : "Cancelling…" };
+    reflect();
+    message.textContent = decision === "approve" ? `Ending ${name}…` : "Cancelling…";
+    try {
+      const result = await host.applyConnection(planId, planDigest, decision);
+      clearPlan();
+      // The answer must be about the change that was on screen. Anything else is
+      // not this approval, whatever it says about itself.
+      if (result.planId !== planId || (result.status === "applied" && result.planDigest !== planDigest)) {
+        message.textContent = "That answer was about a different change. Review this one again.";
+        return;
+      }
+      if (result.status === "applied") message.textContent = `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
+      else message.textContent = disconnectRejectionText[result.reason] ?? "Connect refused that change.";
+    } catch (error) {
+      // The daemon may have ended it before the answer was lost, so the owner is
+      // pointed at what is true now rather than told it failed.
+      message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check your connections above before trying again.`;
+    } finally {
+      working = undefined;
+      approve.disabled = false;
+      cancel.disabled = false;
+      reflect();
+      refreshController.reconcile();
+    }
+  };
+
+  list.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-connection-id]");
+    if (!button || working !== undefined) return;
+    const { connectionId, connectionName: name } = button.dataset;
+    void (async () => {
+      clearPlan();
+      working = { connectionId, label: "Preparing…" };
+      reflect();
+      message.textContent = "Preparing this change…";
+      try {
+        const plan = await host.prepareConnection({ kind: "disconnect", connectionId });
+        if (plan.status !== "ready") { message.textContent = disconnectRejectionText[plan.reason] ?? "Connect refused that change."; return; }
+        message.textContent = "";
+        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name };
+        changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
+          const item = document.createElement("li");
+          item.textContent = text;
+          return item;
+        }));
+        planBox.hidden = false;
+      } catch (error) {
+        message.textContent = `Connect could not prepare that change: ${failureText(error)}`;
+      } finally {
+        working = undefined;
+        reflect();
+      }
+    })();
+  });
+
+  approve.addEventListener("click", () => void decide("approve"));
+  cancel.addEventListener("click", () => void decide("deny"));
+  return reflect;
+};
+
+const reflectConnectionWork = connectionPanel();
 const reflectAgentWork = agentPanel();
+// Every refresh rebuilds the rows, so both panels put back what they were
+// showing about work that is still going on.
+const reflectPanels = () => { reflectConnectionWork(); reflectAgentWork(); };
 
 refreshController.start();

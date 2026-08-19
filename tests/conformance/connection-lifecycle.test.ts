@@ -285,6 +285,55 @@ describe("a connection the owner ends", () => {
       const restarted = createLocalConnections({ database: reopened.database, credentials: store, probe: reachableUpstream });
       await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
       expect(storedCatalogueRows(reopened.database)).toBe(0);
+
+      // The ending was Connect's own housekeeping, so it does not answer for
+      // the owner's plan. A repeat of the confirmation that added this
+      // connection is told the change is not on screen, rather than told it
+      // applied at a revision the first answer never carried.
+      await expect(restarted.apply(added.planId, approve(added))).resolves.toEqual({ schema: "ConnectionResultV1", planId: added.planId, status: "rejected", reason: "invalid_confirmation" });
+    } finally {
+      reopened.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to work from a database that is not the file at the configured path, and tries again when it is", async () => {
+    const { directory, database } = ownerDatabase();
+    const path = database.path;
+    const held = new Map<string, string>();
+    const store: CredentialStore = {
+      put: async (locator, secret) => { held.set(locator.account, secret); },
+      read: async (locator) => held.get(locator.account),
+      present: async (locator) => held.has(locator.account),
+      remove: async (locator) => { held.delete(locator.account); },
+    };
+    let reopened = database;
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "api_key", value: "removed-later" } }));
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "applied" });
+      database.close();
+      // The material the row names is gone, so recovery has an ending to write.
+      held.clear();
+
+      let sameFile = false;
+      reopened = openOwnerDatabase(path);
+      const restarted = createLocalConnections({
+        database: reopened.database,
+        credentials: store,
+        probe: reachableUpstream,
+        verifyDatabaseIdentity: () => { if (!sameFile) throw new Error("the connectd database is no longer the file at the configured path"); },
+      });
+
+      // A write to the wrong file is refused, and refusing it is not the same
+      // as having nothing to write. Answering from the handle that is open
+      // would hand the owner a connection this pass had not finished judging.
+      await expect(restarted.snapshot({ authorityId: "local" })).rejects.toThrow(/configured path/);
+
+      // The pass did not happen, so it is not stepped over. Once the database
+      // is the file it should be, the same call ends the connection.
+      sameFile = true;
+      await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
     } finally {
       reopened.close();
       rmSync(directory, { recursive: true, force: true });

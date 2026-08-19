@@ -47,10 +47,10 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel"];
 
 const page = () => {
-  const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" ? "ul" : "div")]));
+  const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
   return {
     nodes,
     document: {
@@ -67,10 +67,12 @@ const page = () => {
 
 const agent = (installed: boolean, attached: boolean) => ({ agentId: "claude-code", displayName: "Claude Code", installed, attached, generation: attached ? 1 : 0 });
 
-const status = (agents: ReadonlyArray<ReturnType<typeof agent>>) => ({
+const model = { connectionId: "model-1", authorityId: "local", provider: "ollama", label: "Ollama", enabled: true, generation: 1 };
+
+const status = (agents: ReadonlyArray<ReturnType<typeof agent>>, models: ReadonlyArray<typeof model> = []) => ({
   product: {
     daemon: { status: "healthy", mode: agents.some((one) => one.attached) ? "active" : "empty", socketTransport: "unix-domain" },
-    connections: { models: [], toolSources: [] },
+    connections: { models, toolSources: [] },
     catalogue: { models: [], tools: [] },
     agentAccess: { agents },
   },
@@ -168,5 +170,81 @@ describe("the agent panel", () => {
     // Attaching runs the agent's own program twice. Saying once would be the
     // page telling the owner something that is not so about their machine.
     expect(nodes.get("#agent-message")!.textContent).toContain("starts Claude Code twice");
+  });
+});
+
+describe("the connections panel", () => {
+  afterEach(() => {
+    vi.resetModules();
+    delete (globalThis as { window?: unknown }).window;
+    delete (globalThis as { document?: unknown }).document;
+  });
+
+  const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-2", planDigest: "b".repeat(64), changeSummary: { redactedChanges: ["disconnect Ollama", "remove its API key from the macOS credential store"] } };
+
+  const opened = async (apply: () => Promise<unknown>) => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(status([], [model]));
+      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      if (name === "connect_connection_apply") return apply();
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return { nodes, invoke, list: nodes.get("#connection-list")! };
+  };
+
+  const click = async (node: Fake, event: unknown = {}) => {
+    node.listeners.get("click")?.(event);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  };
+
+  it("ends the connection the owner pointed at, and calls it by the name they gave it", async () => {
+    const { nodes, invoke, list } = await opened(() => Promise.resolve({ schema: "ConnectionResultV1", status: "applied", planId: "plan-2", planDigest: "b".repeat(64), currentGeneration: 2, currentStateDigest: "c".repeat(64) }));
+
+    // The row says what the owner called it. The identifier is how Connect
+    // names the row to itself, and is no use to them.
+    const row = descendants(list).map((node) => node.textContent);
+    expect(row).toContain("Ollama");
+    expect(row.some((text) => text.includes("model-1"))).toBe(false);
+
+    const button = buttons(list)[0]!;
+    expect(button.textContent).toBe("Disconnect");
+    await click(list, { target: { closest: () => button } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({ command: { kind: "disconnect", connectionId: "model-1" } });
+    expect(nodes.get("#connection-plan")!.hidden).toBe(false);
+    expect(descendants(nodes.get("#connection-plan-changes")!).map((node) => node.textContent)).toContain("disconnect Ollama");
+
+    await click(nodes.get("#connection-approve")!);
+    expect(nodes.get("#connection-message")!.textContent).toContain("Ollama is ended");
+    expect(nodes.get("#connection-plan")!.hidden).toBe(true);
+  });
+
+  it("does not tell the owner their key is gone when it is still stored", async () => {
+    const { nodes, list } = await opened(() => Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: "plan-2", reason: "apply_failed" }));
+    await click(list, { target: { closest: () => buttons(list)[0]! } });
+    await click(nodes.get("#connection-approve")!);
+
+    // The connection is over and the key is not. A page that read this as done
+    // would leave the owner believing Connect no longer holds it.
+    const said = nodes.get("#connection-message")!.textContent;
+    expect(said).toContain("could not remove your key");
+    expect(said).not.toContain("gone from the macOS keychain");
+  });
+
+  it("sends one answer for one plan, whichever button the owner reaches next", async () => {
+    let settle: (value: unknown) => void = () => undefined;
+    const { nodes, invoke, list } = await opened(() => new Promise((resolve) => { settle = resolve; }));
+    await click(list, { target: { closest: () => buttons(list)[0]! } });
+    await click(nodes.get("#connection-approve")!);
+    await click(nodes.get("#connection-cancel")!);
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(1);
+
+    settle({ schema: "ConnectionResultV1", status: "applied", planId: "plan-2", planDigest: "b".repeat(64), currentGeneration: 2, currentStateDigest: "c".repeat(64) });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#connection-message")!.textContent).toContain("Ollama is ended");
   });
 });

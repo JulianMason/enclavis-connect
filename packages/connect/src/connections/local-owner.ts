@@ -312,6 +312,11 @@ export const createLocalConnections = ({
    * Absent is not unavailable. A credential store that cannot answer leaves the
    * row alone, because carrying a connection nobody can use until the next
    * start is better than ending one the owner still has.
+   *
+   * Absent is also stable here. The material is a generic password this machine
+   * wrote and nothing synchronises, so the ways it can be missing are the ways
+   * that mean the connection is over: a purge that finished, a database from
+   * before one, or the owner removing the key themselves.
    */
   const endConnectionsWithoutMaterial = async (): Promise<void> => {
     const state = currentState();
@@ -325,16 +330,26 @@ export const createLocalConnections = ({
       // about that material says nothing about this row.
       const target = purgeTarget(draft.row);
       if (target.locator === undefined) continue;
+      let stored: boolean;
       try {
-        if (await credentials.present(target.locator)) continue;
-        verifyDatabaseIdentity();
-        const stamp = now().toISOString();
-        // The row keeps the plan it was written with. Nothing here is a change
-        // the owner asked for, so nothing here may speak as one.
-        const write = disconnectWrite(draft, { database, planId: draft.row.planId, planDigest: draft.row.planDigest, revision: nextAuthorityRevision(database) });
-        write.end(stamp);
-        write.purged(stamp);
-      } catch { /* a store that cannot answer leaves the row for the next start */ }
+        stored = await credentials.present(target.locator);
+      } catch {
+        // Only this is turned into "leave the row alone", because only this is
+        // the store failing to answer. A database that is not the file at the
+        // configured path, or a write that fails, is a failure of the pass and
+        // is raised: swallowed, it would read as a keychain that said nothing.
+        continue;
+      }
+      if (stored) continue;
+      verifyDatabaseIdentity();
+      const stamp = now().toISOString();
+      // The ending is written under a plan of its own. Nothing here is a change
+      // the owner asked for, so nothing here may answer as one: keeping the
+      // row's original plan would let a repeat of that plan's confirmation be
+      // told it applied, and told so with a revision it never carried.
+      const write = disconnectWrite(draft, { database, planId: `recovered-${newId()}`, planDigest: digest(JSON.stringify({ recovered: draft.row.connectionId, generation: draft.row.generation })), revision: nextAuthorityRevision(database) });
+      write.end(stamp);
+      write.purged(stamp);
     }
   };
 
@@ -355,8 +370,10 @@ export const createLocalConnections = ({
     if (reconciled && stagedRows().length === 0 && unpurgedRows().length === 0) return;
     await serialize(async () => {
       if (!reconciled) {
-        reconciled = true;
+        // Latched after the pass, not before. A pass that failed did not happen,
+        // and the next call has to run it rather than step over it.
         await endConnectionsWithoutMaterial();
+        reconciled = true;
       }
       await clearStagedWrites();
       await purgeDisconnected();
