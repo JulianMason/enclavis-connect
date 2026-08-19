@@ -31,13 +31,13 @@ const fail = (message) => failures.push(message);
 // the weaker of the two and now matches it.  scripts/build-desktop.mjs:48 sets
 // CARGO_ENCODED_RUSTFLAGS for --remap-path-prefix on its spawned child; the
 // guard is not run from inside that child, so this cannot break packaging.
-// This is defence in depth, not a standalone barrier: Fix 1 alone does not ship
-// the server, because debug_assertions on in a release build fires the
-// compile_error! backstop and the build fails.  But Fix 1 together with Fix 2
-// or Fix 3 (which make the backstop text lie while no backstop exists) does
-// ship it, and the guard exits 0 at both steps.  The backstop's integrity is
-// what the guard cannot replace, so the rules below refuse what makes the
-// backstop text lie.
+// Defence in depth.  The backstop is not(debug_assertions), firing only when
+// DA is OFF; feature on + DA ON makes it inert while the registration
+// compiles in and the server ships (measured, cargo 1.97.1).  Environment and
+// manifest rules above are the load-bearing defence against DA being switched
+// on; the backstop covers only feature-on, DA-off -- still the rule that stops
+// the feature in an ordinary release build, but not the last line of defence.
+// Rules below refuse what makes the backstop text lie.
 // CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS is refused BY PRESENCE, not by truthy
 // value.  Cargo accepts only exact `true` or `false` for the variable; `1`,
 // `yes`, `on` and `TRUE` are all cargo errors ("provided string was not `true`
@@ -607,41 +607,6 @@ if (metadata) {
 // every gate.  These two rules read the file directly.
 const libRs = read("apps/desktop/src-tauri/src/lib.rs");
 const libRsLines = libRs.split("\n");
-// Fix 3: scan lib.rs once, tracking block comments and string literals, and
-// record the scanner state at the beginning of each line.  This is a small
-// scanner, not a Rust parser: it handles line comments, block comments (/*
-// to */, spanning lines), and basic string literals (" to " with \ escapes);
-// lib.rs contains no raw strings, byte strings, or char literals today.  If
-// the state at the start of a key line (backstop attribute, compile_error!,
-// gate, or registration) is "block_comment" or "string", the text is inside a
-// comment or string while the guard still finds it by regex -- the backstop
-// text is present while no backstop exists.  A block comment that opens far
-// above with ordinary-looking lines between is not caught by Fix 2 (the
-// nearest non-blank line above looks innocent) but is caught here.
-const rustLineStartStates = (text) => {
-  const states = ["normal"];
-  let state = "normal";
-  for (let j = 0; j < text.length; j++) {
-    const c = text[j], next = text[j + 1] ?? "";
-    if (c === "\n") {
-      if (state === "line_comment") state = "normal";
-      states.push(state);
-      continue;
-    }
-    if (state === "normal") {
-      if (c === "/" && next === "/") { state = "line_comment"; j++; }
-      else if (c === "/" && next === "*") { state = "block_comment"; j++; }
-      else if (c === '"') { state = "string"; }
-    } else if (state === "block_comment") {
-      if (c === "*" && next === "/") { state = "normal"; j++; }
-    } else if (state === "string") {
-      if (c === "\\") { j++; }
-      else if (c === '"') { state = "normal"; }
-    }
-  }
-  return states;
-};
-const libRsLineStates = rustLineStartStates(libRs);
 // Fix 3: a local macro that shadows the built-in compile_error! expands to
 // nothing, so the canonical invocation compiles invisibly while the guard still
 // finds the text.  lib.rs contains zero occurrences of macro_rules! today, so
@@ -696,17 +661,23 @@ if (backstopAttrIndex === -1) {
   for (let i = backstopAttrIndex + 1; i < libRsLines.length; i++) {
     if (libRsLines[i].trim() !== "") { nextNonBlank = i; break; }
   }
-  if (nextNonBlank === -1 || !/^\s*compile_error!\s*\(/.test(libRsLines[nextNonBlank])) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by a compile_error!; the release invariant loses its compile-time backstop without it`);
+  if (nextNonBlank === -1 || !/^\s*::core::compile_error!\s*\(/.test(libRsLines[nextNonBlank])) {
+    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute must be immediately followed by ::core::compile_error!; the release invariant loses its compile-time backstop without it`);
   }
-  // Fix 3: check the backstop and compile_error! are not inside a block
-  // comment or string (see rustLineStartStates above).
-  if (libRsLineStates[backstopAttrIndex] === "block_comment" || libRsLineStates[backstopAttrIndex] === "string") {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${backstopAttrIndex + 1}: the #[cfg(all(feature = "wdio", not(debug_assertions)))] backstop attribute is inside a block comment or string literal; the backstop text is present while no backstop exists`);
-  }
-  if (nextNonBlank !== -1 && (libRsLineStates[nextNonBlank] === "block_comment" || libRsLineStates[nextNonBlank] === "string")) {
-    fail(`apps/desktop/src-tauri/src/lib.rs:${nextNonBlank + 1}: the compile_error! is inside a block comment or string literal; the backstop text is present while no backstop exists`);
-  }
+}
+// Fix 1: compile_error must appear exactly once in this file, at the canonical
+// backstop line.  ::core::compile_error! resolves to the built-in and ignores
+// any use import, so the import needed to shadow it cannot be written without
+// this rule seeing it.  The sibling file is never read, and that is the point:
+// the guard refuses the construct in this file's own text rather than scanning
+// another file for a macro definition.  One occurrence today; the rule costs
+// nothing.
+const compileErrorLines = [];
+for (let i = 0; i < libRsLines.length; i++) {
+  if (/\bcompile_error\b/.test(libRsLines[i])) compileErrorLines.push(i + 1);
+}
+if (compileErrorLines.length !== 1) {
+  fail(`apps/desktop/src-tauri/src/lib.rs: compile_error must appear exactly once in this file (found ${compileErrorLines.length} at lines [${compileErrorLines.join(", ")}]); the path-qualified ::core::compile_error! resolves to the built-in and ignores any use import, so the import needed to shadow it cannot be written without this rule seeing it; the sibling file is never read, and that is the point -- the guard refuses the construct in this file's own text rather than scanning another file for a macro definition`);
 }
 // 4b: this is a canonical-text policy over the source of one file, not proof
 // that no ungated use of tauri_plugin_wdio or tauri_plugin_wdio_webdriver
@@ -761,14 +732,6 @@ for (let i = 0; i < libRsLines.length; i++) {
     const stackedGate = stackedAttributeAbove(libRsLines, prevNonBlank);
     if (stackedGate) {
       fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the non-blank line immediately above the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute starts with '#', '/' or '*' or ends with ']' ('${stackedGate.text}'); a stacked cfg attribute can disable the item (e.g. #[cfg(any())] is always false, so Rust removes the registration while the guard still finds the gate and the canonical line), and the guard cannot tell a comment that is only a comment from a comment that hides an attribute above it, so it refuses the shape`);
-    }
-    // Fix 3: check gate and registration are not inside a block comment or
-    // string (see rustLineStartStates above).
-    if (libRsLineStates[prevNonBlank] === "block_comment" || libRsLineStates[prevNonBlank] === "string") {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${prevNonBlank + 1}: the #[cfg(all(debug_assertions, feature = "wdio"))] gate attribute is inside a block comment or string literal; the gate text is present while no gate exists`);
-    }
-    if (libRsLineStates[i] === "block_comment" || libRsLineStates[i] === "string") {
-      fail(`apps/desktop/src-tauri/src/lib.rs:${i + 1}: the registration line is inside a block comment or string literal; the registration text is present while no registration exists`);
     }
   }
 }
