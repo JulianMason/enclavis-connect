@@ -21,6 +21,8 @@ export interface ModelConnectionRow {
   readonly accountLabel: string | undefined;
   readonly planId: string;
   readonly planDigest: string;
+  /** The authority revision this row was written at. Unique and always increasing. */
+  readonly revision: number;
 }
 
 interface RawRow {
@@ -36,6 +38,7 @@ interface RawRow {
   readonly account_label: string | null;
   readonly plan_id: string;
   readonly plan_digest: string;
+  readonly revision: number;
 }
 
 const toRow = (raw: RawRow): ModelConnectionRow => ({
@@ -51,9 +54,10 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   accountLabel: raw.account_label ?? undefined,
   planId: raw.plan_id,
   planDigest: raw.plan_digest,
+  revision: Number(raw.revision),
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
+const selectColumns = "connection_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, revision";
 
 /**
  * Every settled connection. A staging row is a write in progress, not a
@@ -69,13 +73,24 @@ export const listStagedModelConnections = (db: DatabaseSync): readonly ModelConn
 /**
  * The settled connection to one upstream, if there is one.
  *
+ * The endpoint alone names the upstream. The provider is display text the owner
+ * types, so two spellings of it must not buy two connections, and two
+ * credentials, for one machine.
+ *
  * Staging rows are ignored here so a write that failed to clean itself up
  * cannot tell the owner they are already connected to something they are not.
- * The unique `(provider, endpoint)` index stays the arbiter at insert time.
+ * The unique `endpoint` index stays the arbiter at insert time.
  */
-export const findModelConnectionByEndpoint = (db: DatabaseSync, provider: string, endpoint: string): ModelConnectionRow | undefined => {
-  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE provider = ? AND endpoint = ? AND lifecycle_state <> 'staging'`).get(provider, endpoint) as unknown as RawRow | undefined;
+export const findModelConnectionByEndpoint = (db: DatabaseSync, endpoint: string): ModelConnectionRow | undefined => {
+  const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE endpoint = ? AND lifecycle_state <> 'staging'`).get(endpoint) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);
+};
+
+/** The next authority revision. Allocated inside the same write as the row. */
+export const nextModelConnectionRevision = (db: DatabaseSync): number => {
+  const highest = Number((db.prepare("SELECT COALESCE(MAX(revision), 0) AS highest FROM model_connections").get() as { highest?: number }).highest ?? 0);
+  if (!Number.isSafeInteger(highest)) throw new Error("connectd read a model connection revision outside the safe integer range");
+  return highest + 1;
 };
 
 /** The durable record of one applied plan. This is what answers a retry after a restart. */
@@ -99,9 +114,10 @@ export const findModelConnectionByPlan = (db: DatabaseSync, planId: string): Mod
  */
 export const insertStagedModelConnection = (db: DatabaseSync, row: ModelConnectionRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused a model connection generation outside the safe integer range");
+  if (!Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error("connectd refused a model connection revision outside the safe integer range");
   db.prepare(
-    "INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at)"
-    + " VALUES (?, 'local', ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, revision, created_at, updated_at)"
+    + " VALUES (?, 'local', ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.connectionId,
     row.provider,
@@ -114,6 +130,7 @@ export const insertStagedModelConnection = (db: DatabaseSync, row: ModelConnecti
     row.accountLabel ?? null,
     row.planId,
     row.planDigest,
+    row.revision,
     at,
     at,
   );
@@ -125,9 +142,21 @@ export const settleStagedModelConnection = (db: DatabaseSync, connectionId: stri
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged model connection");
 };
 
-/** Removes an unfinished write. Used by the failure path and by startup recovery. */
+/** Removes an unfinished write. Used by startup recovery. */
 export const deleteStagedModelConnection = (db: DatabaseSync, connectionId: string): void => {
   db.prepare("DELETE FROM model_connections WHERE connection_id = ? AND lifecycle_state = 'staging'").run(connectionId);
+};
+
+/**
+ * Removes the row this plan wrote, whatever state it is in.
+ *
+ * The failure path cannot ask only for staging rows. A database that moved the
+ * row on by some other hand would keep it, and the owner would be left with a
+ * connection that looks ready and has no credential. Exactly one row must go.
+ */
+export const deleteModelConnectionByPlan = (db: DatabaseSync, planId: string): void => {
+  const changes = Number(db.prepare("DELETE FROM model_connections WHERE plan_id = ?").run(planId).changes);
+  if (changes !== 1) throw new Error(`connectd could not remove the unfinished model connection for this change (${changes} rows)`);
 };
 
 export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 => ({

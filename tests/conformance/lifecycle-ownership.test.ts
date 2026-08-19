@@ -263,7 +263,7 @@ describe("lifecycle data-directory ownership", () => {
       const writer = new DatabaseSync(database);
       // The migration chain already owns this table, so the probe writes a real
       // row. That is what preserve has to carry through untouched.
-      writer.exec("INSERT INTO model_connections VALUES ('probe', 'local', 'ollama', 'http://127.0.0.1:11434/v1', 'closed-last-writer', 1, 1, 'connected', 'none', NULL, NULL, 'probe-plan', '0000000000000000000000000000000000000000000000000000000000000000', '2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z');");
+      writer.exec("INSERT INTO model_connections VALUES ('probe', 'local', 'ollama', 'http://127.0.0.1:11434/v1', 'closed-last-writer', 1, 1, 'connected', 'none', NULL, NULL, 'probe-plan', '0000000000000000000000000000000000000000000000000000000000000000', '2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z', 1);");
       writer.close();
       owner.close();
       const before = readFileSync(database);

@@ -59,6 +59,25 @@ CREATE TABLE model_connections (
 ) STRICT
 `.trim();
 
+/**
+ * Version 3 makes three claims true that version 2 only implied.
+ *
+ * `revision` is the authority revision of the whole connection set: every write
+ * takes the next number, so a consumer can tell that anything changed. The
+ * uniqueness key becomes the endpoint alone, because the provider is display
+ * text the owner types and two spellings of it are still one upstream. And a
+ * credential locator may name exactly one row, so no row can point recovery at
+ * another row's material.
+ */
+const modelConnectionsRevision: readonly string[] = [
+  `ALTER TABLE model_connections ADD COLUMN revision INTEGER NOT NULL DEFAULT 0 CHECK (revision BETWEEN 0 AND ${maximumSafeInteger})`,
+  "UPDATE model_connections SET revision = rowid WHERE revision = 0",
+  "DROP INDEX model_connections_endpoint",
+  "CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint)",
+  "CREATE UNIQUE INDEX model_connections_locator ON model_connections (credential_locator) WHERE credential_locator IS NOT NULL",
+  "CREATE UNIQUE INDEX model_connections_revision ON model_connections (revision) WHERE revision > 0",
+];
+
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
   {
@@ -69,6 +88,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE UNIQUE INDEX model_connections_plan ON model_connections (plan_id)",
     ],
   },
+  { version: 3, statements: modelConnectionsRevision },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -86,25 +106,44 @@ interface TableExpectation {
   readonly columns: readonly string[];
 }
 
+interface IndexExpectation {
+  readonly name: string;
+  readonly table: string;
+  readonly columns: readonly string[];
+  readonly unique: boolean;
+}
+
 interface SchemaExpectation {
   readonly version: number;
   readonly tables: readonly TableExpectation[];
-  readonly indexes: readonly string[];
+  readonly indexes: readonly IndexExpectation[];
 }
+
+const modelConnectionColumns: readonly string[] = [
+  "connection_id", "authority_id", "provider", "endpoint", "label", "enabled", "generation",
+  "lifecycle_state", "credential_kind", "credential_locator", "account_label",
+  "plan_id", "plan_digest", "created_at", "updated_at",
+];
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
     version: 2,
-    tables: [{
-      name: "model_connections",
-      columns: [
-        "connection_id", "authority_id", "provider", "endpoint", "label", "enabled", "generation",
-        "lifecycle_state", "credential_kind", "credential_locator", "account_label",
-        "plan_id", "plan_digest", "created_at", "updated_at",
-      ],
-    }],
-    indexes: ["model_connections_endpoint", "model_connections_plan"],
+    tables: [{ name: "model_connections", columns: modelConnectionColumns }],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["provider", "endpoint"], unique: true },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
+    ],
+  },
+  {
+    version: 3,
+    tables: [{ name: "model_connections", columns: [...modelConnectionColumns, "revision"] }],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true },
+    ],
   },
 ];
 
@@ -120,9 +159,25 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
     if (columns.join(",") !== table.columns.join(",")) throw new Error(`connectd database table ${table.name} has columns ${columns.join(",") || "none"}, expected ${table.columns.join(",")}`);
   }
   for (const index of expectation.indexes) {
-    const found = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index) as { name?: string } | undefined;
-    if (found?.name == null) throw new Error(`connectd database declares schema version ${version} but is missing index ${index}`);
+    const found = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = ?").get(index.name) as { name?: string } | undefined;
+    if (found?.name == null) throw new Error(`connectd database declares schema version ${version} but is missing index ${index.name}`);
+    // A name proves nothing. An index that is not unique, or that covers other
+    // columns, would let the writes this schema depends on succeed twice.
+    const listed = (db.prepare(`PRAGMA index_list(${index.table})`).all() as Array<{ name: string; unique: number }>).find((entry) => String(entry.name) === index.name);
+    const columns = (db.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
+    if (listed === undefined || (Number(listed.unique) === 1) !== index.unique) throw new Error(`connectd database index ${index.name} is not ${index.unique ? "unique" : "non-unique"}`);
+    if (columns.join(",") !== index.columns.join(",")) throw new Error(`connectd database index ${index.name} covers ${columns.join(",") || "nothing"}, expected ${index.columns.join(",")}`);
   }
+  // A trigger or a view can turn any statement below into a different one. The
+  // schema this build reasons about has neither, so anything of the sort means
+  // the file was written by another hand.
+  const programmable = (db.prepare("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name").all() as Array<{ name: string }>).map((entry) => String(entry.name));
+  if (programmable.length !== 0) throw new Error(`connectd database carries triggers or views it did not create: ${programmable.join(", ")}`);
+  const expectedIndexes = new Set(expectation.indexes.map((index) => index.name));
+  const extra = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name").all() as Array<{ name: string }>)
+    .map((entry) => String(entry.name))
+    .filter((name) => !name.startsWith("sqlite_autoindex_") && !expectedIndexes.has(name));
+  if (extra.length !== 0) throw new Error(`connectd database carries indexes outside its schema: ${extra.join(", ")}`);
 };
 
 /**

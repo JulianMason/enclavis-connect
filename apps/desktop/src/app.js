@@ -87,14 +87,14 @@ const modelReview = document.querySelector("#model-review");
 const modelApprove = document.querySelector("#model-approve");
 const field = (id) => document.querySelector(id);
 const rejectionText = {
-  invalid_command: "Check what you typed. The endpoint must be a plain web address such as http://127.0.0.1:11434/v1, with no question mark, no hash and no sign in details. An endpoint outside this machine must use https. A key must have no spaces around it.",
+  invalid_command: "Check what you typed. The endpoint must be a plain web address such as http://127.0.0.1:11434/v1, with no question mark, no hash and no sign in details. An endpoint outside this machine must use https. A key must have no spaces around it, and must not appear in any other field.",
   conflict: "You are already connected to that endpoint.",
   unsupported_in_c0: "Connect cannot make that change yet.",
   invalid_confirmation: "That change is no longer on screen. Review it again.",
   owner_denied: "Nothing was changed.",
   plan_expired: "That change waited too long. Review it again.",
   generation_conflict: "Your connections changed while this was open. Review the change again.",
-  verification_failed: "Connect could not verify the change, so nothing was saved.",
+  verification_failed: "That endpoint did not answer, or it refused the key. Nothing was saved.",
 };
 let pendingPlan;
 
@@ -154,6 +154,12 @@ const decide = async (decision) => {
   try {
     const result = await host.applyConnection(planId, planDigest, decision);
     clearPlan();
+    // The answer must be about the change that was on screen. Anything else is
+    // not this approval, whatever it says about itself.
+    if (result.planId !== planId || (result.status === "applied" && result.planDigest !== planDigest)) {
+      modelMessage.textContent = "That answer was about a different change. Review this one again.";
+      return;
+    }
     if (result.status === "applied") {
       modelMessage.textContent = "Connected. Your agents can use this model.";
       modelForm.reset();
@@ -162,7 +168,10 @@ const decide = async (decision) => {
     }
     modelMessage.textContent = rejectionText[result.reason] ?? "Connect refused that change.";
   } catch (error) {
-    modelMessage.textContent = `Connect could not save that change: ${failureText(error)}`;
+    // The daemon may have saved this before the answer was lost, so the owner is
+    // pointed at what is true now rather than told it failed.
+    modelMessage.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check Connections above before trying again.`;
+    refreshController.reconcile();
   } finally {
     modelApprove.disabled = false;
   }

@@ -150,6 +150,15 @@ const recordingStore = (): CredentialStore & { readonly writes: CredentialLocato
   };
 };
 
+/**
+ * An upstream that answers.
+ *
+ * Every test below is about the two-store write, not about the network, so the
+ * outbound check is stubbed. The test that is about the check uses its own stub
+ * that refuses, and proves nothing is saved when it does.
+ */
+const reachableUpstream = { checkModelEndpoint: async (): Promise<boolean> => true };
+
 const isolatedDataDirectory = (): string => {
   const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-model-"));
   process.env.ENCLAVIS_CONNECT_DATA_DIR = directory;
@@ -195,7 +204,7 @@ describe("a model connection survives a daemon restart", () => {
     const directory = isolatedDataDirectory();
     const host = await composeProductionHost();
     const store = recordingStore();
-    const owner = createLocalConnections({ database: host.database.database, credentials: store });
+    const owner = createLocalConnections({ database: host.database.database, credentials: store, probe: reachableUpstream });
     try {
       const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-key" } }));
       // Both plans are prepared before either applies, so both bind to the same
@@ -229,7 +238,7 @@ describe("a model connection survives a daemon restart", () => {
     const directory = isolatedDataDirectory();
     const host = await composeProductionHost();
     const store = recordingStore();
-    const owner = createLocalConnections({ database: host.database.database, credentials: store });
+    const owner = createLocalConnections({ database: host.database.database, credentials: store, probe: reachableUpstream });
     try {
       for (const endpoint of ["http://models.example/v1", "https://user:secret@models.example/v1", "ftp://models.example", "not a url"]) {
         await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
@@ -250,7 +259,7 @@ describe("a model connection survives a daemon restart", () => {
     const directory = isolatedDataDirectory();
     const host = await composeProductionHost();
     let clock = new Date("2026-08-19T09:00:00.000Z");
-    const owner = createLocalConnections({ database: host.database.database, credentials: recordingStore(), now: () => clock });
+    const owner = createLocalConnections({ database: host.database.database, credentials: recordingStore(), probe: reachableUpstream, now: () => clock });
     try {
       const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "none" } }));
       clock = new Date("2026-08-19T09:05:01.000Z");
@@ -318,14 +327,14 @@ describe("an interrupted model connection write", () => {
       await store.put(locator, "orphan-key");
       insertStagedModelConnection(database.database, {
         connectionId: "interrupted", provider: "vllm", endpoint: "https://models.example/v1", label: "interrupted",
-        enabled: true, generation: 1, lifecycleState: "staging", credentialKind: "api_key",
+        enabled: true, generation: 1, revision: 1, lifecycleState: "staging", credentialKind: "api_key",
         credentialLocator: locator.account, accountLabel: undefined, planId: "interrupted-plan", planDigest: "0".repeat(64),
       }, "2026-08-19T09:00:00.000Z");
       // Control: the unfinished write is really there before the next start runs.
       expect(listStagedModelConnections(database.database)).toHaveLength(1);
       await expect(store.read(locator)).resolves.toBe("orphan-key");
 
-      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
       await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
       expect(listStagedModelConnections(database.database)).toHaveLength(0);
       await expect(store.read(locator)).resolves.toBeUndefined();
@@ -350,7 +359,7 @@ describe("an interrupted model connection write", () => {
       remove: async (locator) => { if (failing) throw new Error("keychain is locked"); held.delete(locator.account); },
     };
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
       const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-attempt-key" } }));
       await expect(owner.apply(first.planId, approve(first))).rejects.toThrow(/keychain is locked/);
       // The unfinished write is still there, still holding the unique index on
@@ -374,7 +383,7 @@ describe("an interrupted model connection write", () => {
     const store = recordingStore();
     let reopened = database;
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
       const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "restart-key" } }));
       const confirmation = approve(plan);
       const first = await owner.apply(plan.planId, confirmation);
@@ -383,7 +392,7 @@ describe("an interrupted model connection write", () => {
 
       database.close();
       reopened = openOwnerDatabase(path);
-      const restarted = createLocalConnections({ database: reopened.database, credentials: store });
+      const restarted = createLocalConnections({ database: reopened.database, credentials: store, probe: reachableUpstream });
       // The plan is gone from memory, so only the database can answer. It must
       // answer with the outcome, not with a second connection.
       await expect(restarted.apply(plan.planId, confirmation)).resolves.toEqual(first);
@@ -400,7 +409,7 @@ describe("an interrupted model connection write", () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: store });
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
       const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://one.example/v1", credential: { kind: "api_key", value: "one-key" } }));
       const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://two.example/v1", credential: { kind: "api_key", value: "two-key" } }));
       // Both were prepared against the empty state, so both believe they may write.
@@ -417,10 +426,37 @@ describe("an interrupted model connection write", () => {
     }
   });
 
+  it("saves nothing when the upstream does not answer", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    let answers = false;
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: { checkModelEndpoint: async () => answers } });
+      const refused = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "unverified-key" } }));
+      await expect(owner.apply(refused.planId, approve(refused))).resolves.toMatchObject({ status: "rejected", reason: "verification_failed" });
+      // The key was written to reach the upstream, so it must be taken back out
+      // again, and the row it belonged to must not survive the failure.
+      expect(store.removals).toHaveLength(1);
+      expect(await store.read(store.writes[0]!)).toBeUndefined();
+      expect(listStagedModelConnections(database.database)).toHaveLength(0);
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+
+      // Control: the same command against an upstream that answers is applied,
+      // so the refusal above came from the check and not from anything else.
+      answers = true;
+      const accepted = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "verified-key" } }));
+      await expect(owner.apply(accepted.planId, approve(accepted))).resolves.toMatchObject({ status: "applied" });
+      expect((await owner.snapshot({ authorityId: "local" })).models).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses an endpoint or a secret that could carry credential material somewhere it must not go", async () => {
     const { directory, database } = ownerDatabase();
     try {
-      const owner = createLocalConnections({ database: database.database, credentials: recordingStore() });
+      const owner = createLocalConnections({ database: database.database, credentials: recordingStore(), probe: reachableUpstream });
       for (const endpoint of ["https://models.example/v1?api-key=leak", "https://models.example/v1#api-key=leak"]) {
         await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint, credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
       }

@@ -38,7 +38,11 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
-  const connections: Connections = createLocalConnections({ database: database.database, credentials: createOsCredentialStore() });
+  const connections: Connections = createLocalConnections({
+    database: database.database,
+    credentials: createOsCredentialStore(),
+    verifyDatabaseIdentity: () => database.verifyIdentity(),
+  });
   const catalogue: Catalogue = createEmptyCatalogue();
   const agentAccess: AgentAccess = createEmptyAgentAccess();
   const projection = createProductProjection(connections, catalogue, agentAccess);
