@@ -211,6 +211,20 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.removeManagedFragment(installation, written, { fileExistedBefore: true })?.bytes).toBe(own);
   });
 
+  it("claims a file as its own only where its block really opens", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
+
+    expect(adapter.holdsOwnFragment(written)).toBe(true);
+    expect(adapter.holdsOwnFragment("# mine\n")).toBe(false);
+    expect(adapter.holdsOwnFragment(undefined)).toBe(false);
+    // The owner wrote Connect's opening words inside a value of their own. The
+    // stripper reads a block as opening on a line of its own and would take
+    // nothing out of this file, so Connect must not call the file its own here.
+    expect(adapter.holdsOwnFragment('note = "# >>> enclavis-connect: managed lines, do not edit >>>"\n')).toBe(false);
+  });
+
   it("says whether this file actually points Codex at this Connect", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);

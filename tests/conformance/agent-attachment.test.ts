@@ -434,6 +434,40 @@ describe("the one attachment transition", () => {
     expect(snapshot.agents[0]).toMatchObject({ attached: false, generation: 0 });
   });
 
+  it("leaves a file the owner wrote where Connect had made one", async () => {
+    const stage = await world();
+    rmSync(stage.configPath, { force: true });
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    // The owner clears the file out themselves and keeps it. What is there now
+    // is theirs: Connect made the file, and it is not Connect's to take away.
+    writeFileSync(stage.configPath, "", { mode: 0o600 });
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    const result = await connect.apply(detach.planId, approval(detach));
+
+    expect(result).toMatchObject({ status: "detached" });
+    expect(existsSync(stage.configPath)).toBe(true);
+    expect(readFileSync(stage.configPath, "utf8")).toBe("");
+  });
+
+  it("does not put a file back that the owner threw away", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    // The owner deletes their agent's configuration and then detaches. There is
+    // nothing of Connect's left to take out, and nothing to write in its place.
+    rmSync(stage.configPath, { force: true });
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    const result = await connect.apply(detach.planId, approval(detach));
+
+    expect(result).toMatchObject({ status: "detached" });
+    expect(existsSync(stage.configPath)).toBe(false);
+  });
+
   it("repairs a file that drifted, and moves the agent to a new generation", async () => {
     const stage = await world();
     const connect = stage.access();

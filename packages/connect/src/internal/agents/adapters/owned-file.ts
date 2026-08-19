@@ -20,6 +20,13 @@ export const readOwnedFile = (path: string): string | undefined => (existsSync(p
  * `expected` is what the file held when the caller last looked. The owner may
  * have saved it in the moment since, and their work is not Connect's to
  * discard, so this raises rather than writing over it.
+ *
+ * What this promises is about bytes and nothing else. Bytes that already match
+ * are left alone, so nothing is written, no time is stamped and no permission
+ * is normalised; a change to the file that leaves its bytes alone is a change
+ * this cannot see; and a caller wanting one file fenced while it changes
+ * another must fence it itself, because the one reading here is a reading, not
+ * a hold.
  */
 export const replaceOwnedFile = (path: string, bytes: string | undefined, expected: string | undefined): void => {
   // Many owners keep their dotfiles somewhere else and link to them. Renaming

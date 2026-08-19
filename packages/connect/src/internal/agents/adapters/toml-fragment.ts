@@ -320,5 +320,13 @@ export const tomlUrlAtOrigin = (value: string | undefined, origin: string): bool
   try { return new URL(text).origin === new URL(origin).origin; } catch { return false; }
 };
 
-/** Whether these bytes still hold Connect's lines. */
-export const holdsTomlFragment = (source: string | undefined): boolean => source !== undefined && source.includes(opens);
+/**
+ * Whether these bytes still hold Connect's lines.
+ *
+ * A block opens on a line of its own, and only there. The same words inside
+ * somebody's own value, or in front of their own text, open nothing, and this
+ * has to read them the way the stripper above does, or Connect would claim a
+ * file as its own that it would then refuse to take anything out of.
+ */
+export const holdsTomlFragment = (source: string | undefined): boolean =>
+  source !== undefined && source.split("\n").some((line) => line.trim() === opens);

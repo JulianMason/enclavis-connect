@@ -450,6 +450,15 @@ export const createLocalAgentAccess = ({
 
     const shared = { command, installation, expectedGeneration: live?.generation ?? 0, expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
+      // A file with no mark of Connect's in it has nothing of Connect's to take
+      // out, and neither has a file that is not there. Whatever became of the
+      // lines Connect wrote, what is there now is the owner's work alone, so
+      // detaching closes the record and leaves the file exactly as it stands.
+      // Asking the adapter to take Connect out of a file it never wrote in can
+      // hand back nothing at all, which would delete a file the owner made.
+      if (!adapter.holdsOwnFragment(source)) {
+        return { ...shared, bytes: source, changes: ["Leaves your file exactly as it is: nothing of Connect's is in it."], surface: undefined };
+      }
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so the transition tells it.
