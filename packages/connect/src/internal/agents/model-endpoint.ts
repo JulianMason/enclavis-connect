@@ -28,8 +28,12 @@ export interface ModelEndpointOptions {
 
 const maximumRequestBytes = 1024 * 1024;
 const maximumAnswerBytes = 8 * 1024 * 1024;
+/** A streamed answer is passed straight on, so its size is a transfer bound, not memory. */
+const maximumStreamBytes = 64 * 1024 * 1024;
 /** A local model answers in its own time. This is long enough to let it think. */
 const upstreamTimeoutMs = 180_000;
+/** While a stream is still arriving the call has not hung. This is the quiet time allowed. */
+const streamIdleMs = 120_000;
 
 const headers = {
   "content-type": "application/json",
@@ -69,6 +73,24 @@ const readBody = (request: IncomingMessage): Promise<string> => new Promise((res
 /** The upstream call address. The endpoint the owner approved is never rewritten, only extended. */
 const upstreamUrl = (endpoint: string, path: string): string => `${endpoint.replace(/\/+$/, "")}${path}`;
 
+/**
+ * The calls an agent may make, and where each one goes upstream.
+ *
+ * Both shapes are the same conversation in different clothes: one agent asks
+ * for a chat completion, another asks for a response. Connect carries either to
+ * the endpoint the owner approved and does not rewrite what is inside.
+ */
+const relayedPaths: Readonly<Record<string, string>> = {
+  "/v1/chat/completions": "/chat/completions",
+  "/v1/responses": "/responses",
+};
+
+/** Where an arriving answer is written as it arrives. */
+interface Relay {
+  head(status: number, headers: Readonly<Record<string, string>>): void;
+  chunk(text: string): void;
+}
+
 export const startModelEndpoint = async ({ database, credentials, grants }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   let origin = "";
 
@@ -79,19 +101,52 @@ export const startModelEndpoint = async ({ database, credentials, grants }: Mode
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
   };
 
-  const forward = async (connection: ModelConnectionRow, path: string, body: string): Promise<{ status: number; body: string }> => {
+  const forward = async (connection: ModelConnectionRow, path: string, body: string, relay?: Relay): Promise<{ status: number; body: string }> => {
     const secret = connection.credentialKind === "api_key" && connection.credentialLocator !== undefined
       ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
       : undefined;
     const answer = await sendOutbound({
       url: upstreamUrl(connection.endpoint, path),
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) },
+      headers: {
+        "content-type": "application/json",
+        accept: relay === undefined ? "application/json" : "text/event-stream",
+        ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }),
+      },
       body,
-      timeoutMs: upstreamTimeoutMs,
-      maximumBytes: maximumAnswerBytes,
+      timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
+      maximumBytes: relay === undefined ? maximumAnswerBytes : maximumStreamBytes,
+      incremental: relay,
     });
     return { status: answer.status, body: answer.body };
+  };
+
+  /**
+   * Passes a streamed answer straight through to the agent.
+   *
+   * An answer that fails after it has started cannot be taken back, and a half
+   * answer that ends cleanly reads as a whole one. So a failure part way
+   * through breaks the connection instead: the agent sees the truth.
+   */
+  const relayAnswer = async (response: ServerResponse, connection: ModelConnectionRow, path: string, body: string): Promise<void> => {
+    let opened = false;
+    try {
+      await forward(connection, path, body, {
+        head: (status, upstream) => {
+          opened = true;
+          response.writeHead(status, {
+            "content-type": upstream["content-type"] ?? "text/event-stream",
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff",
+          });
+        },
+        chunk: (piece) => { response.write(piece); },
+      });
+      response.end();
+    } catch {
+      if (opened) response.destroy();
+      else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+    }
   };
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => {
@@ -108,19 +163,18 @@ export const startModelEndpoint = async ({ database, credentials, grants }: Mode
         return;
       }
 
-      if (path === "/v1/chat/completions" && request.method === "POST") {
+      const upstreamPath = relayedPaths[path];
+      if (upstreamPath !== undefined && request.method === "POST") {
         let asked: Record<string, unknown>;
         try { asked = JSON.parse(await readBody(request)) as Record<string, unknown>; }
         catch { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         const model = typeof asked.model === "string" ? asked.model : undefined;
         if (model === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
-        // Streaming is not served yet. An agent is told so, rather than given a
-        // whole answer it will wait for ever to see the end of.
-        if (asked.stream === true) { send(response, 400, failure("Connect does not stream answers yet. Ask for the whole answer.", "unsupported"));  return; }
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (asked.stream === true) { await relayAnswer(response, connection, upstreamPath, JSON.stringify(asked)); return; }
         try {
-          const answer = await forward(connection, "/chat/completions", JSON.stringify(asked));
+          const answer = await forward(connection, upstreamPath, JSON.stringify(asked));
           sendRaw(response, answer.status, answer.body);
         } catch {
           // What the upstream said is never invented here. The agent is told the

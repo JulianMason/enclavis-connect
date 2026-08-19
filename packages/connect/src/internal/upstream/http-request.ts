@@ -30,6 +30,19 @@ export interface OutboundRequest {
   readonly timeoutMs: number;
   readonly maximumBytes: number;
   /**
+   * Passes the answer on as it arrives, for a caller that is relaying it.
+   *
+   * A model answering a token at a time must reach the agent a token at a time,
+   * so nothing is held here when this is set: the head goes out as soon as it
+   * is known, each piece follows, and the promise resolves with an empty body
+   * because the whole answer has already been delivered. The clock becomes an
+   * idle clock, because an answer still arriving is not a call that has hung.
+   */
+  readonly incremental?: {
+    head(status: number, headers: Readonly<Record<string, string>>): void;
+    chunk(text: string): void;
+  };
+  /**
    * Ends the read early once the answer is complete.
    *
    * A server that answers over an event stream may hold the connection open
@@ -39,7 +52,7 @@ export interface OutboundRequest {
   readonly complete?: (soFar: string) => boolean;
 }
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maximumBytes, complete }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maximumBytes, complete, incremental }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new Error("the address is not a URL")); return; }
@@ -75,13 +88,25 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
           clearTimeout(deadline);
           resolve({ status: response.statusCode ?? 0, headers: received, body: text + decoder.end() });
         };
+        // Nothing may be delivered to the caller before the head, because the
+        // caller cannot send a status after it has sent a byte.
+        if (incremental !== undefined) incremental.head(response.statusCode ?? 0, received);
         response.on("data", (chunk: Buffer) => {
           read += chunk.byteLength;
           // An upstream that never stops answering must not exhaust memory, so
           // the read stops at the cap and the call fails rather than truncating
           // into something that might still parse.
           if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
-          text += decoder.write(chunk);
+          const piece = decoder.write(chunk);
+          if (incremental !== undefined) {
+            // An answer still arriving is not a call that has hung, so the clock
+            // starts again with every piece.
+            clearTimeout(deadline);
+            deadline = setTimeout(expire, timeoutMs);
+            if (piece.length !== 0) incremental.chunk(piece);
+            return;
+          }
+          text += piece;
           if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
         });
         response.on("end", answer);
@@ -98,8 +123,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, maxim
 
     // Two clocks: one for a socket that goes quiet, and one for the whole call,
     // so an upstream that answers one slow byte at a time still ends.
-    const deadline = setTimeout(() => request.destroy(new Error("the address did not answer in time")), timeoutMs);
-    request.setTimeout(timeoutMs, () => request.destroy(new Error("the address did not answer in time")));
+    const expire = (): void => { request.destroy(new Error("the address did not answer in time")); };
+    let deadline = setTimeout(expire, timeoutMs);
+    request.setTimeout(timeoutMs, expire);
     request.on("error", fail);
 
     request.end(body ?? undefined);
