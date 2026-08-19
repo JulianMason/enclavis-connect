@@ -30,12 +30,14 @@ jobs:
           rustup default 1.97.1
           test "$(rustc -V | awk '{print $2}')" = "1.97.1"
           rustc -vV | grep -q "host: aarch64-apple-darwin"
+          cargo -V | grep -q "^cargo 1.97.1"
       # The lightweight guard's compile-fail probe runs
-      # `cargo check --lib --release --features wdio --offline --locked
-      #   --target aarch64-apple-darwin --message-format=json`, so the two
-      # optional wdio plugin crates must already be in the cargo home before
-      # the guard runs.  `cargo fetch --locked` downloads the whole lock-file
-      # graph, optional crates included, with no --features flag.  No cargo
+      # `cargo check --bin enclavis-connect-desktop --release --features wdio
+      #   --offline --locked --target aarch64-apple-darwin
+      #   --message-format=json`, so the two optional wdio plugin crates must
+      # already be in the cargo home before the guard runs.  `cargo fetch
+      # --locked` downloads the whole lock-file graph, optional crates
+      # included, with no --features flag.  No cargo
       # cache action is added here; that is a separate decision.
       - name: Fetch the offline cargo graph for the guard's wdio probe
         run: cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
