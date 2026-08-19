@@ -39,7 +39,11 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";
   const agentsEmpty = projection.agentAccess.status === "empty";
-  const empty = connectionsEmpty && catalogueEmpty && agentsEmpty;
+  // Connect finding Codex on this machine is not the owner setting anything up.
+  // An empty product is one they have not used yet, so what counts here is an
+  // agent they attached, not an agent they happen to have.
+  const anyAttached = projection.agentAccess.agents.some((agent) => record(agent) && agent.attached === true);
+  const empty = connectionsEmpty && catalogueEmpty && !anyAttached;
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;

@@ -1,4 +1,5 @@
 import type { AgentAccess } from "../../agent-access/index.js";
+import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
@@ -62,7 +63,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     database: database.database,
     // No agent adapter has shipped yet, so nothing is detected and nothing can
     // be attached. The transition itself is the thing that is ready.
-    adapters: [],
+    adapters: createAgentAdapters(),
     grants,
     witness,
     modelOrigin: () => agent?.origin ?? "",

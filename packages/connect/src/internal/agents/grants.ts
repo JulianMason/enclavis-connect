@@ -9,14 +9,43 @@ import { randomBytes } from "node:crypto";
  */
 export const grantLifetimeMs = 5 * 60_000;
 const maximumLiveGrants = 256;
+/**
+ * How many launchers may hold a pass at once.
+ *
+ * Each one is an agent the owner started by hand, so a handful is a working
+ * day. A bound means a launcher that never releases cannot fill this process.
+ */
+const maximumHeldGrants = 16;
 
 export interface IssuedGrant {
   readonly token: string;
   readonly expires_at: string;
 }
 
+/**
+ * A pass with no end time, ended by hand when its holder goes.
+ *
+ * There is no `expires_at` here because there is no time to give. This pass
+ * lasts exactly as long as the thing holding it.
+ */
+export interface HeldGrant {
+  readonly token: string;
+  release(): void;
+}
+
 export interface GrantRegister {
   issue(): IssuedGrant;
+  /**
+   * A pass for an agent the launcher starts, living as long as that launcher.
+   *
+   * An agent started this way reads its pass once, from its environment, and
+   * has no way to ask for another. A five minute pass would end its session
+   * after five minutes of work. So this one is not measured in time at all: it
+   * ends when the launcher holding it goes away, which is the same moment the
+   * agent it started goes away. If the launcher is killed, the socket it held
+   * closes, and the pass ends with it.
+   */
+  issueHeld(): HeldGrant;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
@@ -41,12 +70,17 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
   // Insertion order is expiry order, because every grant lives the same length
   // of time. That is what makes the oldest one the first one here.
   const grants = new Map<string, number>();
+  // Kept apart from the timed ones because no clock applies to these.
+  const held = new Set<string>();
   const sweep = (): void => {
     const at = elapsed();
     for (const [token, endsAt] of grants) if (endsAt <= at) grants.delete(token);
   };
   const left = (token: string | undefined): number => {
     if (token === undefined) return 0;
+    // A held pass has no end, so what it reports is not a lifetime: it is how
+    // long a single call made on it may take. The pass itself outlives it.
+    if (held.has(token)) return grantLifetimeMs;
     const endsAt = grants.get(token);
     if (endsAt === undefined) return 0;
     const remaining = endsAt - elapsed();
@@ -69,10 +103,16 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       grants.set(token, elapsed() + grantLifetimeMs);
       return { token, expires_at: new Date(stamp() + grantLifetimeMs).toISOString() };
     },
+    issueHeld: () => {
+      if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
+      const token = randomBytes(32).toString("base64url");
+      held.add(token);
+      return { token, release: () => { held.delete(token); } };
+    },
     holds: (token) => left(token) > 0,
-    revoke: (token) => { grants.delete(token); },
-    revokeAll: () => grants.clear(),
+    revoke: (token) => { grants.delete(token); held.delete(token); },
+    revokeAll: () => { grants.clear(); held.clear(); },
     remainingMs: left,
-    live: () => { sweep(); return grants.size; },
+    live: () => { sweep(); return grants.size + held.size; },
   };
 };

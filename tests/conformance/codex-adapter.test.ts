@@ -1,0 +1,307 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { createServer, type Server } from "node:http";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join } from "node:path";
+import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
+import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
+import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
+import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
+import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { createCodexAdapter } from "../../packages/connect/src/internal/agents/adapters/codex.js";
+import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
+
+/**
+ * The Codex adapter, against Codex's own file and Codex's own binary.
+ *
+ * Two claims are measured here. The first is that the owner's configuration
+ * file survives: Connect adds its own lines, sets aside only what it must, and
+ * on detach gives the file back exactly as it was found. The second is that the
+ * lines Connect writes actually work, which no amount of reading the file can
+ * show. That one runs the real Codex binary, and it counts only what connectd
+ * itself saw arrive.
+ */
+const cleanup: Array<() => void | Promise<void>> = [];
+afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
+
+const ownerKey = "sk-owner-key-2b71ff";
+const toolKey = "mcp-owner-key-8c04";
+
+const temporary = (name: string): string => {
+  const directory = mkdtempSync(join(tmpdir(), name));
+  cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+  return directory;
+};
+
+/** A stand-in binary that answers `--version` and does nothing else. */
+const fakeCodex = (version: string): string => {
+  const folder = temporary("connect-codex-bin-");
+  const binary = join(folder, "codex");
+  writeFileSync(binary, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "codex-cli ${version}"; exit 0; fi\nexit 0\n`);
+  chmodSync(binary, 0o755);
+  return folder;
+};
+
+const installed = async (version: string, home: string): Promise<{ readonly adapter: ReturnType<typeof createCodexAdapter>; readonly installation: AgentInstallationV1 }> => {
+  const adapter = createCodexAdapter({ searchPath: fakeCodex(version), home });
+  const installation = await adapter.detect();
+  if (installation === undefined) throw new Error("the stand-in binary was not found");
+  return { adapter, installation };
+};
+
+const surface: ConnectSurfaceV1 = {
+  modelOrigin: "http://127.0.0.1:51234",
+  toolUrl: "http://127.0.0.1:51234/mcp",
+  tokenEnvName: "ENCLAVIS_CONNECT_TOKEN",
+  modelKey: "small",
+  toolKey: "echo",
+};
+
+describe("the Codex configuration Connect writes", () => {
+  it("adds its own lines and leaves everything the owner wrote", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = '# my own notes\nmodel_reasoning_effort = "low"\n\n[tui]\ntheme = "dark"\n';
+    writeFileSync(join(home, "config.toml"), own, { mode: 0o600 });
+
+    const fragment = adapter.compileManagedFragment(installation, own, surface);
+
+    expect(fragment).toBeDefined();
+    const bytes = fragment?.bytes ?? "";
+    expect(bytes).toContain("# my own notes");
+    expect(bytes).toContain('model_reasoning_effort = "low"');
+    expect(bytes).toContain("[tui]");
+    expect(bytes).toContain('theme = "dark"');
+    // A top-level key after a table header belongs to that table, so Connect's
+    // own two keys must land before the owner's first one.
+    expect(bytes.indexOf('model_provider = "enclavis-connect"')).toBeLessThan(bytes.indexOf("[tui]"));
+    expect(bytes).toContain("[model_providers.enclavis-connect]");
+    expect(bytes).toContain("[mcp_servers.enclavis-connect]");
+    expect(bytes).toContain('wire_api = "responses"');
+    expect(bytes).toContain('env_key = "ENCLAVIS_CONNECT_TOKEN"');
+    expect(bytes).toContain('bearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"');
+    // Nothing that could stand in for a credential, and no upstream address.
+    expect(bytes).not.toContain(ownerKey);
+    expect(bytes).not.toContain("api.openai.com");
+    expect(fragment?.redactedChanges.join(" ")).not.toContain("dark");
+  });
+
+  it("sets the owner's own model lines aside and gives them back on detach", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = 'model = "gpt-5.6"\nmodel_provider = "openai"\napproval_policy = "never"\n';
+
+    const fragment = adapter.compileManagedFragment(installation, own, surface);
+    const written = fragment?.bytes ?? "";
+
+    // Their line is kept, whole, where they wrote it, and no longer read.
+    expect(written).toContain('# enclavis-connect set this line aside and puts it back on detach: model = "gpt-5.6"');
+    expect(written).toContain('# enclavis-connect set this line aside and puts it back on detach: model_provider = "openai"');
+    expect(written).toContain('approval_policy = "never"');
+    expect(written.split("\n").filter((line) => line.trim() === 'model = "gpt-5.6"')).toHaveLength(0);
+
+    const removal = adapter.removeManagedFragment(installation, written);
+    expect(removal?.bytes).toBe(own);
+  });
+
+  it("will not touch a file that already names Connect", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = '[mcp_servers.enclavis-connect]\nurl = "http://127.0.0.1:1/mcp"\n';
+
+    // Somebody set this up by hand. Connect does not own those lines and will
+    // not take them over, because detaching would then delete their work.
+    expect(adapter.compileManagedFragment(installation, own, surface)).toBeUndefined();
+  });
+
+  it("writes the same file when it runs twice", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = '# mine\napproval_policy = "never"\n';
+
+    const once = adapter.compileManagedFragment(installation, own, surface)?.bytes;
+    const twice = adapter.compileManagedFragment(installation, once, surface)?.bytes;
+
+    expect(twice).toBe(once);
+  });
+
+  it("takes away a file that held nothing but Connect's lines", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+
+    const fragment = adapter.compileManagedFragment(installation, undefined, surface);
+    const removal = adapter.removeManagedFragment(installation, fragment?.bytes);
+
+    expect(removal?.bytes).toBeUndefined();
+  });
+
+  it("will not edit a version it has never run", async () => {
+    const home = temporary("connect-codex-home-");
+    // 0.144 reads a model dialect that 0.145 refuses. A file that suits one
+    // stops the other from starting at all, so an unproved version is shown to
+    // the owner and left alone.
+    const { adapter, installation } = await installed("0.144.0", home);
+
+    expect(installation.supported).toBe(false);
+    expect(adapter.compileManagedFragment(installation, undefined, surface)).toBeUndefined();
+  });
+
+  it("refuses to write over a file that changed underneath it", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    writeFileSync(installation.configPath, "the owner saved this a moment ago\n", { mode: 0o600 });
+
+    await expect(adapter.applyManagedFragment(installation, "connect wrote this\n", "something else")).rejects.toThrow();
+
+    expect(readFileSync(installation.configPath, "utf8")).toBe("the owner saved this a moment ago\n");
+  });
+
+  it("writes the file so only the owner can read it, and leaves nothing beside it", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+
+    await adapter.applyManagedFragment(installation, "connect wrote this\n", undefined);
+
+    expect(readFileSync(installation.configPath, "utf8")).toBe("connect wrote this\n");
+    expect(statSync(installation.configPath).mode & 0o777).toBe(0o600);
+    expect(readdirSync(home)).toEqual(["config.toml"]);
+  });
+});
+
+/** The real Codex binary, when this machine has one. */
+const realCodex = (process.env.PATH ?? "").split(delimiter).map((folder) => join(folder, "codex")).find((candidate) => {
+  try { return statSync(candidate).isFile(); } catch { return false; }
+});
+
+/**
+ * An upstream that speaks the dialect Codex speaks.
+ *
+ * Codex 0.145 sends every model call to `/responses` as a stream of events, and
+ * refuses the older chat dialect outright. This answers in that shape and in no
+ * other, so a test passing here is a test where Connect carried what Codex
+ * actually sent.
+ */
+const responsesUpstream = async (): Promise<{ readonly models: string; readonly tools: string }> => {
+  const modelServer: Server = createServer((request, response) => {
+    void (async () => {
+      for await (const chunk of request) void chunk;
+      if (!(request.url ?? "").endsWith("/responses")) { response.writeHead(404).end(); return; }
+      const item = { type: "message", id: "msg-1", role: "assistant", status: "completed", content: [{ type: "output_text", text: "ok" }] };
+      const answer = { id: "resp-1", object: "response", status: "completed", output: [item], usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } };
+      response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store" });
+      for (const event of [
+        { type: "response.created", response: { ...answer, status: "in_progress", output: [] } },
+        { type: "response.output_item.done", output_index: 0, item },
+        { type: "response.completed", response: answer },
+      ]) response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+      response.end();
+    })();
+  });
+  const toolServer: Server = createServer((request, response) => {
+    void (async () => {
+      let text = "";
+      for await (const chunk of request) text += String(chunk);
+      const message = JSON.parse(text || "{}") as Record<string, unknown>;
+      if (message.id === undefined) { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize"
+        ? { protocolVersion: "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "Test tool source", version: "1.0.0" } }
+        : message.method === "tools/list"
+          ? { tools: [{ name: "echo", description: "Says back what it was given", inputSchema: { type: "object" } }] }
+          : { content: [{ type: "text", text: "echoed" }] };
+      const body = JSON.stringify({ jsonrpc: "2.0", id: message.id, result });
+      response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
+      response.end(body);
+    })();
+  });
+  for (const server of [modelServer, toolServer]) {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  }
+  const modelAddress = modelServer.address();
+  const toolAddress = toolServer.address();
+  if (modelAddress === null || typeof modelAddress === "string" || toolAddress === null || typeof toolAddress === "string") throw new Error("a test upstream did not take a port");
+  return { models: `http://127.0.0.1:${modelAddress.port}/v1`, tools: `http://127.0.0.1:${toolAddress.port}/mcp` };
+};
+
+const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
+  if (plan.status !== "ready") throw new Error(`the plan was ${plan.status}`);
+  return plan;
+};
+
+const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
+  planId: plan.planId,
+  planDigest: plan.planDigest,
+  decision: "approve",
+  confirmationContext: "test",
+  confirmedAt: new Date().toISOString(),
+});
+
+describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
+  it("attaches only after connectd has seen Codex's own calls, and detaches leaving the file as it was", async () => {
+    const addresses = await responsesUpstream();
+    const directory = temporary("connect-codex-owner-");
+    const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
+    cleanup.push(() => owner.close());
+    const at = new Date(0).toISOString();
+    const modelLocator = credentialLocator("models-1", "api_key", 1);
+    const toolLocator = credentialLocator("tools-1", "api_key", 1);
+    insertStagedModelConnection(owner.database, {
+      connectionId: "models-1", provider: "test", endpoint: addresses.models, label: "Test models", enabled: true, generation: 1,
+      lifecycleState: "staging", credentialKind: "api_key", credentialLocator: modelLocator.account,
+      accountLabel: undefined, planId: "model-plan", planDigest: "a".repeat(64), revision: 1,
+    }, at);
+    replaceCatalogueModels(owner.database, "models-1", [{ connectionId: "models-1", connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
+    settleStagedModelConnection(owner.database, "models-1", at);
+    insertStagedToolConnection(owner.database, {
+      connectionId: "tools-1", protocol: "mcp", source: addresses.tools, label: "Test tool source", enabled: true, generation: 1,
+      lifecycleState: "staging", credentialKind: "api_key", credentialLocator: toolLocator.account,
+      accountLabel: undefined, planId: "tool-plan", planDigest: "b".repeat(64), revision: 2,
+    }, at);
+    replaceCatalogueTools(owner.database, "tools-1", [
+      { connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) },
+    ], at);
+    settleStagedToolConnection(owner.database, "tools-1", at);
+    const credentials: CredentialStore = {
+      put: async () => undefined,
+      read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
+      remove: async () => undefined,
+    };
+    const grants = createGrantRegister();
+    const witness = createCanaryWitness();
+    const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
+    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness });
+    cleanup.push(() => endpoint.close());
+
+    const home = temporary("connect-codex-home-");
+    const own = '# the owner wrote this\nmodel_reasoning_effort = "low"\n';
+    writeFileSync(join(home, "config.toml"), own, { mode: 0o600 });
+    const adapter = createCodexAdapter({ searchPath: dirname(realCodex ?? ""), home });
+    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 90_000 });
+
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "codex" }));
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    // Codex ran twice: once for the model and once for the tools. Both times
+    // its own process reached this daemon with the pass it was given, which is
+    // the only evidence that counts.
+    expect(result).toMatchObject({ status: "applied", currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    const written = readFileSync(join(home, "config.toml"), "utf8");
+    expect(written).toContain("# the owner wrote this");
+    expect(written).not.toContain(ownerKey);
+    expect(written).not.toContain(toolKey);
+    // Nothing Connect made survives the canary: the pass it issued is spent.
+    expect(grants.live()).toBe(0);
+
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "codex" }));
+    expect(await connect.apply(detach.planId, approval(detach))).toMatchObject({ status: "detached" });
+    expect(readFileSync(join(home, "config.toml"), "utf8")).toBe(own);
+    expect(existsSync(join(home, "config.toml"))).toBe(true);
+  }, 240_000);
+});

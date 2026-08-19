@@ -14,7 +14,7 @@ import type {
   PlanRejectReasonV1,
   ResultRejectReasonV1,
 } from "../contracts/types.js";
-import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryRequestV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import {
@@ -65,7 +65,7 @@ const sweepIntervalMs = 30 * 1000;
 const defaultCanaryBudgetMs = 60 * 1000;
 /** The largest configuration file Connect will take responsibility for putting back. */
 const longestRestorableSource = 1024 * 1024;
-const tokenEnvName = "ENCLAVIS_CONNECT_TOKEN";
+
 
 /**
  * Gives up on work that has taken its whole budget.
@@ -199,7 +199,7 @@ export const createLocalAgentAccess = ({
     if (model === undefined || tool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName, modelKey: model.operationKey, toolKey: tool.operationKey };
+    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: tool.operationKey };
   };
 
   /**

@@ -1,13 +1,50 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
-import { requestGrant } from "./internal/control/control-client.js";
+import { holdGrant, requestGrant } from "./internal/control/control-client.js";
+import { createAgentAdapters } from "./internal/agents/adapters/index.js";
+import { connectTokenEnvName } from "./internal/agents/agent-adapter.js";
 
 const command = process.argv[2] ?? "open";
-if (!["open", "status", "token", "install", "start", "stop", "uninstall"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|token|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
+} else if (command === "run") {
+  // Starts an attached agent with its pass in its environment.
+  //
+  // This exists for agents that read a credential from a named environment
+  // variable and have no way to ask for one. The pass is never written to a
+  // file: it is put into the child's environment here and it lasts exactly as
+  // long as this command runs. Close this, and the pass is gone.
+  const agentId = process.argv[3];
+  const adapter = createAgentAdapters().find((candidate) => candidate.agentId === agentId);
+  if (adapter === undefined) {
+    console.error(`Usage: enclavis-connect run <agent> [arguments]\nAgents Connect can start: ${createAgentAdapters().map((candidate) => candidate.agentId).join(", ")}`);
+    process.exitCode = 2;
+  } else {
+    const installation = await adapter.detect();
+    if (installation === undefined) {
+      console.error(`${adapter.displayName} is not installed on this machine.`);
+      process.exitCode = 1;
+    } else {
+      try {
+        const held = await holdGrant();
+        const child = spawn(installation.binaryPath, process.argv.slice(4), {
+          stdio: "inherit",
+          // The owner's own environment, because this is the owner's own agent
+          // doing the owner's own work, plus the one thing Connect adds.
+          env: { ...process.env, [connectTokenEnvName]: held.token },
+        });
+        child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
+        child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+      } catch (error) {
+        console.error(error instanceof Error ? error.message : "connectd session grant failed");
+        process.exitCode = 1;
+      }
+    }
+  }
 } else if (command === "open") {
   try {
     const receipt = parseBrowserOpenReceiptOutput(await invokePackagedLifecycle(["open"]));

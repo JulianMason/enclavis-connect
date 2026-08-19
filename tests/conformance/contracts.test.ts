@@ -33,4 +33,19 @@ describe("C0 public contracts", () => {
   it("rejects malformed control projections without throwing", () => {
     expect(validateProductProjection({ schema: "ProductProjectionV1", daemon: {}, connections: { models: null }, catalogue: {}, agentAccess: {} })).toBe(false);
   });
+
+  it("calls a machine with an agent installed empty, and one with an agent attached active", () => {
+    const withAgent = (attached: boolean, mode: "empty" | "active") => ({
+      ...emptyProductProjection(),
+      daemon: { status: "healthy", mode, socketTransport: "unix-domain" },
+      agentAccess: { schema: "AgentSnapshotV1", status: "ready", agents: [{ agentId: "codex", displayName: "Codex", installed: true, attached, generation: attached ? 1 : 0 }] },
+    });
+    // An agent Connect found is not an agent the owner connected.
+    expect(validateProductProjection(withAgent(false, "empty"))).toBe(true);
+    expect(validateProductProjection(withAgent(false, "active"))).toBe(false);
+    // An agent they attached is, and a daemon that then calls itself empty is
+    // telling the owner something that is not so.
+    expect(validateProductProjection(withAgent(true, "active"))).toBe(true);
+    expect(validateProductProjection(withAgent(true, "empty"))).toBe(false);
+  });
 });

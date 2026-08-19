@@ -8,6 +8,14 @@
  * never stores state, never issues a credential and never chooses a scope. All
  * of that belongs to the one transition that drives every adapter the same way.
  */
+/**
+ * The one environment variable an attached agent reads its pass from.
+ *
+ * Named once, because two places must agree on it: the lines Connect writes
+ * into an agent's configuration, and the launcher that starts that agent.
+ */
+export const connectTokenEnvName = "ENCLAVIS_CONNECT_TOKEN";
+
 export interface AgentInstallationV1 {
   readonly agentId: string;
   readonly displayName: string;

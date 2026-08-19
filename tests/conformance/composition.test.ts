@@ -37,20 +37,28 @@ describe("sole C0 composition path", () => {
     const dataDirectory = `/tmp/enclavis-connect-test-${process.pid}`;
     process.env.ENCLAVIS_CONNECT_DATA_DIR = dataDirectory;
     process.env.ENCLAVIS_CONNECT_SOCKET = `${dataDirectory}/connectd.sock`;
+    // Sends the Codex adapter at a directory of this test's own. A test must
+    // not read or write the file the person running it works with.
+    process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), "enclavis-connect-codex-home-"));
     const host = await composeProductionHost();
     try {
-      await expect(host.projection.snapshot()).resolves.toEqual({
+      const snapshot = await host.projection.snapshot();
+      expect(snapshot).toMatchObject({
         schema: "ProductProjectionV1",
         daemon: { status: "healthy", mode: "empty", socketTransport: "unix-domain" },
         connections: { schema: "ConnectionSnapshotV1", authorityId: "local", status: "empty", models: [], toolSources: [], generation: 0 },
         catalogue: { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] },
-        agentAccess: { schema: "AgentSnapshotV1", status: "empty", agents: [] },
+        agentAccess: { schema: "AgentSnapshotV1" },
       });
+      // Which agents this machine has is the machine's business, and it
+      // changes from one to the next. What this asserts is the part that is
+      // the same everywhere: nothing is attached, so the daemon reads empty.
+      expect(snapshot.agentAccess.agents.filter((agent) => agent.attached)).toEqual([]);
       expect(host.database.schemaVersion).toBe(latestSchemaVersion);
       expect(host.database.path).toContain("connect.sqlite");
       await expect(host.connections.prepare({ kind: "enable", connectionId: "x" })).resolves.toEqual({ schema: "ConnectionPlanV1", planId: expect.any(String), status: "rejected", reason: "unsupported_in_c0" });
-      // No agent adapter is registered yet, so there is no such agent to attach.
-      await expect(host.agentAccess.prepare({ kind: "attach", agentId: "codex" })).resolves.toEqual({ schema: "AgentPlanV1", planId: expect.any(String), status: "rejected", reason: "invalid_command" });
+      // No adapter answers to this name, so there is no such agent to attach.
+      await expect(host.agentAccess.prepare({ kind: "attach", agentId: "not-an-agent" })).resolves.toEqual({ schema: "AgentPlanV1", planId: expect.any(String), status: "rejected", reason: "invalid_command" });
       // An owner with nothing connected has no tool to call, and says so
       // rather than reaching out to find that out.
       await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).resolves.toMatchObject({ schema: "InvocationResultV1", status: "failed", reason: "stale_address" });

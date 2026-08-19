@@ -96,6 +96,23 @@ export const startControlServer = async ({
       const body = `${JSON.stringify({ schema: "AgentGrantV1", model_origin: agent.origin, ...issued })}\n`;
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body); return;
     }
+    // A launcher's pass, held open on the socket that asked for it.
+    //
+    // The answer is written and the connection stays open. That connection is
+    // what the pass is bound to: while the launcher runs, it holds the socket;
+    // when it stops, or is killed, or the terminal it ran in closes, the socket
+    // closes and the pass ends here. Nothing has to be trusted to give it back.
+    if (req.method === "POST" && req.url === "/v1/control/grants/session") {
+      let held;
+      try { held = grants.issueHeld(); }
+      catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
+      res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      // No content-length and no end: the body is one line now, and the rest of
+      // this connection is the life of the pass.
+      res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token })}\n`);
+      res.once("close", () => held.release());
+      return;
+    }
     // The socket is mode 0600, so its only reachable caller is this user. That is
     // the same trust boundary as the credential store the daemon writes into, and
     // it is what lets the installed window act without a second secret.

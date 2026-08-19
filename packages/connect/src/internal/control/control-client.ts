@@ -88,3 +88,50 @@ export const requestGrant = (socketPath = controlSocketPath(), timeoutMs = 2_000
   req.setTimeout(timeoutMs, () => fail(new Error(`connectd grant timed out after ${timeoutMs}ms`)));
   req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`))); req.end();
 });
+
+/**
+ * A pass for an agent this process is about to start, held for as long as this
+ * process keeps the connection.
+ *
+ * The connection is the pass. Nothing here has to remember to give it back: if
+ * this process ends, however it ends, the socket closes and connectd ends the
+ * pass. `release` is the tidy way to say the same thing.
+ */
+export interface HeldAgentGrant {
+  readonly model_origin: string;
+  readonly token: string;
+  release(): void;
+}
+
+export const holdGrant = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+  let settled = false;
+  const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
+  const req = request({ socketPath, path: "/v1/control/grants/session", method: "POST", timeout: timeoutMs }, (res) => {
+    let body = "";
+    res.setEncoding("utf8");
+    // The answer is one line and the connection then stays open, so this reads
+    // to the newline rather than waiting for an end that will not come while
+    // the pass is alive.
+    res.on("data", (chunk: string) => {
+      if (settled) return;
+      body += chunk;
+      if (body.length > 16_384) { fail(new Error("session grant response exceeded limit")); return; }
+      const line = body.indexOf("\n");
+      if (line < 0) return;
+      if (res.statusCode !== 200) { fail(new Error(`connectd returned HTTP ${res.statusCode ?? 0}`)); return; }
+      try {
+        const value = JSON.parse(body.slice(0, line)) as { schema?: unknown; model_origin?: unknown; token?: unknown };
+        if (value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token)) throw new Error();
+        settled = true;
+        // The read timeout goes now. A pass that is meant to outlive a long
+        // agent session must not be cut short by a clock meant for an answer.
+        req.setTimeout(0);
+        resolve({ model_origin: value.model_origin, token: value.token, release: () => req.destroy() });
+      } catch { fail(new Error("connectd returned an invalid session grant")); }
+    });
+    res.on("end", () => fail(new Error("connectd ended the session grant")));
+  });
+  req.setTimeout(timeoutMs, () => fail(new Error(`connectd session grant timed out after ${timeoutMs}ms`)));
+  req.on("error", () => fail(new Error(`connectd is unavailable at ${socketPath}`)));
+  req.end();
+});

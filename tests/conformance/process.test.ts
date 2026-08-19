@@ -38,7 +38,9 @@ describe("production daemon process ownership", () => {
     rmSync(data, { recursive: true, force: true });
     mkdirSync(data, { recursive: true });
     const socket = join(data, "connectd.sock");
-    const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+    // A daemon started by a test gets a Codex directory of the test's own, so
+    // it can never read or write the file the person running it works with.
+    const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(data, "codex-home") };
     const start = () => spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const first = start();
     await waitFor(async () => { try { return (await createConnectClient(socket).status()).database.owner === "connectd"; } catch { return false; } });

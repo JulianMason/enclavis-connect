@@ -35,8 +35,14 @@ export interface CanaryWitness extends EndpointWitness {
 }
 
 const mostWatchedAtOnce = 8;
-/** Enough for one transition's calls. Anything more is traffic, not a canary. */
-const mostCallsPerWindow = 32;
+/**
+ * Enough for a whole tool catalogue.
+ *
+ * One listing carries every tool the owner has connected, and the tool the
+ * canary is looking for must be among them, so a handful of marks is not
+ * enough. Anything past this is traffic, not a canary.
+ */
+const mostCallsPerWindow = 512;
 
 export const createCanaryWitness = (): CanaryWitness => {
   const watched = new Map<string, Set<string>>();

@@ -1,0 +1,10 @@
+import type { AgentAdapter } from "../agent-adapter.js";
+import { createCodexAdapter } from "./codex.js";
+
+/**
+ * Every agent Connect knows how to attach.
+ *
+ * An agent absent from this list is not an agent Connect refuses. It is one
+ * Connect has never run, and it stays out until it has been.
+ */
+export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter()];

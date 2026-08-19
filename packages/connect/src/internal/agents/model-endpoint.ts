@@ -41,7 +41,6 @@ export interface ModelEndpointOptions {
 const asks = (message: unknown, method: string): boolean =>
   typeof message === "object" && message !== null && (message as { method?: unknown }).method === method;
 
-/** Whether a JSON-RPC answer carries an error rather than a result. */
 /** The tool a call names, when it names one as text. */
 const toolNamed = (message: unknown): string | undefined => {
   if (typeof message !== "object" || message === null) return undefined;
@@ -51,6 +50,22 @@ const toolNamed = (message: unknown): string | undefined => {
   return typeof name === "string" ? name : undefined;
 };
 
+/** The tools a listing carried, read back from the answer Connect gave. */
+const toolsListed = (value: unknown): readonly string[] => {
+  if (typeof value !== "object" || value === null) return [];
+  const result = (value as { result?: unknown }).result;
+  if (typeof result !== "object" || result === null) return [];
+  const tools = (result as { tools?: unknown }).tools;
+  if (!Array.isArray(tools)) return [];
+  const names: string[] = [];
+  for (const tool of tools) {
+    const named = typeof tool === "object" && tool !== null ? (tool as { name?: unknown }).name : undefined;
+    if (typeof named === "string") names.push(named);
+  }
+  return names;
+};
+
+/** Whether a JSON-RPC answer carries an error rather than a result. */
 const refuses = (value: unknown): boolean =>
   typeof value === "object" && value !== null && (value as { error?: unknown }).error !== undefined;
 
@@ -361,10 +376,22 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         } finally {
           carrying -= 1;
         }
-        // A tool that ran and answered is the only thing that counts as a tool
-        // call arriving. A listing, a greeting or a refusal is not.
+        // Two things count as an agent reaching a tool: a tool that ran and
+        // answered, and a listing that carried that tool by name.
+        //
+        // The listing counts because every agent fetches it as its session
+        // starts, and no agent can be made to call a tool on demand: whether it
+        // calls one is its model's choice. So a listing is the one moment an
+        // agent's own process reliably proves it can reach this address with
+        // its pass. It is the weaker of the two claims, and it is the claim
+        // Connect makes when it attaches: this agent reached Connect and was
+        // given this tool. It is not a claim that the tool ran.
+        //
+        // A greeting or a refusal counts as neither.
+        const answered = answer.status >= 200 && answer.status <= 299 && !refuses(answer.value);
         const calledTool = asks(message, "tools/call") ? toolNamed(message) : undefined;
-        if (calledTool !== undefined && answer.status >= 200 && answer.status <= 299 && !refuses(answer.value)) witness?.saw(token, "tool", calledTool);
+        if (answered && calledTool !== undefined) witness?.saw(token, "tool", calledTool);
+        if (answered && asks(message, "tools/list")) for (const listed of toolsListed(answer.value)) witness?.saw(token, "tool", listed);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
         response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });

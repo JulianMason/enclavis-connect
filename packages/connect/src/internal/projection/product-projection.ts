@@ -33,7 +33,12 @@ export const createProductProjection = (
       agentAccess.snapshot({}),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || searchPage.status === "degraded" || agentSnapshot.status === "degraded";
-    const isEmpty = connectionSnapshot.status === "empty" && searchPage.status === "empty" && agentSnapshot.status === "empty";
+    // An agent that is only installed is a fact about this machine, not
+    // something the owner set up. Connect finds Codex on a laptop that has
+    // never heard of Connect, and that laptop is still empty. What counts is
+    // an agent the owner attached.
+    const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
+    const isEmpty = connectionSnapshot.status === "empty" && searchPage.status === "empty" && !anyAttached;
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
