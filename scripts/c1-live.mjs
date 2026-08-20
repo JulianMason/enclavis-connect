@@ -111,7 +111,13 @@ const install = async () => {
   // the daemon look dead.  Do not turn that short, truthful stale projection
   // into a failed install: wait for the settled healthy projection instead.
   let status; const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline && !status) { try { status = await jsonStatus(state.paths.socket); } catch { await wait(100); } }
+  while (Date.now() < deadline && !status) {
+    try {
+      const observed = await jsonStatus(state.paths.socket);
+      if (observed.database?.owner === "connectd" && observed.product?.daemon?.status === "healthy") status = observed;
+      else await wait(100);
+    } catch { await wait(100); }
+  }
   if (!status || status.database?.owner !== "connectd" || status.product?.daemon?.status !== "healthy") fail("installed daemon did not become healthy");
   return { npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_status: "healthy", database_owner: status.database.owner, disposable_data_and_agent_homes: true };
 };
