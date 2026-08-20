@@ -319,8 +319,8 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
     // a short task leaves it free to select that member. Claude Code preserves
     // the Connect server's hyphen in its public tool name.
     const prompt = id === "codex"
-      ? `Call the ${toolName} tool exactly once and no other tool. Reply with exactly the word and nothing else.`
-      : `Call mcp__enclavis-connect__${toolName} exactly once and no other tool. Then reply with exactly the witness word and nothing else.`;
+      ? `This is a tool-use verification. Invoke the ${toolName} tool now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`
+      : `This is a tool-use verification. Invoke mcp__enclavis-connect__${toolName} now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`;
     const args = id === "codex"
       // Codex's non-interactive mode otherwise waits for an MCP approval that
       // has no terminal owner to answer it.  This is a process-local approval
