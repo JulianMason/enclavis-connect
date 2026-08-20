@@ -33,7 +33,7 @@ import {
   type AttachmentRow,
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
-import { listCatalogueModels } from "../internal/persistence/model-connection-store.js";
+import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
 
 /**
@@ -306,11 +306,17 @@ export const createLocalAgentAccess = ({
    * The address and names an agent is given.
    *
    * Nothing here is a secret. The pass an agent needs is read from its own
-   * environment when it runs, so a configuration file Connect writes grants
-   * nothing to anyone who copies it.
-   */
+  * environment when it runs, so a configuration file Connect writes grants
+  * nothing to anyone who copies it.
+  */
   const surfaceNow = (): ConnectSurfaceV1 | undefined => {
-    const model = listCatalogueModels(database)[0];
+    const models = listCatalogueModels(database);
+    const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
+    // A connection label can intentionally name one advertised model. Honour
+    // that choice before the catalogue fallback: providers need not publish
+    // their usable models first, and attaching an agent to an arbitrary first
+    // row makes a successful connection look broken.
+    const model = models.find((candidate) => connections.get(candidate.connectionId)?.label === candidate.operationKey) ?? models[0];
     // The check asks the agent to call one tool by name, so the name has to be
     // the one the tool answers to. That is decided by the namer the tool
     // surface itself uses: a key taken straight from the catalogue names

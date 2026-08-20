@@ -174,7 +174,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
 };
 
 /** One owner with a connected model, a connected tool source and a running endpoint. */
-const world = async (options: { readonly twinSource?: boolean } = {}) => {
+const world = async (options: { readonly twinSource?: boolean; readonly selectedModel?: string } = {}) => {
   const addresses = await upstreams();
   const directory = mkdtempSync(join(tmpdir(), "connect-attach-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -184,11 +184,14 @@ const world = async (options: { readonly twinSource?: boolean } = {}) => {
   const modelLocator = credentialLocator("models-1", "api_key", 1);
   const toolLocator = credentialLocator("tools-1", "api_key", 1);
   insertStagedModelConnection(owner.database, {
-    connectionId: "models-1", provider: "test", endpoint: addresses.models, label: "Test models", enabled: true, generation: 1,
+    connectionId: "models-1", provider: "test", endpoint: addresses.models, label: options.selectedModel ?? "Test models", enabled: true, generation: 1,
     lifecycleState: "staging", credentialKind: "api_key", credentialLocator: modelLocator.account,
     accountLabel: undefined, planId: "model-plan", planDigest: "a".repeat(64), revision: 1,
   }, at);
-  replaceCatalogueModels(owner.database, "models-1", [{ connectionId: "models-1", connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
+  replaceCatalogueModels(owner.database, "models-1", [
+    { connectionId: "models-1", connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" },
+    ...(options.selectedModel === undefined ? [] : [{ connectionId: "models-1", connectionGeneration: 1, operationKey: options.selectedModel, label: options.selectedModel, description: "selected model" }]),
+  ], at);
   settleStagedModelConnection(owner.database, "models-1", at);
   insertStagedToolConnection(owner.database, {
     connectionId: "tools-1", protocol: "mcp", source: addresses.tools, label: "Test tool source", enabled: true, generation: 1,
@@ -268,6 +271,14 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1, lastGeneration: 1 }]);
+  });
+
+  it("uses the advertised model intentionally named by its connection", async () => {
+    const stage = await world({ selectedModel: "chosen-model" });
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(connect.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied" });
+    expect(readFileSync(stage.configPath, "utf8")).toContain('model = "chosen-model"');
   });
 
   it("answers status while an installed agent's version probe is still running", async () => {
