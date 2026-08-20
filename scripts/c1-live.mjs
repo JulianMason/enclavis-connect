@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -174,28 +174,46 @@ const nativeAgent = (name, command, paths) => {
   if (!binary || !version) fail(`${name} did not report a version`);
   return { name, version, executable_sha256: digest(binary), before_digest: sourceDigest(paths), paths };
 };
+const attachmentProgressPath = () => join(state.paths.evidence, "agent-attachment-progress.json");
+const attachmentProgress = (agents) => {
+  const path = attachmentProgressPath();
+  if (!existsSync(path)) return { agents: agents.map(({ paths, ...agent }) => agent), completed: [] };
+  const value = JSON.parse(readFileSync(path, "utf8"));
+  if (!Array.isArray(value.agents) || !Array.isArray(value.completed) || value.agents.length !== 2 || !value.agents.every((agent) => typeof agent.name === "string" && typeof agent.before_digest === "string" && /^[0-9a-f]{64}$/.test(agent.before_digest))) fail("agent attachment progress is invalid");
+  return value;
+};
+const saveAttachmentProgress = (value) => {
+  const path = attachmentProgressPath(); mkdirSync(state.paths.evidence, { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" }); renameSync(temporary, path);
+};
 const agentAttachment = async () => {
   const agents = [
     nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
     nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
   ];
-  return useDesktop(async (observer) => {
-    await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.length === 2 && page.agents.every((agent) => agent.action === "attach") ? page : undefined), 60_000);
-    for (const agent of agents) {
-      const id = agent.name === "codex" ? "codex" : "claude-code";
+  const progress = attachmentProgress(agents);
+  for (const agent of agents) {
+    const saved = progress.agents.find((entry) => entry.name === agent.name);
+    if (saved !== undefined) agent.before_digest = saved.before_digest;
+    if (progress.completed.includes(agent.name)) continue;
+    const id = agent.name === "codex" ? "codex" : "claude-code";
+    const status = await jsonStatus(state.paths.socket);
+    const observed = status.product?.agentAccess?.agents?.find((entry) => entry.agentId === id);
+    if (observed?.attached === true) {
+      const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
+      progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress); continue;
+    }
+    await useDesktop(async (observer) => {
+      await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.action === "attach") ? page : undefined), 60_000);
       await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}]')?.click()`);
       await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
-      await until(`${agent.name} native canaries`, () => agentPage(observer).then((page) => {
-        const row = page.agents.find((entry) => entry.id === id);
-        if (page.message.length > 0 && !page.message.includes("Checking") && !page.message.includes("connected") && !page.message.includes("Preparing")) fail(`${agent.name} attachment failed: ${page.message}`);
-        return row?.action === "detach" && page.message.includes("connected") ? page : undefined;
-      }), 7 * 60_000);
-      agent.after_digest = sourceDigest(agent.paths);
-      delete agent.paths;
-    }
-    return { agents, shared_transition: true, surface: "desktop" };
-  });
+      return undefined;
+    });
+    return { pending: true };
+  }
+  return { agents: progress.agents, shared_transition: true, surface: "desktop" };
 };
 
 const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment };
@@ -203,6 +221,6 @@ const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
   if (!(name in phases)) break;
-  const fact = await phases[name](); recordLeg({ stateRoot, runId, name, status: "passed", fact });
+  const fact = await phases[name](); if (fact?.pending === true) break; recordLeg({ stateRoot, runId, name, status: "passed", fact });
 }
 console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null }));
