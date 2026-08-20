@@ -150,6 +150,14 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     HOME: dirname(installation.configPath),
     TMPDIR: tmpdir(),
     CLAUDE_CONFIG_DIR: dirname(installation.configPath),
+    // `apiKeyHelper` starts Connect's CLI as a child.  The service may be
+    // running in an explicitly selected data directory (as it is for an
+    // isolated test launch), while HOME above deliberately points at Claude's
+    // disposable configuration.  Carry only Connect's control coordinates so
+    // the helper asks the daemon that issued this short-lived pass rather than
+    // deriving a second default location from the isolated HOME.
+    ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
+    ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
     ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
   });
 
