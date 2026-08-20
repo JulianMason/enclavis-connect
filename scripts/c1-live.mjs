@@ -330,11 +330,10 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
       ? `This is a tool-use verification. Invoke the ${toolName} tool now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`
       : `This is a tool-use verification. Invoke mcp__enclavis-connect__${toolName} now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`;
     const args = id === "codex"
-      // Codex's non-interactive mode otherwise waits for an MCP approval that
-      // has no terminal owner to answer it.  This is a process-local approval
-      // choice for the disposable proof invocation; the attached owner file is
-      // not widened and Codex remains inside its read-only sandbox.
-      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--config", 'approval_policy="never"', "--sandbox", "read-only", "-C", state.paths.home, prompt]
+      // The managed Codex fragment scopes approval to Connect's own local MCP
+      // server. Do not add a global approval override here: it cancels that
+      // scoped MCP action in a non-interactive proof process.
+      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
       : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
     let output; let word;
     // This is an agent decision, not a direct tool dispatch. Give a real agent
