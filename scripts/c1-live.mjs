@@ -96,7 +96,7 @@ const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
-  mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
+  mkdirSync(state.paths.home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
   return { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true };
 };
 
