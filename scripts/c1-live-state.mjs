@@ -39,7 +39,10 @@ export const statePath = (stateRoot, runId) => join(runDirectory(stateRoot, runI
 
 export const runPaths = (directory) => {
   const data = join(directory, "home", "Library", "Application Support", "Enclavis Connect");
-  return { run_root: directory, home: join(directory, "home"), data, socket: join(data, "connectd.sock"), codex_home: join(data, "agent-homes", "codex"), claude_config: join(data, "agent-homes", "claude"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") };
+  // Darwin's Unix-domain socket limit is much shorter than the durable data
+  // path below. Keep the private socket at the owned run root, while all
+  // product data still remains under the disposable application-support home.
+  return { run_root: directory, home: join(directory, "home"), data, socket: join(directory, "c.sock"), codex_home: join(data, "agent-homes", "codex"), claude_config: join(data, "agent-homes", "claude"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") };
 };
 
 export const assertNoSymlinkWithin = (base, path, label) => {
