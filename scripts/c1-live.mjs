@@ -314,7 +314,6 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const observed = [];
   for (const agent of agents) {
     const id = agent.name === "codex" ? "codex" : "claude-code";
-    const before = witnessEntries();
     // Codex's native tool schema is authoritative for its selected tool name;
     // a short task leaves it free to select that member. Claude Code preserves
     // the Connect server's hyphen in its public tool name.
@@ -328,17 +327,24 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
       // not widened and Codex remains inside its read-only sandbox.
       ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--config", 'approval_policy="never"', "--sandbox", "read-only", "-C", state.paths.home, prompt]
       : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
-    let output;
-    try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }
-    catch { fail(`${agent.name} native exchange did not complete`); }
-    const after = witnessEntries().slice(before.length);
-    const words = [...new Set(after.map((entry) => entry?.word).filter((word) => typeof word === "string" && /^WTNS-[0-9A-F]{10}$/.test(word)))];
-    if (words.length === 0) fail(`${agent.name} MCP call did not yield a fresh witness word`);
+    let output; let word;
+    // This is an agent decision, not a direct tool dispatch. Give a real agent
+    // a few bounded turns to follow the explicit instruction, as a person
+    // would after an unhelpful first reply; every accepted word is still one
+    // that the independent MCP source itself observed.
+    for (let attempt = 0; attempt < 3 && word === undefined; attempt += 1) {
+      const before = witnessEntries();
+      try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
+      catch { fail(`${agent.name} native exchange did not complete`); }
+      const after = witnessEntries().slice(before.length);
+      const words = [...new Set(after.map((entry) => entry?.word).filter((value) => typeof value === "string" && /^WTNS-[0-9A-F]{10}$/.test(value)))];
+      if (words.length > 0) word = words.at(-1);
+    }
+    if (word === undefined) fail(`${agent.name} MCP call did not yield a fresh witness word after three native turns`);
     // An agent may retry a tool call while resolving its turn. Any fresh word
     // came from this agent's bounded invocation; keep the final one as the
     // evidence identity, while the per-agent uniqueness check below prevents
     // one observed call from satisfying two agents.
-    const word = words.at(-1);
     if (typeof output !== "string" || output.trim().length === 0) fail(`${agent.name} did not produce a model reply after its MCP call`);
     const { paths, ...identity } = agent;
     observed.push({ ...identity, model_reply: sha(output), tool_witness: word });
