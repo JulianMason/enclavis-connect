@@ -156,7 +156,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
         send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" })); return;
       }
       send(response, 404, JSON.stringify({ error: "not_found" }));
-    })().catch(() => send(response, 500, JSON.stringify({ error: "internal_error" })));
+    })().catch((error: unknown) => {
+      // The rendered owner message must stay redacted, but the daemon log needs
+      // the narrow operational reason when a real Desktop command breaks.
+      // Connection commands never put credential material in error messages.
+      console.error(`Desktop command failed: ${error instanceof Error ? error.message : String(error)}`);
+      send(response, 500, JSON.stringify({ error: "internal_error" }));
+    });
   });
   server.headersTimeout = 3_000;
   server.requestTimeout = 5_000;

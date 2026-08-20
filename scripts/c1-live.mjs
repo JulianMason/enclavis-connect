@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
+import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const stateRoot = process.env.C1_LIVE_STATE_ROOT ?? join(homedir(), ".cache", "ec", "c1-live");
@@ -15,6 +16,9 @@ const inventoryPath = argument("--inventory") ?? join(root, "artifacts", "releas
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const fail = (message) => { throw new Error(`C1-LIVE ${message}`); };
 const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is missing`); return path; };
+const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:9601/v1";
+const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE ?? join(homedir(), ".config", "opencode-go", "luna.key");
+const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
 const jsonStatus = async (socket) => new Promise((resolve, reject) => {
   const call = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (response) => {
     let body = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { body += chunk; }); response.on("end", () => {
@@ -24,11 +28,54 @@ const jsonStatus = async (socket) => new Promise((resolve, reject) => {
   });
   call.on("error", reject); call.end();
 });
+const controlJson = async (socket, path, method = "POST", value) => new Promise((resolve, reject) => {
+  const body = value === undefined ? undefined : JSON.stringify(value);
+  const call = request({ socketPath: socket, path, method, headers: body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (response) => {
+    let text = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { text += chunk; }); response.on("end", () => {
+      if (response.statusCode !== 200) return reject(new Error(`control ${path} returned ${response.statusCode}`));
+      try { resolve(JSON.parse(text)); } catch (error) { reject(new Error(`control ${path} was not JSON`, { cause: error })); }
+    });
+  });
+  call.on("error", reject); if (body !== undefined) call.write(body); call.end();
+});
+const until = async (label, predicate, timeoutMs = 30_000) => {
+  const deadline = Date.now() + timeoutMs; let latest;
+  while (Date.now() < deadline) { latest = await predicate(); if (latest) return latest; await wait(100); }
+  const diagnostic = latest === undefined ? "<no rendered state>" : JSON.stringify(latest).slice(0, 300);
+  fail(`${label} did not settle: ${diagnostic}`);
+};
+const useDesktop = async (act) => {
+  const ticket = await controlJson(state.paths.socket, "/v1/control/browser-ticket");
+  if (typeof ticket?.origin !== "string" || typeof ticket?.ticket !== "string") fail("installed daemon did not issue a browser ticket");
+  const observer = await launchChromeObserver({ headless: true });
+  try {
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Your agents"]);
+    return await act(observer);
+  } finally { await observer.close(); }
+};
+const typeIn = async (observer, id, value) => {
+  await observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.focus()`);
+  await observer.cdp.send("Input.insertText", { text: value });
+};
+const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
+  connections: document.querySelector("#connections")?.textContent ?? "",
+  catalogue: document.querySelector("#catalogue")?.textContent ?? "",
+  sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()),
+  modelPlan: document.querySelector("#model-plan")?.hidden === false,
+  modelMessage: document.querySelector("#model-message")?.textContent ?? "",
+  toolPlan: document.querySelector("#tool-plan")?.hidden === false,
+  toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
+})`));
+const catalogueCount = (catalogue, kind) => {
+  const count = new RegExp(`(\\d+) ${kind}`).exec(catalogue)?.[1];
+  if (count === undefined) fail(`Desktop did not render a ${kind} catalogue count`);
+  return Number(count);
+};
 
 const inventory = readInventory(inventoryPath);
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!runId) fail("requires --run-id <lowercase-id>");
-if (!["preflight", "install", "daemon"].includes(through)) fail(`does not implement --through ${through} yet`);
+if (!["preflight", "install", "daemon", "model_connection", "tool_source"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
@@ -61,7 +108,45 @@ const install = async () => {
   return { npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_status: "healthy", database_owner: status.database.owner, disposable_home: true };
 };
 
-const phases = { preflight, install };
+const modelConnection = async () => {
+  if (!existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
+  const key = readFileSync(modelKeyPath, "utf8").trim(); if (key.length === 0) fail("C1 model credential is empty");
+  return useDesktop(async (observer) => {
+    const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
+    if (!before.sources.some((row) => row.includes("Zen model"))) {
+      await typeIn(observer, "model-provider", "opencode"); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", "Zen model"); await typeIn(observer, "model-key", key);
+      await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
+      await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
+      await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
+      await until("Desktop model connection", () => connectionPage(observer).then((page) => {
+        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.sources.some((row) => row.includes("Zen model"))) fail(`Desktop model connection failed: ${page.modelMessage}`);
+        return page.sources.some((row) => row.includes("Zen model")) && !page.modelMessage.startsWith("Saving") ? page : undefined;
+      }), 90_000);
+    }
+    const after = await connectionPage(observer);
+    if (!after.sources.some((row) => row.includes("Zen model"))) fail("Desktop did not show the connected model");
+    return { upstream: "opencode", models_before: catalogueCount(before.catalogue, "models"), models_after: catalogueCount(after.catalogue, "models"), surface: "desktop" };
+  });
+};
+
+const toolSourceConnection = async () => useDesktop(async (observer) => {
+  const before = await until("Desktop tool projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
+  if (!before.sources.some((row) => row.includes("Everything tools"))) {
+    await typeIn(observer, "tool-source", toolSource); await typeIn(observer, "tool-name", "Everything tools");
+    await observer.cdp.evaluate('document.getElementById("tool-review")?.click()');
+    await until("Desktop tool review", () => connectionPage(observer).then((page) => page.toolPlan ? page : undefined));
+    await observer.cdp.evaluate('document.getElementById("tool-approve")?.click()');
+    await until("Desktop tool connection", () => connectionPage(observer).then((page) => {
+      if (page.toolMessage.length > 0 && !page.toolMessage.startsWith("Saving") && !page.sources.some((row) => row.includes("Everything tools"))) fail(`Desktop tool connection failed: ${page.toolMessage}`);
+      return page.sources.some((row) => row.includes("Everything tools")) && !page.toolMessage.startsWith("Saving") ? page : undefined;
+    }), 90_000);
+  }
+  const after = await connectionPage(observer);
+  if (!after.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not show the connected tool source");
+  return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "desktop" };
+});
+
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
