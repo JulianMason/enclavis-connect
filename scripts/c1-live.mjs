@@ -1,12 +1,13 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { request } from "node:http";
 import { runOwnedCommand } from "./bounded-io.mjs";
-import { c1RunnerLegs, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
+import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const stateRoot = process.env.C1_LIVE_STATE_ROOT ?? "/Users/owner/.cache/ec/c1-live";
+const stateRoot = process.env.C1_LIVE_STATE_ROOT ?? join(homedir(), ".cache", "ec", "c1-live");
 const argument = (name) => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
 const runId = argument("--run-id");
 const through = argument("--through") ?? "daemon";
