@@ -88,7 +88,12 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
   const event = (type: string, value: Record<string, unknown>): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
   const base = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] as unknown[] };
   let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
-  let text = ""; let callId: string | undefined; let callName = ""; let argumentsText = ""; let callIndex = 0;
+  let text = "";
+  // Chat completions may stream several function calls in one delta.  Their
+  // argument fragments belong to the call's index, not to the whole turn.
+  // Keeping that identity is what prevents two valid `{}` arguments becoming
+  // the invalid combined string `{}{}` before Codex sees them again.
+  const calls = new Map<number, { id?: string; name: string; arguments: string }>();
   for (const chunk of chunks) {
     const choices = Array.isArray(chunk.choices) ? chunk.choices : [];
     for (const choice of choices) {
@@ -99,23 +104,32 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
       if (typeof row.content === "string") text += row.content;
       if (Array.isArray(row.tool_calls)) for (const call of row.tool_calls) if (typeof call === "object" && call !== null) {
         const value = call as { id?: unknown; index?: unknown; function?: { name?: unknown; arguments?: unknown } };
-        if (typeof value.id === "string") callId = value.id;
-        if (typeof value.function?.name === "string") callName = value.function.name;
-        if (typeof value.function?.arguments === "string") argumentsText += value.function.arguments;
-        if (typeof value.index === "number") callIndex = value.index;
+        const index = typeof value.index === "number" && Number.isInteger(value.index) && value.index >= 0 ? value.index : 0;
+        const current = calls.get(index) ?? { name: "", arguments: "" };
+        if (typeof value.id === "string") current.id = value.id;
+        if (typeof value.function?.name === "string") current.name = value.function.name;
+        if (typeof value.function?.arguments === "string") current.arguments += value.function.arguments;
+        calls.set(index, current);
       }
     }
   }
-  if (callId !== undefined) {
-    const declaration = responseToolDeclarations(asked).find((tool) => tool.name === callName);
-    const returnedName = declaration?.localName ?? callName;
-    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "in_progress", arguments: "" };
-    output += event("response.output_item.added", { output_index: callIndex, item });
-    output += event("response.function_call_arguments.delta", { output_index: callIndex, item_id: item.id, call_id: callId, delta: argumentsText });
-    const done = { ...item, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "completed", arguments: argumentsText };
-    output += event("response.function_call_arguments.done", { output_index: callIndex, item_id: item.id, call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), arguments: argumentsText });
-    output += event("response.output_item.done", { output_index: callIndex, item: done });
-    output += event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice } });
+  const completeCalls = [...calls.entries()].filter(([, call]) => call.id !== undefined).sort(([left], [right]) => left - right);
+  if (completeCalls.length > 0) {
+    const declarations = responseToolDeclarations(asked);
+    const completed: unknown[] = [];
+    for (const [index, call] of completeCalls) {
+      const callId = call.id as string;
+      const declaration = declarations.find((tool) => tool.name === call.name);
+      const returnedName = declaration?.localName ?? call.name;
+      const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "in_progress", arguments: "" };
+      output += event("response.output_item.added", { output_index: index, item });
+      output += event("response.function_call_arguments.delta", { output_index: index, item_id: item.id, call_id: callId, delta: call.arguments });
+      const done = { ...item, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "completed", arguments: call.arguments };
+      output += event("response.function_call_arguments.done", { output_index: index, item_id: item.id, call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), arguments: call.arguments });
+      output += event("response.output_item.done", { output_index: index, item: done });
+      completed.push(done);
+    }
+    output += event("response.completed", { response: { ...base, status: "completed", output: completed, tools: asked.tools, tool_choice: asked.tool_choice } });
     return output;
   }
   const item = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] as unknown[] };
