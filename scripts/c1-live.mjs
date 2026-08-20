@@ -139,7 +139,7 @@ const modelConnection = async () => {
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
       await until("Desktop model connection", () => connectionPage(observer).then((page) => {
-        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.sources.some((row) => row.includes("Zen model"))) fail(`Desktop model connection failed: ${page.modelMessage}`);
+        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes("Zen model"))) fail(`Desktop model connection failed: ${page.modelMessage}`);
         return page.sources.some((row) => row.includes("Zen model")) && !page.modelMessage.startsWith("Saving") ? page : undefined;
       }), 90_000);
     }
@@ -157,7 +157,7 @@ const toolSourceConnection = async () => useDesktop(async (observer) => {
     await until("Desktop tool review", () => connectionPage(observer).then((page) => page.toolPlan ? page : undefined));
     await observer.cdp.evaluate('document.getElementById("tool-approve")?.click()');
     await until("Desktop tool connection", () => connectionPage(observer).then((page) => {
-      if (page.toolMessage.length > 0 && !page.toolMessage.startsWith("Saving") && !page.sources.some((row) => row.includes("Everything tools"))) fail(`Desktop tool connection failed: ${page.toolMessage}`);
+      if (page.toolMessage.length > 0 && !page.toolMessage.startsWith("Saving") && !page.toolMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes("Everything tools"))) fail(`Desktop tool connection failed: ${page.toolMessage}`);
       return page.sources.some((row) => row.includes("Everything tools")) && !page.toolMessage.startsWith("Saving") ? page : undefined;
     }), 90_000);
   }
