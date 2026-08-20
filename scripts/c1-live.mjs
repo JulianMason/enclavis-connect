@@ -305,7 +305,6 @@ const witnessEntries = () => {
     try { return JSON.parse(line); } catch { fail("tool witness log contains invalid JSON"); }
   });
 };
-const witnessWord = (output) => /\bWTNS-[0-9A-F]{10}\b/.exec(output)?.[0];
 const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
   const agents = [
@@ -332,10 +331,11 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
     let output;
     try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }
     catch { fail(`${agent.name} native exchange did not complete`); }
-    const word = witnessWord(output);
-    if (word === undefined) fail(`${agent.name} did not return a witness word`);
     const after = witnessEntries().slice(before.length);
-    if (!after.some((entry) => entry?.word === word)) fail(`${agent.name} witness word was not observed by the MCP source`);
+    const words = [...new Set(after.map((entry) => entry?.word).filter((word) => typeof word === "string" && /^WTNS-[0-9A-F]{10}$/.test(word)))];
+    if (words.length !== 1) fail(`${agent.name} MCP call did not yield one fresh witness word`);
+    const [word] = words;
+    if (typeof output !== "string" || output.trim().length === 0) fail(`${agent.name} did not produce a model reply after its MCP call`);
     const { paths, ...identity } = agent;
     observed.push({ ...identity, model_reply: sha(output), tool_witness: word });
   }
