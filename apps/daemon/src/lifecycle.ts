@@ -29,6 +29,10 @@ const sidecarPath = (): string => {
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 const lockPath = () => ownerLockPath(dataDirectory());
 const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c0.0";
+// GUI services do not inherit an interactive shell's PATH. These are the
+// ordinary user, Homebrew, and system locations in which the supported native
+// agents are installed; no caller-controlled search path is persisted.
+const agentSearchPath = (): string => [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
@@ -53,7 +57,7 @@ export const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string></dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string></dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
