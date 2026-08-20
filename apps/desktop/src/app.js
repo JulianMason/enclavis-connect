@@ -342,7 +342,9 @@ const agentPanel = () => {
         return;
       }
       if (result.status === "applied") message.textContent = `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
-      else if (result.status === "detached") message.textContent = `${name} is disconnected. Its own settings were put back.`;
+      else if (result.status === "detached") message.textContent = result.settingsLeftBehind === true
+        ? `${name} is disconnected. Connect could not take its own lines out, because the marks naming them are gone from your file, so settings that point at Connect are still in it. Check the file yourself.`
+        : `${name} is disconnected. Its own settings were put back.`;
       else if (result.status === "rolled_back") message.textContent = `${name} did not answer on your models and tools, so nothing was kept and its own settings were put back.`;
       else message.textContent = agentRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {

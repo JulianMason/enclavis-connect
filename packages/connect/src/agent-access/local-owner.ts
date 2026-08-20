@@ -594,7 +594,12 @@ export const createLocalAgentAccess = ({
             // owner asked for when they detached it.
             grants.revokeFor(plan.command.agentId);
             const after = await adapter.readSource(installation);
-            const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+            // Read off the file that is there now, not off what was planned. A
+            // detach that could not take Connect's lines out says so, so the
+            // owner is never told their settings were put back when they were
+            // not.
+            const leftBehind = adapter.holdsOwnBody(after);
+            const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after), ...(leftBehind ? { settingsLeftBehind: true } as const : {}) };
             answered.set(planId, detached);
             return detached;
           }

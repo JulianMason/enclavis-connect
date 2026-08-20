@@ -84,6 +84,21 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && record(entry.headers) && entry.headers.Authorization === headerValue;
 
+/**
+ * Whether this value names an address on this machine.
+ *
+ * Used where the address Connect served on is no longer known, so the question
+ * cannot be "is this Connect" and has to be "could this only be something
+ * local". A public address is somebody else's, whatever setting it sits in.
+ */
+const onThisMachine = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  try {
+    const { hostname } = new URL(value);
+    return hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+  } catch { return false; }
+};
+
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
   try { return new URL(value).origin === new URL(origin).origin; } catch { return false; }
@@ -237,11 +252,22 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   /**
-   * Whether Claude Code would still be sent to Connect, mark or no mark.
+   * Whether settings shaped like Connect's are still in these files, mark or no
+   * mark.
    *
    * The mark is one value among several Connect writes. Taking it out by hand
    * leaves the rest standing, and then the file is not Connect's to edit and
    * not the owner's own work either.
+   *
+   * The name of a setting is not enough. An owner who set their own
+   * `ANTHROPIC_BASE_URL` to Anthropic has written nothing of Connect's, so the
+   * address has to be one on this machine before this says yes. The pass
+   * command is Connect's exact words, and the tool server carries the exact
+   * header Connect writes, so those two speak for themselves.
+   *
+   * This asks about the settings Connect writes. An owner who copied Connect's
+   * address into a server of their own naming is not found here, and is not
+   * meant to be: what they wrote themselves is theirs to keep.
    */
   const holdsOwnBody = (source: string | undefined): boolean => {
     const { settings, tools: standing } = sourceFrom(source);
@@ -250,7 +276,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (!record(held)) return false;
     if (held.apiKeyHelper === helperCommand) return true;
     const env = objectAt(held, "env");
-    return env !== undefined && ourEnvNames.some((name) => env[name] !== undefined);
+    return env !== undefined && onThisMachine(env.ANTHROPIC_BASE_URL);
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {

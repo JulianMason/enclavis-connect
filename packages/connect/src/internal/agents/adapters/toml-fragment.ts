@@ -311,6 +311,24 @@ export const tomlValueAt = (source: string, path: string): string | undefined =>
 };
 
 /** Whether a TOML string value names an address at this origin, and nothing else. */
+/**
+ * Whether this value is a plain string naming an address on this machine.
+ *
+ * Used where the address Connect served on is no longer known, so the question
+ * cannot be "is this Connect" and has to be "could this only be something
+ * local". A public address is somebody else's, whatever it is called.
+ */
+export const tomlUrlOnThisMachine = (value: string | undefined): boolean => {
+  if (value === undefined) return false;
+  const text = /^"([^"\\]*)"$/.exec(value)?.[1] ?? /^'([^']*)'$/.exec(value)?.[1];
+  if (text === undefined) return false;
+  try { return loopbackHost(new URL(text).hostname); } catch { return false; }
+};
+
+/** The hosts that can only mean this machine. A name that resolves is not one of them. */
+export const loopbackHost = (hostname: string): boolean =>
+  hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+
 export const tomlUrlAtOrigin = (value: string | undefined, origin: string): boolean => {
   if (value === undefined) return false;
   // Only a plain string is read. An escaped or otherwise clever spelling of the

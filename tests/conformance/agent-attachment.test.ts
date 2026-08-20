@@ -466,6 +466,7 @@ describe("the one attachment transition", () => {
     const result = await connect.apply(detach.planId, approval(detach));
 
     expect(result).toMatchObject({ status: "detached" });
+    expect(result).not.toHaveProperty("settingsLeftBehind");
     expect(existsSync(stage.configPath)).toBe(false);
   });
 
@@ -487,7 +488,8 @@ describe("the one attachment transition", () => {
     expect(detach.changeSummary.redactedChanges.some((line) => line.includes("nothing of Connect's is in it"))).toBe(false);
 
     const result = await connect.apply(detach.planId, approval(detach));
-    expect(result).toMatchObject({ status: "detached" });
+    // The record is closed, and the answer says Connect's lines are still there.
+    expect(result).toMatchObject({ status: "detached", settingsLeftBehind: true });
     // Detaching still leaves the owner's file exactly as they left it.
     expect(readFileSync(stage.configPath, "utf8")).toBe(stripped);
   });

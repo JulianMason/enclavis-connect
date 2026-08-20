@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -199,17 +199,22 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);
 
   /**
-   * Whether Codex would still be sent to Connect, mark or no mark.
+   * Whether settings shaped like Connect's are still in this file, mark or no
+   * mark.
    *
-   * Read on what Codex reads, so a name inside a comment does not count. The
-   * marks can be taken out by hand while these lines stay, and then the file is
-   * not Connect's to edit and not the owner's own work either.
+   * Read on what Codex reads, so a name inside a comment does not count. Both
+   * the name Connect writes under and an address on this machine are needed: a
+   * provider of the owner's own that happens to carry Connect's name, pointed
+   * somewhere public, is theirs and is not reported as Connect's.
+   *
+   * This asks about Connect's own names. An owner who copied Connect's address
+   * under a name of their own is not found here, and is not meant to be: what
+   * they wrote themselves is theirs to keep.
    */
   const holdsOwnBody = (source: string | undefined): boolean => {
     if (source === undefined) return false;
-    return tomlValueAt(source, "model_provider") === tomlString(ownName)
-      || tomlValueAt(source, `model_providers.${ownName}.base_url`) !== undefined
-      || tomlValueAt(source, `mcp_servers.${ownName}.url`) !== undefined;
+    return tomlUrlOnThisMachine(tomlValueAt(source, `model_providers.${ownName}.base_url`))
+      || tomlUrlOnThisMachine(tomlValueAt(source, `mcp_servers.${ownName}.url`));
   };
 
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
