@@ -143,7 +143,11 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
    */
   const plainEnvironment = (installation: AgentInstallationV1, token?: string): NodeJS.ProcessEnv => ({
     PATH: process.env.PATH ?? "/usr/bin:/bin",
-    HOME: homedir(),
+    // A canary is not the owner's interactive Claude session.  Keeping HOME
+    // beside the exact configuration we prepared prevents global plugins,
+    // project memories, and credentials from changing the proof's request.
+    // The pass below is the only authority this one short-lived process gets.
+    HOME: dirname(installation.configPath),
     TMPDIR: tmpdir(),
     CLAUDE_CONFIG_DIR: dirname(installation.configPath),
     ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
