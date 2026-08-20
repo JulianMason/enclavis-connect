@@ -259,6 +259,13 @@ describe("the Codex configuration Connect writes", () => {
       "http://[0:0:0:0:0:0:0:1]:9601/v1",
       "http://[::ffff:127.0.0.1]:9601/v1",
       "https://user:pass@localhost:9601/v1",
+      // The unspecified address means "no address" when a service binds to it,
+      // and this machine when an agent connects to it. A request to 0.0.0.0
+      // arrives at a service bound to 127.0.0.1 alone, and `::` does the same
+      // for one bound to ::1.
+      "http://0.0.0.0:9601/v1",
+      "http://0:9601/v1",
+      "http://[::]:9601/v1",
     ]) expect([address, adapter.holdsOwnBody(provider(address))]).toEqual([address, true]);
 
     // These leave this machine. Calling any of them Connect's would tell the

@@ -41,11 +41,19 @@ export const addressOnThisMachine = (value: unknown): boolean => {
  * address itself or as an IPv4 address mapped into IPv6 and written in
  * hexadecimal, where `::ffff:127.0.0.1` becomes `::ffff:7f00:1`, and the whole
  * mapped block is `::ffff:7f00:0/104`.
+ *
+ * The unspecified address counts too. `0.0.0.0` means "no address" when you
+ * bind, but when you connect to it the system sends the request to this
+ * machine, and it arrives at a service bound to loopback alone. `::` does the
+ * same for a service bound to `::1`. Measured on macOS, both ways round: a
+ * listener on 127.0.0.1 answers a request to 0.0.0.0, and a listener on ::1
+ * answers a request to ::. Neither answers the other family, and neither
+ * answers `::ffff:0:0`, so that spelling is left out.
  */
 export const loopbackHost = (hostname: string): boolean => {
   const name = (hostname.endsWith(".") ? hostname.slice(0, -1) : hostname).toLowerCase();
   const host = name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1) : name;
-  if (host === "localhost" || host === "::1") return true;
+  if (host === "localhost" || host === "::1" || host === "::" || host === "0.0.0.0") return true;
   if (/^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host)) return true;
   const quad = /^127\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
   return quad !== null && quad.slice(1).every((octet) => Number(octet) <= 255);
