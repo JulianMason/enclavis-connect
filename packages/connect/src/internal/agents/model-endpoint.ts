@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -394,6 +394,14 @@ const rememberPort = (file: string | undefined, port: number): void => {
     // not come back to a name that points at nothing.
     writeFileSync(beside, `${JSON.stringify({ port })}\n`, { mode: 0o600, flag: "wx", flush: true });
     renameSync(beside, file);
+    // The new name is flushed as well. Without this a machine that stops right
+    // after the rename can come back to the contents but not the name, which
+    // reads as a lost address and sends the next start to a new port. That is
+    // the very outcome this file exists to prevent.
+    try {
+      const folder = openSync(dirname(file), "r");
+      try { fsyncSync(folder); } finally { closeSync(folder); }
+    } catch { /* A folder that cannot be flushed is not a write that failed. */ }
   } catch (error) {
     // Sweeping up may itself be refused, in the very case that brought us here.
     // The failure to report is the one the caller asked about, not this one.

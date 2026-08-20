@@ -108,6 +108,16 @@ export interface AgentAdapter {
    */
   holdsOwnFragment(source: string | undefined): boolean;
   /**
+   * Whether these bytes still send the agent to Connect, mark or no mark.
+   *
+   * A mark can be taken out by hand while the settings under it stay. Then
+   * `holdsOwnFragment` says no, which is true of the mark and false of the
+   * file: the agent is still pointed at Connect. Connect will not edit a file
+   * whose marks are gone, because it can no longer tell where its own lines
+   * end. What it can do is say so rather than call that file clean.
+   */
+  holdsOwnBody(source: string | undefined): boolean;
+  /**
    * Writes exactly these bytes to the configuration source, or removes the file
    * when there are none. The transition passes either the composed fragment or
    * the exact bytes that were there before, so a rollback restores the file as

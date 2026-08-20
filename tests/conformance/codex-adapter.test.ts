@@ -225,6 +225,21 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.holdsOwnFragment('note = "# >>> enclavis-connect: managed lines, do not edit >>>"\n')).toBe(false);
   });
 
+  it("still says Codex is pointed here when the marks were taken out by hand", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
+    // The owner deletes Connect's marker comments and leaves the settings.
+    const unmarked = written.split("\n").filter((line) => !line.trim().startsWith("# >>> enclavis-connect")).join("\n");
+
+    // No mark, so Connect will not edit this file.
+    expect(adapter.holdsOwnFragment(unmarked)).toBe(false);
+    // The settings are still there, so Codex still comes here.
+    expect(adapter.holdsOwnBody(unmarked)).toBe(true);
+    expect(adapter.holdsOwnBody("# mine\n")).toBe(false);
+    expect(adapter.holdsOwnBody(undefined)).toBe(false);
+  });
+
   it("says whether this file actually points Codex at this Connect", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);

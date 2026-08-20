@@ -116,6 +116,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
     holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
+    holdsOwnBody: (source) => source !== undefined && source.includes("model_url = "),
     removeManagedFragment: (_installation, source, options) => {
       // A file with no mark of Connect's in it comes back unchanged rather than
       // as nothing. An adapter that works on whole file bytes cannot tell a
@@ -466,6 +467,29 @@ describe("the one attachment transition", () => {
 
     expect(result).toMatchObject({ status: "detached" });
     expect(existsSync(stage.configPath)).toBe(false);
+  });
+
+  it("does not call a file clean when its marks are gone and Connect's settings are still in it", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attach.planId, approval(attach));
+
+    // The owner takes the mark out by hand and leaves the rest. The file still
+    // sends the agent to Connect, and Connect can no longer tell where its own
+    // lines end, so it must neither edit the file nor call it clean.
+    const marked = readFileSync(stage.configPath, "utf8");
+    writeFileSync(stage.configPath, marked.split("\n").filter((line) => !line.includes(managedMarker)).join("\n"), { mode: 0o600 });
+    const stripped = readFileSync(stage.configPath, "utf8");
+
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    expect(detach.changeSummary.redactedChanges.some((line) => line.includes("Settings that point at Connect are still in your file"))).toBe(true);
+    expect(detach.changeSummary.redactedChanges.some((line) => line.includes("nothing of Connect's is in it"))).toBe(false);
+
+    const result = await connect.apply(detach.planId, approval(detach));
+    expect(result).toMatchObject({ status: "detached" });
+    // Detaching still leaves the owner's file exactly as they left it.
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stripped);
   });
 
   it("repairs a file that drifted, and moves the agent to a new generation", async () => {

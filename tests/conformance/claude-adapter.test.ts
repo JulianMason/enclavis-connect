@@ -200,6 +200,25 @@ describe("the Claude Code settings Connect writes", () => {
     expect(adapter.holdsOwnFragment(await adapter.readSource(installation))).toBe(false);
   });
 
+  it("still says Claude Code is pointed here when the mark was taken out by hand", async () => {
+    const home = temporary("connect-claude-home-");
+    const { adapter, installation } = await installed("2.1.235", home);
+    const fragment = adapter.compileManagedFragment(installation, await adapter.readSource(installation), surface);
+    await adapter.applyManagedFragment(installation, fragment?.bytes, await adapter.readSource(installation));
+    // The owner deletes the one value that marks the settings as Connect's, and
+    // the server Connect stood up, and leaves the rest.
+    const settings = JSON.parse(readFileSync(join(home, "settings.json"), "utf8"));
+    delete settings.env.ENCLAVIS_CONNECT_ATTACHED;
+    writeFileSync(join(home, "settings.json"), `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: {} }, null, 2), { mode: 0o600 });
+    const unmarked = await adapter.readSource(installation);
+
+    // No mark, so Connect will not edit these files.
+    expect(adapter.holdsOwnFragment(unmarked)).toBe(false);
+    // The address Connect wrote is still there, so Claude Code still comes here.
+    expect(adapter.holdsOwnBody(unmarked)).toBe(true);
+  });
+
   it("will not take out keys it did not put there", async () => {
     const home = temporary("connect-claude-home-");
     const { adapter, installation } = await installed("2.1.235", home);

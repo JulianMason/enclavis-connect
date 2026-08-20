@@ -198,6 +198,20 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   /** One file, one mark. Connect's lines are between its own markers or they are not there. */
   const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);
 
+  /**
+   * Whether Codex would still be sent to Connect, mark or no mark.
+   *
+   * Read on what Codex reads, so a name inside a comment does not count. The
+   * marks can be taken out by hand while these lines stay, and then the file is
+   * not Connect's to edit and not the owner's own work either.
+   */
+  const holdsOwnBody = (source: string | undefined): boolean => {
+    if (source === undefined) return false;
+    return tomlValueAt(source, "model_provider") === tomlString(ownName)
+      || tomlValueAt(source, `model_providers.${ownName}.base_url`) !== undefined
+      || tomlValueAt(source, `mcp_servers.${ownName}.url`) !== undefined;
+  };
+
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     if (!holdsTomlFragment(source) || source === undefined) return false;
     // What Codex will read, not what the file happens to say somewhere. A line
@@ -217,5 +231,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       && bearerEnv === tomlString(connectTokenEnvName);
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
 };

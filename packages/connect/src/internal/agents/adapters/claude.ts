@@ -236,6 +236,23 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return markedSettings(settings) !== undefined || (standing !== undefined && ourToolShape(standing));
   };
 
+  /**
+   * Whether Claude Code would still be sent to Connect, mark or no mark.
+   *
+   * The mark is one value among several Connect writes. Taking it out by hand
+   * leaves the rest standing, and then the file is not Connect's to edit and
+   * not the owner's own work either.
+   */
+  const holdsOwnBody = (source: string | undefined): boolean => {
+    const { settings, tools: standing } = sourceFrom(source);
+    if (standing !== undefined && ourToolShape(standing)) return true;
+    const held = parsed(settings);
+    if (!record(held)) return false;
+    if (held.apiKeyHelper === helperCommand) return true;
+    const env = objectAt(held, "env");
+    return env !== undefined && ourEnvNames.some((name) => env[name] !== undefined);
+  };
+
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const { settings, tools: standing } = sourceFrom(source);
     // Without the marker these are not Connect's keys to take out. The owner
@@ -359,5 +376,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       && headers?.Authorization === headerValue;
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
 };
