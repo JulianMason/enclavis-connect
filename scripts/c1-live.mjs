@@ -67,7 +67,8 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`));
 const catalogueCount = (catalogue, kind) => {
-  const count = new RegExp(`(\\d+) ${kind}`).exec(catalogue)?.[1];
+  const singular = kind.replace(/s$/, "");
+  const count = new RegExp(`(\\d+) ${singular}s?`, "i").exec(catalogue)?.[1];
   if (count === undefined) fail(`Desktop did not render a ${kind} catalogue count`);
   return Number(count);
 };
