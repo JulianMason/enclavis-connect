@@ -19,6 +19,8 @@ const fail = (message) => { throw new Error(`C1-LIVE ${message}`); };
 const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is missing`); return path; };
 const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:9601/v1";
 const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE ?? join(homedir(), ".config", "opencode-go", "luna.key");
+const modelProvider = process.env.C1_LIVE_MODEL_PROVIDER ?? "opencode";
+const modelName = process.env.C1_LIVE_MODEL_NAME ?? "Zen model";
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
 const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
 const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
@@ -184,19 +186,19 @@ const modelConnection = async () => {
   const key = readFileSync(modelKeyPath, "utf8").trim(); if (key.length === 0) fail("C1 model credential is empty");
   return useDesktop(async (observer) => {
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
-    if (!before.sources.some((row) => row.includes("Zen model"))) {
-      await typeIn(observer, "model-provider", "opencode"); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", "Zen model"); await typeIn(observer, "model-key", key);
+    if (!before.sources.some((row) => row.includes(modelName))) {
+      await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName); await typeIn(observer, "model-key", key);
       await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
       await until("Desktop model connection", () => connectionPage(observer).then((page) => {
-        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes("Zen model"))) fail(`Desktop model connection failed: ${page.modelMessage}`);
-        return page.sources.some((row) => row.includes("Zen model")) && !page.modelMessage.startsWith("Saving") ? page : undefined;
+        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes(modelName))) fail(`Desktop model connection failed: ${page.modelMessage}`);
+        return page.sources.some((row) => row.includes(modelName)) && !page.modelMessage.startsWith("Saving") ? page : undefined;
       }), 90_000);
     }
     const after = await connectionPage(observer);
-    if (!after.sources.some((row) => row.includes("Zen model"))) fail("Desktop did not show the connected model");
-    return { upstream: "opencode", models_before: catalogueCount(before.catalogue, "models"), models_after: catalogueCount(after.catalogue, "models"), surface: "desktop" };
+    if (!after.sources.some((row) => row.includes(modelName))) fail("Desktop did not show the connected model");
+    return { upstream: modelProvider, models_before: catalogueCount(before.catalogue, "models"), models_after: catalogueCount(after.catalogue, "models"), surface: "desktop" };
   });
 };
 
@@ -422,7 +424,7 @@ const restart = async () => {
     if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the session reboot unchanged`);
   }
   const desktop = await useDesktop(async (observer) => until("Desktop after session reboot", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
-  if (!desktop.sources.some((row) => row.includes("Zen model")) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after session reboot");
+  if (!desktop.sources.some((row) => row.includes(modelName)) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after session reboot");
   return { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true, session_before_sha256: guard.session_sha256, session_after_sha256: sessionIdentity() };
 };
 
