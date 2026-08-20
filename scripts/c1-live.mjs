@@ -141,8 +141,12 @@ const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR
 // delivery orchestration conversation.  The installed CLI supplies Connect's
 // short-lived grant itself; these inherited control-plane variables would
 // instead make Codex resume the orchestrator's tool-heavy conversation.
-const nativeEnvironment = { ...environment };
-for (const name of ["CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "OPENAI_API_KEY"]) delete nativeEnvironment[name];
+const nativeEnvironment = Object.fromEntries(Object.entries(environment).filter(([name]) => !name.startsWith("CODEX_") && name !== "OPENAI_API_KEY"));
+// The launcher itself needs the one disposable configuration home that this
+// run owns. No other Codex process/session flag may cross into the native
+// agent: those flags can make a human-like proof invocation inherit this
+// orchestrator's tools instead of reading the attached configuration.
+nativeEnvironment.CODEX_HOME = state.paths.codex_home;
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
