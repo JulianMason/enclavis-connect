@@ -165,6 +165,26 @@ describe("the endpoint an agent talks to", () => {
     expect(listed.data).toEqual([{ id: "small", object: "model", owned_by: "enclavis-connect" }]);
   });
 
+  it("answers Codex's optional resource discovery with empty lists", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+    const askMcp = async (id: number, method: string) => await fetch(`${connect.origin}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: {} }),
+    });
+
+    const resources = await askMcp(1, "resources/list");
+    const templates = await askMcp(2, "resources/templates/list");
+
+    expect(resources.status).toBe(200);
+    expect(await resources.json()).toMatchObject({ result: { resources: [] } });
+    expect(templates.status).toBe(200);
+    expect(await templates.json()).toMatchObject({ result: { resourceTemplates: [] } });
+  });
+
   it("passes a streamed answer on while it is still being written", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

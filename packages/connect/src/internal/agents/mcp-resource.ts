@@ -182,6 +182,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: Readon
   if (id === undefined || id === null) return { status: 202 };
   if (method === "ping") return result(id, {});
 
+  // Codex probes these optional lists while it is loading an MCP server even
+  // when the server advertises tools only.  An empty, well-formed answer says
+  // exactly that Connect has no resources; a method-not-found answer makes
+  // Codex retain the connection but drop its otherwise usable tool catalogue.
+  if (method === "resources/list") return result(id, { resources: [], nextCursor: undefined });
+  if (method === "resources/templates/list") return result(id, { resourceTemplates: [], nextCursor: undefined });
+
   if (method === "tools/list") {
     const page = await everyTool(catalogue);
     if (page === undefined) return error(id, -32603, "Connect could not read the whole list of connected tools, so it is not answering with part of it.");
