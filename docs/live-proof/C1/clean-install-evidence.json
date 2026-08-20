@@ -228,5 +228,29 @@
         }
       ]
     }
-  ]
+  ],
+  "connection_disconnect": {
+    "what": "the model connection was ended through the window, and the key it held left the macOS credential store with it",
+    "driven_by": "the window, review then approve",
+    "plan_shown_to_the_owner": [
+      "disconnect Zen model",
+      "endpoint http://127.0.0.1:9601/v1",
+      "remove its API key from the macOS credential store",
+      "your agents stop seeing the models it serves"
+    ],
+    "window_before": {
+      "connections": "1 model, 2 tool sources",
+      "catalogue": "1 model, 14 tools"
+    },
+    "window_after": {
+      "connections": "0 models, 2 tool sources",
+      "catalogue": "0 models, 14 tools"
+    },
+    "window_message_after": "Zen model is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.",
+    "credential_store_items_for_com_enclavis_connect": {
+      "before": 10,
+      "after": 9
+    },
+    "how_the_count_was_taken": "service names only, never a secret: security dump-keychain filtered on the service name com.enclavis.connect"
+  }
 }
