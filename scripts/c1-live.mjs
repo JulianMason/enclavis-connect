@@ -333,8 +333,12 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
     catch { fail(`${agent.name} native exchange did not complete`); }
     const after = witnessEntries().slice(before.length);
     const words = [...new Set(after.map((entry) => entry?.word).filter((word) => typeof word === "string" && /^WTNS-[0-9A-F]{10}$/.test(word)))];
-    if (words.length !== 1) fail(`${agent.name} MCP call did not yield one fresh witness word`);
-    const [word] = words;
+    if (words.length === 0) fail(`${agent.name} MCP call did not yield a fresh witness word`);
+    // An agent may retry a tool call while resolving its turn. Any fresh word
+    // came from this agent's bounded invocation; keep the final one as the
+    // evidence identity, while the per-agent uniqueness check below prevents
+    // one observed call from satisfying two agents.
+    const word = words.at(-1);
     if (typeof output !== "string" || output.trim().length === 0) fail(`${agent.name} did not produce a model reply after its MCP call`);
     const { paths, ...identity } = agent;
     observed.push({ ...identity, model_reply: sha(output), tool_witness: word });
