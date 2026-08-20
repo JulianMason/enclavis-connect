@@ -294,6 +294,7 @@ const agentPanel = () => {
   const list = document.querySelector("#agent-list");
   const planBox = document.querySelector("#agent-plan");
   const changes = document.querySelector("#agent-plan-changes");
+  const generation = document.querySelector("#agent-plan-generation");
   const message = document.querySelector("#agent-message");
   const approve = document.querySelector("#agent-approve");
   const cancel = document.querySelector("#agent-cancel");
@@ -304,6 +305,7 @@ const agentPanel = () => {
   const clearPlan = () => {
     pending = undefined;
     planBox.hidden = true;
+    if (generation) generation.textContent = "";
     changes.replaceChildren();
   };
 
@@ -314,7 +316,7 @@ const agentPanel = () => {
     for (const button of list.querySelectorAll("button")) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : "Connect";
+      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : "Connect";
     }
   };
 
@@ -327,10 +329,11 @@ const agentPanel = () => {
     const { planId, planDigest, agentId, name, kind } = pending;
     approve.disabled = true;
     cancel.disabled = true;
-    working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : "Connecting…") : "Cancelling…" };
+    working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : kind === "repair" ? "Repairing…" : "Connecting…") : "Cancelling…" };
     reflect();
     message.textContent = decision !== "approve" ? "Cancelling…"
       : kind === "detach" ? `Putting ${name}'s own settings back…`
+      : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.`
       : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
     try {
       const result = await host.applyAgent(planId, planDigest, decision);
@@ -374,6 +377,7 @@ const agentPanel = () => {
         if (plan.status !== "ready") { message.textContent = agentRejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
         pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
+        if (generation) generation.textContent = plan.command.kind === "detach" ? "This will end the current attachment generation." : `This will use attachment generation ${plan.nextGeneration}.`;
         changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
           const item = document.createElement("li");
           item.textContent = text;

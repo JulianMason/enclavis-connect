@@ -22,6 +22,7 @@ import {
   findAttachmentByPlan,
   findLiveAttachment,
   insertStagedAttachment,
+  lastAttachmentGeneration,
   liveAttachments,
   nextAttachmentGeneration,
   recordAttachmentCanaries,
@@ -122,6 +123,7 @@ interface PreparedPlan {
   readonly command: AgentCommandV1;
   readonly installation: AgentInstallationV1;
   readonly expectedGeneration: number;
+  readonly nextGeneration: number;
   readonly expectedSourceDigest: string;
   /** The bytes to write when the owner approves. Nothing means remove the file. */
   readonly bytes: string | undefined;
@@ -434,6 +436,7 @@ export const createLocalAgentAccess = ({
         installed: installation !== undefined,
         attached: row?.lifecycleState === "attached",
         generation: row?.generation ?? 0,
+        lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       });
     }
     return { agents, degraded, stale };
@@ -489,7 +492,7 @@ export const createLocalAgentAccess = ({
     // owner did not ask for.
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
 
-    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, expectedSourceDigest, restoreBytes: source };
+    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -566,6 +569,7 @@ export const createLocalAgentAccess = ({
         command,
         expiresAt,
         expectedGeneration: outcome.expectedGeneration,
+        nextGeneration: outcome.nextGeneration,
         expectedSourceDigest: outcome.expectedSourceDigest,
         managedDigest: sourceDigest(outcome.bytes),
         installation: { binaryPath: outcome.installation.binaryPath, binaryVersion: outcome.installation.binaryVersion, configPath: outcome.installation.configPath },
@@ -580,6 +584,7 @@ export const createLocalAgentAccess = ({
         planDigest,
         expiresAt,
         expectedGeneration: outcome.expectedGeneration,
+        nextGeneration: outcome.nextGeneration,
         expectedSourceDigest: outcome.expectedSourceDigest,
         changeSummary,
       };

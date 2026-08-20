@@ -255,6 +255,7 @@ describe("the one attachment transition", () => {
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
     expect(plan.expectedGeneration).toBe(0);
+    expect(plan.nextGeneration).toBe(1);
     expect(plan.changeSummary.redactedChanges.join(" ")).not.toContain(ownerKey);
     const result = await connect.apply(plan.planId, approval(plan));
 
@@ -266,7 +267,7 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1, lastGeneration: 1 }]);
   });
 
   it("answers status while an installed agent's version probe is still running", async () => {
@@ -286,7 +287,7 @@ describe("the one attachment transition", () => {
       connect.snapshot({}),
       new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("snapshot waited for agent discovery")), 500)),
     ]);
-    expect(first.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0 }]);
+    expect(first.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0, lastGeneration: 0 }]);
     settle?.();
     await Promise.resolve();
     await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready", agents: [{ installed: true }] });
@@ -534,7 +535,7 @@ describe("the one attachment transition", () => {
     expect(written).toContain(managedMarker);
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 2 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 2, lastGeneration: 2 }]);
   });
 
   it("gives up on an agent that never comes back, and puts the file back", async () => {

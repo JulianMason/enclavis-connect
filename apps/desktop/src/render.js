@@ -55,11 +55,12 @@ const connectionRows = (models, toolSources, unavailable) => {
 /**
  * One line for each agent Connect knows how to attach.
  *
- * The state is what is true of that agent now, and the button offers the one
- * change that is available from it.
+ * The state is what is true of that agent now.  An attached agent may be
+ * repaired after the owner reviews the exact same kind of managed change, or
+ * disconnected to restore its prior settings.
  */
 const agentRows = (agents, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached, agent.generation, agent.lastGeneration]));
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -77,6 +78,15 @@ const agentRows = (agents, unavailable) => {
       // back, and leaving the owner attached with no way to undo it would be the
       // one state this surface must never reach.
       if (agent.installed || agent.attached) {
+        if (agent.attached && agent.installed) {
+          const repair = document.createElement("button");
+          repair.type = "button";
+          repair.dataset.agentId = agent.agentId;
+          repair.dataset.agentName = agent.displayName;
+          repair.dataset.agentAction = "repair";
+          repair.textContent = "Repair";
+          item.append(repair);
+        }
         const button = document.createElement("button");
         button.type = "button";
         button.dataset.agentId = agent.agentId;

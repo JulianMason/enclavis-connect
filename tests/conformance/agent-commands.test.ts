@@ -23,6 +23,7 @@ const plan: AgentPlanV1 = {
   command: { kind: "attach", agentId: "claude-code" },
   expiresAt: "2026-01-01T00:00:00.000Z",
   expectedGeneration: 0,
+  nextGeneration: 1,
   expectedSourceDigest: "c".repeat(64),
   changeSummary: { redactedChanges: ["Sends Claude Code to Connect for models."] },
 };

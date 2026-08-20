@@ -45,9 +45,9 @@ const controlJson = async (socket, path, method = "POST", value) => new Promise(
   });
   call.on("error", reject); if (body !== undefined) call.write(body); call.end();
 });
-const until = async (label, predicate, timeoutMs = 30_000) => {
+const until = async (label, predicate, timeoutMs = 30_000, pollMs = 100) => {
   const deadline = Date.now() + timeoutMs; let latest;
-  while (Date.now() < deadline) { latest = await predicate(); if (latest) return latest; await wait(100); }
+  while (Date.now() < deadline) { latest = await predicate(); if (latest) return latest; await wait(pollMs); }
   const diagnostic = latest === undefined ? "<no rendered state>" : JSON.stringify(latest).slice(0, 300);
   fail(`${label} did not settle: ${diagnostic}`);
 };
@@ -74,10 +74,23 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`));
 const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
-  agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", action: row.querySelector("button")?.dataset.agentAction ?? "" })),
+  agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", actions: [...row.querySelectorAll("button")].map((button) => button.dataset.agentAction ?? "") })),
   plan: document.querySelector("#agent-plan")?.hidden === false,
+  plan_generation: document.querySelector("#agent-plan-generation")?.textContent ?? "",
   message: document.querySelector("#agent-message")?.textContent ?? ""
 })`));
+const launchService = () => `gui/${process.getuid?.() ?? ""}/${state.launch_label}`;
+const launchedDaemonPid = () => {
+  let output;
+  try { output = execFileSync("/bin/launchctl", ["print", launchService()], { encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }); }
+  catch { return undefined; }
+  const pid = Number(/\bpid = (\d+)\b/.exec(output)?.[1] ?? 0);
+  return Number.isInteger(pid) && pid > 0 ? pid : undefined;
+};
+const killOwnedDaemon = async (expectedPid) => {
+  if (launchedDaemonPid() !== expectedPid) fail("refusing to kill a LaunchAgent whose PID changed");
+  await runOwnedCommand("/bin/launchctl", ["kill", "SIGKILL", launchService()], { cwd: state.paths.home, env: environment, timeoutMs: 10_000, label: "C1 kill the owned daemon during attachment" });
+};
 // A macOS login session gets a new CGSSession UUID when the owner signs out
 // and back in.  The runner keeps only its digest, so durable live-proof state
 // neither retains the owner identity nor turns an asserted reboot into proof.
@@ -111,7 +124,7 @@ const catalogueCount = (catalogue, kind) => {
 const inventory = readInventory(inventoryPath);
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!runId) fail("requires --run-id <lowercase-id>");
-if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange", "second_source", "restart"].includes(through)) fail(`does not implement --through ${through} yet`);
+if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange", "second_source", "restart", "mid_attach_recovery", "detach"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
@@ -225,6 +238,18 @@ const saveAttachmentProgress = (value) => {
   const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
   writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" }); renameSync(temporary, path);
 };
+const midAttachmentProgressPath = () => join(state.paths.evidence, "mid-attachment-progress.json");
+const readMidAttachmentProgress = () => {
+  const path = midAttachmentProgressPath(); if (!existsSync(path)) return undefined;
+  let value; try { value = JSON.parse(readFileSync(path, "utf8")); } catch { fail("mid-attachment recovery progress is invalid"); }
+  if (value?.schema !== "C1MidAttachmentProgressV1" || typeof value.generation !== "string" || !/^\d+$/.test(value.generation) || typeof value.restore_digest !== "string" || !/^[0-9a-f]{64}$/.test(value.restore_digest) || typeof value.other_digest !== "string" || !/^[0-9a-f]{64}$/.test(value.other_digest)) fail("mid-attachment recovery progress is invalid");
+  return value;
+};
+const saveMidAttachmentProgress = (value) => {
+  const path = midAttachmentProgressPath(); mkdirSync(state.paths.evidence, { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" }); renameSync(temporary, path);
+};
 const agentAttachment = async () => {
   const agents = [
     nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
@@ -245,8 +270,8 @@ const agentAttachment = async () => {
       progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress); continue;
     }
     await useDesktop(async (observer) => {
-      await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.action === "attach") ? page : undefined), 60_000);
-      await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}]')?.click()`);
+      await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes("attach")) ? page : undefined), 60_000);
+      await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action="attach"]')?.click()`);
       await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
       return undefined;
@@ -255,6 +280,14 @@ const agentAttachment = async () => {
   }
   return { agents: progress.agents, shared_transition: true, surface: "desktop" };
 };
+
+const approveDesktopAgentAction = async ({ id, action, label, afterApprove }) => useDesktop(async (observer) => {
+  await until(`Desktop ${label} projection`, () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes(action)) ? page : undefined), 60_000);
+  await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action=${JSON.stringify(action)}]')?.click()`);
+  const reviewed = await until(`Desktop ${label} review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
+  await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
+  return afterApprove === undefined ? reviewed : afterApprove(reviewed);
+});
 
 const witnessEntries = () => {
   if (!existsSync(toolWitnessLog)) return [];
@@ -386,6 +419,64 @@ const restart = async () => {
   return { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true, session_before_sha256: guard.session_sha256, session_after_sha256: sessionIdentity() };
 };
 
+const midAttachRecovery = async () => {
+  const target = { name: "codex", id: "codex", paths: [join(state.paths.codex_home, "config.toml")] };
+  const other = { name: "claude-code", id: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] };
+  const attachment = state.legs.agent_attachment.fact;
+  if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for crash recovery comparison");
+  const targetAttached = attachment.agents.find((agent) => agent?.name === target.name);
+  const otherAttached = attachment.agents.find((agent) => agent?.name === other.name);
+  if (typeof targetAttached?.before_digest !== "string" || typeof targetAttached?.after_digest !== "string" || typeof otherAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for crash recovery comparison");
+  let progress = readMidAttachmentProgress();
+  if (progress === undefined) {
+    const before = await healthyStatus();
+    if (!before.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true)) fail("crash-recovery target was not attached before the approved transition");
+    const otherDigest = sourceDigest(other.paths);
+    if (otherDigest !== otherAttached.after_digest) fail("the unrelated agent changed before crash recovery");
+    await approveDesktopAgentAction({ id: target.id, action: "detach", label: "crash-recovery disconnect" });
+    await until("crash-recovery target disconnect", async () => {
+      const status = await healthyStatus();
+      return !status.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true) ? status : undefined;
+    }, 90_000);
+    const restored = sourceDigest(target.paths);
+    if (restored !== targetAttached.before_digest) fail("crash-recovery target settings were not restored before the fresh attachment");
+    const priorPid = launchedDaemonPid(); if (priorPid === undefined) fail("owned daemon PID was unavailable before crash recovery");
+    const reviewed = await approveDesktopAgentAction({ id: target.id, action: "attach", label: "crash-recovery attachment", afterApprove: async (page) => {
+      await until("approved managed fragment", () => sourceDigest(target.paths) !== restored ? true : undefined, 30_000, 5);
+      return page;
+    } });
+    const generation = /attachment generation (\d+)/.exec(reviewed.plan_generation)?.[1];
+    if (generation === undefined || Number(generation) < 1) fail("Desktop did not disclose the approved attachment generation");
+    await killOwnedDaemon(priorPid);
+    const recovered = await until("daemon recovery after approved attachment", async () => {
+      const pid = launchedDaemonPid();
+      if (pid === undefined || pid === priorPid) return undefined;
+      try { return await healthyStatus(); } catch { return undefined; }
+    }, 60_000);
+    const targetAfter = recovered.product?.agentAccess?.agents?.find((agent) => agent?.agentId === target.id);
+    if (targetAfter?.attached === true || targetAfter?.lastGeneration !== Number(generation)) fail("daemon recovery did not preserve exactly the staged attachment generation");
+    if (sourceDigest(target.paths) !== restored || sourceDigest(other.paths) !== otherDigest) fail("daemon recovery did not restore only the interrupted attachment");
+    progress = { schema: "C1MidAttachmentProgressV1", phase: "recovery_proved", generation, restore_digest: restored, other_digest: otherDigest, killed_after_fragment: true, killed_before_canaries: true, outcome: "rolled_back" };
+    saveMidAttachmentProgress(progress);
+  }
+  const status = await healthyStatus();
+  const current = status.product?.agentAccess?.agents?.find((agent) => agent?.agentId === target.id);
+  if (current?.attached === true) {
+    if (current.lastGeneration !== Number(progress.generation) + 1 || sourceDigest(target.paths) !== targetAttached.after_digest || sourceDigest(other.paths) !== progress.other_digest) fail("post-recovery attachment did not settle independently and exactly");
+    return { killed_after_fragment: true, killed_before_canaries: true, outcome: "rolled_back", generation_before: progress.generation, generation_after: progress.generation, other_agent_digest_before: progress.other_digest, other_agent_digest_after: sourceDigest(other.paths), post_recovery_reattach_generation: String(current.lastGeneration) };
+  }
+  if (progress.phase === "reattach_started") fail("post-recovery attachment was already approved but did not activate");
+  saveMidAttachmentProgress({ ...progress, phase: "reattach_started" });
+  await approveDesktopAgentAction({ id: target.id, action: "attach", label: "post-recovery attachment", afterApprove: async () => {
+    await until("post-recovery attachment", async () => {
+      const observed = await healthyStatus();
+      return observed.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true) ? observed : undefined;
+    }, 420_000, 250);
+    return undefined;
+  } });
+  return midAttachRecovery();
+};
+
 const detach = async () => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
   const detached = { name: "codex", id: "codex", paths: [join(state.paths.codex_home, "config.toml")] };
@@ -398,11 +489,11 @@ const detach = async () => {
   const otherBefore = sourceDigest(other.paths);
   if (otherBefore !== otherAttached.after_digest) fail("the other agent configuration changed before detach");
   await useDesktop(async (observer) => {
-    await until("Desktop detach projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.action === "detach") ? page : undefined), 60_000);
-    await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(detached.id)}]')?.click()`);
+    await until("Desktop detach projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.actions.includes("detach")) ? page : undefined), 60_000);
+    await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(detached.id)}][data-agent-action="detach"]')?.click()`);
     await until("Desktop detach review", () => agentPage(observer).then((page) => page.plan ? page : undefined));
     await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
-    await until("Desktop detached projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.action === "attach") ? page : undefined), 90_000);
+    await until("Desktop detached projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.actions.includes("attach")) ? page : undefined), 90_000);
   });
   const status = await healthyStatus();
   const agents = status.product?.agentAccess?.agents ?? [];
@@ -418,7 +509,7 @@ const detach = async () => {
   return { surface: "desktop", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
 };
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart, detach };
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 let pending;
 for (const name of requested) {

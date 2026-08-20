@@ -168,6 +168,8 @@ export interface AgentSummaryV1 {
   readonly installed: boolean;
   readonly attached: boolean;
   readonly generation: number;
+  /** Last allocated generation, retained after a rollback or detach. */
+  readonly lastGeneration: number;
 }
 export interface EmptyAgentSnapshotV1 {
   readonly schema: "AgentSnapshotV1";
@@ -214,6 +216,8 @@ export interface ReadyAgentPlanV1 {
   readonly planDigest: string;
   readonly expiresAt: string;
   readonly expectedGeneration: number;
+  /** The one generation this approved transition will allocate if it applies. */
+  readonly nextGeneration: number;
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
 }

@@ -105,6 +105,14 @@ export const nextAttachmentGeneration = (db: DatabaseSync, agentId: string): num
   return highest + 1;
 };
 
+/** The newest generation ever allocated for one agent, including a rollback. */
+export const lastAttachmentGeneration = (db: DatabaseSync, agentId: string): number => {
+  const raw = db.prepare("SELECT MAX(generation) AS highest FROM attachments WHERE agent_id = ?").get(agentId) as { highest?: number | null } | undefined;
+  const highest = Number(raw?.highest ?? 0);
+  if (!Number.isSafeInteger(highest) || highest < 0) throw new Error("connectd found an attachment generation outside the safe integer range");
+  return highest;
+};
+
 export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused an attachment generation outside the safe integer range");
   db.prepare(
