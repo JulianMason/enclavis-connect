@@ -12,6 +12,7 @@ import { parseJsonWithoutDuplicateKeys } from "./strict-json.mjs";
 import { isAllowedLoopbackListener, parseNetworkConnection, processMembershipComparison, processSnapshotComparison } from "./idle-resource-measure.mjs";
 import { validateV9Diagnostic, validateV9SuccessMeasurement } from "./live-proof-v9-validation.mjs";
 import { LATEST_SCHEMA_VERSION } from "./schema-version.mjs";
+import { checkC1Proof } from "./validate-live-proof-c1.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
@@ -37,6 +38,7 @@ const schemas = new Map([
   ["LiveProofV8", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v8.schema.json"), "utf8"))],
   ["LiveProofV9", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-v9.schema.json"), "utf8"), "live-proof-v9.schema.json")],
   ["LiveProofV10", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-v10.schema.json"), "utf8"), "live-proof-v10.schema.json")],
+  ["LiveProofC1V1", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/live-proof-c1-v1.schema.json"), "utf8"), "live-proof-c1-v1.schema.json")],
 ]);
 const evidenceSchemas = new Map([
   ["BrowserOpenReceiptV1", parseJsonWithoutDuplicateKeys(readFileSync(join(root, "docs/live-proof/schema/browser-open-receipt-v1.schema.json"), "utf8"), "browser-open-receipt-v1.schema.json")],
@@ -131,6 +133,7 @@ const validateEvidenceSchema = (name, value, schema) => {
   const validate = ajv.compile(schema);
   if (!validate(value)) fail(`${name} schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
+const c1ProofOptions = (dir, manifest, inventory, tierB) => ({ manifest, inventory, tierB, artifactRoot, safe, within: (path) => within(dir, path), exists: (path) => existsSync(join(dir, path)), isFile: (path) => lstatSync(join(dir, path)).isFile(), digest: (path) => fileSha(join(dir, path)), parse: (path) => parse(join(dir, path)), artifactExists: (path) => Boolean(artifactRoot && within(artifactRoot, path) && existsSync(join(artifactRoot, path))), artifactIsFile: (path) => Boolean(artifactRoot && lstatSync(join(artifactRoot, path)).isFile()), artifactDigest: (path) => fileSha(join(artifactRoot, path)), rejectPrivateData, containsHostPath, planDigest: fileSha(join(root, "docs/PLAN.md")), inventoryDigest, resourceProfileDigest: fileSha(join(root, "docs/live-proof/resource-profile-v1.json")), ancestry: async (commit) => { try { const options = { cwd: root, stdio: ["ignore", "ignore", "ignore"], timeoutMs: 10_000, label: "live proof Git ancestry check" }; await runOwnedCommand("git", ["cat-file", "-e", `${commit}^{commit}`], options); await runOwnedCommand("git", ["merge-base", "--is-ancestor", commit, "HEAD"], options); return true; } catch { return false; } }, fail });
 const sortedPids = (values) => [...new Set((values ?? []).filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
 const exactSortedPids = (values, label) => { const expected = sortedPids(values); if (JSON.stringify(values) !== JSON.stringify(expected)) fail(`${label} is not a unique PID-sorted set`); return expected; };
 const endpointOwnedPids = (endpoint, appPid, daemonPid) => sortedPids([appPid, daemonPid, ...(endpoint?.tauri_descendant_pids ?? []), ...(endpoint?.owned_webkit_services ?? []).map((service) => service.pid)]);
@@ -289,6 +292,7 @@ const checkBundle = async (dir, tierB) => {
    const manifest = parse(manifestPath); const inventory = parse(inventoryPath); const legacyArchive = manifest.schema === "LiveProofV1" && manifest.commit_sha !== currentCommit;
    if (tierB && (dir.split(sep).at(-1) !== inventory.artifact_set_sha256 || dir.split(sep).at(-1) !== manifest.artifact_set_sha256)) fail("artifact selector, bundle basename, manifest and inventory artifact sets disagree");
    validateWithSchema(manifest, legacyArchive);
+   if (manifest.schema === "LiveProofC1V1") return checkC1Proof({ ...c1ProofOptions(dir, manifest, inventory, tierB), within: (path) => within(dir, path), walk: (listed) => { const visit = (base, prefix = "") => { for (const entry of readdirSync(base, { withFileTypes: true })) { const path = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) visit(join(base, entry.name), path); else if (!listed.has(path)) fail(`unlisted proof file ${path}`); } }; visit(dir); } });
      const version = liveProofVersion(manifest.schema);
    if (artifactRoot && version >= 7 && version < currentLiveProofVersion) fail("live proof schema is not current for acceptance");
    if (version >= 2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
@@ -767,24 +771,28 @@ const checkBundle = async (dir, tierB) => {
    if (!tierB) return "structural";
   return artifactRoot ? "pass" : "structural";
 };
-const c0Root = join(proofRoot, "C0");
+const milestones = new Map([["C0-LIVE", "C0"], ["C1-LIVE", "C1"]]);
+const requestedMilestone = valueAfter("--milestone") ?? "C0-LIVE";
+const milestoneRoot = join(proofRoot, milestones.get(requestedMilestone) ?? "");
+if (!milestones.has(requestedMilestone)) failures.push("--milestone must be C0-LIVE or C1-LIVE");
 if (selectedSet && !/^[0-9a-f]{64}$/.test(selectedSet)) failures.push("--artifact-set must be a 64 character artifact digest");
 if (selectedSet && explicitBundle) failures.push("--artifact-set and --bundle-root are conflicting selectors");
 if (artifactRoot && !selectedSet && !explicitBundle) failures.push("--artifact-root requires an explicit bundle selector");
-let selectedDir = explicitBundle ? resolve(explicitBundle) : selectedSet ? join(c0Root, selectedSet) : undefined;
+let selectedDir = explicitBundle ? resolve(explicitBundle) : selectedSet ? join(milestoneRoot, selectedSet) : undefined;
 if (explicitBundle && !/^[0-9a-f]{64}$/.test(selectedDir.split(sep).at(-1) ?? "")) failures.push("--bundle-root must name its artifact set directory");
 if (!selectedDir && requirePass) failures.push("--artifact-set or --bundle-root is required for pass acceptance");
-const candidates = selectedDir ? [selectedDir] : existsSync(c0Root) ? readdirSync(c0Root, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(c0Root, entry.name)).filter(trackedBundle).sort() : [];
-if (!selectedDir && existsSync(join(c0Root, "attempts"))) for (const artifactDir of readdirSync(join(c0Root, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(c0Root, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) { const candidate = join(c0Root, "attempts", artifactDir.name, attemptDir.name); if (trackedBundle(candidate)) candidates.push(candidate); }
+const roots = selectedDir ? [] : [milestoneRoot];
+const candidates = selectedDir ? [selectedDir] : roots.flatMap((proofDirectory) => existsSync(proofDirectory) ? readdirSync(proofDirectory, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(proofDirectory, entry.name)).filter(trackedBundle) : []).sort();
+for (const proofDirectory of selectedDir ? [] : roots) if (existsSync(join(proofDirectory, "attempts"))) for (const artifactDir of readdirSync(join(proofDirectory, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(proofDirectory, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) { const candidate = join(proofDirectory, "attempts", artifactDir.name, attemptDir.name); if (trackedBundle(candidate)) candidates.push(candidate); }
 if (!candidates.length && !failures.length) failures.push(`${proofRoot}: evidence root does not exist`);
 for (const dir of candidates) {
   try {
-    bundles.push({ dir, verdict: await checkBundle(dir, Boolean(selectedDir && dir === selectedDir)) });
+    const verdict = await checkBundle(dir, Boolean(selectedDir && dir === selectedDir)); const milestone = parse(join(dir, "manifest.json")).milestone; const location = relative(proofRoot, dir).split(sep)[0]; if ((milestone === "C1-LIVE" && location !== "C1") || (!location.startsWith("..") && milestones.get(milestone) !== location)) fail("bundle location and manifest milestone disagree"); bundles.push({ dir, milestone, verdict });
   } catch (error) {
     failures.push(`${dir}: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
-if (requirePass && bundles.filter((bundle) => bundle.verdict === "pass").length !== 1) failures.push("required C0-LIVE pass was not found for the explicitly selected artifact set and artifact root");
+if (requirePass && bundles.filter((bundle) => bundle.milestone === requestedMilestone && bundle.verdict === "pass").length !== 1) failures.push(`required ${requestedMilestone} pass was not found for the explicitly selected artifact set and artifact root`);
 const counts = { pass: bundles.filter((bundle) => bundle.verdict === "pass").length, blocked: bundles.filter((bundle) => bundle.verdict === "blocked").length, structural: bundles.filter((bundle) => bundle.verdict === "structural").length, fail: bundles.filter((bundle) => !["pass", "blocked", "structural"].includes(bundle.verdict)).length + failures.length };
 console.log(`LiveProof validation: pass=${counts.pass} blocked=${counts.blocked} structural=${counts.structural} fail=${counts.fail} total=${bundles.length + failures.length}`);
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }
