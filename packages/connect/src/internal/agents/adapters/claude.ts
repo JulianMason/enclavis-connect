@@ -352,7 +352,12 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
         const child = spawn(
           request.installation.binaryPath,
-          ["--print", "Reply with the single word ok.", "--output-format", "text"],
+          // `--bare` is Claude Code's supported minimal session: no plugins,
+          // memories or ambient settings can change this proof.  The two
+          // files Connect owns are then supplied explicitly, so this remains
+          // a real Claude invocation of exactly the model and MCP settings we
+          // just wrote.
+          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--print", "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
