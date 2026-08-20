@@ -255,7 +255,11 @@ const nativeExchange = async () => {
       ? "Call the witness_word tool once. Reply with the word."
       : "Call mcp__enclavis-connect__witness_word exactly once and no other tool. Then reply with exactly the witness word and nothing else.";
     const args = id === "codex"
-      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
+      // Codex's non-interactive mode otherwise waits for an MCP approval that
+      // has no terminal owner to answer it.  This is a process-local approval
+      // choice for the disposable proof invocation; the attached owner file is
+      // not widened and Codex remains inside its read-only sandbox.
+      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--config", 'approval_policy="never"', "--sandbox", "read-only", "-C", state.paths.home, prompt]
       : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
     let output;
     try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }

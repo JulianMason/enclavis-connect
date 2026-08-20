@@ -50,7 +50,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 /** A daemon with one connected model, its catalogue and its stored key. */
-const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string) => {
+const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string, provider = "test") => {
   const directory = mkdtempSync(join(tmpdir(), "connect-agent-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -59,7 +59,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   const locator = credentialLocator(connectionId, "api_key", 1);
   const at = new Date(0).toISOString();
   insertStagedModelConnection(owner.database, {
-    connectionId, provider: "test", endpoint, label: "Test models", enabled: true, generation: 1,
+    connectionId, provider, endpoint, label: "Test models", enabled: true, generation: 1,
     lifecycleState: "staging", credentialKind: "api_key", credentialLocator: locator.account,
     accountLabel: undefined, planId: "plan-1", planDigest: "d".repeat(64), revision: 1,
   }, at);
@@ -193,6 +193,30 @@ describe("the endpoint an agent talks to", () => {
     // The first piece arrived before the upstream had written the rest.
     expect(first).toBe("data: one\n\n");
     expect(rest).toBe("data: two\n\ndata: [DONE]\n\n");
+  });
+
+  it("adapts an OpenCode Responses tool turn to chat-completions and back", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-tool","type":"function","function":{"name":"probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, input: "call probe", tools: [{ type: "function", name: "probe", parameters: { type: "object", properties: {} } }], tool_choice: "required" }),
+    });
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(server.seen[0]?.path).toBe("/v1/chat/completions");
+    expect(JSON.parse(server.seen[0]?.body ?? "{}")).toMatchObject({ model: "small", stream: true, messages: [{ role: "user", content: "call probe" }], tool_choice: "required" });
+    expect(body).toContain("event: response.function_call_arguments.done");
+    expect(body).toContain("event: response.completed");
+    expect(body).toContain('"name":"probe"');
   });
 
   it("counts a streamed answer only when the model said yes", async () => {

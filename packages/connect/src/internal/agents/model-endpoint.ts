@@ -283,6 +283,102 @@ const relayedPaths: Readonly<Record<string, string>> = {
 };
 
 /**
+ * OpenCode's compatible endpoint speaks chat-completions, while current Codex
+ * speaks Responses.  This is the one explicit provider dialect seam: other
+ * providers retain their approved wire bytes unchanged.
+ */
+const responsesNeedChatCompatibility = (connection: ModelConnectionRow, path: string): boolean =>
+  connection.provider === "opencode" && path === "/v1/responses";
+
+const responseContent = (value: unknown): string => {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  return value.map((part) => typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("");
+};
+
+/** Convert the bounded C1 Responses conversation into OpenAI chat-completions. */
+const responsesToChat = (asked: Record<string, unknown>): Record<string, unknown> => {
+  const messages: unknown[] = [];
+  if (typeof asked.instructions === "string" && asked.instructions.length > 0) messages.push({ role: "system", content: asked.instructions });
+  const input = typeof asked.input === "string" ? [{ type: "message", role: "user", content: [{ text: asked.input }] }] : Array.isArray(asked.input) ? asked.input : [];
+  for (const item of input) {
+    if (typeof item !== "object" || item === null) continue;
+    const row = item as { type?: unknown; role?: unknown; content?: unknown; call_id?: unknown; name?: unknown; arguments?: unknown; output?: unknown };
+    if (row.type === "message") {
+      const content = responseContent(row.content);
+      if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" ? "system" : "user", content });
+    } else if (row.type === "function_call" && typeof row.call_id === "string" && typeof row.name === "string") {
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: row.name, arguments: typeof row.arguments === "string" ? row.arguments : "" } }] });
+    } else if (row.type === "function_call_output" && typeof row.call_id === "string") {
+      messages.push({ role: "tool", tool_call_id: row.call_id, content: typeof row.output === "string" ? row.output : JSON.stringify(row.output ?? "") });
+    }
+  }
+  const converted: Record<string, unknown> = { model: asked.model, stream: true, messages };
+  if (Array.isArray(asked.tools)) converted.tools = asked.tools.flatMap((tool) => {
+    if (typeof tool !== "object" || tool === null) return [];
+    const row = tool as { type?: unknown; name?: unknown; description?: unknown; parameters?: unknown; tools?: unknown };
+    const functions = row.type === "namespace" && typeof row.name === "string" && Array.isArray(row.tools)
+      ? row.tools.map((member) => typeof member === "object" && member !== null ? { ...(member as Record<string, unknown>), name: `${row.name}__${String((member as { name?: unknown }).name ?? "")}` } : member)
+      : [row];
+    return functions.filter((member) => typeof member === "object" && member !== null && (member as { type?: unknown }).type === "function" && typeof (member as { name?: unknown }).name === "string").map((member) => { const functionRow = member as { name: string; description?: unknown; parameters?: unknown }; return { type: "function", function: { name: functionRow.name, ...(typeof functionRow.description === "string" ? { description: functionRow.description } : {}), parameters: functionRow.parameters ?? { type: "object", properties: {} } } }; });
+  });
+  if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
+  if (typeof asked.tool_choice === "object" && asked.tool_choice !== null && (asked.tool_choice as { type?: unknown }).type === "function" && typeof (asked.tool_choice as { name?: unknown }).name === "string") converted.tool_choice = { type: "function", function: { name: (asked.tool_choice as { name: string }).name } };
+  return converted;
+};
+
+/** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
+const chatToResponses = (body: string, asked: Record<string, unknown>): string => {
+  const chunks = body.split("\n").filter((line) => line.startsWith("data: ")).flatMap((line) => { try { return [JSON.parse(line.slice(6)) as Record<string, unknown>]; } catch { return []; } });
+  const first = chunks.find((chunk) => typeof chunk.id === "string");
+  const id = typeof first?.id === "string" ? first.id : `resp_${randomBytes(12).toString("hex")}`;
+  const created = typeof first?.created === "number" ? first.created : Math.floor(Date.now() / 1000);
+  let sequence = 0;
+  const event = (type: string, value: Record<string, unknown>): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
+  const base = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] as unknown[] };
+  let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
+  let text = ""; let callId: string | undefined; let callName = ""; let argumentsText = ""; let callIndex = 0;
+  for (const chunk of chunks) {
+    const choices = Array.isArray(chunk.choices) ? chunk.choices : [];
+    for (const choice of choices) {
+      if (typeof choice !== "object" || choice === null) continue;
+      const delta = (choice as { delta?: unknown }).delta;
+      if (typeof delta !== "object" || delta === null) continue;
+      const row = delta as { content?: unknown; tool_calls?: unknown };
+      if (typeof row.content === "string") text += row.content;
+      if (Array.isArray(row.tool_calls)) for (const call of row.tool_calls) if (typeof call === "object" && call !== null) {
+        const value = call as { id?: unknown; index?: unknown; function?: { name?: unknown; arguments?: unknown } };
+        if (typeof value.id === "string") callId = value.id;
+        if (typeof value.function?.name === "string") callName = value.function.name;
+        if (typeof value.function?.arguments === "string") argumentsText += value.function.arguments;
+        if (typeof value.index === "number") callIndex = value.index;
+      }
+    }
+  }
+  if (callId !== undefined) {
+    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: callName, status: "in_progress", arguments: "" };
+    output += event("response.output_item.added", { output_index: callIndex, item });
+    output += event("response.function_call_arguments.delta", { output_index: callIndex, item_id: item.id, call_id: callId, delta: argumentsText });
+    const namespace = Array.isArray(asked.tools) ? asked.tools.flatMap((tool) => typeof tool === "object" && tool !== null && (tool as { type?: unknown }).type === "namespace" && typeof (tool as { name?: unknown }).name === "string" && Array.isArray((tool as { tools?: unknown }).tools) ? [{ name: (tool as { name: string }).name, members: (tool as { tools: unknown[] }).tools }] : []).find((entry) => callName.startsWith(`${entry.name}__`)) : undefined;
+    const returnedName = namespace === undefined ? callName : callName.slice(namespace.name.length + 2);
+    const done = { ...item, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), status: "completed", arguments: argumentsText };
+    output += event("response.function_call_arguments.done", { output_index: callIndex, item_id: item.id, call_id: callId, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), arguments: argumentsText });
+    output += event("response.output_item.done", { output_index: callIndex, item: done });
+    output += event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice } });
+    return output;
+  }
+  const item = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] as unknown[] };
+  output += event("response.output_item.added", { output_index: 0, item });
+  output += event("response.content_part.added", { output_index: 0, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+  output += event("response.output_text.delta", { output_index: 0, item_id: item.id, content_index: 0, delta: text });
+  const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
+  output += event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text });
+  output += event("response.content_part.done", { output_index: 0, item_id: item.id, content_index: 0, part: done.content[0] });
+  output += event("response.output_item.done", { output_index: 0, item: done });
+  return output + event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice } });
+};
+
+/**
  * Whether a call is written in the Anthropic dialect.
  *
  * The path the agent chose says which dialect it speaks, and the dialect
@@ -705,11 +801,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
+        const compatibility = responsesNeedChatCompatibility(connection, path);
         const call: UpstreamCallV1 = {
           connection,
-          path: upstreamPath,
+          path: compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
-          body: JSON.stringify(asked),
+          body: JSON.stringify(compatibility ? responsesToChat(asked) : asked),
           carried: carriedFrom(request),
           anthropic: anthropicDialect(path),
         };
@@ -718,6 +815,14 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const counted = countsTokensOnly(path);
         carrying += 1;
         try {
+          if (compatibility) {
+            const answer = await forward(call, token, stop);
+            if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
+            const body = chatToResponses(answer.body, asked);
+            response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+            response.end(body);
+            return;
+          }
           if (asked.stream === true) {
             const watch = createRefusalWatch();
             const relayed = await relayAnswer(response, call, token, stop, watch);
