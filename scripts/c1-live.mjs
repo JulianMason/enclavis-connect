@@ -274,9 +274,16 @@ const agentAttachment = async () => {
       await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action="attach"]')?.click()`);
       await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
-      return undefined;
+      await until(`${agent.name} Desktop attachment result`, () => agentPage(observer).then((page) => {
+        if (page.message.startsWith("Checking ") || page.message.startsWith("Rechecking ") || page.message.length === 0) return undefined;
+        if (page.message.includes("is connected.")) return page;
+        fail(`${agent.name} Desktop attachment was not accepted: ${page.message}`);
+      }), 420_000, 250);
     });
-    return { pending: true };
+    const attached = await jsonStatus(state.paths.socket);
+    if (!attached.product?.agentAccess?.agents?.some((entry) => entry.agentId === id && entry.attached === true)) fail(`${agent.name} was not attached after its Desktop approval`);
+    const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
+    progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress);
   }
   return { agents: progress.agents, shared_transition: true, surface: "desktop" };
 };
