@@ -10,6 +10,48 @@ const responseContent = (value: unknown): string => {
   return value.map((part) => typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("");
 };
 
+interface ChatToolDeclaration {
+  readonly name: string;
+  readonly localName: string;
+  readonly namespace?: string;
+  readonly description?: string;
+  readonly parameters: unknown;
+}
+
+/**
+ * Codex may put its MCP tools in an `additional_tools` input item rather than
+ * the top-level `tools` array.  Chat completions has just one tools field, so
+ * both channels are flattened here in their declared order.  The first name
+ * wins because an identical tool may be advertised through both channels.
+ */
+const responseToolDeclarations = (asked: Record<string, unknown>): readonly ChatToolDeclaration[] => {
+  const groups: unknown[] = [];
+  if (Array.isArray(asked.tools)) groups.push(asked.tools);
+  if (Array.isArray(asked.input)) for (const item of asked.input) {
+    if (typeof item !== "object" || item === null) continue;
+    const row = item as { type?: unknown; tools?: unknown };
+    if (row.type === "additional_tools" && Array.isArray(row.tools)) groups.push(row.tools);
+  }
+  const declarations: ChatToolDeclaration[] = [];
+  const named = new Set<string>();
+  const add = (member: unknown, namespace?: string): void => {
+    if (typeof member !== "object" || member === null) return;
+    const row = member as { type?: unknown; name?: unknown; description?: unknown; parameters?: unknown };
+    if (row.type !== "function" || typeof row.name !== "string") return;
+    const name = namespace === undefined ? row.name : `${namespace}__${row.name}`;
+    if (named.has(name)) return;
+    named.add(name);
+    declarations.push({ name, localName: row.name, ...(namespace === undefined ? {} : { namespace }), ...(typeof row.description === "string" ? { description: row.description } : {}), parameters: row.parameters ?? { type: "object", properties: {} } });
+  };
+  for (const group of groups) for (const candidate of group as unknown[]) {
+    if (typeof candidate !== "object" || candidate === null) continue;
+    const row = candidate as { type?: unknown; name?: unknown; tools?: unknown };
+    if (row.type === "namespace" && typeof row.name === "string" && Array.isArray(row.tools)) for (const member of row.tools) add(member, row.name);
+    else add(candidate);
+  }
+  return declarations;
+};
+
 /** Convert the bounded C1 Responses conversation into OpenAI chat-completions. */
 export const responsesToChat = (asked: Record<string, unknown>): Record<string, unknown> => {
   const messages: unknown[] = [];
@@ -29,14 +71,8 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
     }
   }
   const converted: Record<string, unknown> = { model: asked.model, stream: true, messages };
-  if (Array.isArray(asked.tools)) converted.tools = asked.tools.flatMap((tool) => {
-    if (typeof tool !== "object" || tool === null) return [];
-    const row = tool as { type?: unknown; name?: unknown; description?: unknown; parameters?: unknown; tools?: unknown };
-    const functions = row.type === "namespace" && typeof row.name === "string" && Array.isArray(row.tools)
-      ? row.tools.map((member) => typeof member === "object" && member !== null ? { ...(member as Record<string, unknown>), name: `${row.name}__${String((member as { name?: unknown }).name ?? "")}` } : member)
-      : [row];
-    return functions.filter((member) => typeof member === "object" && member !== null && (member as { type?: unknown }).type === "function" && typeof (member as { name?: unknown }).name === "string").map((member) => { const functionRow = member as { name: string; description?: unknown; parameters?: unknown }; return { type: "function", function: { name: functionRow.name, ...(typeof functionRow.description === "string" ? { description: functionRow.description } : {}), parameters: functionRow.parameters ?? { type: "object", properties: {} } } }; });
-  });
+  const tools = responseToolDeclarations(asked);
+  if (tools.length > 0) converted.tools = tools.map((tool) => ({ type: "function", function: { name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }), parameters: tool.parameters } }));
   if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
   if (typeof asked.tool_choice === "object" && asked.tool_choice !== null && (asked.tool_choice as { type?: unknown }).type === "function" && typeof (asked.tool_choice as { name?: unknown }).name === "string") converted.tool_choice = { type: "function", function: { name: (asked.tool_choice as { name: string }).name } };
   return converted;
@@ -71,13 +107,13 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
     }
   }
   if (callId !== undefined) {
-    const namespace = Array.isArray(asked.tools) ? asked.tools.flatMap((tool) => typeof tool === "object" && tool !== null && (tool as { type?: unknown }).type === "namespace" && typeof (tool as { name?: unknown }).name === "string" && Array.isArray((tool as { tools?: unknown }).tools) ? [{ name: (tool as { name: string }).name, members: (tool as { tools: unknown[] }).tools }] : []).find((entry) => callName.startsWith(`${entry.name}__`)) : undefined;
-    const returnedName = namespace === undefined ? callName : callName.slice(namespace.name.length + 2);
-    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), status: "in_progress", arguments: "" };
+    const declaration = responseToolDeclarations(asked).find((tool) => tool.name === callName);
+    const returnedName = declaration?.localName ?? callName;
+    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "in_progress", arguments: "" };
     output += event("response.output_item.added", { output_index: callIndex, item });
     output += event("response.function_call_arguments.delta", { output_index: callIndex, item_id: item.id, call_id: callId, delta: argumentsText });
-    const done = { ...item, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), status: "completed", arguments: argumentsText };
-    output += event("response.function_call_arguments.done", { output_index: callIndex, item_id: item.id, call_id: callId, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), arguments: argumentsText });
+    const done = { ...item, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "completed", arguments: argumentsText };
+    output += event("response.function_call_arguments.done", { output_index: callIndex, item_id: item.id, call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), arguments: argumentsText });
     output += event("response.output_item.done", { output_index: callIndex, item: done });
     output += event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice } });
     return output;

@@ -220,6 +220,36 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
 
+  it("carries Codex additional_tools through the OpenCode Responses seam", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-additional-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-additional-tool","type":"function","function":{"name":"mcp__enclavis_connect__probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({
+        model: "small",
+        stream: true,
+        input: [
+          { type: "message", role: "user", content: [{ type: "input_text", text: "call probe" }] },
+          { type: "additional_tools", tools: [{ type: "namespace", name: "mcp__enclavis_connect", tools: [{ type: "function", name: "probe", parameters: { type: "object", properties: {} } }] }] },
+        ],
+        tool_choice: "required",
+      }),
+    });
+    const body = await response.text();
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(forwarded.tools).toEqual([{ type: "function", function: { name: "mcp__enclavis_connect__probe", parameters: { type: "object", properties: {} } } }]);
+    expect(body).toContain('"name":"probe"');
+    expect(body).toContain('"namespace":"mcp__enclavis_connect"');
+  });
+
   it("counts a streamed answer only when the model said yes", async () => {
     const refused = await upstream(streamed(429));
     cleanup.push(() => refused.close());
