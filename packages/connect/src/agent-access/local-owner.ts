@@ -461,7 +461,9 @@ export const createLocalAgentAccess = ({
         // A mark can be taken out by hand while the settings under it stay.
         // Connect still will not edit that file, because without its marks it
         // can no longer tell where its own lines end. What it must not do is
-        // call the file clean when the agent is still pointed at Connect.
+        // call the file clean when settings shaped like Connect's are still in
+        // it. Whether they route the agent anywhere is the owner's to judge,
+        // and the line below says so rather than guessing for them.
         const changes = adapter.holdsOwnBody(source)
           ? ["Leaves your file exactly as it is: Connect's marks are gone from it, so Connect cannot tell which lines are its own.", "Settings shaped like Connect's, pointed at an address on this machine, are still in your file. Connect cannot tell whether they reach this Connect, and will not edit them. Check the file yourself."]
           : ["Leaves your file exactly as it is: nothing of Connect's is in it."];

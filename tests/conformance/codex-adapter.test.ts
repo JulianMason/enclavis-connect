@@ -271,6 +271,13 @@ describe("the Codex configuration Connect writes", () => {
       "http://[::2]:9601/v1",
       "http://[::ffff:8.8.8.8]:9601/v1",
       "not a url at all",
+      // Only http and https are read. The URL parser folds every legal
+      // spelling of an address into one dotted quad for those two schemes and
+      // hands the host straight back for any other, so an address the agent
+      // could never call is not an address on this machine.
+      "foo://127.999.999.999/v1",
+      "foo://127.0.0.1/v1",
+      "http://127.0.0.256:9601/v1",
     ]) expect([address, adapter.holdsOwnBody(provider(address))]).toEqual([address, false]);
   });
 

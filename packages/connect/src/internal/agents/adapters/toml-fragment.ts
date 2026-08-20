@@ -11,6 +11,9 @@
  * works on lines instead, and refuses whenever the lines it can see are not
  * enough to be sure.
  */
+
+import { addressOnThisMachine } from "./local-address.js";
+
 const opens = "# >>> enclavis-connect: managed lines, do not edit >>>";
 const closes = "# <<< enclavis-connect: end of managed lines <<<";
 /** How the owner's own line is kept when Connect needs the same key. */
@@ -23,6 +26,7 @@ const asideOpens = "# enclavis-connect set this line aside and puts it back on d
  * looks like. A marked block holding anything else is not Connect's work, and
  * taking it out would take the owner's work with it.
  */
+
 /** A table Connect writes, and the keys it writes inside it. */
 export interface TomlOwnedTableV1 {
   readonly name: string;
@@ -321,28 +325,7 @@ export const tomlValueAt = (source: string, path: string): string | undefined =>
 export const tomlUrlOnThisMachine = (value: string | undefined): boolean => {
   if (value === undefined) return false;
   const text = /^"([^"\\]*)"$/.exec(value)?.[1] ?? /^'([^']*)'$/.exec(value)?.[1];
-  if (text === undefined) return false;
-  try { return loopbackHost(new URL(text).hostname); } catch { return false; }
-};
-
-/**
- * The hosts that can only mean this machine. A name that resolves elsewhere is
- * not one of them.
- *
- * The whole 127.0.0.0/8 block is loopback, not 127.0.0.1 alone, and the URL
- * parser has already turned every legal spelling of an address into one dotted
- * quad: `127.1`, `0177.0.0.1` and `2130706433` all reach here as `127.0.0.1`.
- * A trailing dot writes the same name absolutely, so `localhost.` is
- * `localhost`, and the parser keeps that dot. IPv6 reaches here in brackets,
- * either as the loopback address itself or as an IPv4 address mapped into IPv6
- * and written in hexadecimal, where `::ffff:127.0.0.1` becomes `::ffff:7f00:1`.
- */
-export const loopbackHost = (hostname: string): boolean => {
-  const name = (hostname.endsWith(".") ? hostname.slice(0, -1) : hostname).toLowerCase();
-  const host = name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1) : name;
-  if (host === "localhost" || host === "::1") return true;
-  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
-  return /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host);
+  return text !== undefined && addressOnThisMachine(text);
 };
 
 export const tomlUrlAtOrigin = (value: string | undefined, origin: string): boolean => {
