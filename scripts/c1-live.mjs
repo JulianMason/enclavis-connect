@@ -81,12 +81,16 @@ state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
   try { return inventoryArtifactPath({ root, inventory, suffix }); } catch (error) { fail(error instanceof Error ? error.message.replace(/^C1 runner /, "") : String(error)); }
 };
-const environment = { ...process.env, HOME: state.paths.home, ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config };
+// macOS Keychain authorization belongs to the logged-in session and rejects a
+// fabricated HOME. Connect data and both native-agent configurations remain
+// under this run's disposable root; HOME is only the session identity needed
+// by the unique, temporary packaged service and OS credential store.
+const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config };
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
   mkdirSync(state.paths.codex_home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.claude_config, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
-  return { existing_state: false, source_checkout_present: false, disposable_home: true };
+  return { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true };
 };
 
 const install = async () => {
@@ -105,7 +109,7 @@ const install = async () => {
   let status; const deadline = Date.now() + 15_000;
   while (Date.now() < deadline && !status) { try { status = await jsonStatus(state.paths.socket); } catch { await wait(100); } }
   if (!status || status.database?.owner !== "connectd" || status.product?.daemon?.status !== "healthy") fail("installed daemon did not become healthy");
-  return { npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_status: "healthy", database_owner: status.database.owner, disposable_home: true };
+  return { npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_status: "healthy", database_owner: status.database.owner, disposable_data_and_agent_homes: true };
 };
 
 const modelConnection = async () => {

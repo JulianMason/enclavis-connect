@@ -31,8 +31,8 @@ const generationIdentifier = (value) => typeof value === "string" && /^[A-Za-z0-
 export const c1LegFacts = {
   preflight: [
     ["no Connect state existed before the run", (fact) => fact.existing_state === false],
-    ["no source checkout was reachable from the run home", (fact) => fact.source_checkout_present === false],
-    ["the run used a disposable home of its own", (fact) => fact.disposable_home === true],
+    ["no source checkout was reachable from the disposable run", (fact) => fact.source_checkout_present === false],
+    ["Connect data and both agent homes were disposable", (fact) => fact.disposable_data_and_agent_homes === true],
   ],
   install: [
     ["the exact npm tarball was installed", (fact) => /^[0-9a-f]{64}$/.test(fact.npm_sha256 ?? "")],

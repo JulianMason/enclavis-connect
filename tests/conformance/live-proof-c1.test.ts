@@ -12,7 +12,7 @@ process.env.ENCLAVIS_FIXTURE_IMPORT = "1";
 const { makeBlocked, validateBare } = await import("./live-proof.test");
 const digest = sha("artifact");
 const facts = {
-  preflight: { existing_state: false, source_checkout_present: false, disposable_home: true },
+  preflight: { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true },
   install: { npm_sha256: sha("npm"), dmg_sha256: sha("dmg"), daemon_status: "healthy" },
   model_connection: { upstream: "local-model", models_before: 0, models_after: 1, surface: "desktop" },
   tool_source: { upstream: "first-mcp", tools_before: 0, tools_after: 1, surface: "desktop" },
