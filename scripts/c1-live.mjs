@@ -20,6 +20,9 @@ const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is 
 const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:9601/v1";
 const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE ?? join(homedir(), ".config", "opencode-go", "luna.key");
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
+// The witness is outside Connect. It mints a fresh word only for a real MCP
+// tool call, so an agent's answer can be checked against the source's own log.
+const toolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG ?? join(homedir(), ".cache", "enclavis-work", "live-c1", "tool-witness.jsonl");
 const jsonStatus = async (socket) => new Promise((resolve, reject) => {
   const call = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (response) => {
     let body = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { body += chunk; }); response.on("end", () => {
@@ -82,7 +85,7 @@ const catalogueCount = (catalogue, kind) => {
 const inventory = readInventory(inventoryPath);
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!runId) fail("requires --run-id <lowercase-id>");
-if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment"].includes(through)) fail(`does not implement --through ${through} yet`);
+if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
@@ -221,7 +224,43 @@ const agentAttachment = async () => {
   return { agents: progress.agents, shared_transition: true, surface: "desktop" };
 };
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment };
+const witnessEntries = () => {
+  if (!existsSync(toolWitnessLog)) return [];
+  const text = readFileSync(toolWitnessLog, "utf8");
+  return text.split("\n").filter(Boolean).map((line) => {
+    try { return JSON.parse(line); } catch { fail("tool witness log contains invalid JSON"); }
+  });
+};
+const witnessWord = (output) => /\bWTNS-[0-9A-F]{10}\b/.exec(output)?.[0];
+const nativeExchange = async () => {
+  const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
+  const agents = [
+    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
+    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
+  ];
+  const observed = [];
+  for (const agent of agents) {
+    const id = agent.name === "codex" ? "codex" : "claude-code";
+    const before = witnessEntries();
+    const prompt = "Use the witness_word tool from the configured Enclavis Connect MCP server exactly once. Then reply with exactly the witness word and nothing else.";
+    const args = id === "codex"
+      ? ["run", id, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
+      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
+    let output;
+    try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }
+    catch { fail(`${agent.name} native exchange did not complete`); }
+    const word = witnessWord(output);
+    if (word === undefined) fail(`${agent.name} did not return a witness word`);
+    const after = witnessEntries().slice(before.length);
+    if (!after.some((entry) => entry?.word === word)) fail(`${agent.name} witness word was not observed by the MCP source`);
+    const { paths, ...identity } = agent;
+    observed.push({ ...identity, model_reply: sha(output), tool_witness: word });
+  }
+  if (new Set(observed.map((agent) => agent.tool_witness)).size !== observed.length) fail("native agents returned the same witness word");
+  return { agents: observed };
+};
+
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
