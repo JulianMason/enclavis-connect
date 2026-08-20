@@ -192,7 +192,9 @@ const agentAttachment = async () => {
     nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
     nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
   ];
+  const progressAlreadyExists = existsSync(attachmentProgressPath());
   const progress = attachmentProgress(agents);
+  if (!progressAlreadyExists) saveAttachmentProgress(progress);
   for (const agent of agents) {
     const saved = progress.agents.find((entry) => entry.name === agent.name);
     if (saved !== undefined) agent.before_digest = saved.before_digest;
