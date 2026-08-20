@@ -242,7 +242,11 @@ const nativeExchange = async () => {
   for (const agent of agents) {
     const id = agent.name === "codex" ? "codex" : "claude-code";
     const before = witnessEntries();
-    const prompt = "Use the witness_word tool from the configured Enclavis Connect MCP server exactly once. Then reply with exactly the witness word and nothing else.";
+    // The agent exposes this as the `mcp__enclavis_connect` namespace.  The
+    // live upstream accepts ordinary function tools, so the live relay opens
+    // that namespace into this exact wire name and folds its call back before
+    // the native agent sees it again.
+    const prompt = "Call mcp__enclavis_connect__witness_word exactly once and no other tool. Then reply with exactly the witness word and nothing else.";
     const args = id === "codex"
       ? ["run", id, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
       : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
