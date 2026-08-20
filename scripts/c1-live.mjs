@@ -386,7 +386,39 @@ const restart = async () => {
   return { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true, session_before_sha256: guard.session_sha256, session_after_sha256: sessionIdentity() };
 };
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart };
+const detach = async () => {
+  const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
+  const detached = { name: "codex", id: "codex", paths: [join(state.paths.codex_home, "config.toml")] };
+  const other = { name: "claude-code", id: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] };
+  const attachment = state.legs.agent_attachment.fact;
+  if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for detach comparison");
+  const detachedAttached = attachment.agents.find((agent) => agent?.name === detached.name);
+  const otherAttached = attachment.agents.find((agent) => agent?.name === other.name);
+  if (typeof detachedAttached?.before_digest !== "string" || typeof otherAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for detach comparison");
+  const otherBefore = sourceDigest(other.paths);
+  if (otherBefore !== otherAttached.after_digest) fail("the other agent configuration changed before detach");
+  await useDesktop(async (observer) => {
+    await until("Desktop detach projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.action === "detach") ? page : undefined), 60_000);
+    await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(detached.id)}]')?.click()`);
+    await until("Desktop detach review", () => agentPage(observer).then((page) => page.plan ? page : undefined));
+    await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
+    await until("Desktop detached projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.action === "attach") ? page : undefined), 90_000);
+  });
+  const status = await healthyStatus();
+  const agents = status.product?.agentAccess?.agents ?? [];
+  if (agents.some((agent) => agent?.agentId === detached.id && agent.attached === true) || !agents.some((agent) => agent?.agentId === other.id && agent.attached === true)) fail("daemon agent projection did not settle after detach");
+  const restored = sourceDigest(detached.paths);
+  if (restored !== detachedAttached.before_digest) fail("detached agent configuration was not restored exactly");
+  const otherAfter = sourceDigest(other.paths);
+  if (otherAfter !== otherBefore) fail("detach changed the other agent configuration");
+  let grantRevoked = false;
+  try { await runOwnedCommand(cli, ["token", detached.id], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 detached-agent grant check" }); }
+  catch { grantRevoked = true; }
+  if (!grantRevoked) fail("detached agent could still receive a Connect grant");
+  return { surface: "desktop", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
+};
+
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart, detach };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 let pending;
 for (const name of requested) {

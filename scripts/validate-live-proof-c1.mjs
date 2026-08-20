@@ -81,7 +81,7 @@ export const c1LegFacts = {
   detach: [
     ["one agent was detached through the window", (fact) => fact.surface === "desktop"],
     ["its Connect lines were taken out", (fact) => fact.settings_restored === true],
-    ["its grant was taken out of the credential store", (fact) => nonNegativeInteger(fact.credential_items_before) && nonNegativeInteger(fact.credential_items_after) && fact.credential_items_after < fact.credential_items_before],
+    ["its Connect grant could no longer be issued", (fact) => fact.grant_revoked === true],
     ["the other agent was left alone", (fact) => sha256(fact.other_agent_digest_before) && sha256(fact.other_agent_digest_after) && fact.other_agent_digest_before === fact.other_agent_digest_after],
   ],
 };
@@ -160,10 +160,13 @@ export const checkC1Bundle = ({ manifest, read, fail, tierB, artifactRoot }) => 
   const verdict = c1Verdict(legs);
   if (manifest.verdict !== verdict) fail(`manifest verdict is ${manifest.verdict} and its legs read ${verdict}`);
   if (verdict !== "pass") return verdict;
-  const install = read(legs.install.evidence_path); const attachment = read(legs.agent_attachment.evidence_path); const native = read(legs.native_exchange.evidence_path); const second = read(legs.second_source.evidence_path);
+  const install = read(legs.install.evidence_path); const attachment = read(legs.agent_attachment.evidence_path); const native = read(legs.native_exchange.evidence_path); const second = read(legs.second_source.evidence_path); const detached = read(legs.detach.evidence_path);
   if (install.npm_sha256 !== manifest.artifacts.npm_sha256 || install.dmg_sha256 !== manifest.artifacts.dmg_sha256) fail("install evidence is not bound to the manifest artifacts");
   const sameAgents = (observed) => Array.isArray(observed) && observed.length === 2 && new Set(observed.map((agent) => agent.name)).size === 2 && manifest.agents.every((agent) => observed.some((entry) => entry.name === agent.name && entry.version === agent.version && entry.executable_sha256 === agent.executable_sha256));
   if (!Array.isArray(manifest.agents) || manifest.agents.length !== 2 || new Set(manifest.agents.map((agent) => agent.name)).size !== 2 || !sameAgents(attachment.agents) || !sameAgents(native.agents) || !sameAgents(second.agents)) fail("manifest agent identities are not sealed agent evidence");
+  const attachedBefore = attachment.agents.find((agent) => agent.name === detached.detached_agent);
+  const otherAttached = attachment.agents.find((agent) => agent.name === detached.other_agent);
+  if (typeof detached.detached_agent !== "string" || typeof detached.other_agent !== "string" || detached.detached_agent === detached.other_agent || attachedBefore?.before_digest !== detached.restored_config_digest || otherAttached?.after_digest !== detached.other_agent_digest_before) fail("detach evidence is not bound to the attached agent configurations");
   const observedUpstreams = [read(legs.model_connection.evidence_path).upstream, read(legs.tool_source.evidence_path).upstream, second.upstream];
   if (observedUpstreams[1] === observedUpstreams[2] || !Array.isArray(manifest.upstreams) || !manifest.upstreams.some((upstream) => upstream.kind === "model" && upstream.identity === observedUpstreams[0]) || !observedUpstreams.slice(1).every((identity) => manifest.upstreams.some((upstream) => upstream.kind === "mcp" && upstream.identity === identity))) fail("manifest upstream identities are not sealed distinct leg evidence");
   // A pass is only a pass against the real artifacts. Without them the bundle
