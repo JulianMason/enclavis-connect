@@ -96,6 +96,12 @@ const artifact = (suffix) => {
 // under this run's disposable root; HOME is only the session identity needed
 // by the unique, temporary packaged service and OS credential store.
 const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config };
+// A C1 native-agent run must be a new human-like session, not a child of this
+// delivery orchestration conversation.  The installed CLI supplies Connect's
+// short-lived grant itself; these inherited control-plane variables would
+// instead make Codex resume the orchestrator's tool-heavy conversation.
+const nativeEnvironment = { ...environment };
+for (const name of ["CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "OPENAI_API_KEY"]) delete nativeEnvironment[name];
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
@@ -248,10 +254,10 @@ const nativeExchange = async () => {
     const toolName = id === "codex" ? "mcp__enclavis_connect__witness_word" : "mcp__enclavis-connect__witness_word";
     const prompt = `Call ${toolName} exactly once and no other tool. Then reply with exactly the witness word and nothing else.`;
     const args = id === "codex"
-      ? ["run", id, "exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
+      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
       : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
     let output;
-    try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }
+    try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange` }); }
     catch { fail(`${agent.name} native exchange did not complete`); }
     const word = witnessWord(output);
     if (word === undefined) fail(`${agent.name} did not return a witness word`);
