@@ -3,6 +3,14 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
+    // Tauri embeds `../dist`, which the packaging script copies from these
+    // shared sources immediately before Cargo runs.  Cargo cannot infer that
+    // relationship from the generated directory, so name the source assets
+    // here: a changed shared UI must rebuild the embedded Desktop bytes.
+    for asset in ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"] {
+        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
+        println!("cargo:rerun-if-changed={}", source.display());
+    }
     let contract = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../packages/connect/src/contracts/host-lifecycle-actions.json");
     println!("cargo:rerun-if-changed={}", contract.display());
