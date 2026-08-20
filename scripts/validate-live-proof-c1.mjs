@@ -63,7 +63,7 @@ export const c1LegFacts = {
   ],
   second_source: [
     ["a second real tool source was added", (fact) => typeof fact.upstream === "string" && fact.upstream.length > 0],
-    ["both agents saw its tool", (fact) => Array.isArray(fact.agents) && fact.agents.length === 2 && fact.agents.every((agent) => agent.saw_new_tool === true)],
+    ["both agents used its tool in their own model exchange", (fact) => Array.isArray(fact.agents) && fact.agents.length === 2 && fact.agents.every((agent) => agent.saw_new_tool === true && typeof agent.model_reply === "string" && agent.model_reply.length > 0 && typeof agent.tool_witness === "string" && agent.tool_witness.length > 0) && new Set(fact.agents.map((agent) => agent.tool_witness)).size === fact.agents.length],
     ["neither agent's file was rewritten", (fact) => fact.agents.every((agent) => sha256(agent.digest_before) && sha256(agent.digest_after) && agent.digest_before === agent.digest_after)],
   ],
   restart: [

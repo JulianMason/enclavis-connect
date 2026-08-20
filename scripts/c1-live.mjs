@@ -20,9 +20,12 @@ const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is 
 const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:9601/v1";
 const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE ?? join(homedir(), ".config", "opencode-go", "luna.key");
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
+const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
+const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
 // The witness is outside Connect. It mints a fresh word only for a real MCP
 // tool call, so an agent's answer can be checked against the source's own log.
 const toolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG ?? join(homedir(), ".cache", "enclavis-work", "live-c1", "tool-witness.jsonl");
+const sessionRebootGuardPath = () => join(state.paths.run_root, "session-reboot-guard.json");
 const jsonStatus = async (socket) => new Promise((resolve, reject) => {
   const call = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (response) => {
     let body = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { body += chunk; }); response.on("end", () => {
@@ -75,6 +78,29 @@ const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JS
   plan: document.querySelector("#agent-plan")?.hidden === false,
   message: document.querySelector("#agent-message")?.textContent ?? ""
 })`));
+// A macOS login session gets a new CGSSession UUID when the owner signs out
+// and back in.  The runner keeps only its digest, so durable live-proof state
+// neither retains the owner identity nor turns an asserted reboot into proof.
+const sessionIdentity = () => {
+  const state = execFileSync("scutil", [], { input: "show State:/Users/ConsoleUser\n", encoding: "utf8", timeout: 10_000 });
+  const unique = /CGSSessionUniqueSessionUUID\s*:\s*([^\s]+)/.exec(state)?.[1];
+  const audit = /kSCSecuritySessionID\s*:\s*(\d+)/.exec(state)?.[1];
+  if (unique === undefined || audit === undefined) fail("macOS did not expose an active owner session identity");
+  return sha(`${unique}:${audit}`);
+};
+const readSessionRebootGuard = () => {
+  const path = sessionRebootGuardPath();
+  if (!existsSync(path)) return undefined;
+  let guard;
+  try { guard = JSON.parse(readFileSync(path, "utf8")); } catch { fail("session reboot guard is invalid"); }
+  if (guard?.schema !== "C1SessionRebootGuardV1" || typeof guard.session_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(guard.session_sha256)) fail("session reboot guard is invalid");
+  return guard;
+};
+const writeSessionRebootGuard = (session_sha256) => {
+  const path = sessionRebootGuardPath(); const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ schema: "C1SessionRebootGuardV1", session_sha256, prepared_at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
+};
 const catalogueCount = (catalogue, kind) => {
   const singular = kind.replace(/s$/, "");
   const count = new RegExp(`(\\d+) ${singular}s?`, "i").exec(catalogue)?.[1];
@@ -85,7 +111,7 @@ const catalogueCount = (catalogue, kind) => {
 const inventory = readInventory(inventoryPath);
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!runId) fail("requires --run-id <lowercase-id>");
-if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange"].includes(through)) fail(`does not implement --through ${through} yet`);
+if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange", "second_source", "restart"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
@@ -238,7 +264,7 @@ const witnessEntries = () => {
   });
 };
 const witnessWord = (output) => /\bWTNS-[0-9A-F]{10}\b/.exec(output)?.[0];
-const nativeExchange = async () => {
+const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
   const agents = [
     nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
@@ -252,8 +278,8 @@ const nativeExchange = async () => {
     // a short task leaves it free to select that member. Claude Code preserves
     // the Connect server's hyphen in its public tool name.
     const prompt = id === "codex"
-      ? "Call the witness_word tool once. Reply with the word."
-      : "Call mcp__enclavis-connect__witness_word exactly once and no other tool. Then reply with exactly the witness word and nothing else.";
+      ? `Call the ${toolName} tool exactly once and no other tool. Reply with exactly the word and nothing else.`
+      : `Call mcp__enclavis-connect__${toolName} exactly once and no other tool. Then reply with exactly the witness word and nothing else.`;
     const args = id === "codex"
       // Codex's non-interactive mode otherwise waits for an MCP approval that
       // has no terminal owner to answer it.  This is a process-local approval
@@ -275,11 +301,97 @@ const nativeExchange = async () => {
   return { agents: observed };
 };
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange };
+const secondSource = async () => {
+  const agents = [
+    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
+    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
+  ];
+  const beforeDigests = new Map(agents.map((agent) => [agent.name, agent.before_digest]));
+  const observed = await useDesktop(async (observer) => {
+    const before = await until("Desktop second tool projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
+    if (!before.sources.some((row) => row.includes("Second tools"))) {
+      await typeIn(observer, "tool-source", secondToolSource); await typeIn(observer, "tool-name", "Second tools");
+      await observer.cdp.evaluate('document.getElementById("tool-review")?.click()');
+      await until("Desktop second tool review", () => connectionPage(observer).then((page) => page.toolPlan ? page : undefined));
+      await observer.cdp.evaluate('document.getElementById("tool-approve")?.click()');
+      await until("Desktop second tool connection", () => connectionPage(observer).then((page) => {
+        if (page.toolMessage.length > 0 && !page.toolMessage.startsWith("Saving") && !page.toolMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes("Second tools"))) fail(`Desktop second tool connection failed: ${page.toolMessage}`);
+        return page.sources.some((row) => row.includes("Second tools")) && !page.toolMessage.startsWith("Saving") ? page : undefined;
+      }), 90_000);
+    }
+    const after = await connectionPage(observer);
+    if (!after.sources.some((row) => row.includes("Second tools"))) fail("Desktop did not show the second connected tool source");
+    return { tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools") };
+  });
+  if (observed.tools_after <= observed.tools_before) fail("Desktop did not add a tool from the second source");
+  const exchange = await nativeExchange({ toolName: secondToolName });
+  const verified = exchange.agents.map((agent) => {
+    const current = agents.find((candidate) => candidate.name === agent.name);
+    if (current === undefined) fail("second source exchange named an unknown agent");
+    const digestAfter = sourceDigest(current.paths);
+    if (digestAfter !== beforeDigests.get(agent.name)) fail(`${agent.name} configuration changed while adding the second tool source`);
+    return { ...agent, saw_new_tool: true, digest_before: beforeDigests.get(agent.name), digest_after: digestAfter };
+  });
+  return { upstream: "second-mcp", ...observed, agents: verified, surface: "desktop" };
+};
+
+const healthyStatus = async () => {
+  const status = await jsonStatus(state.paths.socket);
+  if (status.database?.owner !== "connectd" || status.product?.daemon?.status !== "healthy") fail("installed daemon was not healthy after restart");
+  return status;
+};
+const restart = async () => {
+  const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
+  const guard = readSessionRebootGuard();
+  if (guard === undefined) {
+    // Two independent browser tickets make the close/reopen visible through
+    // the same public Desktop surface used for all other C1 changes.
+    await useDesktop(async (observer) => until("Desktop before daemon restart", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+    await runOwnedCommand(cli, ["stop"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 stop installed daemon" });
+    await until("installed daemon stop", async () => {
+      try { await jsonStatus(state.paths.socket); return undefined; } catch { return true; }
+    }, 45_000);
+    await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 restart installed daemon" });
+    await until("installed daemon restart", () => healthyStatus().catch(() => undefined), 60_000);
+    await useDesktop(async (observer) => until("Desktop after daemon restart", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+    writeSessionRebootGuard(sessionIdentity());
+    return { pending: true, awaiting_owner_session_reboot: true };
+  }
+  if (guard.session_sha256 === sessionIdentity()) return { pending: true, awaiting_owner_session_reboot: true };
+  // A login session ends the launchd job that owned the daemon. Start the
+  // exact installed CLI again, then read the CLI, public Desktop and both
+  // native configurations independently before claiming they agree.
+  try { await healthyStatus(); }
+  catch {
+    await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 start daemon after session reboot" });
+    await until("installed daemon after session reboot", () => healthyStatus().catch(() => undefined), 60_000);
+  }
+  let cliStatus;
+  try { cliStatus = JSON.parse(await runOwnedCommand(cli, ["status"], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 installed CLI status after session reboot" })); }
+  catch { fail("installed CLI did not report a status after session reboot"); }
+  const agentIds = cliStatus?.product?.agentAccess?.agents?.filter((agent) => agent?.attached === true).map((agent) => agent.agentId) ?? [];
+  if (!new Set(agentIds).has("codex") || !new Set(agentIds).has("claude-code")) fail("installed CLI did not retain both attached agents after session reboot");
+  const attachment = state.legs.agent_attachment.fact;
+  if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for restart comparison");
+  const configurations = [
+    { name: "codex", paths: [join(state.paths.codex_home, "config.toml")] },
+    { name: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] },
+  ];
+  for (const agent of configurations) {
+    const prior = attachment.agents.find((entry) => entry?.name === agent.name);
+    if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the session reboot unchanged`);
+  }
+  const desktop = await useDesktop(async (observer) => until("Desktop after session reboot", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+  if (!desktop.sources.some((row) => row.includes("Zen model")) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after session reboot");
+  return { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true, session_before_sha256: guard.session_sha256, session_after_sha256: sessionIdentity() };
+};
+
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
+let pending;
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
   if (!(name in phases)) break;
-  const fact = await phases[name](); if (fact?.pending === true) break; recordLeg({ stateRoot, runId, name, status: "passed", fact });
+  const fact = await phases[name](); if (fact?.pending === true) { pending = fact; break; } recordLeg({ stateRoot, runId, name, status: "passed", fact });
 }
-console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null }));
+console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null, ...(pending?.awaiting_owner_session_reboot === true ? { awaiting_owner_session_reboot: true } : {}) }));
