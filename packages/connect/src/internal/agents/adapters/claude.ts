@@ -350,7 +350,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     await applyToolEntry(installation, wanted.tools, before.tools);
   };
 
-  const runCanary = async (request: CanaryRequestV1, _kind: CanaryKindV1): Promise<CanaryReportV1> => {
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     // A working directory of its own, with none of the owner's files in it. The
     // canary is a probe, not a session, and it reads nothing it was not given.
     const workDir = mkdtempSync(join(tmpdir(), "enclavis-connect-canary-"));
@@ -358,6 +358,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       return await new Promise<CanaryReportV1>((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        const allowedTool = `mcp__${ownName}__${request.surface.toolKey}`;
         const child = spawn(
           request.installation.binaryPath,
           // `--bare` is Claude Code's supported minimal session: no plugins,
@@ -365,7 +366,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // files Connect owns are then supplied explicitly, so this remains
           // a real Claude invocation of exactly the model and MCP settings we
           // just wrote.
-          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--print", "Reply with the single word ok.", "--output-format", "text"],
+          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", ...(kind === "tool" ? ["--allowed-tools", allowedTool] : []), "--print", kind === "tool" ? `Use the attached Enclavis Connect MCP tool named ${request.surface.toolKey} now. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);

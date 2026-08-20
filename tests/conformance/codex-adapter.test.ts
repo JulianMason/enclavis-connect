@@ -87,6 +87,7 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain('wire_api = "responses"');
     expect(bytes).toContain('env_key = "ENCLAVIS_CONNECT_TOKEN"');
     expect(bytes).toContain('bearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"');
+    expect(bytes).toContain('default_tools_approval_mode = "approve"');
     // Nothing that could stand in for a credential, and no upstream address.
     expect(bytes).not.toContain(ownerKey);
     expect(bytes).not.toContain("api.openai.com");
@@ -450,7 +451,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
-  it("attaches only after connectd has seen Codex's own calls, and detaches leaving the file as it was", async () => {
+  it("does not attach merely because Codex listed the MCP tool", async () => {
     const addresses = await responsesUpstream();
     const directory = temporary("connect-codex-owner-");
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -495,20 +496,13 @@ describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "codex" }));
     const result = await connect.apply(plan.planId, approval(plan));
 
-    // Codex ran twice: once for the model and once for the tools. Both times
-    // its own process reached this daemon with the pass it was given, which is
-    // the only evidence that counts.
-    expect(result).toMatchObject({ status: "applied", currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    // This upstream never asks Codex to invoke echo. A successful tools/list
+    // is discovery only, so the staged fragment must roll back.
+    expect(result).toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
     const written = readFileSync(join(home, "config.toml"), "utf8");
-    expect(written).toContain("# the owner wrote this");
+    expect(written).toBe(own);
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
-    // Nothing Connect made survives the canary: the pass it issued is spent.
     expect(grants.live()).toBe(0);
-
-    const detach = ready(await connect.prepare({ kind: "detach", agentId: "codex" }));
-    expect(await connect.apply(detach.planId, approval(detach))).toMatchObject({ status: "detached" });
-    expect(readFileSync(join(home, "config.toml"), "utf8")).toBe(own);
-    expect(existsSync(join(home, "config.toml"))).toBe(true);
   }, 240_000);
 });

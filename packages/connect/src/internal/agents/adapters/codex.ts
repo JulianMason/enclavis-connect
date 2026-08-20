@@ -42,7 +42,7 @@ const ours = {
   keys: ["model_provider", "model"],
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "env_key"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var", "default_tools_approval_mode"] },
   ],
 } as const;
 /**
@@ -126,6 +126,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `[mcp_servers.${ownName}]`,
         `url = ${toolUrl}`,
         `bearer_token_env_var = ${tokenEnvName}`,
+        // The owner approved this exact local Connect server as part of the
+        // attachment plan. Codex keeps every other MCP server on the owner's
+        // existing policy while allowing this server's tools to run.
+        `default_tools_approval_mode = "approve"`,
       ],
       ownedTables: ours.tables,
       ownedKeys: ours.keys,
@@ -162,7 +166,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     replaceOwnedFile(installation.configPath, bytes, expected);
   };
 
-  const runCanary = async (request: CanaryRequestV1, _kind: CanaryKindV1): Promise<CanaryReportV1> => {
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     // A working directory of its own, with none of the owner's files in it. The
     // canary is a probe, not a session, and it reads nothing it was not given.
     const workDir = mkdtempSync(join(tmpdir(), "enclavis-connect-canary-"));
@@ -170,9 +174,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        const prompt = kind === "tool"
+          ? `Use the attached Enclavis Connect MCP tool named ${request.surface.toolKey} now. Do not merely describe it. After it returns, reply with the single word ok.`
+          : "Reply with the single word ok.";
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", workDir, "Reply with the single word ok."],
+          ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "ignore"], env: canaryEnvironment(request.installation, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);

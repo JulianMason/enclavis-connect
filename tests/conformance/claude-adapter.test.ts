@@ -436,7 +436,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
-  it("attaches only after connectd has seen Claude Code's own calls, and detaches giving back the settings byte for byte and every tool server of the owner's", async () => {
+  it("does not attach merely because Claude Code listed the MCP tool", async () => {
     const addresses = await messagesUpstream();
     const directory = temporary("connect-claude-owner-");
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -483,12 +483,11 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "claude-code" }));
     const result = await connect.apply(plan.planId, approval(plan));
 
-    // Claude Code ran twice: once for the model and once for the tools. Both
-    // times its own process reached this daemon with the pass it was given,
-    // which is the only evidence that counts.
-    expect(result).toMatchObject({ status: "applied", currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    // This upstream never asks Claude Code to invoke echo. Listing a tool is
+    // discovery only, so the staged attachment must roll back.
+    expect(result).toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
     const written = readFileSync(join(home, "settings.json"), "utf8");
-    expect(written).toContain(`"theme": "dark"`);
+    expect(written).toBe(own);
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
     expect(JSON.parse(readFileSync(join(home, ".claude.json"), "utf8")).mcpServers.theirs).toBeDefined();
@@ -496,18 +495,6 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     const upstreamModelCalls = addresses.seen.filter((line) => line.startsWith("model"));
     expect(upstreamModelCalls.length).toBeGreaterThan(0);
     expect(upstreamModelCalls.every((line) => line.includes("POST /v1/messages"))).toBe(true);
-    // Nothing Connect made survives the canary: the pass it issued is spent.
     expect(grants.live()).toBe(0);
-
-    // The settings file is Connect's to give back whole. The tool server file
-    // is not: Claude Code writes its own bookkeeping there every time it runs,
-    // and that churn is Claude Code's, not Connect's. What is checked is that
-    // Connect's own server is gone and the owner's is untouched.
-    const detach = ready(await connect.prepare({ kind: "detach", agentId: "claude-code" }));
-    expect(await connect.apply(detach.planId, approval(detach))).toMatchObject({ status: "detached" });
-    expect(readFileSync(join(home, "settings.json"), "utf8")).toBe(own);
-    const after = JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"));
-    expect(after.mcpServers["enclavis-connect"]).toBeUndefined();
-    expect(after.mcpServers.theirs).toBeDefined();
   }, 300_000);
 });
