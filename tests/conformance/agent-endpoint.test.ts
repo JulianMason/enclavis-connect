@@ -439,6 +439,29 @@ describe("the endpoint an agent talks to", () => {
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(true);
   });
 
+  it("keeps the Responses terminal marker after response.completed for Codex", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
+      setTimeout(() => response.end("data: [DONE]\n\n"), 25);
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+
+    const opened = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", input: "ok", stream: true }),
+    });
+    const read = await drain(opened.body as ReadableStream<Uint8Array>);
+
+    expect(opened.status).toBe(200);
+    expect(read.broke).toBe(false);
+    expect(read.text).toContain("response.completed");
+    expect(read.text).toContain("data: [DONE]");
+  });
+
   it("ends a call whose pass is given back while the model is quiet", async () => {
     // The upstream writes the start of an answer and then says nothing more. A
     // pass given back at that moment leaves nothing arriving to notice it on.

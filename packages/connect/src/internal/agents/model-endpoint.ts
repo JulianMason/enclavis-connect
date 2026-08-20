@@ -527,7 +527,13 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           drain: relay.drain,
           // An upstream may hold a finished stream open. The answer is whole,
           // so nothing is gained by waiting for a close that may never come.
-          done: () => guard.complete(),
+          // A Responses client such as Codex requires the final SSE [DONE]
+          // marker after response.completed. The completed event still proves
+          // the answer was whole when the socket closes, but cutting the
+          // upstream immediately there drops that required protocol marker.
+          // Other stream dialects retain the early-stop behaviour because
+          // their terminal event is itself the complete wire marker.
+          done: () => call.path === "/responses" ? false : guard.complete(),
         },
       });
     } catch (error) {
