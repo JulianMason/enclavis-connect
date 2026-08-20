@@ -308,7 +308,8 @@ const responsesToChat = (asked: Record<string, unknown>): Record<string, unknown
       const content = responseContent(row.content);
       if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" ? "system" : "user", content });
     } else if (row.type === "function_call" && typeof row.call_id === "string" && typeof row.name === "string") {
-      messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: row.name, arguments: typeof row.arguments === "string" ? row.arguments : "" } }] });
+      const namespace = typeof (row as { namespace?: unknown }).namespace === "string" ? (row as { namespace: string }).namespace : undefined;
+      messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: namespace === undefined ? row.name : `${namespace}__${row.name}`, arguments: typeof row.arguments === "string" ? row.arguments : "" } }] });
     } else if (row.type === "function_call_output" && typeof row.call_id === "string") {
       messages.push({ role: "tool", tool_call_id: row.call_id, content: typeof row.output === "string" ? row.output : JSON.stringify(row.output ?? "") });
     }
@@ -356,11 +357,11 @@ const chatToResponses = (body: string, asked: Record<string, unknown>): string =
     }
   }
   if (callId !== undefined) {
-    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: callName, status: "in_progress", arguments: "" };
-    output += event("response.output_item.added", { output_index: callIndex, item });
-    output += event("response.function_call_arguments.delta", { output_index: callIndex, item_id: item.id, call_id: callId, delta: argumentsText });
     const namespace = Array.isArray(asked.tools) ? asked.tools.flatMap((tool) => typeof tool === "object" && tool !== null && (tool as { type?: unknown }).type === "namespace" && typeof (tool as { name?: unknown }).name === "string" && Array.isArray((tool as { tools?: unknown }).tools) ? [{ name: (tool as { name: string }).name, members: (tool as { tools: unknown[] }).tools }] : []).find((entry) => callName.startsWith(`${entry.name}__`)) : undefined;
     const returnedName = namespace === undefined ? callName : callName.slice(namespace.name.length + 2);
+    const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), status: "in_progress", arguments: "" };
+    output += event("response.output_item.added", { output_index: callIndex, item });
+    output += event("response.function_call_arguments.delta", { output_index: callIndex, item_id: item.id, call_id: callId, delta: argumentsText });
     const done = { ...item, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), status: "completed", arguments: argumentsText };
     output += event("response.function_call_arguments.done", { output_index: callIndex, item_id: item.id, call_id: callId, name: returnedName, ...(namespace === undefined ? {} : { namespace: namespace.name }), arguments: argumentsText });
     output += event("response.output_item.done", { output_index: callIndex, item: done });

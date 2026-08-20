@@ -198,7 +198,7 @@ describe("the endpoint an agent talks to", () => {
   it("adapts an OpenCode Responses tool turn to chat-completions and back", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end('data: {"id":"chatcmpl-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-tool","type":"function","function":{"name":"probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+      response.end('data: {"id":"chatcmpl-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-tool","type":"function","function":{"name":"mcp__enclavis_connect__probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin, Date.now, undefined, "opencode");
@@ -207,7 +207,7 @@ describe("the endpoint an agent talks to", () => {
     const response = await fetch(`${connect.origin}/v1/responses`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
-      body: JSON.stringify({ model: "small", stream: true, input: "call probe", tools: [{ type: "function", name: "probe", parameters: { type: "object", properties: {} } }], tool_choice: "required" }),
+      body: JSON.stringify({ model: "small", stream: true, input: "call probe", tools: [{ type: "namespace", name: "mcp__enclavis_connect", tools: [{ type: "function", name: "probe", parameters: { type: "object", properties: {} } }] }], tool_choice: "required" }),
     });
     const body = await response.text();
 
@@ -217,6 +217,7 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain("event: response.function_call_arguments.done");
     expect(body).toContain("event: response.completed");
     expect(body).toContain('"name":"probe"');
+    expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
 
   it("counts a streamed answer only when the model said yes", async () => {
