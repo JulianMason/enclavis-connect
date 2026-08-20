@@ -269,6 +269,29 @@ describe("the one attachment transition", () => {
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1 }]);
   });
 
+  it("answers status while an installed agent's version probe is still running", async () => {
+    const stage = await world();
+    let settle: (() => void) | undefined;
+    const detected = new Promise<void>((resolve) => { settle = resolve; });
+    const originalDetect = stage.adapter.detect;
+    stage.adapter.detect = async () => {
+      await detected;
+      return originalDetect();
+    };
+    const connect = stage.access();
+
+    // The native command is allowed to take as long as it needs.  A control
+    // read is not: it gives the window a bounded, truthful in-progress view.
+    const first = await Promise.race([
+      connect.snapshot({}),
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("snapshot waited for agent discovery")), 500)),
+    ]);
+    expect(first.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0 }]);
+    settle?.();
+    await Promise.resolve();
+    await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready", agents: [{ installed: true }] });
+  });
+
   it("checks the attach against the name the tool actually answers to", async () => {
     // Two sources offer a tool called echo, so neither answers to the plain
     // name any more. An attach that asked the agent for the plain name would

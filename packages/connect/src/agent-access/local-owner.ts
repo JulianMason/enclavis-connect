@@ -85,6 +85,16 @@ const longestWaitBeforeStartMs = 30 * 1000;
 const defaultCanaryBudgetMs = 3 * 60 * 1000;
 /** The largest configuration file Connect will take responsibility for putting back. */
 const longestRestorableSource = 1024 * 1024;
+/**
+ * A status read must not be held hostage by an executable it has just found.
+ *
+ * Native CLIs may initialise plug-ins, prompt infrastructure, or simply take
+ * seconds to print their version.  That work decides whether an agent can be
+ * edited, but it is not a prerequisite for answering the control socket.  A
+ * short first-read window lets the ordinary quick probe appear immediately;
+ * slower probes keep refreshing in the background.
+ */
+const discoveryReadBudgetMs = 150;
 
 
 /**
@@ -195,6 +205,29 @@ export const createLocalAgentAccess = ({
   // snapshot already shows the agent detached.
   const answered = new Map<string, AgentResultV1>();
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
+  type Discovery =
+    | { readonly status: "pending"; readonly work: Promise<void> }
+    | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined }
+    | { readonly status: "failed" };
+  const discoveries = new Map<string, Discovery>();
+
+  /** Start one probe per agent and retain its last settled answer for reads. */
+  const discover = (adapter: AgentAdapter): Promise<void> => {
+    const current = discoveries.get(adapter.agentId);
+    if (current?.status === "pending") return current.work;
+    let finish: () => void = () => undefined;
+    const work = new Promise<void>((resolve) => { finish = resolve; });
+    discoveries.set(adapter.agentId, { status: "pending", work });
+    void adapter.detect().then(
+      (installation) => discoveries.set(adapter.agentId, { status: "ready", installation }),
+      () => discoveries.set(adapter.agentId, { status: "failed" }),
+    ).finally(finish);
+    return work;
+  };
+
+  // Begin discovery with the daemon, rather than making its first status read
+  // the point at which arbitrary native binaries are launched.
+  const initialDiscovery = Promise.all(adapters.map(discover));
 
   /**
    * When each confirmation that is still waiting its turn arrived.
@@ -377,13 +410,20 @@ export const createLocalAgentAccess = ({
     return report?.ran === true && witness.sawCall(request.grantToken, kind, operationKey) ? "pass" : "fail";
   };
 
-  const summaries = async (query: AgentQueryV1): Promise<{ readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean }> => {
+  const summaries = (query: AgentQueryV1): { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean } => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const agents: AgentSummaryV1[] = [];
     let degraded = false;
+    let stale = false;
     for (const adapter of adapters) {
-      let installation: AgentInstallationV1 | undefined;
-      try { installation = await adapter.detect(); } catch { degraded = true; }
+      const discovery = discoveries.get(adapter.agentId);
+      // A slow probe is deliberately not an outage. Its answer is not used to
+      // approve an edit, and the next status read will render its settled
+      // result. A failed probe is different: the owner needs that surfaced.
+      if (discovery === undefined) { void discover(adapter); }
+      if (discovery === undefined || discovery.status === "pending") { degraded = true; stale = true; }
+      if (discovery?.status === "failed") degraded = true;
+      const installation = discovery?.status === "ready" ? discovery.installation : undefined;
       // A version Connect cannot safely edit stays visible, because the owner
       // needs to know the agent is there. It is simply never attached.
       if (installation?.supported === false && query.includeUnsupported === false) continue;
@@ -396,7 +436,7 @@ export const createLocalAgentAccess = ({
         generation: row?.generation ?? 0,
       });
     }
-    return { agents, degraded };
+    return { agents, degraded, stale };
   };
 
   /** The settled outcome of a plan that is already in the database. */
@@ -491,9 +531,18 @@ export const createLocalAgentAccess = ({
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await recoverWhenIdle();
       dropExpired(elapsedMs(), now().getTime());
-      const { agents, degraded } = await summaries(query);
+      // Give normal, cheap version checks one bounded chance to settle.  The
+      // timeout does not cancel discovery: a later read gets its real answer.
+      await Promise.race([
+        initialDiscovery,
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, discoveryReadBudgetMs);
+          timer.unref?.();
+        }),
+      ]);
+      const { agents, degraded, stale } = summaries(query);
       if (agents.length === 0) return EMPTY_AGENTS;
-      if (degraded) return { schema: "AgentSnapshotV1", status: "degraded", agents, degradation: "agent_unavailable" };
+      if (degraded) return { schema: "AgentSnapshotV1", status: "degraded", agents, degradation: stale ? "stale_projection" : "agent_unavailable" };
       return { schema: "AgentSnapshotV1", status: "ready", agents };
     },
 
