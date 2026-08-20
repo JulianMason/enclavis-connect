@@ -96,7 +96,7 @@ const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
-  mkdirSync(state.paths.codex_home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.claude_config, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
+  mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
   return { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true };
 };
 
@@ -113,6 +113,9 @@ const install = async () => {
     await runOwnedCommand("ditto", [mountedApp, join(state.paths.applications, "Enclavis Connect.app")], { cwd: root, timeoutMs: 120_000, label: "C1 copy exact mounted application" });
   } finally { if (mount) await runOwnedCommand("hdiutil", ["detach", mount], { cwd: root, timeoutMs: 60_000, label: "C1 detach exact DMG" }).catch(() => undefined); }
   await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 start installed daemon" });
+  // The daemon establishes the ownership marker first.  Only then do we make
+  // its disposable agent homes beneath that owned data directory.
+  mkdirSync(state.paths.codex_home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.claude_config, { recursive: true, mode: 0o700 });
   // Agent discovery is deliberately asynchronous so a native CLI cannot make
   // the daemon look dead.  Do not turn that short, truthful stale projection
   // into a failed install: wait for the settled healthy projection instead.
