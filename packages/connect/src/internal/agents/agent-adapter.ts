@@ -108,13 +108,19 @@ export interface AgentAdapter {
    */
   holdsOwnFragment(source: string | undefined): boolean;
   /**
-   * Whether these bytes still send the agent to Connect, mark or no mark.
+   * Whether these bytes still send the agent to an address on this machine
+   * under a setting shaped like Connect's, mark or no mark.
    *
    * A mark can be taken out by hand while the settings under it stay. Then
    * `holdsOwnFragment` says no, which is true of the mark and false of the
-   * file: the agent is still pointed at Connect. Connect will not edit a file
-   * whose marks are gone, because it can no longer tell where its own lines
-   * end. What it can do is say so rather than call that file clean.
+   * file: the agent is still sent here. Connect will not edit a file whose
+   * marks are gone, because it can no longer tell where its own lines end.
+   * What it can do is say so rather than call that file clean.
+   *
+   * This is deliberately the weaker claim. It cannot say the settings reach
+   * THIS Connect, because the address Connect served on is not kept anywhere
+   * a detach can read, and a detach runs with no live address of its own. So
+   * it answers shape and machine, and the owner is told exactly that much.
    */
   holdsOwnBody(source: string | undefined): boolean;
   /**

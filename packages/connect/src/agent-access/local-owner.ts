@@ -463,7 +463,7 @@ export const createLocalAgentAccess = ({
         // can no longer tell where its own lines end. What it must not do is
         // call the file clean when the agent is still pointed at Connect.
         const changes = adapter.holdsOwnBody(source)
-          ? ["Leaves your file exactly as it is: Connect's marks are gone from it, so Connect cannot tell which lines are its own.", "Settings that point at Connect are still in your file. Connect will not edit them. Check the file yourself."]
+          ? ["Leaves your file exactly as it is: Connect's marks are gone from it, so Connect cannot tell which lines are its own.", "Settings shaped like Connect's, pointed at an address on this machine, are still in your file. Connect cannot tell whether they reach this Connect, and will not edit them. Check the file yourself."]
           : ["Leaves your file exactly as it is: nothing of Connect's is in it."];
         return { ...shared, bytes: source, changes, surface: undefined };
       }

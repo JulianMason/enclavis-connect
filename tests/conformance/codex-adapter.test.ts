@@ -240,6 +240,40 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.holdsOwnBody(undefined)).toBe(false);
   });
 
+  it("reads every spelling of this machine, and no address off it", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter } = await installed("0.145.0", home);
+    const provider = (address: string) => `[model_providers.enclavis-connect]\nbase_url = "${address}"\n`;
+
+    // One address, written eight ways. The owner may have typed any of them,
+    // and every one of them comes back to this machine.
+    for (const address of [
+      "http://127.0.0.1:9601/v1",
+      "http://127.0.0.2:9601/v1",
+      "http://127.1:9601/v1",
+      "http://0177.0.0.1:9601/v1",
+      "http://2130706433:9601/v1",
+      "http://LOCALHOST:9601/v1",
+      "http://localhost.:9601/v1",
+      "http://[::1]:9601/v1",
+      "http://[0:0:0:0:0:0:0:1]:9601/v1",
+      "http://[::ffff:127.0.0.1]:9601/v1",
+      "https://user:pass@localhost:9601/v1",
+    ]) expect([address, adapter.holdsOwnBody(provider(address))]).toEqual([address, true]);
+
+    // These leave this machine. Calling any of them Connect's would tell the
+    // owner their file still sends the agent here when it does not.
+    for (const address of [
+      "https://api.openai.com/v1",
+      "http://127.0.0.1.example.com:9601/v1",
+      "http://localhost.example.com:9601/v1",
+      "http://192.168.0.1:9601/v1",
+      "http://[::2]:9601/v1",
+      "http://[::ffff:8.8.8.8]:9601/v1",
+      "not a url at all",
+    ]) expect([address, adapter.holdsOwnBody(provider(address))]).toEqual([address, false]);
+  });
+
   it("says whether this file actually points Codex at this Connect", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);

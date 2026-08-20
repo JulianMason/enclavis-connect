@@ -233,8 +233,11 @@ export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; reado
 /** A detach carries no canaries: nothing was verified, the agent's file was put back. */
 /**
  * `settingsLeftBehind` is set where Connect could not take its lines out,
- * because the marks that say which lines are its own were gone from the file.
- * The record is closed either way. The owner is told which of the two it was.
+ * because the marks that say which lines are its own were gone from the file,
+ * and settings shaped like Connect's still send the agent to this machine.
+ * It does not claim those settings reach this Connect: the detach has no live
+ * address to compare them with. The record is closed either way, and the owner
+ * is told which of the two it was.
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
 export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1;

@@ -484,7 +484,7 @@ describe("the one attachment transition", () => {
     const stripped = readFileSync(stage.configPath, "utf8");
 
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
-    expect(detach.changeSummary.redactedChanges.some((line) => line.includes("Settings that point at Connect are still in your file"))).toBe(true);
+    expect(detach.changeSummary.redactedChanges.some((line) => line.includes("pointed at an address on this machine, are still in your file"))).toBe(true);
     expect(detach.changeSummary.redactedChanges.some((line) => line.includes("nothing of Connect's is in it"))).toBe(false);
 
     const result = await connect.apply(detach.planId, approval(detach));

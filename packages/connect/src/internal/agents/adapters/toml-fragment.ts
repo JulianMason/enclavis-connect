@@ -325,9 +325,25 @@ export const tomlUrlOnThisMachine = (value: string | undefined): boolean => {
   try { return loopbackHost(new URL(text).hostname); } catch { return false; }
 };
 
-/** The hosts that can only mean this machine. A name that resolves is not one of them. */
-export const loopbackHost = (hostname: string): boolean =>
-  hostname === "127.0.0.1" || hostname === "localhost" || hostname === "[::1]" || hostname === "::1";
+/**
+ * The hosts that can only mean this machine. A name that resolves elsewhere is
+ * not one of them.
+ *
+ * The whole 127.0.0.0/8 block is loopback, not 127.0.0.1 alone, and the URL
+ * parser has already turned every legal spelling of an address into one dotted
+ * quad: `127.1`, `0177.0.0.1` and `2130706433` all reach here as `127.0.0.1`.
+ * A trailing dot writes the same name absolutely, so `localhost.` is
+ * `localhost`, and the parser keeps that dot. IPv6 reaches here in brackets,
+ * either as the loopback address itself or as an IPv4 address mapped into IPv6
+ * and written in hexadecimal, where `::ffff:127.0.0.1` becomes `::ffff:7f00:1`.
+ */
+export const loopbackHost = (hostname: string): boolean => {
+  const name = (hostname.endsWith(".") ? hostname.slice(0, -1) : hostname).toLowerCase();
+  const host = name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1) : name;
+  if (host === "localhost" || host === "::1") return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  return /^::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}$/.test(host);
+};
 
 export const tomlUrlAtOrigin = (value: string | undefined, origin: string): boolean => {
   if (value === undefined) return false;
