@@ -660,6 +660,16 @@ for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/render.js", "ap
 }
 
 const source = Object.fromEntries(uiFiles.map((name) => [name, read(`apps/desktop/src/${name}`)]));
+// The window's markup is embedded byte for byte, and the embedder rewrites a
+// value-less attribute into its long form on the way in.  `hidden` becomes
+// `hidden=""`, so a source that writes the short form no longer matches the
+// bytes that ship, and the release build only says so after ten minutes of
+// compiling.  Write the long form here and the two stay identical.
+const shortAttributes = ["hidden", "required", "disabled", "checked", "selected", "readonly", "multiple", "open", "defer", "async", "autofocus", "novalidate", "inert", "loop", "muted", "controls", "autoplay", "reversed", "download", "formnovalidate", "allowfullscreen", "playsinline", "itemscope"];
+for (const name of shortAttributes) {
+  const short = new RegExp(`<[a-zA-Z][^>]*\\s${name}\\s*(?:>|/>|\\s)`);
+  if (short.test(source["index.html"])) fail(`apps/desktop/src/index.html: attribute '${name}' is written without a value; write '${name}=""' so the embedded window matches its source byte for byte`);
+}
 for (const destination of ["packages/connect/dist/ui", "apps/desktop/dist"]) {
   if (!existsSync(join(root, destination))) continue;
   for (const name of uiFiles) {
