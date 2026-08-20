@@ -509,7 +509,7 @@ const detach = async () => {
   return { surface: "desktop", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
 };
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 let pending;
 for (const name of requested) {
