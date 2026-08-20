@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
@@ -33,6 +33,20 @@ const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSIO
 // ordinary user, Homebrew, and system locations in which the supported native
 // agents are installed; no caller-controlled search path is persisted.
 const agentSearchPath = (): string => [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+/**
+ * C1 starts a unique, disposable test LaunchAgent.  Its agent homes must be
+ * carried into launchd or the daemon falls back to the owner's real homes.
+ * This is deliberately unavailable to production labels, and each accepted
+ * value must remain under Connect's owned data directory.
+ */
+const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"): string | undefined => {
+  if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
+  const candidate = process.env[name];
+  if (candidate === undefined) return undefined;
+  const data = dataDirectory(); const fromData = relative(data, candidate);
+  if (!isAbsolute(candidate) || fromData === ".." || fromData.startsWith("../") || isAbsolute(fromData)) throw new Error(`${name} for a test launch agent must stay under its owned data directory`);
+  return candidate;
+};
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
@@ -52,12 +66,14 @@ const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launc
 export const launchAgentPlist = (): string => {
   const data = dataDirectory();
   const installed = installedSidecarPath();
+  const codexHome = testAgentHome("CODEX_HOME");
+  const claudeConfig = testAgentHome("CLAUDE_CONFIG_DIR");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string></dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>

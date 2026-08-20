@@ -37,7 +37,10 @@ export const runDirectory = (stateRoot, runId) => {
 
 export const statePath = (stateRoot, runId) => join(runDirectory(stateRoot, runId), "state.json");
 
-export const runPaths = (directory) => ({ run_root: directory, home: join(directory, "home"), data: join(directory, "home", "Library", "Application Support", "Enclavis Connect"), socket: join(directory, "home", "Library", "Application Support", "Enclavis Connect", "connectd.sock"), codex_home: join(directory, "home", "codex"), claude_config: join(directory, "home", "claude"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") });
+export const runPaths = (directory) => {
+  const data = join(directory, "home", "Library", "Application Support", "Enclavis Connect");
+  return { run_root: directory, home: join(directory, "home"), data, socket: join(data, "connectd.sock"), codex_home: join(data, "agent-homes", "codex"), claude_config: join(data, "agent-homes", "claude"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") };
+};
 
 export const assertNoSymlinkWithin = (base, path, label) => {
   const fromBase = relative(base, path);
