@@ -147,6 +147,11 @@ const nativeEnvironment = Object.fromEntries(Object.entries(environment).filter(
 // agent: those flags can make a human-like proof invocation inherit this
 // orchestrator's tools instead of reading the attached configuration.
 nativeEnvironment.CODEX_HOME = state.paths.codex_home;
+// Native proof calls do not need the owner's login home: their model and MCP
+// authority is the disposable Connect grant above.  Keeping HOME inside this
+// run prevents a Codex child from recovering the delivery orchestrator's own
+// session metadata or tool set from the logged-in user's home directory.
+nativeEnvironment.HOME = state.paths.home;
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
