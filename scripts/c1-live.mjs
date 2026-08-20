@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
@@ -66,6 +67,11 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   toolPlan: document.querySelector("#tool-plan")?.hidden === false,
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`));
+const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
+  agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", action: row.querySelector("button")?.dataset.agentAction ?? "" })),
+  plan: document.querySelector("#agent-plan")?.hidden === false,
+  message: document.querySelector("#agent-message")?.textContent ?? ""
+})`));
 const catalogueCount = (catalogue, kind) => {
   const singular = kind.replace(/s$/, "");
   const count = new RegExp(`(\\d+) ${singular}s?`, "i").exec(catalogue)?.[1];
@@ -76,7 +82,7 @@ const catalogueCount = (catalogue, kind) => {
 const inventory = readInventory(inventoryPath);
 const commitSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!runId) fail("requires --run-id <lowercase-id>");
-if (!["preflight", "install", "daemon", "model_connection", "tool_source"].includes(through)) fail(`does not implement --through ${through} yet`);
+if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
 const artifact = (suffix) => {
@@ -160,7 +166,39 @@ const toolSourceConnection = async () => useDesktop(async (observer) => {
   return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "desktop" };
 });
 
-const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection };
+const sha = (text) => createHash("sha256").update(text).digest("hex");
+const sourceDigest = (paths) => sha(paths.map((path) => existsSync(path) ? `present:${readFileSync(path)}` : "absent").join("\n"));
+const nativeAgent = (name, command, paths) => {
+  const binary = execFileSync("which", [command], { encoding: "utf8", env: environment }).trim();
+  const version = execFileSync(binary, ["--version"], { encoding: "utf8", env: environment, timeout: 15_000 }).match(/\d+\.\d+\.\d+/)?.[0];
+  if (!binary || !version) fail(`${name} did not report a version`);
+  return { name, version, executable_sha256: digest(binary), before_digest: sourceDigest(paths), paths };
+};
+const agentAttachment = async () => {
+  const agents = [
+    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
+    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
+  ];
+  return useDesktop(async (observer) => {
+    await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.length === 2 && page.agents.every((agent) => agent.action === "attach") ? page : undefined), 60_000);
+    for (const agent of agents) {
+      const id = agent.name === "codex" ? "codex" : "claude-code";
+      await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}]')?.click()`);
+      await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
+      await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
+      await until(`${agent.name} native canaries`, () => agentPage(observer).then((page) => {
+        const row = page.agents.find((entry) => entry.id === id);
+        if (page.message.length > 0 && !page.message.includes("Checking") && !page.message.includes("connected") && !page.message.includes("Preparing")) fail(`${agent.name} attachment failed: ${page.message}`);
+        return row?.action === "detach" && page.message.includes("connected") ? page : undefined;
+      }), 7 * 60_000);
+      agent.after_digest = sourceDigest(agent.paths);
+      delete agent.paths;
+    }
+    return { agents, shared_transition: true, surface: "desktop" };
+  });
+};
+
+const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
