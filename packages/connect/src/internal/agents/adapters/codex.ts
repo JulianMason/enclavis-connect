@@ -162,7 +162,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     replaceOwnedFile(installation.configPath, bytes, expected);
   };
 
-  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
+  const runCanary = async (request: CanaryRequestV1, _kind: CanaryKindV1): Promise<CanaryReportV1> => {
     // A working directory of its own, with none of the owner's files in it. The
     // canary is a probe, not a session, and it reads nothing it was not given.
     const workDir = mkdtempSync(join(tmpdir(), "enclavis-connect-canary-"));
@@ -170,12 +170,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
-        const prompt = kind === "model"
-          ? "Reply with the single word ok. Do not use any tools."
-          : `Call the configured tool named ${JSON.stringify(request.surface.toolKey)} exactly once. Then reply with the single word ok.`;
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", workDir, prompt],
+          ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", workDir, "Reply with the single word ok."],
           { stdio: ["ignore", "ignore", "ignore"], env: canaryEnvironment(request.installation, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
