@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createOpenCodeAdapter } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
+import { createOpenCodeAdapter, initializeOpenCodeCanaryProject } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
@@ -10,6 +11,14 @@ const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", toolU
 const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
 
 describe("the OpenCode configuration Connect writes", () => {
+  it("uses a disposable Git project for its canary, so OpenCode loads remote MCP servers", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-project-"));
+    try {
+      expect(await initializeOpenCodeCanaryProject(directory, 10_000)).toBe(true);
+      expect(execFileSync("git", ["-C", directory, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" }).trim()).toBe("true");
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("writes and removes only its provider for a model-first attachment", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {
