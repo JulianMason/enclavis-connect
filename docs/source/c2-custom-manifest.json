@@ -1,0 +1,15 @@
+{
+  "schema": "EnclavisCustomManifestV1",
+  "title": "Enclavis Connect C2 public manifest",
+  "version": "2026-08-21.1",
+  "origin": "https://raw.githubusercontent.com",
+  "operations": [
+    {
+      "key": "enclavis.connect.c2.readiness",
+      "label": "Read C2 public-source readiness",
+      "description": "A harmless, origin-bound public manifest operation used to prove the portable custom-manifest lifecycle.",
+      "method": "GET",
+      "path": "/JulianMason/enclavis-connect/spike/wdio-macos/docs/source/c2-custom-manifest-response.json"
+    }
+  ]
+}

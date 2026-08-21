@@ -22,11 +22,14 @@ const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
 const exerciseMcp = process.env.C2_LIVE_MCP === "1";
 const exerciseWebsite = process.env.C2_LIVE_WEBSITE === "1";
 const exerciseGoogleDiscovery = process.env.C2_LIVE_GOOGLE_DISCOVERY === "1";
-const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery].filter(Boolean).length;
+const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
+const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
+const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi;
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
+if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
   ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
@@ -40,6 +43,8 @@ const directSource = exerciseOpenApi30
         ? { protocol: "website", source: "https://example.com", label: "Example governed website", expectedToolCount: 1, schema: "WebsiteBrowserSmokeV1" }
         : exerciseGoogleDiscovery
           ? { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/books/v1/rest", label: "Google Books Discovery", expectedToolCount: 51, schema: "GoogleDiscoveryBrowserSmokeV1", requiresAgent: false }
+          : exerciseCustomManifest
+            ? { protocol: "custom", source: customManifestSource, label: "Enclavis Connect public custom manifest", expectedToolCount: 1, schema: "CustomManifestBrowserSmokeV1" }
           : undefined;
 if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";

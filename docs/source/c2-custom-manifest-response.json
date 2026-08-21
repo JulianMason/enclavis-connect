@@ -1,0 +1,5 @@
+{
+  "schema": "EnclavisC2CustomManifestResponseV1",
+  "status": "ready",
+  "message": "This public, read-only response is safe to invoke through the Enclavis Connect custom-manifest adapter."
+}
