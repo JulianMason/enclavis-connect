@@ -39,6 +39,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import { createOpenApiProtocolAdapter } from "../internal/protocols/openapi.js";
 import { createGraphqlProtocolAdapter } from "../internal/protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/google-discovery.js";
+import { createCustomManifestProtocolAdapter } from "../internal/protocols/custom-manifest.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -206,7 +207,7 @@ export const createLocalConnections = ({
   credentials,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
-  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter() }),
+  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter() }),
   verifyDatabaseIdentity = () => undefined,
   now = () => new Date(),
   newId = randomUUID,

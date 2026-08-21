@@ -22,6 +22,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/r
 import { createOpenApiProtocolAdapter } from "../protocols/openapi.js";
 import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
+import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -51,7 +52,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     throw error;
   }
   const credentials = createOsCredentialStore();
-  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter() });
+  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter() });
   const connections: Connections = createLocalConnections({
     database: database.database,
     credentials,
