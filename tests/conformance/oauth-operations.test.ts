@@ -59,7 +59,7 @@ describe("durable local OAuth operations", () => {
       const reopened = openOwnerDatabase(join(directory, "connect.sqlite"));
       const restarted = createOAuthOperations({ database: reopened.database, credentials, exchange });
       await expect(restarted.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending", operationId: challenge.operationId });
-      await expect(restarted.complete({ operationId: challenge.operationId, state: state!, code: "authorization-code" })).resolves.toMatchObject({ status: "succeeded", operationId: challenge.operationId });
+      await expect(restarted.completeByState({ state: state!, code: "authorization-code" })).resolves.toMatchObject({ status: "succeeded", operationId: challenge.operationId });
       await expect(restarted.complete({ operationId: challenge.operationId, state: state!, code: "another-code" })).resolves.toMatchObject({ status: "succeeded", operationId: challenge.operationId });
       expect(exchanged).toEqual(["authorization-code"]);
       expect([...credentials.held.values()].join(" ")).toContain("access-secret");
