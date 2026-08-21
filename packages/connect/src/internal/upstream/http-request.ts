@@ -24,7 +24,8 @@ export interface OutboundResponse {
 
 export interface OutboundRequest {
   readonly url: string;
-  readonly method: "GET" | "POST";
+  /** HTTP verbs needed by Connect's model, MCP and OpenAPI protocol adapters. */
+  readonly method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
   readonly headers?: Readonly<Record<string, string>>;
   readonly body?: string;
   /** The longest quiet time allowed. An answer still arriving resets it. */

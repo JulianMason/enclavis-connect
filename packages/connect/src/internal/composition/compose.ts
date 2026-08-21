@@ -18,6 +18,8 @@ import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
+import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/registry.js";
+import { createOpenApiProtocolAdapter } from "../protocols/openapi.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -47,12 +49,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     throw error;
   }
   const credentials = createOsCredentialStore();
+  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter() });
   const connections: Connections = createLocalConnections({
     database: database.database,
     credentials,
+    protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry });
   // Grants live in this process only, so every one of them dies with it. That
   // is the restart rule the plan asks for, and it costs nothing to keep.
   const grants = createGrantRegister();

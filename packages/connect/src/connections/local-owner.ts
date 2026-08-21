@@ -36,6 +36,7 @@ import { nextAuthorityRevision } from "../internal/persistence/authority-revisio
 import { createHttpUpstreamProbe, type UpstreamProbe } from "../internal/upstream/model-probe.js";
 import { createHttpToolSourceProbe, type ToolSourceProbe } from "../internal/upstream/mcp-client.js";
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
+import { createOpenApiProtocolAdapter } from "../internal/protocols/openapi.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -203,7 +204,7 @@ export const createLocalConnections = ({
   credentials,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
-  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe) }),
+  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter() }),
   verifyDatabaseIdentity = () => undefined,
   now = () => new Date(),
   newId = randomUUID,

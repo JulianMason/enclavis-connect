@@ -1,0 +1,140 @@
+import { load } from "js-yaml";
+import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import type { ProtocolAdapter } from "./registry.js";
+
+const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
+type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
+const maximumSpecBytes = 4 * 1024 * 1024;
+const maximumOperations = 4_096;
+
+const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const parse = (text: string): Record<string, unknown> | undefined => {
+  try { return record(JSON.parse(text)); } catch {}
+  try { return record(load(text)); } catch { return undefined; }
+};
+const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
+
+interface Parameter {
+  readonly name: string;
+  readonly location: "path" | "query" | "header";
+  readonly required: boolean;
+  readonly schema: Record<string, unknown>;
+}
+
+interface Operation {
+  readonly key: string;
+  readonly method: OpenApiMethod;
+  readonly path: string;
+  readonly server: string;
+  readonly label: string;
+  readonly description: string;
+  readonly schema: string;
+  readonly parameters: readonly Parameter[];
+  readonly acceptsBody: boolean;
+  readonly bodyRequired: boolean;
+}
+
+const parameter = (value: unknown): Parameter | undefined => {
+  const entry = record(value);
+  const name = text(entry?.name);
+  const location = text(entry?.in);
+  if (name === undefined || (location !== "path" && location !== "query" && location !== "header")) return undefined;
+  return { name, location, required: entry?.required === true || location === "path", schema: record(entry?.schema) ?? {} };
+};
+
+const requestBody = (value: unknown): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown> } => {
+  const body = record(value);
+  const content = record(body?.content);
+  const json = record(content?.["application/json"]);
+  return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: record(json.schema) ?? {} };
+};
+
+const read = (source: string, document: Record<string, unknown>): readonly Operation[] | undefined => {
+  const version = text(document.openapi);
+  if (version === undefined || (!version.startsWith("3.0.") && !version.startsWith("3.1."))) return undefined;
+  const paths = record(document.paths);
+  const servers = document.servers;
+  const server = Array.isArray(servers) ? text(record(servers[0])?.url) : undefined;
+  if (paths === undefined || server === undefined) return undefined;
+  let base: URL;
+  try { base = new URL(server, source); } catch { return undefined; }
+  const operations: Operation[] = [];
+  for (const [path, item] of Object.entries(paths)) {
+    const pathItem = record(item);
+    if (pathItem === undefined || !path.startsWith("/")) return undefined;
+    const pathParameters = Array.isArray(pathItem.parameters) ? pathItem.parameters : [];
+    for (const [method, raw] of Object.entries(pathItem)) {
+      if (!methods.has(method.toLowerCase())) continue;
+      const operation = record(raw);
+      if (operation === undefined) return undefined;
+      const key = text(operation.operationId) ?? `${method.toLowerCase()}:${path}`;
+      if (!/^[A-Za-z0-9._:-]{1,256}$/.test(key)) return undefined;
+      const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map(parameter);
+      if (parameters.some((entry) => entry === undefined)) return undefined;
+      const resolvedParameters = parameters as Parameter[];
+      const body = requestBody(operation.requestBody);
+      const properties: Record<string, unknown> = {};
+      const required: string[] = [];
+      for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }
+      if (body.accepts) { properties.body = body.schema; if (body.required) required.push("body"); }
+      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server: base.toString().replace(/\/$/, ""), label: text(operation.summary) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
+      if (operations.length > maximumOperations) return undefined;
+    }
+  }
+  const keys = new Set(operations.map((operation) => operation.key));
+  return keys.size === operations.length && operations.length > 0 ? operations : undefined;
+};
+
+const sourceDocument = async (source: string): Promise<Record<string, unknown> | undefined> => {
+  try {
+    const answer = await sendOutbound({ url: source, method: "GET", headers: { accept: "application/json, application/yaml, text/yaml" }, timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: maximumSpecBytes });
+    return answer.status >= 200 && answer.status <= 299 ? parse(answer.body) : undefined;
+  } catch { return undefined; }
+};
+
+export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
+  discoverTools: async (source) => {
+    const document = await sourceDocument(source);
+    if (document === undefined) return undefined;
+    const operations = read(source, document);
+    if (operations === undefined) return undefined;
+    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema })) };
+  },
+  callTool: async (source, secret, operationKey, input, budgetMs) => {
+    const document = await sourceDocument(source);
+    const operation = document === undefined ? undefined : read(source, document)?.find((candidate) => candidate.key === operationKey);
+    if (operation === undefined) return { outcome: "refused", message: "The OpenAPI operation is no longer in the complete source." };
+    if (secret !== undefined && (!mayCarryCredential(operation.server) || new URL(operation.server).origin !== new URL(source).origin)) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
+    let target: URL;
+    try {
+      let path = operation.path;
+      for (const parameter of operation.parameters.filter((entry) => entry.location === "path")) {
+        const value = input[parameter.name];
+        if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires path field ${parameter.name}.` };
+        if (value !== undefined) path = path.replace(`{${parameter.name}}`, encodeURIComponent(String(value)));
+      }
+      if (/\{[^}]+\}/.test(path)) return { outcome: "refused", message: "The OpenAPI operation has an unresolved path field." };
+      target = new URL(`${operation.server}${path}`);
+      for (const parameter of operation.parameters.filter((entry) => entry.location === "query")) {
+        const value = input[parameter.name];
+        if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires query field ${parameter.name}.` };
+        if (value !== undefined) target.searchParams.set(parameter.name, String(value));
+      }
+    } catch { return { outcome: "refused", message: "The OpenAPI operation could not form a safe request URL." }; }
+    try {
+      const headers: Record<string, string> = { accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) };
+      for (const parameter of operation.parameters.filter((entry) => entry.location === "header")) {
+        const value = input[parameter.name];
+        if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires header field ${parameter.name}.` };
+        if (value !== undefined) headers[parameter.name] = String(value);
+      }
+      const body = operation.acceptsBody && input.body !== undefined ? JSON.stringify(input.body) : undefined;
+      if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The OpenAPI operation requires a JSON body." };
+      if (body !== undefined) headers["content-type"] = "application/json";
+      const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
+      if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
+      const result = parse(answer.body);
+      return result === undefined ? { outcome: "refused", message: "The OpenAPI server did not return a JSON object." } : { outcome: "answered", result };
+    } catch { return { outcome: "unreachable", message: "The OpenAPI server did not answer." }; }
+  },
+});
