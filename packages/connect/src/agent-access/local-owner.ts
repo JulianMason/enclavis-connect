@@ -309,19 +309,24 @@ export const createLocalAgentAccess = ({
   * environment when it runs, so a configuration file Connect writes grants
   * nothing to anyone who copies it.
   */
-  const surfaceNow = (withTools: boolean): ConnectSurfaceV1 | undefined => {
+  const surfaceNow = (withTools: boolean): ConnectSurfaceV1 | "model_selection_required" | undefined => {
     const models = listCatalogueModels(database);
     const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
     // A connection label can intentionally name one advertised model. Honour
     // that choice before the catalogue fallback: providers need not publish
-    // their usable models first, and attaching an agent to an arbitrary first
-    // row makes a successful connection look broken.
-    const model = models.find((candidate) => connections.get(candidate.connectionId)?.label === candidate.operationKey) ?? models[0];
+    // their usable models first.  A connection whose label names an advertised
+    // model is that explicit choice.  A one-model connection needs no further
+    // question.  More than one otherwise has no safe default: choosing an
+    // arbitrary row can send an agent to a model that the owner's credential
+    // cannot use and make a good connection look broken.
+    const named = models.find((candidate) => connections.get(candidate.connectionId)?.label === candidate.operationKey);
+    const model = named ?? (models.length === 1 ? models[0] : undefined);
     // The agent always calls Connect's stable `invoke` tool. The source's
     // operation stays an address in an argument, so adding catalogue breadth
     // never changes the agent's MCP configuration or tool vocabulary.
     const tool = withTools ? listCatalogueTools(database)[0] : undefined;
-    if (model === undefined || (withTools && tool === undefined)) return undefined;
+    if (model === undefined) return models.length > 1 ? "model_selection_required" : undefined;
+    if (withTools && tool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
     if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
@@ -529,6 +534,7 @@ export const createLocalAgentAccess = ({
     // A model-first plan intentionally omits tools. It still runs a real model
     // canary; tool absence is recorded as `not_configured`, never as a pass.
     const surface = surfaceNow(command.kind !== "attach_model");
+    if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
     const fragment = adapter.compileManagedFragment(installation, source, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };

@@ -319,6 +319,19 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toContain('model = "chosen-model"');
   });
 
+  it("does not silently choose the first model from a multi-model connection", async () => {
+    const stage = await world({ selectedModel: "another-model" });
+    stage.owner.database.prepare("UPDATE model_connections SET label = ? WHERE connection_id = ?").run("A multi-model proxy", "models-1");
+    const connect = stage.access();
+
+    await expect(connect.prepare({ kind: "attach_model", agentId: "test-agent" })).resolves.toMatchObject({
+      schema: "AgentPlanV1",
+      status: "rejected",
+      reason: "model_selection_required",
+    });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+  });
+
   it("answers status while an installed agent's version probe is still running", async () => {
     const stage = await world();
     let settle: (() => void) | undefined;

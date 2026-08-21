@@ -137,6 +137,7 @@ const agentRejectionText = {
   source_changed: "That agent's settings changed while this was open. Review the change again.",
   not_authorized: "Connect is not allowed to change that agent's settings.",
   unsupported_in_c0: "Connect does not know this version of that agent, so it will not touch its settings.",
+  model_selection_required: "This connection offers more than one model. Give the connection the exact model ID you want agents to use, then review it again.",
   invalid_confirmation: "That change is no longer on screen. Review it again.",
   owner_denied: "Nothing was changed.",
   plan_expired: "That change waited too long. Review it again.",
