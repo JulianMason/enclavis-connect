@@ -81,7 +81,12 @@ const schemaTypes = (schema: Record<string, unknown>): Map<string, Type> | undef
 
 const selection = (ref: TypeRef, types: ReadonlyMap<string, Type>): string => {
   const name = named(ref);
-  if (name === undefined || scalarTypes.has(name)) return "";
+  // A public endpoint can cap introspection before a non-null list reaches its
+  // named item type.  It is still a composite-shaped result, so ask only for
+  // `__typename`: that makes a bounded, read-only canary valid without
+  // inventing fields or exceeding the endpoint's introspection depth limit.
+  if (name === undefined) return ref.kind === "NON_NULL" || ref.kind === "LIST" ? "{ __typename }" : "";
+  if (scalarTypes.has(name)) return "";
   const type = types.get(name);
   if (type === undefined || type.fields.length === 0) return "";
   const leaves = type.fields.filter((candidate) => candidate.args.length === 0 && scalarTypes.has(named(candidate.type) ?? "")).map((candidate) => candidate.name);
@@ -101,9 +106,9 @@ const recipe = (value: string | undefined, operationKey: string): GraphqlDeliver
   return parsed as unknown as GraphqlDeliveryRecipeV1;
 };
 
-// Two `ofType` levels cover the usual nullable/list shapes while staying below
-// common public GraphQL depth limits. An unknown deeper wrapper remains an
-// honest opaque type rather than making the whole source non-ready.
+// Two `ofType` levels stay below public endpoint depth limits. A deeper wrapper
+// is rendered as a bounded `__typename` selection rather than making source
+// discovery fail or emitting an invalid selection-less composite query.
 const introspection = `query EnclavisConnectIntrospection { __schema { queryType { name } mutationType { name } types { kind name fields { name description args { name type { kind name ofType { kind name ofType { kind name } } } } type { kind name ofType { kind name ofType { kind name } } } } } } }`;
 
 const fetchSchema = async (source: string, secret: string | undefined): Promise<Record<string, unknown> | undefined> => {

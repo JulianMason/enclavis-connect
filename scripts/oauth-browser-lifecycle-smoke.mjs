@@ -16,9 +16,17 @@ const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
+const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
+const exerciseDirectSource = exerciseOpenApi31 || exerciseGraphql;
 const exerciseAgents = exerciseOpenCode || exercisePi;
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
-if (exerciseOpenApi31 && !exerciseAgents) throw new Error("C2_LIVE_OPENAPI31=1 requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
+if (exerciseDirectSource && !exerciseAgents) throw new Error("C2_LIVE_OPENAPI31=1 or C2_LIVE_GRAPHQL=1 requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
+if (exerciseOpenApi31 && exerciseGraphql) throw new Error("choose only one direct source smoke at a time");
+const directSource = exerciseOpenApi31
+  ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", expectedToolCount: 1221, schema: "OpenApi31BrowserSmokeV1" }
+  : exerciseGraphql
+    ? { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", expectedToolCount: 6, schema: "GraphqlBrowserSmokeV1" }
+    : undefined;
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
@@ -147,9 +155,9 @@ try {
       return false;
     }, "local model did not settle through Desktop", 90_000);
   }
-  await observer.cdp.evaluate(exerciseOpenApi31 ? `(() => {
+  await observer.cdp.evaluate(directSource !== undefined ? `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
-    set("tool-protocol", "openapi"); set("tool-source", "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json"); set("tool-name", "GitHub OpenAPI 3.1");
+    set("tool-protocol", ${JSON.stringify(directSource?.protocol)}); set("tool-source", ${JSON.stringify(directSource?.source)}); set("tool-name", ${JSON.stringify(directSource?.label)});
     set("tool-credential-kind", "none"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
     document.getElementById("tool-review").click();
   })()` : `(() => {
@@ -169,13 +177,13 @@ try {
     return false;
   }, "browser did not render the OAuth review");
   await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
-  if (exerciseOpenApi31) {
+  if (directSource !== undefined) {
     await eventually(async () => {
       const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
       if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true;
       if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
       return false;
-    }, "GitHub OpenAPI 3.1 did not settle through Desktop", 120_000);
+    }, `${directSource.label} did not settle through Desktop`, 120_000);
   } else {
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
     const authorizationUrl = await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href");
@@ -220,20 +228,20 @@ try {
   // invocation must refresh the durable grant rather than rely on an in-memory
   // authorization response.
   const afterRestart = await restartDaemon("OAuth source did not survive the packaged daemon restart");
-  const expectedToolCount = exerciseOpenApi31 ? 1221 : 1;
-  if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== expectedToolCount) throw new Error(`${exerciseOpenApi31 ? "GitHub OpenAPI 3.1" : "OAuth source"} was not available after restart`);
+  const expectedToolCount = directSource?.expectedToolCount ?? 1;
+  if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== expectedToolCount) throw new Error(`${directSource?.label ?? "OAuth source"} was not available after restart`);
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
   if (exerciseOpenCode) {
     const before = protectedSourceCalls;
     await attach("opencode", "OpenCode");
-    if (!exerciseOpenApi31 && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+    if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
   }
   if (exercisePi) {
     const before = protectedSourceCalls;
     await attach("pi", "Pi");
-    if (!exerciseOpenApi31 && protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+    if (directSource === undefined && protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
@@ -273,8 +281,8 @@ try {
     const rows = rowsForLabel(label);
     if (tombstoned.status !== 404 || originalStillAvailable.status !== 200 || originalStillAvailable.body !== first || rows[1]?.lifecycle_state !== "tombstoned" || rows[1]?.sha256 !== null || rows[1]?.size !== null) throw new Error("Pi artifact tombstone did not revoke exactly the version Pi deleted");
   }
-  if (!exerciseOpenApi31 && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
-  const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(exerciseOpenApi31 ? "GitHub OpenAPI 3.1" : "Browser OAuth source")}]`;
+  if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
+  const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(directSource?.label ?? "Browser OAuth source")}]`;
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
   await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);
   await eventually(async () => {
@@ -291,7 +299,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  console.log(JSON.stringify({ schema: exerciseOpenApi31 ? "OpenApi31BrowserSmokeV1" : "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(exerciseOpenApi31 ? { source: "GitHub official OpenAPI 3.1", operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" } : { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(exerciseOpenApi31 ? { agent_tool_invocation: "passed" } : { oauth_tool_invocation: "passed" }) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "created-updated-restarted-read-shown-tombstoned" } : {}) }));
+  console.log(JSON.stringify({ schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "created-updated-restarted-read-shown-tombstoned" } : {}) }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
