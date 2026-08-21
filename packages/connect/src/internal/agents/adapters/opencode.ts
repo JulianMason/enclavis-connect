@@ -44,6 +44,21 @@ const ownedProviderShape = (value: unknown): string | undefined => {
 };
 const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
 
+/**
+ * OpenCode's JSON mode reports the completed assistant text as a `text` event.
+ * An exit code only says its CLI stopped; it does not prove the selected model
+ * answered through Connect. Keep the acceptance predicate deliberately narrow
+ * because the canary prompt requests exactly this one word.
+ */
+export const hasOpenCodeCanaryReply = (stdout: string): boolean => stdout
+  .split("\n")
+  .some((line) => {
+    try {
+      const event = JSON.parse(line) as { type?: unknown; part?: { text?: unknown } };
+      return event.type === "text" && event.part?.text === "ok";
+    } catch { return false; }
+  });
+
 /** OpenCode discovers remote MCP servers only when it is running in a project. */
 export const initializeOpenCodeCanaryProject = async (directory: string, budgetMs: number): Promise<boolean> => await new Promise((resolve) => {
   let settled = false;
@@ -101,7 +116,35 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {
       if (!await initializeOpenCodeCanaryProject(directory, request.budgetMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
-      return await new Promise((resolve) => { let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } }; const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named ${ownName.replace(/-/g, "_")}_invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.` : "Reply with the single word ok."; const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCODE_CONFIG: request.installation.configPath, [connectTokenEnvName]: request.grantToken } }); const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref(); child.on("error", () => finish({ ran: false, detail: "the agent would not start" })); child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` })); });
+      return await new Promise((resolve) => {
+        let done = false;
+        let stdout = "";
+        const finish = (value: CanaryReportV1): void => {
+          if (!done) { done = true; clearTimeout(timer); resolve(value); }
+        };
+        const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
+          ? `Use the attached Enclavis Connect MCP tool named ${ownName.replace(/-/g, "_")}_invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
+          : "Reply with the single word ok.";
+        const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
+          cwd: directory,
+          stdio: ["ignore", "pipe", "ignore"],
+          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCODE_CONFIG: request.installation.configPath, [connectTokenEnvName]: request.grantToken },
+        });
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        timer.unref();
+        child.stdout.on("data", (chunk: Buffer) => {
+          // The canary prompt has a tiny bounded answer. A broken agent must
+          // not turn validation into an unbounded transcript collector.
+          if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length);
+        });
+        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+        child.on("close", (code) => {
+          if (code !== 0) return finish({ ran: false, detail: `the agent exited with code ${String(code ?? -1)}` });
+          return finish(hasOpenCodeCanaryReply(stdout)
+            ? { ran: true, detail: "the agent returned the required model reply" }
+            : { ran: false, detail: "the agent exited without the required model reply" });
+        });
+      });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
