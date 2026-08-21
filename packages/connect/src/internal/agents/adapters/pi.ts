@@ -2,22 +2,24 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 
 /**
- * Pi is a model agent first.  Its current upstream release intentionally has
- * no MCP client, so this adapter owns only Pi's documented `models.json`
- * provider shape.  A later Connect-owned Pi extension will be a separate tool
- * slice; writing an imaginary `mcp` key here would not make Pi use it.
+ * Pi's core intentionally has no MCP client.  Its documented extension seam
+ * is the only tool route Connect uses: a shipped extension speaks Connect's
+ * local MCP surface, not an imagined Pi configuration key or an upstream.
  */
 const agentId = "pi";
 const displayName = "Pi";
 const ownName = "enclavis-connect";
 const provedFrom = [0, 80, 0] as const;
 const provedBelow = [0, 81, 0] as const;
+const bridgePath = (): string => join(dirname(fileURLToPath(import.meta.url)), "../../../runtime/pi-connect-extension.mjs");
+const bridgeEnvironment = (origin: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), ENCLAVIS_CONNECT_MODEL_ORIGIN: origin });
 
 export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }
 
@@ -69,15 +71,13 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
-    // Pi has no MCP config.  A tool-bearing plan must stay unconfigured until
-    // the explicit extension slice rather than silently dropping the tool.
-    if (!installation.supported || surface.toolUrl !== undefined) return undefined;
+    if (!installation.supported) return undefined;
     const held = parse(source); if (!held) return undefined;
     const providers = held.providers === undefined ? {} : record(held.providers) ? held.providers : undefined;
     if (!providers || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface))) return undefined;
     return {
       bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: [{ id: surface.modelKey, name: surface.modelKey, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 }] } } }, source),
-      redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider and the model you chose.", "Leaves tools unconfigured: current Pi has no native MCP client, so tool support requires a separate Connect-owned extension.", "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
+      redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider and the model you chose.", ...(surface.toolUrl === undefined ? [] : ["Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface."]), "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
     };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
@@ -110,16 +110,18 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider="))) return undefined;
     const held = parse(source);
     const modelKey = held !== undefined && record(held.providers) ? ownedProviderShape(held.providers[ownName]) : undefined;
-    return modelKey === undefined ? undefined : ["--model", `${ownName}/${modelKey}`, ...supplied];
+    return modelKey === undefined ? undefined : ["--extension", bridgePath(), "--model", `${ownName}/${modelKey}`, ...supplied];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
-    if (kind !== "model") return { ran: false, detail: "Pi has no configured tool extension" };
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
       return await new Promise((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
-        const child = spawn(request.installation.binaryPath, ["--model", `${ownName}/${request.surface.modelKey}`, "--print", "Reply with the single word ok."], { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+        const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
+          ? `Use the Enclavis Connect tool enclavis_connect_invoke now with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not describe the call. Reply with the single word ok after it returns.`
+          : "Reply with the single word ok.";
+        const child = spawn(request.installation.binaryPath, ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--print", prompt], { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();
         child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));

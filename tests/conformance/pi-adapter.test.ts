@@ -21,14 +21,16 @@ describe("the Pi configuration Connect writes", () => {
       expect(compiled?.bytes).toContain('"owner"');
       expect(compiled?.bytes).not.toContain("sk-");
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
-      expect(adapter.launchArguments(installation(join(directory, "models.json")), compiled?.bytes, ["--print", "hello"])).toEqual(["--model", "enclavis-connect/small", "--print", "hello"]);
+      const launched = adapter.launchArguments(installation(join(directory, "models.json")), compiled?.bytes, ["--print", "hello"]);
+      expect(launched?.slice(0, 2)).toEqual(["--extension", expect.stringMatching(/pi-connect-extension\.mjs$/)]);
+      expect(launched?.slice(2)).toEqual(["--model", "enclavis-connect/small", "--print", "hello"]);
       expect(adapter.launchArguments(installation(join(directory, "models.json")), compiled?.bytes, ["--model", "owner/model"])).toBeUndefined();
       const removed = adapter.removeManagedFragment(installation(join(directory, "models.json")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toBe(original);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("detects the real Pi version boundary and refuses a tool-bearing plan", async () => {
+  it("detects the real Pi version boundary and routes a tool-bearing plan through its shipped extension", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
       const binary = join(directory, "pi");
@@ -36,7 +38,8 @@ describe("the Pi configuration Connect writes", () => {
       chmodSync(binary, 0o755);
       const adapter = createPiAdapter({ searchPath: directory, agentDir: directory });
       expect((await adapter.detect())?.supported).toBe(true);
-      expect(adapter.compileManagedFragment(installation(join(directory, "models.json")), undefined, { ...surface, toolUrl: "http://127.0.0.1:43121/mcp" })).toBeUndefined();
+      const compiled = adapter.compileManagedFragment(installation(join(directory, "models.json")), undefined, { ...surface, toolUrl: "http://127.0.0.1:43121/mcp" });
+      expect(compiled?.redactedChanges).toContain("Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface.");
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 });

@@ -59,7 +59,7 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
                 stdio: "inherit",
                 // The owner's own environment, because this is the owner's own agent
                 // doing the owner's own work, plus the one thing Connect adds.
-                env: { ...process.env, [connectTokenEnvName]: held.token },
+                env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, [connectTokenEnvName]: held.token },
               });
               handedOver = true;
               child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });

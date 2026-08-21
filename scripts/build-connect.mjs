@@ -13,6 +13,7 @@ const publicDist = join(dist, "public");
 mkdirSync(publicDist, { recursive: true });
 rmSync(join(dist, "ui"), { recursive: true, force: true });
 cpSync(join(root, "apps/desktop/src"), join(dist, "ui"), { recursive: true });
+cpSync(join(packageRoot, "src/runtime/pi-connect-extension.mjs"), join(dist, "runtime", "pi-connect-extension.mjs"));
 await build({ entryPoints: [join(packageRoot, "src/index.ts")], outfile: join(publicDist, "index.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true });
 await build({ entryPoints: [join(packageRoot, "src/client.ts")], outfile: join(publicDist, "client.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true });
 await build({ entryPoints: [join(packageRoot, "src/cli.ts")], outfile: join(publicDist, "cli.js"), bundle: true, platform: "node", format: "esm", target: "node24", sourcemap: true, banner: { js: "// #!/usr/bin/env node" } });
