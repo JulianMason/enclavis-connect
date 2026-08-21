@@ -1,0 +1,6 @@
+{
+  "upstream": "openai",
+  "models_before": 0,
+  "models_after": 25,
+  "surface": "desktop"
+}

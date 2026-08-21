@@ -1,0 +1,8 @@
+{
+  "desktop_reopened": true,
+  "daemon_restarted": true,
+  "session_rebooted": true,
+  "surfaces_agree": true,
+  "session_before_sha256": "1f07c10ed2f6e2e8ed57aa52bc79fd9aeb68f791cc0c8addf1d5684a9ad97274",
+  "session_after_sha256": "36ba8b77c70601355b9b734a035cbe5080fba4949f388b7e1c27eead8971687e"
+}

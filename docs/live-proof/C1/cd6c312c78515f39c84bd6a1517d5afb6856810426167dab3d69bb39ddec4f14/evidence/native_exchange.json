@@ -1,0 +1,20 @@
+{
+  "agents": [
+    {
+      "name": "codex",
+      "version": "0.145.0",
+      "executable_sha256": "1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+      "before_digest": "e64a8c879dbc8fad9b1e966bbc3a8d8f52de16a4850a9571e9bfae614d740754",
+      "model_reply": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "tool_witness": "WTNS-31749BF4F2"
+    },
+    {
+      "name": "claude-code",
+      "version": "2.1.238",
+      "executable_sha256": "1c196c456373b57818ae87df84aecee96cb659448c0d6a6bbb401ac5758431b2",
+      "before_digest": "d1c4b08f09b7e28337bb900def8f0f51b584a82c302465b6d5835430bcd70d0e",
+      "model_reply": "dc51b8c96c2d745df3bd5590d990230a482fd247123599548e0632fdbf97fc22",
+      "tool_witness": "WTNS-D9209853C9"
+    }
+  ]
+}

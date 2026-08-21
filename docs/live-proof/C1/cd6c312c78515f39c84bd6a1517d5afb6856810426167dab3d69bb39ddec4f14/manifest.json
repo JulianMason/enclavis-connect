@@ -1,0 +1,129 @@
+{
+  "schema": "LiveProofC1V1",
+  "milestone": "C1-LIVE",
+  "commit_sha": "67b50c7b5d8593acf41c274435d74c249d3c08a8",
+  "plan_sha256": "cc624727accd8c2ba62cc2739550102ec8e8b6d62538c99dc0b0a22ca8738bbf",
+  "artifact_set_sha256": "cd6c312c78515f39c84bd6a1517d5afb6856810426167dab3d69bb39ddec4f14",
+  "expires_at": "2026-09-20T07:09:32.452Z",
+  "operator": "implementation-worker",
+  "started_at": "2026-08-21T06:17:38.335Z",
+  "finished_at": "2026-08-21T07:04:29.871Z",
+  "verdict": "pass",
+  "legs": {
+    "preflight": {
+      "status": "passed",
+      "evidence_path": "evidence/preflight.json"
+    },
+    "install": {
+      "status": "passed",
+      "evidence_path": "evidence/install.json"
+    },
+    "model_connection": {
+      "status": "passed",
+      "evidence_path": "evidence/model_connection.json"
+    },
+    "tool_source": {
+      "status": "passed",
+      "evidence_path": "evidence/tool_source.json"
+    },
+    "agent_attachment": {
+      "status": "passed",
+      "evidence_path": "evidence/agent_attachment.json"
+    },
+    "native_exchange": {
+      "status": "passed",
+      "evidence_path": "evidence/native_exchange.json"
+    },
+    "second_source": {
+      "status": "passed",
+      "evidence_path": "evidence/second_source.json"
+    },
+    "restart": {
+      "status": "passed",
+      "evidence_path": "evidence/restart.json"
+    },
+    "mid_attach_recovery": {
+      "status": "passed",
+      "evidence_path": "evidence/mid_attach_recovery.json"
+    },
+    "detach": {
+      "status": "passed",
+      "evidence_path": "evidence/detach.json"
+    }
+  },
+  "agents": [
+    {
+      "name": "codex",
+      "version": "0.145.0",
+      "executable_sha256": "1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590"
+    },
+    {
+      "name": "claude-code",
+      "version": "2.1.238",
+      "executable_sha256": "1c196c456373b57818ae87df84aecee96cb659448c0d6a6bbb401ac5758431b2"
+    }
+  ],
+  "upstreams": [
+    {
+      "kind": "model",
+      "identity": "openai"
+    },
+    {
+      "kind": "mcp",
+      "identity": "first-mcp"
+    },
+    {
+      "kind": "mcp",
+      "identity": "second-mcp"
+    }
+  ],
+  "artifacts": {
+    "dmg_sha256": "a4726fe7b7f8da91928c4de4b34c35c966271b5a0e00ddc8cadf699836834920",
+    "npm_sha256": "6b287e10fd7001657f10c0a0fdac8ee8c8dcc1ef61f20e758f85ec32037e32ad",
+    "daemon_sidecar_sha256": "350f6fde3eb8dbde34276adb3873de29409f6661943ea4f57c0fe986b0398152",
+    "ui_build_sha256": "53212077e17ceadf98a733c31fb2a821fa2c955018398a058980263fe559884f",
+    "resource_profile_sha256": "7732908d1bc80927beb1dbd521edc6e2ad9db260e3ba8c27534ba0a4ef03b380"
+  },
+  "evidence_files": [
+    {
+      "path": "evidence/preflight.json",
+      "sha256": "8e4adf4d51e97da28ab582444ba7f10e36bf5e860ea12f59ca9a036a0f8647f1"
+    },
+    {
+      "path": "evidence/install.json",
+      "sha256": "8d355b807735a0b30a682b53efa2a11ed1fc7d331b86d18717036fed374c46cd"
+    },
+    {
+      "path": "evidence/model_connection.json",
+      "sha256": "1bb7b6a98889983bb5c9a7237be4147e1190a59f37ac77dc6173c1c04e5a0218"
+    },
+    {
+      "path": "evidence/tool_source.json",
+      "sha256": "dc82efefae556bc1d6d60535cc6aebb96c0b1f68117186038cce156c87ec87b6"
+    },
+    {
+      "path": "evidence/agent_attachment.json",
+      "sha256": "52a91c5784944e81b0ad076d932fe41ed2cadbc8e76f3a0eca9688f387734cd3"
+    },
+    {
+      "path": "evidence/native_exchange.json",
+      "sha256": "283e4f5fe041e1ce65c426bd6c4ec008c96a70abec0fd266564c8674f3f5e1c0"
+    },
+    {
+      "path": "evidence/second_source.json",
+      "sha256": "3e95e772552666d6bd24ce50e48f61664b57509aa3b0afccff15d1b509ddc83e"
+    },
+    {
+      "path": "evidence/restart.json",
+      "sha256": "d6dd0543016d3ded646ba926f1b7fa96af02fd50ec241ab4f934081940f94ca1"
+    },
+    {
+      "path": "evidence/mid_attach_recovery.json",
+      "sha256": "b8221c8015c9b8dfb0a991f0412560555fab21c25a871aeefde5e2a99ef42eb6"
+    },
+    {
+      "path": "evidence/detach.json",
+      "sha256": "246fb4eabdd37d5d3da27064b8aded29e685eaca6d0287c10fcd4c48e141da5d"
+    }
+  ]
+}
