@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { request } from "node:http";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
@@ -152,6 +152,31 @@ nativeEnvironment.CODEX_HOME = state.paths.codex_home;
 // run prevents a Codex child from recovering the delivery orchestrator's own
 // session metadata or tool set from the logged-in user's home directory.
 nativeEnvironment.HOME = state.paths.home;
+
+// Codex changes its MCP behaviour when it is made a detached process-group
+// leader: its ordinary `exec` turn still completes, but it declines the MCP
+// action. C1 is proving an actual native CLI session, so retain its normal
+// session here. The command remains bounded and kills only the child it owns;
+// no process-group signal can reach the delivery orchestrator.
+const runNativeAgent = (file, args, { cwd, env, timeoutMs, label }) => new Promise((resolve, reject) => {
+  const child = spawn(file, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: false });
+  let output = ""; let errors = ""; let settled = false;
+  const finish = (outcome, value) => { if (!settled) { settled = true; clearTimeout(timer); outcome(value); } };
+  const append = (value, chunk) => {
+    const next = value + chunk.toString();
+    if (output.length + errors.length + next.length > 32 * 1024 * 1024) {
+      child.kill("SIGKILL"); finish(reject, new Error(`${label} exceeded its output bound`));
+      return value;
+    }
+    return next;
+  };
+  const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`${label} timed out`)); }, timeoutMs);
+  timer.unref?.();
+  child.stdout.on("data", (chunk) => { output = append(output, chunk); });
+  child.stderr.on("data", (chunk) => { errors = append(errors, chunk); });
+  child.once("error", () => finish(reject, new Error(`${label} could not start`)));
+  child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`${label} did not complete`)));
+});
 
 const preflight = async () => {
   for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
@@ -323,18 +348,18 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const observed = [];
   for (const agent of agents) {
     const id = agent.name === "codex" ? "codex" : "claude-code";
-    // Codex's native tool schema is authoritative for its selected tool name;
-    // a short task leaves it free to select that member. Claude Code preserves
-    // the Connect server's hyphen in its public tool name.
+    // This repeats the native adapter's successful canary wording. Codex uses
+    // the MCP tool's public name; Claude Code preserves the Connect server's
+    // hyphen in its public tool name.
     const prompt = id === "codex"
-      ? `This is a tool-use verification. Invoke the ${toolName} tool now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`
-      : `This is a tool-use verification. Invoke mcp__enclavis-connect__${toolName} now, before writing any answer; success is judged by the actual tool call, not by your text. Call no other tool. After it returns, reply briefly with its witness word.`;
+      ? `Use the attached Enclavis Connect MCP tool named ${toolName} now. Do not merely describe it. After it returns, reply with the single word ok.`
+      : `Use the attached Enclavis Connect MCP tool named mcp__enclavis-connect__${toolName} now. Do not merely describe it. After it returns, reply with the single word ok.`;
     const args = id === "codex"
       // The managed Codex fragment scopes approval to Connect's own local MCP
       // server. Do not add a global approval override here: it cancels that
       // scoped MCP action in a non-interactive proof process.
       ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
-      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--print", prompt, "--output-format", "text"];
+      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", `mcp__enclavis-connect__${toolName}`, "--print", prompt, "--output-format", "text"];
     let output; let word;
     // This is an agent decision, not a direct tool dispatch. Give a real agent
     // a few bounded turns to follow the explicit instruction, as a person
@@ -342,7 +367,7 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
     // that the independent MCP source itself observed.
     for (let attempt = 0; attempt < 3 && word === undefined; attempt += 1) {
       const before = witnessEntries();
-      try { output = await runOwnedCommand(cli, args, { cwd: state.paths.home, env: nativeEnvironment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
+      try { output = await runNativeAgent(cli, args, { cwd: state.paths.home, env: nativeEnvironment, timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
       catch { fail(`${agent.name} native exchange did not complete`); }
       const after = witnessEntries().slice(before.length);
       const words = [...new Set(after.map((entry) => entry?.word).filter((value) => typeof value === "string" && /^WTNS-[0-9A-F]{10}$/.test(value)))];
