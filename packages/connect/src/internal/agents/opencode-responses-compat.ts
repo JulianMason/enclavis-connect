@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { normalizeSseEvents } from "./model-contract.js";
 
 /** Whether this approved provider needs the explicit Responses-to-chat seam. */
 export const needsOpenCodeResponsesChat = (provider: string, path: string): boolean =>
@@ -105,7 +106,7 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
 
 /** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
 export const chatToResponses = (body: string, asked: Record<string, unknown>): string => {
-  const chunks = body.split("\n").filter((line) => line.startsWith("data: ")).flatMap((line) => { try { return [JSON.parse(line.slice(6)) as Record<string, unknown>]; } catch { return []; } });
+  const chunks = normalizeSseEvents(body).flatMap((event) => event.kind === "data" ? [event.payload] : []);
   const first = chunks.find((chunk) => typeof chunk.id === "string");
   const id = typeof first?.id === "string" ? first.id : `resp_${randomBytes(12).toString("hex")}`;
   const created = typeof first?.created === "number" ? first.created : Math.floor(Date.now() / 1000);

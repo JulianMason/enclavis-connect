@@ -12,6 +12,7 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { chatToResponses, needsOpenCodeResponsesChat, responsesToChat } from "./opencode-responses-compat.js";
+import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 /**
  * The endpoint an attached agent talks to.
@@ -682,8 +683,9 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         let asked: Record<string, unknown>;
         try { asked = JSON.parse(await readBody(request)) as Record<string, unknown>; }
         catch { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
-        const model = typeof asked.model === "string" ? asked.model : undefined;
-        if (model === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
+        const normalized = normalizeModelRequest(path, asked);
+        if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
+        const model = normalized.model;
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
