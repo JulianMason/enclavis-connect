@@ -126,6 +126,12 @@ const artifactResponse = async (grant, artifactId) => {
     requestOptions: { hostname: target.hostname, port: target.port, path: target.pathname, method: "GET", headers: { host: target.host, authorization: `Bearer ${grant.token}` } },
   });
 };
+const initializeOpenCodeProject = async () => await new Promise((resolve, reject) => {
+  const child = spawn("git", ["init", "--quiet", staging], { stdio: "ignore" });
+  const timeout = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("OpenCode proof project was not initialized within ten seconds")); }, 10_000);
+  child.once("error", () => { clearTimeout(timeout); reject(new Error("git would not start for the OpenCode proof project")); });
+  child.once("close", (code) => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error(`git could not initialize the OpenCode proof project: ${String(code)}`)); });
+});
 const piArtifactCommand = async (tool, prompt) => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
   return new Promise((resolve, reject) => {
@@ -167,7 +173,10 @@ const openCodeHumanCommand = async () => {
     let output = ""; let errors = ""; let settled = false;
     const child = spawn("opencode", ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], {
       cwd: staging,
-      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
+      // Match the attachment canary's minimal environment. In particular,
+      // unrelated desktop/plugin variables must not be able to turn a normal
+      // `opencode run` into a no-op before it reads Connect's configuration.
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
@@ -176,7 +185,7 @@ const openCodeHumanCommand = async () => {
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("OpenCode would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -294,14 +303,16 @@ try {
     await attach("opencode", "OpenCode");
     if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
     if (exerciseOpenCodeHuman) {
-      const transcript = await openCodeHumanCommand();
+      await initializeOpenCodeProject();
+      const humanSession = await openCodeHumanCommand();
+      const transcript = humanSession.output;
       const answers = transcript.split("\n").flatMap((line) => {
         try {
           const event = JSON.parse(line);
           return event?.type === "text" && typeof event?.part?.text === "string" ? [event.part.text] : [];
         } catch { return []; }
       });
-      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}`);
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}; transcript=${transcript.slice(0, 4_096)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
     }
   }
   if (exercisePi) {
