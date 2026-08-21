@@ -37,6 +37,7 @@ import { listCatalogueModels, listModelConnections } from "../internal/persisten
 import { listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
+import { proveToolCanary } from "./tool-canary-retry.js";
 
 /**
  * The one attachment transition.
@@ -331,7 +332,7 @@ export const createLocalAgentAccess = ({
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
     if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} } };
+    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
   };
   /**
    * Puts an agent's file back exactly as Connect found it.
@@ -735,7 +736,7 @@ export const createLocalAgentAccess = ({
               finally { witness.forget(grant.token); grants.revoke(grant.token); }
             };
             model = await prove("model", surface.modelKey);
-            if (surface.toolKey !== undefined) tool = await prove("tool", surface.toolKey);
+            if (surface.toolKey !== undefined) tool = await proveToolCanary(() => prove("tool", surface.toolKey!), surface.toolCanaryRetrySafe === true);
           } catch {
             model = model === "pass" ? "pass" : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";

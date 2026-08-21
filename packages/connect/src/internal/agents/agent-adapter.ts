@@ -52,6 +52,8 @@ export interface ConnectSurfaceV1 {
   readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
   readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number; readonly input?: Readonly<Record<string, unknown>> };
+  /** A retry is permitted only when the normalized recipe declares a read. */
+  readonly toolCanaryRetrySafe?: boolean;
 }
 
 /** The whole configuration file as Connect would write it, and what to tell the owner. */

@@ -17,7 +17,7 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
 };
 
 type CanaryTool = { readonly inputSchema: string; readonly deliveryRecipe?: string };
-export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Readonly<Record<string, unknown>> }
+export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Readonly<Record<string, unknown>>; readonly retrySafe: boolean }
 
 /**
  * A fixed public Books query is the only non-empty probe declared today.
@@ -38,11 +38,27 @@ const declaredSafeInput = (tool: CanaryTool): Readonly<Record<string, unknown>> 
   } catch { return undefined; }
 };
 
+/**
+ * A second attachment probe is permissible only for a durable recipe which
+ * declares a read.  An unclassified MCP tool, or a POST/PUT/etc. operation,
+ * remains strictly one-shot: a model failure must never duplicate its effect.
+ */
+const retrySafeRead = (tool: CanaryTool): boolean => {
+  if (tool.deliveryRecipe === undefined) return false;
+  try {
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly method?: unknown; readonly kind?: unknown; readonly operationKey?: unknown };
+    if ((recipe.schema === "OpenApiDeliveryRecipeV1" || recipe.schema === "GoogleDiscoveryDeliveryRecipeV1" || recipe.schema === "CustomManifestDeliveryRecipeV1") && (recipe.method === "GET" || recipe.method === "HEAD")) return true;
+    if (recipe.schema === "GraphqlDeliveryRecipeV1" && recipe.kind === "query") return true;
+    return recipe.schema === "GovernedWebsiteDeliveryRecipeV1" && recipe.operationKey === "website.read";
+  } catch { return false; }
+};
+
 export const selectCanaryTool = <T extends CanaryTool>(tools: readonly T[]): SelectedCanaryTool<T> | undefined => {
   for (const tool of tools) {
     const input = declaredSafeInput(tool);
-    if (input !== undefined) return { tool, input };
+    if (input !== undefined) return { tool, input, retrySafe: retrySafeRead(tool) };
   }
-  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema));
-  return empty === undefined ? undefined : { tool: empty, input: {} };
+  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && retrySafeRead(tool))
+    ?? tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema));
+  return empty === undefined ? undefined : { tool: empty, input: {}, retrySafe: retrySafeRead(empty) };
 };
