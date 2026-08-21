@@ -27,7 +27,6 @@ import {
   clearToolConnectionCredential,
   deleteStagedToolConnection,
   findToolConnectionByPlan,
-  findToolConnectionBySource,
   listStagedToolConnections,
   listUnpurgedToolConnections,
   toolSourceSummary,
@@ -490,8 +489,8 @@ export const createLocalConnections = ({
     const label = (command.label ?? defaultSourceLabel(source)).trim();
     if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
     if (carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
-    if (findToolConnectionBySource(database, source) !== undefined) return { reason: "conflict" };
-    if (listStagedToolConnections(database).some((row) => row.source === source)) return { reason: "conflict" };
+    // A source URL is configuration, not identity. Different owner grants may
+    // deliberately point at one source, so only a plan/connection id is unique.
     return {
       change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind, secret },
       command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: { kind: command.credential.kind } },

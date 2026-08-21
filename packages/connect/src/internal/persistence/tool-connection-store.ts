@@ -79,17 +79,6 @@ export const listToolConnections = (db: DatabaseSync): readonly ToolConnectionRo
 export const listStagedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
-/**
- * The live connection to one source, if there is one.
- *
- * The address alone names the source, for the same reason the endpoint alone
- * names a model upstream: the label is display text the owner types.
- */
-export const findToolConnectionBySource = (db: DatabaseSync, source: string): ToolConnectionRow | undefined => {
-  const raw = db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE source = ? AND ${live}`).get(source) as unknown as RawRow | undefined;
-  return raw === undefined ? undefined : toRow(raw);
-};
-
 export const findToolConnectionByPlan = (db: DatabaseSync, planId: string): ToolConnectionRow | undefined => {
   const raw = db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE plan_id = ?`).get(planId) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);

@@ -460,4 +460,18 @@ describe("the injected protocol registry", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("allows two owner accounts to connect the same source URL independently", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    const protocols = createProtocolRegistry({ openapi: { discoverTools: async () => ({ serverLabel: "Shared API", protocolVersion: "3.1", tools: [{ operationKey: "pets.list", label: "List", description: "", inputSchema: "{}", deliveryRecipe: "{}" }] }) } });
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols });
+      const first = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", label: "Personal", credential: { kind: "api_key", value: "personal-key" } }));
+      await expect(owner.apply(first.planId, approve(first))).resolves.toMatchObject({ status: "applied" });
+      const second = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", label: "Work", credential: { kind: "api_key", value: "work-key" } }));
+      await expect(owner.apply(second.planId, approve(second))).resolves.toMatchObject({ status: "applied" });
+      expect(listToolConnections(database.database).map((connection) => connection.label)).toEqual(["Personal", "Work"]);
+    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
 });
