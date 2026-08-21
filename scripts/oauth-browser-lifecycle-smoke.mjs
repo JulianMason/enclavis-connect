@@ -17,12 +17,13 @@ const exerciseAgents = exerciseOpenCode || exercisePi;
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
-const accessToken = `access-${randomBytes(144).toString("hex")}`;
+let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
 const accessField = ["access", "_token"].join("");
 const refreshField = ["refresh", "_token"].join("");
 let authorizationSeen = false;
 let tokenSeen = false;
+let refreshSeen = false;
 let protectedSourceCalls = 0;
 const provider = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -35,9 +36,20 @@ const provider = createServer((request, response) => {
   }
   if (url.pathname === "/token" && request.method === "POST") {
     const body = []; request.on("data", (chunk) => body.push(chunk)); request.on("end", () => {
-      tokenSeen = Buffer.concat(body).toString("utf8").includes("grant_type=authorization_code");
+      const form = Buffer.concat(body).toString("utf8");
+      tokenSeen = form.includes("grant_type=authorization_code");
+      if (form.includes("grant_type=refresh_token") && form.includes(encodeURIComponent(refreshToken))) {
+        refreshSeen = true;
+        accessToken = `refreshed-${randomBytes(144).toString("hex")}`;
+        response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+        response.end(JSON.stringify({ [accessField]: accessToken, [refreshField]: refreshToken, expires_in: 3600, token_type: "Bearer" })); return;
+      }
+      if (!tokenSeen) { response.writeHead(400, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify({ error: "unsupported_grant_type" })); return; }
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      response.end(JSON.stringify({ [accessField]: accessToken, [refreshField]: refreshToken, expires_in: 3600, token_type: "Bearer" }));
+      // The grant must be expired when the restarted daemon first dispatches,
+      // so this proof can distinguish durable refresh from merely persisting a
+      // still-current access token.
+      response.end(JSON.stringify({ [accessField]: accessToken, [refreshField]: refreshToken, expires_in: 1, token_type: "Bearer" }));
     }); return;
   }
   if (url.pathname === "/openapi.json") {
@@ -111,14 +123,22 @@ try {
   await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
   // The provider has answered at this point; let the callback owner finish its
   // durable Keychain write and state transition before the owner resumes Apply.
+  // A normal owner can press the visible completion control again while it is
+  // still pending; proving that idempotent route is stronger than assuming a
+  // fixed callback-to-Keychain interval on a busy machine.
   await wait(5_000);
-  await observer.cdp.evaluate("document.getElementById('tool-authorization-complete').click()");
-  await eventually(async () => {
+  const authorizationDeadline = Date.now() + 30_000;
+  let authorized = false;
+  let lastAuthorizationMessage = "";
+  while (Date.now() < authorizationDeadline && !authorized) {
+    await observer.cdp.evaluate("document.getElementById('tool-authorization-complete').click()");
+    await wait(1_000);
     const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
-    if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true;
-    if (typeof message === "string" && message.length > 0 && message !== "Saving this change…") throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
-    return false;
-  }, "authorized source did not settle");
+    lastAuthorizationMessage = typeof message === "string" ? message : "";
+    if (lastAuthorizationMessage.includes("Connected. Your agents can use these tools.")) { authorized = true; break; }
+    if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
+  }
+  if (!authorized) throw new Error(`authorized source did not settle: ${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
   const attach = async (agentId, displayName) => {
     await eventually(async () => await observer.cdp.evaluate("JSON.stringify([...document.querySelectorAll('#agent-list li')].map((row) => ({ id: row.querySelector('button')?.dataset.agentId, actions: [...row.querySelectorAll('button')].map((button) => button.dataset.agentAction) })))").then((value) => {
       const agents = JSON.parse(value);
@@ -134,6 +154,21 @@ try {
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, 420_000);
   };
+  // No tool has run yet. Restart with the grant already expired: the next
+  // invocation must refresh the durable grant rather than rely on an in-memory
+  // authorization response.
+  daemon.kill("SIGTERM");
+  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
+  if (daemon.exitCode === null) daemon.kill("SIGKILL");
+  daemon = startDaemon();
+  const afterRestart = await eventually(async () => {
+    const response = await control("/v1/control/status");
+    return response.status === 200 ? JSON.parse(response.body) : undefined;
+  }, "OAuth source did not survive the packaged daemon restart");
+  if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== 1) throw new Error("OAuth source was not available after restart without reauthorization");
+  const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+  await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
+  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
   if (exerciseOpenCode) {
     const before = protectedSourceCalls;
     await attach("opencode", "OpenCode");
@@ -144,19 +179,25 @@ try {
     await attach("pi", "Pi");
     if (protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
   }
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
-  daemon = startDaemon();
-  const afterRestart = await eventually(async () => {
+  if (exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
+  const oauthSourceButton = "#connection-list button[data-connection-name='Browser OAuth source']";
+  await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
+  await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);
+  await eventually(async () => {
+    const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('connection-plan')?.hidden, message: document.getElementById('connection-message')?.textContent })"));
+    if (state.hidden === false) return true;
+    if (typeof state.message === "string" && state.message.length > 0 && state.message !== "Preparing this change…") throw new Error(state.message);
+    return false;
+  }, "Desktop did not render the OAuth-source disconnect review");
+  await observer.cdp.evaluate("document.getElementById('connection-approve').click()");
+  await eventually(async () => await observer.cdp.evaluate("document.getElementById('connection-message')?.textContent?.includes('is ended.')") === true, "Desktop did not complete the OAuth-source disconnect");
+  await eventually(async () => {
     const response = await control("/v1/control/status");
-    return response.status === 200 ? JSON.parse(response.body) : undefined;
-  }, "OAuth source did not survive the packaged daemon restart");
-  if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== 1) throw new Error("OAuth source was not available after restart without reauthorization");
-  for (const [agentId, displayName] of [["opencode", "OpenCode"], ["pi", "Pi"]]) if ((agentId === "opencode" && exerciseOpenCode) || (agentId === "pi" && exercisePi)) {
-    if (!afterRestart.product?.agentAccess?.agents?.some((agent) => agent.agentId === agentId && agent.attached === true)) throw new Error(`${displayName} was not retained after the OAuth source restart`);
-  }
-  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "source-remained-connected", long_keychain_material: "passed", ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), oauth_tool_invocation: "passed" } : {}) }));
+    if (response.status !== 200) return undefined;
+    const snapshot = JSON.parse(response.body);
+    return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
+  }, "OAuth source remained available after the visible disconnect");
+  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed", ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), oauth_tool_invocation: "passed" } : {}) }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
