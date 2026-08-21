@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createServer, type Server, type ServerResponse } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
+import { migrateOwnerDatabase } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { nextAttachmentGeneration } from "../../packages/connect/src/internal/persistence/attachment-store.js";
@@ -112,7 +114,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
     readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
     compileManagedFragment: (_installation, source, surface: ConnectSurfaceV1) => ({
-      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\ntoken_env = "${surface.tokenEnvName}"\n`,
+      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\nmodel = "${surface.modelKey}"\n${surface.toolUrl === undefined ? "" : `tool_url = "${surface.toolUrl}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\n`}token_env = "${surface.tokenEnvName}"\n`,
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
     holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
@@ -253,6 +255,27 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
 });
 
 describe("the one attachment transition", () => {
+  it("migrates a C1 attachment with an existing invocation without losing either durable identity", () => {
+    const database = new DatabaseSync(":memory:");
+    try {
+      database.exec(`CREATE TABLE attachments (
+          attachment_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, generation INTEGER NOT NULL, lifecycle_state TEXT NOT NULL,
+          binary_path TEXT NOT NULL, binary_version TEXT NOT NULL, config_path TEXT NOT NULL, source_digest TEXT NOT NULL,
+          managed_digest TEXT NOT NULL, restore_digest TEXT NOT NULL, restore_bytes TEXT, model_canary TEXT NOT NULL,
+          tool_canary TEXT NOT NULL, plan_id TEXT NOT NULL, plan_digest TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+          CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
+        ) STRICT;
+        CREATE TABLE invocations (invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL) STRICT;`);
+      database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-1", "test-agent", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "a".repeat(64), "b".repeat(64), "a".repeat(64), null, "pass", "pass", "plan-1", "c".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
+      database.prepare("INSERT INTO invocations VALUES (?, ?)").run("invocation-1", "attachment-1");
+
+      expect(migrateOwnerDatabase(database, 13)).toBe(14);
+      expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
+      expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get("invocation-1")).toEqual({ attachment_id: "attachment-1" });
+      expect(() => database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-2", "model-only", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "d".repeat(64), "e".repeat(64), "d".repeat(64), null, "pass", "skipped", "plan-2", "f".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z")).not.toThrow();
+    } finally { database.close(); }
+  });
+
   it("attaches only after this daemon has seen the agent's own model and tool calls", async () => {
     const stage = await world();
     const connect = stage.access();
@@ -272,6 +295,20 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1, lastGeneration: 1 }]);
+  });
+
+  it("attaches a real model surface before any MCP source is chosen, without inventing a tool pass", async () => {
+    const stage = await world();
+    const connect = stage.access();
+
+    const plan = ready(await connect.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    const result = await connect.apply(plan.planId, approval(plan));
+
+    expect(result).toMatchObject({ status: "applied", currentGeneration: 1, verification: { modelCanary: "pass", mcpToolCanary: "not_configured" } });
+    const written = readFileSync(stage.configPath, "utf8");
+    expect(written).toContain('model = "small"');
+    expect(written).not.toContain("tool_url");
+    expect(written).not.toContain("tool_invocation");
   });
 
   it("uses the advertised model intentionally named by its connection", async () => {

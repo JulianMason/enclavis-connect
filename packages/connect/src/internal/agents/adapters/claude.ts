@@ -40,12 +40,15 @@ const ownName = "enclavis-connect";
  * only when this key is there to say they are Connect's to take.
  */
 const markerName = "ENCLAVIS_CONNECT_ATTACHED";
+/** Makes a missing MCP file an explicit model-first configuration, rather
+ * than mistaking a damaged full attachment for a successful one. */
+const toolModeName = "ENCLAVIS_CONNECT_TOOL_MODE";
 /** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
 const helperCommand = `/bin/sh -c 'printf %s "$${connectTokenEnvName}"'`;
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
 const headerValue = `Bearer \${${connectTokenEnvName}}`;
 /** The keys Connect writes, named rather than matched. */
-const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName] as const;
+const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolModeName] as const;
 /**
  * Settings that would send the owner's own credential to Connect, or send Claude
  * Code somewhere else.
@@ -205,18 +208,18 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const value = {
       ...held,
       apiKeyHelper: helperCommand,
-      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: surface.modelKey, [markerName]: "1" },
+      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: surface.modelKey, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp" },
     };
     return {
       bytes: sourceBytes({
         settings: settingsBytes(value, settings),
-        tools: { type: "http", url: surface.toolUrl, headers: { Authorization: headerValue } },
+        tools: surface.toolUrl === undefined ? undefined : { type: "http", url: surface.toolUrl, headers: { Authorization: headerValue } },
       }),
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
         "Sends Claude Code to Connect for models, and names the model you chose.",
-        "Adds a tool server called enclavis-connect, pointing at Connect on this machine.",
+        ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
         "Sets the command Claude Code runs to fetch its pass. It reads the pass from your environment.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
         "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
@@ -358,7 +361,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       return await new Promise<CanaryReportV1>((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
-        const allowedTool = `mcp__${ownName}__${request.surface.toolKey}`;
+        const allowedTool = request.surface.toolKey === undefined ? undefined : `mcp__${ownName}__${request.surface.toolKey}`;
         const child = spawn(
           request.installation.binaryPath,
           // `--bare` is Claude Code's supported minimal session: no plugins,
@@ -366,7 +369,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // files Connect owns are then supplied explicitly, so this remains
           // a real Claude invocation of exactly the model and MCP settings we
           // just wrote.
-          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", ...(kind === "tool" ? ["--allowed-tools", allowedTool] : []), "--print", kind === "tool" ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
+          ["--bare", "--settings", request.installation.configPath, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
@@ -392,18 +395,17 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     const held = sourceFrom(source);
     const settings = parsed(held.settings);
-    if (!record(settings) || held.tools === undefined) return false;
+    if (!record(settings)) return false;
     const env = objectAt(settings, "env");
     if (env === undefined || env[markerName] !== "1") return false;
     // A credential of the owner's own alongside ours would be the one Claude
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
+    if (settings.apiKeyHelper !== helperCommand || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin)) return false;
+    if (env[toolModeName] === "none") return held.tools === undefined;
+    if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
     const headers = record(held.tools.headers) ? held.tools.headers : undefined;
-    return settings.apiKeyHelper === helperCommand
-      && atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin)
-      && held.tools.type === "http"
-      && atOrigin(held.tools.url, modelOrigin)
-      && headers?.Authorization === headerValue;
+    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headers?.Authorization === headerValue;
   };
 
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };

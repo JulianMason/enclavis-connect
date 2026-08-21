@@ -109,9 +109,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     if (!installation.supported) return undefined;
     const modelKey = tomlString(surface.modelKey);
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
-    const toolUrl = tomlString(surface.toolUrl);
+    const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     const tokenEnvName = tomlString(surface.tokenEnvName);
-    if (modelKey === undefined || modelOrigin === undefined || toolUrl === undefined || tokenEnvName === undefined) return undefined;
+    if (modelKey === undefined || modelOrigin === undefined || tokenEnvName === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
     const bytes = writeTomlFragment(source, {
       preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
       tables: [
@@ -122,14 +122,16 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         // that starts. Connect serves it at the same address.
         `wire_api = "responses"`,
         `env_key = ${tokenEnvName}`,
-        "",
-        `[mcp_servers.${ownName}]`,
-        `url = ${toolUrl}`,
-        `bearer_token_env_var = ${tokenEnvName}`,
-        // The owner approved this exact local Connect server as part of the
-        // attachment plan. Codex keeps every other MCP server on the owner's
-        // existing policy while allowing this server's tools to run.
-        `default_tools_approval_mode = "approve"`,
+        ...(toolUrl === undefined ? [] : [
+          "",
+          `[mcp_servers.${ownName}]`,
+          `url = ${toolUrl}`,
+          `bearer_token_env_var = ${tokenEnvName}`,
+          // The owner approved this exact local Connect server as part of the
+          // attachment plan. Codex keeps every other MCP server on the owner's
+          // existing policy while allowing this server's tools to run.
+          `default_tools_approval_mode = "approve"`,
+        ]),
       ],
       ownedTables: ours.tables,
       ownedKeys: ours.keys,
@@ -142,7 +144,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       redactedChanges: [
         "Sends Codex to Connect for models, and names the model you chose.",
         "Adds a model provider called enclavis-connect, pointing at Connect on this machine.",
-        "Adds a tool server called enclavis-connect, pointing at Connect on this machine.",
+        ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
         "Sets your own model lines aside as comments, and puts them back when you detach.",
         "Holds no key. Codex reads its pass from its environment when you start it.",
       ],
@@ -174,7 +176,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
-        const prompt = kind === "tool"
+        const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe it. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
         const child = spawn(
@@ -235,12 +237,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // port the moment it starts.
     const provider = tomlValueAt(source, "model_provider");
     const envKey = tomlValueAt(source, `model_providers.${ownName}.env_key`);
+    const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
     const bearerEnv = tomlValueAt(source, `mcp_servers.${ownName}.bearer_token_env_var`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
-      && tomlUrlAtOrigin(tomlValueAt(source, `mcp_servers.${ownName}.url`), modelOrigin)
       && envKey === tomlString(connectTokenEnvName)
-      && bearerEnv === tomlString(connectTokenEnvName);
+      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
   };
 
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };

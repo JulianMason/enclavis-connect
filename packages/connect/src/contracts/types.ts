@@ -45,6 +45,8 @@ export type RedactedConnectionCommandV1 =
 
 export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string }
+  /** Configure and prove only the connected model surface. */
+  | { readonly kind: "attach_model"; readonly agentId: string }
   | { readonly kind: "repair"; readonly agentId: string }
   | { readonly kind: "detach"; readonly agentId: string };
 
@@ -241,7 +243,9 @@ export interface AuthorizationPendingConnectionResultV1 { readonly schema: "Conn
 export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
 export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendingConnectionResultV1 | RejectedConnectionResultV1;
 
-export interface AgentVerificationV1 { readonly modelCanary: "pass"; readonly mcpToolCanary: "pass" }
+/** What this generation actually proved.  A model-first attachment does not
+ * pretend a tool canary ran: its tool surface is explicitly not configured. */
+export interface AgentVerificationV1 { readonly modelCanary: "pass"; readonly mcpToolCanary: "pass" | "not_configured" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string }
 export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }

@@ -12,7 +12,9 @@ import type { DatabaseSync } from "node:sqlite";
  * says staging, which means a change is in progress and may still be undone.
  */
 export type AttachmentStateV1 = "staging" | "attached" | "detached";
-export type CanaryOutcomeV1 = "pending" | "pass" | "fail";
+/** `skipped` means the owner approved a model-only generation.  It is not a
+ * success for a tool check and must remain distinguishable from `pass`. */
+export type CanaryOutcomeV1 = "pending" | "pass" | "fail" | "skipped";
 
 export interface AttachmentRow {
   readonly attachmentId: string;
@@ -117,7 +119,7 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused an attachment generation outside the safe integer range");
   db.prepare(
     "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at)"
-    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, 'pending', 'pending', ?, ?, ?, ?)",
+    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.attachmentId,
     row.agentId,
@@ -129,6 +131,8 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
     row.managedDigest,
     row.restoreDigest,
     row.restoreBytes ?? null,
+    row.modelCanary,
+    row.toolCanary,
     row.planId,
     row.planDigest,
     at,
@@ -170,9 +174,10 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
   }
 };
 
-/** Turns a staged change into an attachment. Only two passed canaries get here. */
-export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, at: string): void => {
-  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', model_canary = 'pass', tool_canary = 'pass', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(at, attachmentId).changes;
+/** Turns a staged change into an attachment. A model-only generation carries
+ * `skipped`; it never represents that value as a passed tool canary. */
+export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, tool: "pass" | "skipped", at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', model_canary = 'pass', tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
 };
 

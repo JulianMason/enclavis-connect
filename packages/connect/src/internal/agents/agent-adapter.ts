@@ -39,14 +39,19 @@ export interface AgentInstallationV1 {
  */
 export interface ConnectSurfaceV1 {
   readonly modelOrigin: string;
-  readonly toolUrl: string;
   readonly tokenEnvName: string;
   /** The model an agent is pointed at, named as the catalogue names it. */
   readonly modelKey: string;
+  /**
+   * The tool half is absent for a model-first attachment.  An owner can put a
+   * coding agent on their connected models before choosing any tools; the
+   * later tool upgrade is a separate, explicit transition.
+   */
+  readonly toolUrl?: string;
   /** The stable Connect MCP tool that executes the canary operation. */
-  readonly toolKey: "invoke";
+  readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
-  readonly toolInvocation: { readonly address: ResourceAddressV1; readonly catalogueRevision: number };
+  readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number };
 }
 
 /** The whole configuration file as Connect would write it, and what to tell the owner. */

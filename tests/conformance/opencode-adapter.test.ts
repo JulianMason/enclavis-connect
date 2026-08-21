@@ -7,8 +7,20 @@ import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/conne
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", toolUrl: "http://127.0.0.1:43121/mcp", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "small", toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "echo" }, catalogueRevision: 1 } };
+const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
 
 describe("the OpenCode configuration Connect writes", () => {
+  it("writes and removes only its provider for a model-first attachment", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
+    try {
+      const adapter = createOpenCodeAdapter({ home: directory });
+      const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), "{}\n", modelOnlySurface);
+      expect(compiled?.bytes).toContain('"providers"');
+      expect(compiled?.bytes).not.toContain('"mcp"');
+      expect(adapter.holdsConnect(compiled?.bytes, modelOnlySurface.modelOrigin)).toBe(true);
+      expect(adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true })?.bytes).not.toContain('"enclavis-connect"');
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
   it("adds only its provider and MCP server, then removes that exact managed shape", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {

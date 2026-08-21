@@ -185,15 +185,16 @@ CREATE TABLE attachments (
   restore_digest  TEXT    NOT NULL CHECK (length(restore_digest) = 64),
   restore_bytes   TEXT             CHECK (restore_bytes IS NULL OR length(restore_bytes) <= 1048576),
   model_canary    TEXT    NOT NULL CHECK (model_canary IN ('pending', 'pass', 'fail')),
-  tool_canary     TEXT    NOT NULL CHECK (tool_canary IN ('pending', 'pass', 'fail')),
+  tool_canary     TEXT    NOT NULL CHECK (tool_canary IN ('pending', 'pass', 'fail', 'skipped')),
   plan_id         TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
   plan_digest     TEXT    NOT NULL CHECK (length(plan_digest) = 64),
   created_at      TEXT    NOT NULL,
   updated_at      TEXT    NOT NULL,
-  CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
+  CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary IN ('pass', 'skipped')))
 ) STRICT
 `.trim();
 
+const attachmentsModelFirstTable = attachmentsTable.replace("CREATE TABLE attachments (", "CREATE TABLE attachments_v14 ("); // `skipped`: model-first, no tool configured/checked.
 /**
  * `invocations` is the only durable lifecycle for a local operation.  The
  * caller's request id is unique per attachment: reusing it for different
@@ -411,6 +412,19 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ],
   },
   { version: 13, statements: ["CREATE UNIQUE INDEX oauth_operations_state ON oauth_operations (state_sha256) WHERE state_sha256 IS NOT NULL"] },
+  {
+    // Invocations retain attachment identities after detach; replace only the attachment check.
+    version: 14,
+    statements: [
+      attachmentsModelFirstTable,
+      "INSERT INTO attachments_v14 (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at) SELECT attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at FROM attachments",
+      "DROP TABLE attachments",
+      "ALTER TABLE attachments_v14 RENAME TO attachments",
+      "CREATE UNIQUE INDEX attachments_generation ON attachments (agent_id, generation)",
+      "CREATE UNIQUE INDEX attachments_plan ON attachments (plan_id)",
+      "CREATE UNIQUE INDEX attachments_live ON attachments (agent_id) WHERE lifecycle_state <> 'detached'",
+    ],
+  },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -719,9 +733,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   },
   { version: 12, tables: currentTables, indexes: currentIndexes },
   { version: 13, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 14, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
-
-/** Refuses a database whose declared version does not match the schema it holds. */
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
   if (expectation === undefined) throw new Error(`connectd has no schema expectation for version ${version}`);
@@ -760,7 +773,6 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
     .filter((name) => !name.startsWith("sqlite_autoindex_") && !expectedIndexes.has(name));
   if (extra.length !== 0) throw new Error(`connectd database carries indexes outside its schema: ${extra.join(", ")}`);
 };
-
 /**
  * Applies every pending step in order. Returns the version the database now
  * holds. A database ahead of this build is refused rather than downgraded,

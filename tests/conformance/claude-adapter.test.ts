@@ -109,7 +109,7 @@ describe("the Claude Code settings Connect writes", () => {
     const written = halves(fragment?.bytes);
     expect(written.settings?.theme).toBe("dark");
     expect(written.settings?.apiKeyHelper).toBe(helperCommand);
-    expect(written.settings?.env).toEqual({ MY_OWN: "keep me", ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: "small", ENCLAVIS_CONNECT_ATTACHED: "1" });
+    expect(written.settings?.env).toEqual({ MY_OWN: "keep me", ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: "small", ENCLAVIS_CONNECT_ATTACHED: "1", ENCLAVIS_CONNECT_TOOL_MODE: "mcp" });
     expect(written.tools).toEqual({ type: "http", url: surface.toolUrl, headers: { Authorization: headerValue } });
     // Nothing that could stand in for a credential, and no upstream address.
     expect(fragment?.bytes).not.toContain(ownerKey);

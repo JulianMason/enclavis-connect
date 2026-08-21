@@ -63,8 +63,18 @@ const surface: ConnectSurfaceV1 = {
   modelKey: "small",
   toolKey: "echo",
 };
+const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
 
 describe("the Codex configuration Connect writes", () => {
+  it("writes a model-only fragment with no MCP configuration", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const bytes = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
+    expect(bytes).toContain("[model_providers.enclavis-connect]");
+    expect(bytes).not.toContain("[mcp_servers.enclavis-connect]");
+    expect(adapter.holdsConnect(bytes, modelOnlySurface.modelOrigin)).toBe(true);
+    expect(adapter.removeManagedFragment(installation, bytes, { fileExistedBefore: true })?.bytes).toBe("# mine\n");
+  });
   it("adds its own lines and leaves everything the owner wrote", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);
