@@ -205,7 +205,8 @@ export const startControlServer = async ({
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.
-        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token })}\n`);
+        const piExtension = process.env.ENCLAVIS_CONNECT_PI_EXTENSION;
+        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, ...(typeof piExtension === "string" && piExtension.startsWith("/") ? { pi_extension_path: piExtension } : {}) })}\n`);
         res.once("close", () => held.release());
       });
       return;

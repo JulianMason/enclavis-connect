@@ -105,6 +105,9 @@ export interface CanaryReportV1 {
   readonly detail: string;
 }
 
+/** Runtime material that the local daemon, not an agent configuration, owns. */
+export interface AgentLaunchRuntimeV1 { readonly piExtensionPath?: string }
+
 export interface AgentAdapter {
   readonly agentId: string;
   readonly displayName: string;
@@ -173,6 +176,6 @@ export interface AgentAdapter {
    * means the owner's supplied arguments would make a held pass unsafe to
    * hand to the child.
    */
-  launchArguments?(installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined;
+  launchArguments?(installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[], runtime?: AgentLaunchRuntimeV1): readonly string[] | undefined;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }

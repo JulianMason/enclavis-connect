@@ -201,6 +201,7 @@ describe("lifecycle data-directory ownership", () => {
     expect(lifecycleSource).toContain("`${destination}.tmp-${process.pid}`");
     expect(lifecycleSource).toContain("`${path}.tmp-${process.pid}`");
     expect(policySource).toContain('value === "runtime" || value.startsWith(`runtime${sep}`)');
+    expect(policySource).toContain('value === "artifacts" || value.startsWith(`artifacts${sep}`)');
     expect(policySource).toContain("ownershipClaimPattern");
     expect(policySource).toContain("listExistingConnectOwnedDataPaths");
   });
@@ -329,6 +330,17 @@ describe("lifecycle data-directory ownership", () => {
       expect(reinstalled.stderr).toContain("packaged connectd sidecar is missing");
       expect(reinstalled.stderr).not.toContain(refusal);
       expect(readFileSync(join(data, ".connect-owner"), "utf8")).toBe(ownershipMarker);
+    });
+  });
+
+  it("removes nested Connect-owned artifacts rather than leaving an empty data root", async () => {
+    await withDataDirectory(async (data) => {
+      writeFileSync(join(data, ".connect-owner"), ownershipMarker, { mode: 0o600 });
+      mkdirSync(join(data, "artifacts", "sha256"), { recursive: true });
+      writeFileSync(join(data, "artifacts", "sha256", "immutable-output"), "bytes\n", { mode: 0o600 });
+      const removed = await runLifecycle(data, ["uninstall", "--remove"], "nested-artifact-remove");
+      expect(removed.code, removed.stderr).toBe(0);
+      expect(existsSync(data)).toBe(false);
     });
   });
 

@@ -46,7 +46,7 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
             process.exitCode = 1;
           } else {
             const supplied = process.argv.slice(4);
-            const prepared = adapter.launchArguments?.(installation, source, supplied);
+            const prepared = adapter.launchArguments?.(installation, source, supplied, { piExtensionPath: held.pi_extension_path });
             const arguments_ = prepared ?? supplied;
             // An adapter that needs to select its own model must be able to
             // reject an owner-supplied provider/model override.  A pass may
@@ -59,7 +59,7 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
                 stdio: "inherit",
                 // The owner's own environment, because this is the owner's own agent
                 // doing the owner's own work, plus the one thing Connect adds.
-                env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, [connectTokenEnvName]: held.token },
+                env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), [connectTokenEnvName]: held.token },
               });
               handedOver = true;
               child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });

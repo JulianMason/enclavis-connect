@@ -45,6 +45,10 @@ export const isConnectOwnedDataPath = (candidate: string, data = dataDirectory()
   if (!value) return false;
   if (exactOwnedNames.has(value) || ownershipClaimPattern.test(value)) return true;
   if (value === "runtime" || value.startsWith(`runtime${sep}`)) return true;
+  // Immutable agent outputs live under this root.  It is Connect-owned state,
+  // so uninstall must remove it bottom-up rather than leave an empty tree that
+  // makes the next clean install look foreign.
+  if (value === "artifacts" || value.startsWith(`artifacts${sep}`)) return true;
   const socket = relativePath(data, socketPath(data));
   return socket !== undefined && value === socket;
 };

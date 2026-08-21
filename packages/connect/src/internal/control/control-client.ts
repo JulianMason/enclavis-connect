@@ -114,6 +114,7 @@ export const requestGrant = (agentId: string, socketPath = controlSocketPath(), 
 export interface HeldAgentGrant {
   readonly model_origin: string;
   readonly token: string;
+  readonly pi_extension_path?: string;
   release(): void;
 }
 
@@ -134,13 +135,13 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
       if (line < 0) return;
       if (res.statusCode !== 200) { fail(refusal(res.statusCode ?? 0, body)); return; }
       try {
-        const value = JSON.parse(body.slice(0, line)) as { schema?: unknown; model_origin?: unknown; token?: unknown };
-        if (value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token)) throw new Error();
+        const value = JSON.parse(body.slice(0, line)) as { schema?: unknown; model_origin?: unknown; token?: unknown; pi_extension_path?: unknown };
+        if (value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || (value.pi_extension_path !== undefined && (typeof value.pi_extension_path !== "string" || !value.pi_extension_path.startsWith("/")))) throw new Error();
         settled = true;
         // The read timeout goes now. A pass that is meant to outlive a long
         // agent session must not be cut short by a clock meant for an answer.
         req.setTimeout(0);
-        resolve({ model_origin: value.model_origin, token: value.token, release: () => req.destroy() });
+        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), release: () => req.destroy() });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
     // A refusal is one short body with no newline, so it arrives as an end

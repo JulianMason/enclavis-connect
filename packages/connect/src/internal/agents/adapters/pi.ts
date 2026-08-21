@@ -2,8 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -18,7 +17,7 @@ const displayName = "Pi";
 const ownName = "enclavis-connect";
 const provedFrom = [0, 80, 0] as const;
 const provedBelow = [0, 81, 0] as const;
-const bridgePath = (): string => join(dirname(fileURLToPath(import.meta.url)), "../../../runtime/pi-connect-extension.mjs");
+const bridgePath = (runtime?: AgentLaunchRuntimeV1): string => runtime?.piExtensionPath ?? process.env.ENCLAVIS_CONNECT_PI_EXTENSION ?? join(process.cwd(), "packages", "connect", "src", "runtime", "pi-connect-extension.mjs");
 const bridgeEnvironment = (origin: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), ENCLAVIS_CONNECT_MODEL_ORIGIN: origin });
 
 export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }
@@ -103,14 +102,14 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     return originAt(provider.baseUrl, modelOrigin);
   };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => replaceOwnedFile(installation.configPath, bytes, expected);
-  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[], runtime?: AgentLaunchRuntimeV1): readonly string[] | undefined => {
     // Pi permits command-line provider selection.  Letting a user argument win
     // would send the held Connect pass to an arbitrary provider, so the only
     // supported route is its one managed provider/model.
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider="))) return undefined;
     const held = parse(source);
     const modelKey = held !== undefined && record(held.providers) ? ownedProviderShape(held.providers[ownName]) : undefined;
-    return modelKey === undefined ? undefined : ["--extension", bridgePath(), "--model", `${ownName}/${modelKey}`, ...supplied];
+    return modelKey === undefined ? undefined : ["--extension", bridgePath(runtime), "--model", `${ownName}/${modelKey}`, ...supplied];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));

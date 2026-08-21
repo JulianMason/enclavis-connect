@@ -1,4 +1,4 @@
-import { isSea } from "node:sea";
+import { getAsset, isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -49,6 +49,7 @@ const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR" | "PI_CODING_AGE
 };
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
+const installedPiExtensionPath = () => join(runtimeDirectory(), "pi-connect-extension.mjs");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
 // Short-lived installer serialization only; daemon ownership remains the
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
@@ -75,7 +76,7 @@ export const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
@@ -100,6 +101,18 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
   renameSync(temporary, destination);
   writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
+  return true;
+};
+
+/** The Pi bridge is a signed SEA asset, materialized beside its matching sidecar. */
+const installPiExtension = (): boolean => {
+  const source = isSea() ? getAsset("pi-connect-extension.mjs", "utf8") : undefined;
+  if (source === undefined) return false;
+  const destination = installedPiExtensionPath();
+  if (existsSync(destination) && lstatSync(destination).isFile() && readFileSync(destination, "utf8") === source) return false;
+  const temporary = `${destination}.tmp-${process.pid}`;
+  writeFileSync(temporary, source, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, destination);
   return true;
 };
 
@@ -170,10 +183,11 @@ const install = async (socketTimeout = 5_000): Promise<void> => {
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
   const sidecarChanged = await installStableSidecar(sidecar);
+  const piExtensionChanged = installPiExtension();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
-  const changed = sidecarChanged || current !== desired;
+  const changed = sidecarChanged || piExtensionChanged || current !== desired;
   if (!changed) {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
