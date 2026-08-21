@@ -17,16 +17,23 @@ const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
-const exerciseDirectSource = exerciseOpenApi31 || exerciseGraphql;
+const exerciseMcp = process.env.C2_LIVE_MCP === "1";
+const exerciseWebsite = process.env.C2_LIVE_WEBSITE === "1";
+const directScenarioCount = [exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite].filter(Boolean).length;
+const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi;
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
-if (exerciseDirectSource && !exerciseAgents) throw new Error("C2_LIVE_OPENAPI31=1 or C2_LIVE_GRAPHQL=1 requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
-if (exerciseOpenApi31 && exerciseGraphql) throw new Error("choose only one direct source smoke at a time");
+if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
+if (exerciseDirectSource && !exerciseAgents) throw new Error("a direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
 const directSource = exerciseOpenApi31
   ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", expectedToolCount: 1221, schema: "OpenApi31BrowserSmokeV1" }
   : exerciseGraphql
     ? { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", expectedToolCount: 6, schema: "GraphqlBrowserSmokeV1" }
-    : undefined;
+    : exerciseMcp
+      ? { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification", expectedToolCount: 6, schema: "McpBrowserSmokeV1" }
+      : exerciseWebsite
+        ? { protocol: "website", source: "https://example.com", label: "Example governed website", expectedToolCount: 1, schema: "WebsiteBrowserSmokeV1" }
+        : undefined;
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
