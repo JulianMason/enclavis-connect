@@ -112,7 +112,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
     readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
     compileManagedFragment: (_installation, source, surface: ConnectSurfaceV1) => ({
-      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntoken_env = "${surface.tokenEnvName}"\n`,
+      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\ntool_url = "${surface.toolUrl}"\nmodel = "${surface.modelKey}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\ntoken_env = "${surface.tokenEnvName}"\n`,
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
     holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
@@ -156,6 +156,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       const toolUrl = /tool_url = "([^"]+)"/.exec(written)?.[1] ?? "";
       const model = /model = "([^"]+)"/.exec(written)?.[1] ?? "";
       const tool = /tool = "([^"]+)"/.exec(written)?.[1] ?? "";
+      const invocation = /tool_invocation = '([^']+)'/.exec(written)?.[1] ?? "{}";
       const pass = { "content-type": "application/json", authorization: `Bearer ${request.grantToken}` };
       agent.lastPass = request.grantToken;
       // An agent that rewrites its own configuration while proving itself.
@@ -166,7 +167,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
       }
       await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test agent", version: "1.4.0" } } }) });
       const asked = agent.style === "wrong-tool" ? "shout" : tool;
-      const called = await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: asked, arguments: {} } }) });
+      const called = await fetch(toolUrl, { method: "POST", headers: pass, body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: asked, arguments: { ...JSON.parse(invocation), input: {} } } }) });
       return { ran: called.status === 200, detail: `the tool answered ${called.status}` };
     },
   };
@@ -304,18 +305,18 @@ describe("the one attachment transition", () => {
     await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready", agents: [{ installed: true }] });
   });
 
-  it("checks the attach against the name the tool actually answers to", async () => {
-    // Two sources offer a tool called echo, so neither answers to the plain
-    // name any more. An attach that asked the agent for the plain name would
-    // fail against a working agent, a working endpoint and a working tool.
+  it("checks the attach through the stable tool and qualified operation", async () => {
+    // Two sources offer a tool called echo. The agent vocabulary does not grow
+    // or rename: it calls Connect's stable tool with a qualified address.
     const stage = await world({ twinSource: true });
     const connect = stage.access();
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
     const result = await connect.apply(plan.planId, approval(plan));
     expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
-    // The name written into the agent's file is the qualified one, because that
-    // is the only name that reaches this tool.
-    expect(readFileSync(stage.configPath, "utf8")).toContain("tool = \"test-tool-source__echo\"");
+    const written = readFileSync(stage.configPath, "utf8");
+    expect(written).toContain("tool = \"invoke\"");
+    expect(written).toContain('"connectionId":"tools-1"');
+    expect(written).toContain('"operationKey":"echo"');
   });
 
   it("does not attach an agent whose canary says it worked without calling Connect", async () => {

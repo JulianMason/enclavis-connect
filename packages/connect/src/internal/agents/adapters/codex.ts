@@ -175,7 +175,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
         const prompt = kind === "tool"
-          ? `Use the attached Enclavis Connect MCP tool named ${request.surface.toolKey} now. Do not merely describe it. After it returns, reply with the single word ok.`
+          ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe it. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
         const child = spawn(
           request.installation.binaryPath,

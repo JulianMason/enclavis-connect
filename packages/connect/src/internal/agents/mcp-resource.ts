@@ -1,5 +1,5 @@
 import type { Catalogue } from "../../catalogue/index.js";
-import type { ResourceAddressV1, ResourceSummaryV1 } from "../../contracts/types.js";
+import type { ResourceAddressV1 } from "../../contracts/types.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -121,36 +121,6 @@ export const agentToolNames = <T extends ToolAddressed>(items: readonly T[], sou
   return items.map((item, slot) => ({ name: names[slot], item }));
 };
 
-/** How many pages of tools this surface will follow before it says it cannot finish. */
-const mostToolPages = 64;
-
-/**
- * Every connected tool, as one list.
- *
- * A page is not the answer. Naming tools a page at a time would give the same
- * tool a different name depending on which page its twin landed on, and
- * answering with one page would tell an agent that the tools it cannot see do
- * not exist. Both are silent losses, so the pages are followed and joined here
- * and the naming happens once, over all of them.
- *
- * A catalogue that never stops handing out cursors is refused rather than
- * truncated, because a short list an agent believes is complete is worse than
- * an answer that says it failed.
- */
-const everyTool = async (catalogue: Catalogue): Promise<{ readonly items: readonly ResourceSummaryV1[]; readonly authorityRevision: number } | undefined> => {
-  const items: ResourceSummaryV1[] = [];
-  let cursor: string | undefined;
-  let authorityRevision = 0;
-  for (let page = 0; page < mostToolPages; page += 1) {
-    const answer = await catalogue.search({ resourceKind: "tool", ...(cursor === undefined ? {} : { cursor }) });
-    items.push(...answer.items);
-    authorityRevision = answer.authorityRevision;
-    if (answer.nextCursor === null) return { items, authorityRevision };
-    cursor = answer.nextCursor;
-  }
-  return undefined;
-};
-
 const error = (id: unknown, code: number, message: string): McpAnswer =>
   ({ status: 200, value: { jsonrpc: "2.0", id: id ?? null, error: { code, message } } });
 
@@ -161,12 +131,31 @@ const result = (id: unknown, value: Record<string, unknown>): McpAnswer =>
 const toolTrouble = (id: unknown, message: string): McpAnswer =>
   result(id, { content: [{ type: "text", text: message }], isError: true });
 
+/** The deliberately small vocabulary every attached agent learns once. */
+const catalogueTools = [
+  { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
+  { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+  { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
+] as const;
+
+const asAddress = (value: unknown): ResourceAddressV1 | undefined => {
+  const address = asRecord(value);
+  if (address === undefined || address.schema !== "ResourceAddressV1" || !["local", "enclavis"].includes(String(address.authorityId)) || typeof address.connectionId !== "string" || !Number.isSafeInteger(address.connectionGeneration) || !["model", "tool"].includes(String(address.resourceKind)) || typeof address.operationKey !== "string") return undefined;
+  return address as unknown as ResourceAddressV1;
+};
+
+const asRevision = (value: unknown): number | undefined => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined;
+const content = (id: unknown, structuredContent: object, isError = false): McpAnswer =>
+  result(id, { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent, isError });
+
+const parsedOutput = (value: string): Record<string, unknown> | undefined => asRecord((() => { try { return JSON.parse(value) as unknown; } catch { return undefined; } })());
+
 /**
  * `budgetMs` is what is left of the pass the caller sent. Every call this
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -190,58 +179,35 @@ export const answerMcpMessage = async (catalogue: Catalogue, sourceNames: Readon
   if (method === "resources/templates/list") return result(id, { resourceTemplates: [], nextCursor: undefined });
 
   if (method === "tools/list") {
-    const page = await everyTool(catalogue);
-    if (page === undefined) return error(id, -32603, "Connect could not read the whole list of connected tools, so it is not answering with part of it.");
-    const tools = [];
-    for (const { name, item } of agentToolNames(page.items, sourceNames)) {
-      const described = await catalogue.describe(item.address, page.authorityRevision);
-      if (described.status !== "available") continue;
-      tools.push({ name, title: item.label, description: item.description, inputSchema: described.inputSchema });
-    }
-    return result(id, { tools, nextCursor: undefined });
+    return result(id, { tools: catalogueTools, nextCursor: undefined });
   }
 
   if (method === "tools/call") {
     const asked = typeof params.name === "string" ? params.name : undefined;
-    // Arguments that are not an object are refused rather than replaced with
-    // none. A tool called with no arguments may do something broader than the
-    // caller asked for, and the caller would never learn its input was dropped.
-    const input = params.arguments === undefined ? {} : asRecord(params.arguments);
-    if (asked === undefined) return error(id, -32602, "Name the tool to call.");
-    if (input === undefined) return error(id, -32602, "The arguments must be an object.");
-    const page = await everyTool(catalogue);
-    if (page === undefined) return error(id, -32603, "Connect could not read the whole list of connected tools, so it cannot say which one this is.");
-    const found = agentToolNames(page.items, sourceNames).find((one) => one.name === asked);
-    if (found === undefined) return error(id, -32602, `No connected tool is named ${asked}.`);
-    const address: ResourceAddressV1 = found.item.address;
-    const outcome = await catalogue.invoke({
-      schema: "InvocationRequestV1",
-      // The agent's own identifier for this call, where it gave one. Two calls
-      // with the same identifier and the same content are the same call.
-      clientRequestId: typeof id === "string" || typeof id === "number" ? `mcp-${String(id)}` : "mcp",
-      attachmentId,
-      address,
-      catalogueRevision: page.authorityRevision,
-      input,
-    }, budgetMs);
-    if (outcome.status === "completed") {
-      if (outcome.output.kind !== "inline_json") return toolTrouble(id, "The tool answered with something too large to return here.");
-      const answered = asRecord(JSON.parse(outcome.output.canonicalJson));
-      // What the source said is passed on as it said it.
-      return answered === undefined ? toolTrouble(id, "The tool answered with something this address cannot pass on.") : result(id, answered);
+    const arguments_ = params.arguments === undefined ? {} : asRecord(params.arguments);
+    if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
+    if (arguments_ === undefined) return error(id, -32602, "The arguments must be an object.");
+    if (asked === "search") {
+      const text = arguments_.text;
+      const resourceKind = arguments_.resourceKind;
+      const cursor = arguments_.cursor;
+      if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
+      return content(id, await catalogue.search({ ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" ? { cursor } : {}) }));
     }
-    if (outcome.status === "effect_unknown") {
-      // The most dangerous answer to get wrong. An agent told "failed" will try
-      // again, and the tool may have already done what it was asked.
-      return toolTrouble(id, "The call was sent and the answer was lost. It may have run. Check before asking again.");
-    }
-    // Nothing here waits for the owner yet. When it does, this is where the
-    // agent learns it is waiting rather than being told the call failed.
-    if (outcome.status === "continuation") return toolTrouble(id, "This call is waiting for the owner to decide in Connect.");
-    if (outcome.reason === "permission_denied") return error(id, -32001, outcome.message);
-    if (outcome.reason === "stale_address") return error(id, -32002, `${outcome.message} Ask for the tool list again.`);
-    if (outcome.reason === "invalid_request") return error(id, -32602, outcome.message);
-    return toolTrouble(id, outcome.message);
+    const address = asAddress(arguments_.address);
+    const catalogueRevision = asRevision(arguments_.catalogueRevision);
+    if (address === undefined || catalogueRevision === undefined) return error(id, -32602, "Name an authority-qualified address and its catalogue revision.");
+    if (asked === "describe") return content(id, await catalogue.describe(address, catalogueRevision));
+    if (asked !== "invoke") return error(id, -32602, `No Connect tool is named ${asked}.`);
+    const input = arguments_.input === undefined ? {} : asRecord(arguments_.input);
+    const clientRequestId = arguments_.clientRequestId;
+    if (input === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
+    const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, address, catalogueRevision, input }, budgetMs);
+    if (outcome.status !== "completed") return content(id, outcome, true);
+    if (outcome.output.kind !== "inline_json") return toolTrouble(id, "The operation returned an artifact that this C2 foundation cannot yet deliver through MCP.");
+    const output = parsedOutput(outcome.output.canonicalJson);
+    if (output === undefined) return toolTrouble(id, "The operation returned a result Connect cannot safely represent.");
+    return content(id, { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output });
   }
 
   return error(id, -32601, `Connect does not answer ${method}.`);

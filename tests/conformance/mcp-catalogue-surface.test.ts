@@ -1,0 +1,48 @@
+import { describe, expect, it, vi } from "vitest";
+import { answerMcpMessage } from "../../packages/connect/src/internal/agents/mcp-resource.js";
+import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
+import type { ResourceAddressV1 } from "../../packages/connect/src/contracts/types.js";
+
+const address: ResourceAddressV1 = {
+  schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool",
+  connectionId: "source-a", connectionGeneration: 4, operationKey: "echo",
+};
+
+const catalogue = (): Catalogue => ({
+  search: vi.fn(async () => ({ schema: "SearchPageV1", status: "ready", authorityRevision: 9, nextCursor: null, items: [{ address, label: "Echo", description: "Returns the supplied text" }] })),
+  describe: vi.fn(async () => ({ schema: "ResourceDescriptionV1", status: "available", address, label: "Echo", description: "Returns the supplied text", inputSchema: { type: "object" }, outputSchema: {} })),
+  invoke: vi.fn(async () => ({ schema: "InvocationResultV1", status: "completed", invocationId: "invoke-1", output: { kind: "inline_json", canonicalJson: '{"content":[{"type":"text","text":"ok"}]}', sha256: "a".repeat(64), mediaType: "application/json", size: 42 } })),
+  resume: vi.fn(),
+});
+
+const call = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+const toolResult = (answer: Awaited<ReturnType<typeof answerMcpMessage>>): Record<string, unknown> => {
+  if (answer.value === undefined || typeof answer.value !== "object") throw new Error("MCP did not answer");
+  const result = (answer.value as { result?: unknown }).result;
+  if (typeof result !== "object" || result === null) throw new Error("MCP did not return a tool result");
+  return result as Record<string, unknown>;
+};
+
+describe("the fixed Connect MCP catalogue surface", () => {
+  it("lists only stable search, describe and invoke tools, then resolves one qualified operation through them", async () => {
+    const owner = catalogue();
+
+    const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke"]);
+    expect(owner.search).not.toHaveBeenCalled();
+    expect(owner.describe).not.toHaveBeenCalled();
+
+    const searched = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(2, "search", { text: "echo", resourceKind: "tool" })));
+    expect(owner.search).toHaveBeenCalledWith({ text: "echo", resourceKind: "tool" });
+    expect(searched.structuredContent).toMatchObject({ authorityRevision: 9, items: [{ address }] });
+
+    const described = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(3, "describe", { address, catalogueRevision: 9 })));
+    expect(owner.describe).toHaveBeenCalledWith(address, 9);
+    expect(described.structuredContent).toMatchObject({ status: "available", address });
+
+    const invoked = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(4, "invoke", { clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } })));
+    expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
+    expect(invoked.structuredContent).toMatchObject({ status: "completed", invocationId: "invoke-1", output: { content: [{ text: "ok" }] } });
+  });
+});

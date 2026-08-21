@@ -1,3 +1,5 @@
+import type { ResourceAddressV1 } from "../../contracts/types.js";
+
 /**
  * What Connect needs to know about one kind of agent.
  *
@@ -41,8 +43,10 @@ export interface ConnectSurfaceV1 {
   readonly tokenEnvName: string;
   /** The model an agent is pointed at, named as the catalogue names it. */
   readonly modelKey: string;
-  /** The tool the canary calls, named as the catalogue names it. */
-  readonly toolKey: string;
+  /** The stable Connect MCP tool that executes the canary operation. */
+  readonly toolKey: "invoke";
+  /** The exact qualified operation the canary may invoke through that stable tool. */
+  readonly toolInvocation: { readonly address: ResourceAddressV1; readonly catalogueRevision: number };
 }
 
 /** The whole configuration file as Connect would write it, and what to tell the owner. */

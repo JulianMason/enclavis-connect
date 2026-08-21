@@ -366,7 +366,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // files Connect owns are then supplied explicitly, so this remains
           // a real Claude invocation of exactly the model and MCP settings we
           // just wrote.
-          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", ...(kind === "tool" ? ["--allowed-tools", allowedTool] : []), "--print", kind === "tool" ? `Use the attached Enclavis Connect MCP tool named ${request.surface.toolKey} now. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
+          ["--bare", "--settings", request.installation.configPath, "--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", ...(kind === "tool" ? ["--allowed-tools", allowedTool] : []), "--print", kind === "tool" ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
