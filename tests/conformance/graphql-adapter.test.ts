@@ -20,12 +20,13 @@ const schema = {
 describe("the GraphQL protocol adapter", () => {
   it("captures introspection as bounded operations and invokes the stored query recipe", async () => {
     const calls: Array<{ readonly query: string; readonly variables: Record<string, unknown>; readonly authorization: string }> = [];
+    const introspections: string[] = [];
     const server: Server = createServer((request, response) => {
       void (async () => {
         let body = "";
         for await (const chunk of request) body += String(chunk);
         const input = JSON.parse(body) as { query?: string; variables?: Record<string, unknown> };
-        if (input.query?.includes("__schema")) { response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(schema)); return; }
+        if (input.query?.includes("__schema")) { introspections.push(input.query); response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(schema)); return; }
         calls.push({ query: String(input.query), variables: input.variables ?? {}, authorization: String(request.headers.authorization ?? "") });
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { pet: { id: "cat", name: "Paws" } } }));
       })();
@@ -38,6 +39,7 @@ describe("the GraphQL protocol adapter", () => {
       const adapter = createGraphqlProtocolAdapter();
       const discovered = await adapter.discoverTools(endpoint, "graphql-owner-key");
       expect(discovered?.tools.map((tool) => tool.operationKey)).toEqual(["query.pet", "mutation.renamePet"]);
+      expect(introspections[0]?.match(/ofType/g)?.length).toBe(4);
       const pet = discovered?.tools.find((tool) => tool.operationKey === "query.pet");
       await expect(adapter.callTool?.(endpoint, "graphql-owner-key", "query.pet", pet?.deliveryRecipe, { id: "cat" })).resolves.toEqual({ outcome: "answered", result: { pet: { id: "cat", name: "Paws" } } });
       expect(calls).toEqual([{ query: "query Pet($id: ID!) { pet(id: $id) { id name } }", variables: { id: "cat" }, authorization: "Bearer graphql-owner-key" }]);

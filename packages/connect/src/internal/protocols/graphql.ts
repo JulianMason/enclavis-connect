@@ -101,7 +101,10 @@ const recipe = (value: string | undefined, operationKey: string): GraphqlDeliver
   return parsed as unknown as GraphqlDeliveryRecipeV1;
 };
 
-const introspection = `query EnclavisConnectIntrospection { __schema { queryType { name } mutationType { name } types { kind name fields { name description args { name type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }`;
+// Two `ofType` levels cover the usual nullable/list shapes while staying below
+// common public GraphQL depth limits. An unknown deeper wrapper remains an
+// honest opaque type rather than making the whole source non-ready.
+const introspection = `query EnclavisConnectIntrospection { __schema { queryType { name } mutationType { name } types { kind name fields { name description args { name type { kind name ofType { kind name ofType { kind name } } } } type { kind name ofType { kind name ofType { kind name } } } } } } }`;
 
 const fetchSchema = async (source: string, secret: string | undefined): Promise<Record<string, unknown> | undefined> => {
   if (secret !== undefined && !mayCarryCredential(source)) return undefined;
