@@ -118,6 +118,14 @@ const rowsForLabel = (label) => {
     return database.prepare("SELECT artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, sha256, media_type, size FROM artifacts WHERE label = ? ORDER BY version ASC").all(label);
   } finally { database.close(); }
 };
+const catalogueTargetFor = (label) => {
+  const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+  try {
+    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1 ORDER BY tool_catalogue.operation_key LIMIT 1").get(label);
+    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.revision };
+  } finally { database.close(); }
+};
 const artifactResponse = async (grant, artifactId) => {
   const target = new URL(`/artifacts/${artifactId}`, grant.model_origin);
   return requestText({
@@ -151,20 +159,20 @@ const piArtifactCommand = async (tool, prompt) => {
     child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
-const piCatalogueCommand = async (prompt) => {
+const piCatalogueCommand = async (tool, prompt) => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
   return new Promise((resolve, reject) => {
     let output = ""; let errors = ""; let settled = false;
-    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", "enclavis_connect_search,enclavis_connect_describe,enclavis_connect_invoke", "--mode", "json", "--print", prompt], {
+    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
       cwd: staging,
       env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("Pi did not finish its catalogue session within three minutes")); }, 180_000);
+    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} catalogue session within three minutes`)); }, 180_000);
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
-    child.once("error", () => finish(reject, new Error("Pi would not start its catalogue session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi catalogue session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} catalogue session`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const openCodeHumanCommand = async () => {
@@ -322,8 +330,16 @@ try {
   }
   if (exercisePiCatalogue) {
     if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
-    const transcript = await piCatalogueCommand(`Use exactly these Enclavis Connect tools in order: first enclavis_connect_search to search connected tools for ${JSON.stringify(directSource.label)}, then enclavis_connect_describe for one returned harmless tool address and its catalogue revision, then enclavis_connect_invoke for that same harmless tool with its required empty input. Do not use any other tool. Finish only after all three have returned.`);
-    for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
+    const target = catalogueTargetFor(directSource.label);
+    const sessions = [
+      ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(directSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
+      ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
+      ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: {} })}. Do not use another tool. After it returns, reply only with ok.`],
+    ];
+    for (const [tool, prompt] of sessions) {
+      const transcript = await piCatalogueCommand(tool, prompt);
+      if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
+    }
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
