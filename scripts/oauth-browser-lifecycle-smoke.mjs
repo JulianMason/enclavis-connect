@@ -11,6 +11,10 @@ const root = new URL("..", import.meta.url).pathname;
 const staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
+const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
+const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
+const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
+const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
 const accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
 const accessField = ["access", "_token"].join("");
@@ -47,7 +51,7 @@ if (!providerAddress || typeof providerAddress === "string") throw new Error("OA
 const origin = `http://127.0.0.1:${providerAddress.port}`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -66,6 +70,21 @@ try {
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
+  if (exerciseOpenCode) {
+    await observer.cdp.evaluate(`(() => {
+      const set = (id, value) => { document.getElementById(id).value = value; };
+      set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
+      document.getElementById("model-review").click();
+    })()`);
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "browser did not render the model review");
+    await observer.cdp.evaluate("document.getElementById('model-approve').click()");
+    await eventually(async () => {
+      const message = await observer.cdp.evaluate("document.getElementById('model-message')?.textContent");
+      if (typeof message === "string" && message.includes("Connected.")) return true;
+      if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
+      return false;
+    }, "local model did not settle through Desktop", 90_000);
+  }
   await observer.cdp.evaluate(`(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("tool-protocol", "openapi"); set("tool-source", ${JSON.stringify(`${origin}/openapi.json`)}); set("tool-name", "Browser OAuth source");
@@ -98,6 +117,22 @@ try {
     if (typeof message === "string" && message.length > 0 && message !== "Saving this change…") throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
     return false;
   }, "authorized source did not settle");
+  if (exerciseOpenCode) {
+    await eventually(async () => await observer.cdp.evaluate("JSON.stringify([...document.querySelectorAll('#agent-list li')].map((row) => ({ id: row.querySelector('button')?.dataset.agentId, actions: [...row.querySelectorAll('button')].map((button) => button.dataset.agentAction) })))").then((value) => {
+      const agents = JSON.parse(value);
+      return agents.some((agent) => agent.id === "opencode" && agent.actions.includes("attach"));
+    }), "OpenCode was not available to attach");
+    await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=\"opencode\"][data-agent-action=\"attach\"]')?.click()");
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "browser did not render the OpenCode review");
+    await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
+    await eventually(async () => {
+      const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
+      if (typeof message === "string" && message.includes("OpenCode is connected.")) return true;
+      if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+      return false;
+    }, "OpenCode did not complete its real model and tool canaries", 420_000);
+    if (!protectedSourceSeen) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+  }
   daemon.kill("SIGTERM");
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
@@ -107,7 +142,8 @@ try {
     return response.status === 200 ? JSON.parse(response.body) : undefined;
   }, "OAuth source did not survive the packaged daemon restart");
   if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== 1) throw new Error("OAuth source was not available after restart without reauthorization");
-  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "source-remained-connected", long_keychain_material: "passed" }));
+  if (exerciseOpenCode && !afterRestart.product?.agentAccess?.agents?.some((agent) => agent.agentId === "opencode" && agent.attached === true)) throw new Error("OpenCode was not retained after the OAuth source restart");
+  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "source-remained-connected", long_keychain_material: "passed", ...(exerciseOpenCode ? { local_model: localModelName, attached_agent: "OpenCode", oauth_tool_invocation: "passed" } : {}) }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
