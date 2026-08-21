@@ -136,7 +136,7 @@ const artifact = (suffix) => {
 // fabricated HOME. Connect data and both native-agent configurations remain
 // under this run's disposable root; HOME is only the session identity needed
 // by the unique, temporary packaged service and OS credential store.
-const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config, OPENCODE_CONFIG: join(state.paths.data, "agent-homes", "opencode", "opencode.json") };
+const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config, PI_CODING_AGENT_DIR: join(state.paths.data, "agent-homes", "pi"), OPENCODE_CONFIG: join(state.paths.data, "agent-homes", "opencode", "opencode.json") };
 // A C1 native-agent run must be a new human-like session, not a child of this
 // delivery orchestration conversation.  The installed CLI supplies Connect's
 // short-lived grant itself; these inherited control-plane variables would
