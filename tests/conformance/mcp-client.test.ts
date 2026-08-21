@@ -105,6 +105,26 @@ describe("the outbound tool source reader", () => {
     } finally { await server.close(); }
   });
 
+  it("accepts a complete source with more than 3,300 operations rather than truncating its catalogue", async () => {
+    const perPage = 50;
+    const count = 3_301;
+    const server = await upstream((message, response) => {
+      if (message.method === "initialize") { sendJson(response, { jsonrpc: "2.0", id: message.id, result: opening }); return; }
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const cursor = ((message.params ?? {}) as { cursor?: string }).cursor;
+      const page = cursor === undefined ? 0 : Number(cursor);
+      const start = page * perPage;
+      const tools = Array.from({ length: Math.min(perPage, count - start) }, (_, index) => ({ ...echoTool, name: `operation-${String(start + index).padStart(4, "0")}` }));
+      sendJson(response, { jsonrpc: "2.0", id: message.id, result: { tools, ...(start + tools.length >= count ? {} : { nextCursor: String(page + 1) }) } });
+    });
+    try {
+      const found = await createHttpToolSourceProbe().discoverTools(server.origin, undefined);
+      expect(found?.tools).toHaveLength(count);
+      expect(found?.tools[0]?.operationKey).toBe("operation-0000");
+      expect(found?.tools.at(-1)?.operationKey).toBe("operation-3300");
+    } finally { await server.close(); }
+  });
+
   it("refuses a server that is not one of these, and one that rejects the key", async () => {
     const wrong = await upstream((_message, response) => { sendJson(response, { object: "list", data: [{ id: "a model, not a tool source" }] }); });
     const refusing = await upstream((_message, response) => { response.writeHead(401, { "content-type": "application/json" }); response.end(JSON.stringify({ error: "unauthorized" })); });
@@ -137,7 +157,7 @@ describe("the outbound tool source reader", () => {
     try {
       await expect(createHttpToolSourceProbe().discoverTools(server.origin, undefined)).resolves.toBeUndefined();
       // It stopped asking rather than reading for ever.
-      expect(server.seen.filter((call) => call.method === "tools/list").length).toBe(8);
+      expect(server.seen.filter((call) => call.method === "tools/list").length).toBe(128);
     } finally { await server.close(); }
   });
 });

@@ -52,12 +52,13 @@ const clientProtocolVersion = "2025-06-18";
 const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 const callTimeoutMs = 15_000;
 const maximumAnswerBytes = 1024 * 1024;
-const maximumTools = 256;
+/** C2's reconciled source set needs thousands of operations, never a prefix. */
+const maximumTools = 4_096;
 const maximumOperationKeyLength = 256;
 const maximumLabelLength = 128;
 const maximumDescriptionLength = 2048;
 const maximumSchemaLength = 65536;
-const maximumPages = 8;
+const maximumPages = 128;
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
