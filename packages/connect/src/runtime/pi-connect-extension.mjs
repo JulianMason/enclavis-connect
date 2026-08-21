@@ -1,4 +1,5 @@
 import { Type } from "typebox";
+import { randomUUID } from "node:crypto";
 
 /*
  * Pi intentionally does not implement MCP itself.  This small, shipped Pi
@@ -49,8 +50,17 @@ const answer = async (name, arguments_, signal) => {
   await ready(signal);
   const result = await request("tools/call", { name, arguments: arguments_ }, signal);
   const text = result?.content?.find?.((item) => item?.type === "text")?.text;
+  if (result?.isError === true) throw new Error(typeof text === "string" ? text : "Connect could not complete the tool request.");
   return { content: [{ type: "text", text: typeof text === "string" ? text : JSON.stringify(result) }], details: {} };
 };
+
+const invocationArguments = (parameters) => ({
+  ...parameters,
+  // MCP request ids restart when Pi starts.  An invocation identity must not:
+  // a later Pi run must be a new operation, never a replay of another
+  // agent's `mcp-2`.  A caller-provided id still owns retry identity.
+  clientRequestId: typeof parameters.clientRequestId === "string" && parameters.clientRequestId.length > 0 ? parameters.clientRequestId : `pi-${randomUUID()}`,
+});
 
 const address = Type.Object({
   schema: Type.Literal("ResourceAddressV1"),
@@ -82,6 +92,6 @@ export default function (pi) {
     label: "Invoke Enclavis Connect resource",
     description: "Invoke one qualified Enclavis Connect operation at the revision returned by search.",
     parameters: Type.Object({ address, catalogueRevision: Type.Integer({ minimum: 0 }), clientRequestId: Type.Optional(Type.String()), input: Type.Optional(Type.Record(Type.String(), Type.Unknown())) }),
-    execute: (_id, parameters, signal) => answer("invoke", parameters, signal),
+    execute: (_id, parameters, signal) => answer("invoke", invocationArguments(parameters), signal),
   });
 }
