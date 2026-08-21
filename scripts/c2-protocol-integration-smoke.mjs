@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
@@ -65,6 +66,32 @@ const startDaemon = () => {
 let daemon = startDaemon();
 const control = (path, method = "GET") => requestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const controlJson = async (path, method = "GET") => { const response = await control(path, method); if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`); return JSON.parse(response.body); };
+const catalogueTargetFor = (label) => {
+  const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+  try {
+    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1 ORDER BY tool_catalogue.operation_key LIMIT 1").get(label);
+    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.revision };
+  } finally { database.close(); }
+};
+const piCatalogueCommand = async (tool, prompt) => {
+  const grant = await controlJson("/v1/control/grants?agent=pi", "POST");
+  return await new Promise((resolve, reject) => {
+    let output = ""; let errors = ""; let settled = false;
+    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${modelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
+      cwd: staging,
+      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timer); action(value); } };
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} custom-manifest session within three minutes`)); }, 180_000);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
+    child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
+    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} custom-manifest session`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} custom-manifest session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  });
+};
 const restartDaemon = async (message) => {
   daemon.kill("SIGTERM");
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
@@ -103,6 +130,19 @@ try {
   await attach("pi", "Pi");
   await attach("opencode", "OpenCode");
   for (const source of sources.slice(1)) await addSource(source);
+  const customSource = sources.find((source) => source.evidenceProtocol === "custom" || source.protocol === "custom");
+  if (customSource === undefined) throw new Error("C2 protocol integration has no custom-manifest source");
+  const customTarget = catalogueTargetFor(customSource.label);
+  const customSessions = [
+    ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(customSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
+    ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(customTarget)}. Do not use another tool. After it returns, reply only with ok.`],
+    ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...customTarget, input: {} })}. Do not use another tool. After it returns, reply only with ok.`],
+  ];
+  for (const [tool, prompt] of customSessions) {
+    const transcript = await piCatalogueCommand(tool, prompt);
+    if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} for the custom-manifest source`);
+    evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against local portable custom manifest`, stdout: { protocol: "custom", source: customSource.source, tool, transcript } });
+  }
   const inventory = (status) => ({ sourceCount: status.product?.connections?.toolSources?.length, toolCount: status.product?.catalogue?.toolCount, attachedAgentCount: status.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length });
   const beforeRestart = await controlJson("/v1/control/status");
   if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 2) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
@@ -112,7 +152,7 @@ try {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("2 attached agents")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", custom_manifest_agent_journey: "Pi searched, described, and invoked the local portable-manifest readiness operation", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
