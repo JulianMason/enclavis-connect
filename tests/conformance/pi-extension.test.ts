@@ -30,12 +30,20 @@ describe("the Pi Connect extension", () => {
     const tools: Array<{ readonly name: string; readonly execute: (_id: string, parameters: Record<string, unknown>) => Promise<unknown> }> = [];
     extension({ registerTool: (tool: { readonly name: string; readonly execute: (_id: string, parameters: Record<string, unknown>) => Promise<unknown> }) => tools.push(tool) });
 
+    expect(tools.map((tool) => tool.name)).toEqual([
+      "enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke",
+      "enclavis_connect_artifact_create", "enclavis_connect_artifact_show",
+      "enclavis_connect_artifact_update", "enclavis_connect_artifact_delete",
+    ]);
+
     await tools.find((tool) => tool.name === "enclavis_connect_invoke")?.execute("call-1", { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "whoami" }, catalogueRevision: 1, input: {} });
 
     expect(calls).toHaveLength(2);
     expect(calls[1]).toMatchObject({ method: "tools/call", params: { name: "invoke" } });
     const arguments_ = (calls[1].params.arguments as Record<string, unknown>);
     expect(arguments_.clientRequestId).toMatch(/^pi-[0-9a-f-]{36}$/);
+    await tools.find((tool) => tool.name === "enclavis_connect_artifact_create")?.execute("artifact-1", { content: "first version", label: "Pi artifact" });
+    expect(calls.at(-1)).toMatchObject({ method: "tools/call", params: { name: "artifact_create", arguments: { content: "first version", label: "Pi artifact" } } });
     rejectTool = true;
     await expect(tools.find((tool) => tool.name === "enclavis_connect_invoke")?.execute("call-1", { address: {}, catalogueRevision: 1 })).rejects.toThrow("the invocation failed");
   });

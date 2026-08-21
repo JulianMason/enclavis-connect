@@ -94,4 +94,32 @@ export default function (pi) {
     parameters: Type.Object({ address, catalogueRevision: Type.Integer({ minimum: 0 }), clientRequestId: Type.Optional(Type.String()), input: Type.Optional(Type.Record(Type.String(), Type.Unknown())) }),
     execute: (_id, parameters, signal) => answer("invoke", invocationArguments(parameters), signal),
   });
+  pi.registerTool({
+    name: "enclavis_connect_artifact_create",
+    label: "Create Enclavis Connect artifact",
+    description: "Create an immutable text, JSON, or base64 binary artifact owned by Enclavis Connect.",
+    parameters: Type.Object({ content: Type.Optional(Type.String()), contentBase64: Type.Optional(Type.String()), mediaType: Type.Optional(Type.String()), label: Type.Optional(Type.String()) }),
+    execute: (_id, parameters, signal) => answer("artifact_create", parameters, signal),
+  });
+  pi.registerTool({
+    name: "enclavis_connect_artifact_show",
+    label: "Show Enclavis Connect artifact",
+    description: "Show an artifact's immutable metadata and authenticated local delivery link.",
+    parameters: Type.Object({ artifactId: Type.String() }),
+    execute: (_id, parameters, signal) => answer("artifact_show", parameters, signal),
+  });
+  pi.registerTool({
+    name: "enclavis_connect_artifact_update",
+    label: "Update Enclavis Connect artifact",
+    description: "Create the next immutable version of an Enclavis Connect artifact.",
+    parameters: Type.Object({ artifactId: Type.String(), content: Type.Optional(Type.String()), contentBase64: Type.Optional(Type.String()), mediaType: Type.Optional(Type.String()), label: Type.Optional(Type.String()) }),
+    execute: (_id, parameters, signal) => answer("artifact_update", parameters, signal),
+  });
+  pi.registerTool({
+    name: "enclavis_connect_artifact_delete",
+    label: "Tombstone Enclavis Connect artifact",
+    description: "Tombstone an artifact so Connect no longer delivers its bytes.",
+    parameters: Type.Object({ artifactId: Type.String() }),
+    execute: (_id, parameters, signal) => answer("artifact_delete", parameters, signal),
+  });
 }
