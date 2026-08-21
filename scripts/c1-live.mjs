@@ -17,10 +17,10 @@ const inventoryPath = argument("--inventory") ?? join(root, "artifacts", "releas
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const fail = (message) => { throw new Error(`C1-LIVE ${message}`); };
 const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is missing`); return path; };
-const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:9601/v1";
-const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE ?? join(homedir(), ".config", "opencode-go", "luna.key");
-const modelProvider = process.env.C1_LIVE_MODEL_PROVIDER ?? "opencode";
-const modelName = process.env.C1_LIVE_MODEL_NAME ?? "Zen model";
+const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT;
+const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE;
+const modelProvider = process.env.C1_LIVE_MODEL_PROVIDER;
+const modelName = process.env.C1_LIVE_MODEL_NAME;
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
 const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
 const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
@@ -216,6 +216,7 @@ const install = async () => {
 };
 
 const modelConnection = async () => {
+  if (!modelEndpoint || !modelKeyPath || !modelProvider || !modelName) fail("requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_KEY_FILE, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME");
   if (!existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
   const key = readFileSync(modelKeyPath, "utf8").trim(); if (key.length === 0) fail("C1 model credential is empty");
   return useDesktop(async (observer) => {
