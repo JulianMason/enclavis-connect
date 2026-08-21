@@ -47,7 +47,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -247,5 +247,36 @@ describe("the connections panel", () => {
     settle({ schema: "ConnectionResultV1", status: "applied", planId: "plan-2", planDigest: "b".repeat(64), currentGeneration: 2, currentStateDigest: "c".repeat(64) });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(nodes.get("#connection-message")!.textContent).toContain("Ollama is ended");
+  });
+
+  it("sends the protocol the owner selected instead of silently treating every source as MCP", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-tool", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["add tool source Pet API"] } };
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#tool-protocol")!.value = "openapi";
+    nodes.get("#tool-source")!.value = "https://api.example/openapi.json";
+    nodes.get("#tool-name")!.value = "Pet API";
+    nodes.get("#tool-key")!.value = "owner-key";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({
+      command: {
+        kind: "add_tool_source",
+        protocol: "openapi",
+        source: "https://api.example/openapi.json",
+        label: "Pet API",
+        credential: { kind: "api_key", value: "owner-key" },
+      },
+    });
   });
 });

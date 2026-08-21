@@ -280,7 +280,7 @@ connectPanel({
 
 connectPanel({
   name: "tool",
-  draft: () => ({ kind: "add_tool_source", protocol: "mcp", source: value("#tool-source").trim(), ...named("#tool-name") }),
+  draft: () => ({ kind: "add_tool_source", protocol: value("#tool-protocol"), source: value("#tool-source").trim(), ...named("#tool-name") }),
   success: "Connected. Your agents can use these tools.",
 });
 

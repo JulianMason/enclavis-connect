@@ -55,8 +55,16 @@
       </section>
       <section class="connect-tools" aria-label="Connect a tool source">
         <h2>Connect a tool source</h2>
-        <p class="hint">Point Connect at an MCP server. Your key is kept in the macOS keychain on this machine. Connect reads the list of tools the server offers, and shows you the exact change before anything is saved.</p>
+        <p class="hint">Choose the kind of tool source, then give Connect its address. Your key is kept in the macOS keychain on this machine. Connect reads the complete list of tools the source offers, and shows you the exact change before anything is saved.</p>
         <form id="add-tool" autocomplete="off">
+          <label>Kind<select id="tool-protocol">
+            <option value="mcp">MCP server</option>
+            <option value="openapi">OpenAPI 3.0 or 3.1</option>
+            <option value="graphql">GraphQL</option>
+            <option value="discovery">Google Discovery</option>
+            <option value="website">Governed website (public read-only)</option>
+            <option value="custom">Portable custom manifest</option>
+          </select></label>
           <label>Address<input id="tool-source" type="text" required="" placeholder="http://127.0.0.1:9000/mcp" maxlength="2048"></label>
           <label>Name<span class="optional">optional</span><input id="tool-name" type="text" maxlength="128"></label>
           <label>API key<span class="optional">optional</span><input id="tool-key" type="password" maxlength="4096"></label>
