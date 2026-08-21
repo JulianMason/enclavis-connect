@@ -357,7 +357,11 @@ export const createLocalAgentAccess = ({
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so this tells it, exactly as a detach does.
-      const removal = adapter.removeManagedFragment(installation, current, { fileExistedBefore: row.sourceDigest !== sourceDigest(undefined) });
+      const removal = adapter.removeManagedFragment(installation, current, {
+        fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
+        restoreBytes: row.restoreBytes,
+        sourceMatchesManaged: sourceDigest(current) === row.managedDigest,
+      });
       if (removal === undefined || sourceDigest(removal.bytes) !== row.restoreDigest) return "changed";
     }
     // The bytes just read are handed back to the adapter, so a file saved in
@@ -527,7 +531,11 @@ export const createLocalAgentAccess = ({
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so the transition tells it.
-      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined) });
+      const removal = adapter.removeManagedFragment(installation, source, {
+        fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined),
+        restoreBytes: live?.restoreBytes,
+        sourceMatchesManaged: sourceDigest(source) === live?.managedDigest,
+      });
       if (removal === undefined) return { reason: "conflict" };
       return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
     }

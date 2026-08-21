@@ -2,6 +2,7 @@ import type { AgentAdapter } from "../agent-adapter.js";
 import { createClaudeAdapter } from "./claude.js";
 import { createCodexAdapter } from "./codex.js";
 import { createOpenCodeAdapter } from "./opencode.js";
+import { createPiAdapter } from "./pi.js";
 
 /**
  * Every agent Connect knows how to attach.
@@ -9,4 +10,4 @@ import { createOpenCodeAdapter } from "./opencode.js";
  * An agent absent from this list is not an agent Connect refuses. It is one
  * Connect has never run, and it stays out until it has been.
  */
-export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter(), createClaudeAdapter(), createOpenCodeAdapter()];
+export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter(), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter()];

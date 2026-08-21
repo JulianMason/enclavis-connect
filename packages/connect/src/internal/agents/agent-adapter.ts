@@ -65,6 +65,16 @@ export interface ManagedFragmentV1 {
 export interface ManagedRemovalOptionsV1 {
   /** True when the owner already had this file before Connect wrote in it. */
   readonly fileExistedBefore: boolean;
+  /**
+   * The bytes Connect found before its managed fragment was installed.
+   *
+   * This is supplied only with `sourceMatchesManaged`.  It lets an adapter
+   * restore an untouched structured file byte-for-byte instead of trying to
+   * recreate comments or formatting from a parsed configuration object.
+   */
+  readonly restoreBytes?: string;
+  /** The current source is exactly the managed bytes this attachment wrote. */
+  readonly sourceMatchesManaged?: boolean;
 }
 
 /** The file with Connect's own lines taken out. Nothing means the file itself goes. */
@@ -154,5 +164,15 @@ export interface AgentAdapter {
    * only ever for Connect.
    */
   holdsConnect(source: string | undefined, modelOrigin: string): boolean;
+  /**
+   * Agent-specific arguments Connect must add when it starts this agent.
+   *
+   * Most agents select Connect exclusively from their managed configuration.
+   * Pi deliberately keeps provider selection on its command line, so its
+   * adapter returns the one exact model selection here.  Returning no value
+   * means the owner's supplied arguments would make a held pass unsafe to
+   * hand to the child.
+   */
+  launchArguments?(installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }

@@ -1,0 +1,131 @@
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { addressOnThisMachine } from "./local-address.js";
+import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+
+/**
+ * Pi is a model agent first.  Its current upstream release intentionally has
+ * no MCP client, so this adapter owns only Pi's documented `models.json`
+ * provider shape.  A later Connect-owned Pi extension will be a separate tool
+ * slice; writing an imaginary `mcp` key here would not make Pi use it.
+ */
+const agentId = "pi";
+const displayName = "Pi";
+const ownName = "enclavis-connect";
+const provedFrom = [0, 80, 0] as const;
+const provedBelow = [0, 81, 0] as const;
+
+export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }
+
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const parse = (source: string | undefined): Record<string, unknown> | undefined => {
+  try {
+    const value = source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as unknown;
+    return record(value) ? value : undefined;
+  } catch { return undefined; }
+};
+const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ")}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+
+const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
+  if (!record(value) || value.name !== "Enclavis Connect" || value.baseUrl !== `${surface.modelOrigin}/v1` || value.api !== "openai-responses" || value.apiKey !== `$${connectTokenEnvName}` || value.authHeader !== true || !Array.isArray(value.models) || value.models.length !== 1) return false;
+  const model = value.models[0];
+  return record(model)
+    && model.id === surface.modelKey
+    && model.name === surface.modelKey
+    && model.reasoning === false
+    && Array.isArray(model.input)
+    && model.input.length === 1
+    && model.input[0] === "text"
+    && record(model.cost)
+    && model.cost.input === 0
+    && model.cost.output === 0
+    && model.cost.cacheRead === 0
+    && model.cost.cacheWrite === 0
+    && model.contextWindow === 128000
+    && model.maxTokens === 16384;
+};
+const ownedProviderShape = (value: unknown): string | undefined => {
+  if (!record(value) || value.name !== "Enclavis Connect" || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.api !== "openai-responses" || value.apiKey !== `$${connectTokenEnvName}` || value.authHeader !== true || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
+  const model = value.models[0];
+  return record(model) && typeof model.id === "string" && model.name === model.id && model.reasoning === false && Array.isArray(model.input) && model.input.length === 1 && model.input[0] === "text" && record(model.cost) && model.cost.input === 0 && model.cost.output === 0 && model.cost.cacheRead === 0 && model.cost.cacheWrite === 0 && model.contextWindow === 128000 && model.maxTokens === 16384 ? model.id : undefined;
+};
+
+export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter => {
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  // This is Pi's public PI_CODING_AGENT_DIR override, not Connect's idea of a
+  // config home.  An explicit option only exists for deterministic tests.
+  const agentDir = options.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  const configPath = join(agentDir, "models.json");
+  const detect = async (): Promise<AgentInstallationV1 | undefined> => {
+    const binaryPath = onPath("pi", searchPath); if (!binaryPath) return undefined;
+    const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
+    const parsed = versionOf(version);
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow) };
+  };
+  const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+    // Pi has no MCP config.  A tool-bearing plan must stay unconfigured until
+    // the explicit extension slice rather than silently dropping the tool.
+    if (!installation.supported || surface.toolUrl !== undefined) return undefined;
+    const held = parse(source); if (!held) return undefined;
+    const providers = held.providers === undefined ? {} : record(held.providers) ? held.providers : undefined;
+    if (!providers || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface))) return undefined;
+    return {
+      bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: [{ id: surface.modelKey, name: surface.modelKey, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 }] } } }, source),
+      redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider and the model you chose.", "Leaves tools unconfigured: current Pi has no native MCP client, so tool support requires a separate Connect-owned extension.", "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
+    };
+  };
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const held = parse(source); if (!held || !record(held.providers) || ownedProviderShape(held.providers[ownName]) === undefined) return undefined;
+    // Structured JSON deliberately has no Connect marker syntax.  When the
+    // bytes are exactly those Connect installed, the durable pre-image is the
+    // only way to give comments, key order and whitespace back byte-for-byte.
+    // If they are not exact, fall through to the narrow provider-only edit so
+    // an owner's later changes are never overwritten with an old pre-image.
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's Pi model provider."] };
+    const providers = { ...held.providers }; delete providers[ownName];
+    const bytes = pretty({ ...held, providers }, source);
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's Pi model provider."] };
+  };
+  const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && record(held.providers) && ownedProviderShape(held.providers[ownName]) !== undefined; };
+  const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
+    const held = parse(source);
+    if (!held || !record(held.providers)) return false;
+    const modelKey = ownedProviderShape(held.providers[ownName]);
+    if (modelKey === undefined || !record(held.providers[ownName])) return false;
+    const provider = held.providers[ownName];
+    return originAt(provider.baseUrl, modelOrigin);
+  };
+  const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => replaceOwnedFile(installation.configPath, bytes, expected);
+  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    // Pi permits command-line provider selection.  Letting a user argument win
+    // would send the held Connect pass to an arbitrary provider, so the only
+    // supported route is its one managed provider/model.
+    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider="))) return undefined;
+    const held = parse(source);
+    const modelKey = held !== undefined && record(held.providers) ? ownedProviderShape(held.providers[ownName]) : undefined;
+    return modelKey === undefined ? undefined : ["--model", `${ownName}/${modelKey}`, ...supplied];
+  };
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
+    if (kind !== "model") return { ran: false, detail: "Pi has no configured tool extension" };
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
+    try {
+      return await new Promise((resolve) => {
+        let done = false;
+        const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+        const child = spawn(request.installation.binaryPath, ["--model", `${ownName}/${request.surface.modelKey}`, "--print", "Reply with the single word ok."], { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        timer.unref();
+        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+        child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` }));
+      });
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+};

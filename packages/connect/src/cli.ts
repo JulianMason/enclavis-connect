@@ -40,19 +40,31 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
           // pointed at some other address would send the pass straight there, so
           // what this agent will actually read is checked first, and the pass is
           // given back rather than handed over.
-          if (!adapter.holdsConnect(await adapter.readSource(installation), held.model_origin)) {
+          const source = await adapter.readSource(installation);
+          if (!adapter.holdsConnect(source, held.model_origin)) {
             console.error(`${adapter.displayName} on this machine is not attached to Connect. Attach it in Connect first.`);
             process.exitCode = 1;
           } else {
-            const child = spawn(installation.binaryPath, process.argv.slice(4), {
-              stdio: "inherit",
-              // The owner's own environment, because this is the owner's own agent
-              // doing the owner's own work, plus the one thing Connect adds.
-              env: { ...process.env, [connectTokenEnvName]: held.token },
-            });
-            handedOver = true;
-            child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
-            child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+            const supplied = process.argv.slice(4);
+            const prepared = adapter.launchArguments?.(installation, source, supplied);
+            const arguments_ = prepared ?? supplied;
+            // An adapter that needs to select its own model must be able to
+            // reject an owner-supplied provider/model override.  A pass may
+            // only enter a child once the exact configured route is known.
+            if (adapter.launchArguments !== undefined && prepared === undefined) {
+              console.error(`${adapter.displayName} launch arguments would bypass its Enclavis Connect model selection.`);
+              process.exitCode = 1;
+            } else {
+              const child = spawn(installation.binaryPath, arguments_, {
+                stdio: "inherit",
+                // The owner's own environment, because this is the owner's own agent
+                // doing the owner's own work, plus the one thing Connect adds.
+                env: { ...process.env, [connectTokenEnvName]: held.token },
+              });
+              handedOver = true;
+              child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
+              child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+            }
           }
         } finally {
           if (!handedOver) held.release();
