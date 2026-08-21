@@ -12,6 +12,7 @@ const catalogueSnapshot = (page: Awaited<ReturnType<Catalogue["search"]>>): Cata
   const tools = page.items.filter((item) => item.address.resourceKind === "tool");
   if (page.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] };
   if (page.status === "degraded") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: page.authorityRevision, models, tools, degradation: page.degradation };
+  if (page.status === "catalogue_changed") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: page.authorityRevision, models: [], tools: [], degradation: "stale_projection" };
   return {
     schema: "CatalogueSnapshotV1",
     status: page.status,
@@ -32,7 +33,7 @@ export const createProductProjection = (
       catalogue.search({}),
       agentAccess.snapshot({}),
     ]);
-    const isDegraded = connectionSnapshot.status === "degraded" || searchPage.status === "degraded" || agentSnapshot.status === "degraded";
+    const isDegraded = connectionSnapshot.status === "degraded" || searchPage.status === "degraded" || searchPage.status === "catalogue_changed" || agentSnapshot.status === "degraded";
     // An agent that is only installed is a fact about this machine, not
     // something the owner set up. Connect finds Codex on a laptop that has
     // never heard of Connect, and that laptop is still empty. What counts is

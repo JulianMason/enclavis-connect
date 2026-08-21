@@ -136,7 +136,15 @@ export interface DegradedSearchPageV1 {
   readonly authorityRevision: number;
   readonly degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue";
 }
-export type SearchPageV1 = EmptySearchPageV1 | AvailableSearchPageV1 | DegradedSearchPageV1;
+/** A page token is only meaningful for the exact catalogue revision that issued it. */
+export interface ChangedSearchPageV1 {
+  readonly schema: "SearchPageV1";
+  readonly status: "catalogue_changed";
+  readonly items: readonly [];
+  readonly nextCursor: null;
+  readonly authorityRevision: number;
+}
+export type SearchPageV1 = EmptySearchPageV1 | AvailableSearchPageV1 | DegradedSearchPageV1 | ChangedSearchPageV1;
 
 export interface EmptyCatalogueSnapshotV1 {
   readonly schema: "CatalogueSnapshotV1";

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { C0BoundaryError } from "../contracts/errors.js";
 import type { Catalogue } from "./index.js";
@@ -37,6 +37,8 @@ export interface LocalCatalogueOptions {
 /** The largest answer this build can hand back whole, as canonical JSON. */
 const maximumInlineBytes = 256 * 1024;
 const maximumRequestIdLength = 128;
+/** A small fixed page makes an attached agent's catalogue reads predictable. */
+const searchPageSize = 50;
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
@@ -63,6 +65,37 @@ const matches = (item: ResourceSummaryV1, text: string): boolean =>
   || item.description.toLowerCase().includes(text)
   || item.address.operationKey.toLowerCase().includes(text);
 
+interface SearchCursorV1 {
+  readonly schema: "SearchCursorV1";
+  readonly revision: number;
+  readonly text: string;
+  readonly resourceKind: SearchQueryV1["resourceKind"];
+  readonly offset: number;
+}
+
+const cursorPayload = (value: SearchCursorV1): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+const cursorSignature = (key: Buffer, payload: string): Buffer => createHash("sha256").update(key).update(payload).digest();
+
+const parseCursor = (value: string, key: Buffer): SearchCursorV1 | undefined => {
+  const [payload, received] = value.split(".");
+  if (payload === undefined || received === undefined || value.split(".").length !== 2) return undefined;
+  let signature: Buffer;
+  let decoded: unknown;
+  try {
+    signature = Buffer.from(received, "base64url");
+    decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown;
+  } catch { return undefined; }
+  const expected = cursorSignature(key, payload);
+  if (signature.length !== expected.length || !timingSafeEqual(signature, expected) || typeof decoded !== "object" || decoded === null) return undefined;
+  const candidate = decoded as Partial<SearchCursorV1>;
+  const revision = candidate.revision;
+  const offset = candidate.offset;
+  if (candidate.schema !== "SearchCursorV1" || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 || typeof candidate.text !== "string" || (candidate.resourceKind !== undefined && candidate.resourceKind !== "model" && candidate.resourceKind !== "tool") || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return undefined;
+  return candidate as SearchCursorV1;
+};
+
+const ordered = (items: readonly ResourceSummaryV1[]): readonly ResourceSummaryV1[] => [...items].sort((left, right) => addressText(left.address).localeCompare(addressText(right.address)));
+
 const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   try {
     const parsed: unknown = JSON.parse(value);
@@ -73,6 +106,10 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
 };
 
 export const createLocalCatalogue = ({ database, credentials, tools }: LocalCatalogueOptions): Catalogue => {
+  // A cursor is a read capability for one exact query/revision. It contains no
+  // secret itself, and becomes invalid across a daemon restart when this
+  // short-lived signer changes; the caller then has to read the new revision.
+  const cursorKey = randomBytes(32);
   const allItems = (kind: SearchQueryV1["resourceKind"]): readonly ResourceSummaryV1[] => [
     ...(kind === "tool" ? [] : listCatalogueModels(database).map(catalogueModelSummary)),
     ...(kind === "model" ? [] : listCatalogueTools(database).map(catalogueToolSummary)),
@@ -81,14 +118,27 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
   return {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
       const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, authorityRevision: 0 };
-      // Every page this owner returns is the whole answer, so it never issues a
-      // cursor. A cursor that arrives here was not issued by Connect, and there
-      // is nothing after the one page it could mean.
-      if (query.cursor !== undefined) return empty;
-      const text = query.text?.trim().toLowerCase() ?? "";
-      const items = allItems(query.resourceKind).filter((item) => text.length === 0 || matches(item, text));
+      const supplied = query.cursor === undefined ? undefined : parseCursor(query.cursor, cursorKey);
+      const text = supplied?.text ?? query.text?.trim().toLowerCase() ?? "";
+      const resourceKind = supplied?.resourceKind ?? query.resourceKind;
+      const revision = currentAuthorityRevision(database);
+      // A malformed, restarted or stale cursor is never interpreted as a
+      // request for a different page. The agent must search again and receive
+      // addresses belonging to one complete current revision.
+      if (query.cursor !== undefined && (supplied === undefined || supplied.revision !== revision || supplied.text !== (query.text?.trim().toLowerCase() ?? supplied.text) || supplied.resourceKind !== (query.resourceKind ?? supplied.resourceKind))) {
+        return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, authorityRevision: revision };
+      }
+      const offset = supplied?.offset ?? 0;
+      const items = ordered(allItems(resourceKind).filter((item) => text.length === 0 || matches(item, text)));
       if (items.length === 0) return empty;
-      return { schema: "SearchPageV1", status: "ready", items, nextCursor: null, authorityRevision: currentAuthorityRevision(database) };
+      const page = items.slice(offset, offset + searchPageSize);
+      if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, authorityRevision: revision };
+      const nextOffset = offset + page.length;
+      const nextCursor = nextOffset >= items.length ? null : (() => {
+        const payload = cursorPayload({ schema: "SearchCursorV1", revision, text, resourceKind, offset: nextOffset });
+        return `${payload}.${cursorSignature(cursorKey, payload).toString("base64url")}`;
+      })();
+      return { schema: "SearchPageV1", status: "ready", items: page, nextCursor, authorityRevision: revision };
     },
 
     describe: async (address: ResourceAddressV1, revision: number): Promise<ResourceDescriptionV1> => {
