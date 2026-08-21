@@ -15,17 +15,20 @@ const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
+const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
 const exerciseMcp = process.env.C2_LIVE_MCP === "1";
 const exerciseWebsite = process.env.C2_LIVE_WEBSITE === "1";
 const exerciseGoogleDiscovery = process.env.C2_LIVE_GOOGLE_DISCOVERY === "1";
-const directScenarioCount = [exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery].filter(Boolean).length;
+const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi;
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
-const directSource = exerciseOpenApi31
+const directSource = exerciseOpenApi30
+  ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
+  : exerciseOpenApi31
   ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", expectedToolCount: 1221, schema: "OpenApi31BrowserSmokeV1" }
   : exerciseGraphql
     ? { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", expectedToolCount: 6, schema: "GraphqlBrowserSmokeV1" }
