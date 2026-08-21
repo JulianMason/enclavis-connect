@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
@@ -13,6 +14,8 @@ const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
+const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
+if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 const exerciseAgents = exerciseOpenCode || exercisePi;
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
@@ -65,7 +68,7 @@ if (!providerAddress || typeof providerAddress === "string") throw new Error("OA
 const origin = `http://127.0.0.1:${providerAddress.port}`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -77,6 +80,49 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   throw new Error(`${message}: ${latest instanceof Error ? latest.message : String(latest)}`);
 };
 const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const rowsForLabel = (label) => {
+  const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+  try {
+    return database.prepare("SELECT artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, sha256, media_type, size FROM artifacts WHERE label = ? ORDER BY version ASC").all(label);
+  } finally { database.close(); }
+};
+const artifactResponse = async (grant, artifactId) => {
+  const target = new URL(`/artifacts/${artifactId}`, grant.model_origin);
+  return requestText({
+    label: `read Pi artifact ${artifactId}`,
+    timeoutMs: 5_000,
+    requestOptions: { hostname: target.hostname, port: target.port, path: target.pathname, method: "GET", headers: { host: target.host, authorization: `Bearer ${grant.token}` } },
+  });
+};
+const piArtifactCommand = async (tool, prompt) => {
+  const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
+  return new Promise((resolve, reject) => {
+    let output = "";
+    let errors = "";
+    let settled = false;
+    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--print", prompt], {
+      cwd: staging,
+      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
+    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} artifact session within three minutes`)); }, 180_000);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
+    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} artifact session`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  });
+};
+const restartDaemon = async (message) => {
+  daemon.kill("SIGTERM");
+  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
+  if (daemon.exitCode === null) daemon.kill("SIGKILL");
+  daemon = startDaemon();
+  return eventually(async () => {
+    const response = await control("/v1/control/status");
+    return response.status === 200 ? JSON.parse(response.body) : undefined;
+  }, message);
+};
 let observer;
 try {
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
@@ -157,14 +203,7 @@ try {
   // No tool has run yet. Restart with the grant already expired: the next
   // invocation must refresh the durable grant rather than rely on an in-memory
   // authorization response.
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
-  daemon = startDaemon();
-  const afterRestart = await eventually(async () => {
-    const response = await control("/v1/control/status");
-    return response.status === 200 ? JSON.parse(response.body) : undefined;
-  }, "OAuth source did not survive the packaged daemon restart");
+  const afterRestart = await restartDaemon("OAuth source did not survive the packaged daemon restart");
   if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== 1) throw new Error("OAuth source was not available after restart without reauthorization");
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
@@ -178,6 +217,44 @@ try {
     const before = protectedSourceCalls;
     await attach("pi", "Pi");
     if (protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+  }
+  if (exercisePiArtifacts) {
+    // This is deliberately a new Pi process for every lifecycle transition.
+    // A record in SQLite or bytes at the HTTP route are only accepted after a
+    // real Pi session has had to select the shipped extension tool that causes
+    // the transition.  The proof never trusts Pi's prose for the result.
+    const label = `Pi artifact smoke ${randomBytes(12).toString("hex")}`;
+    const first = "Pi immutable artifact version one";
+    const second = "Pi immutable artifact version two";
+    await piArtifactCommand("enclavis_connect_artifact_create", `Use exactly one tool now: enclavis_connect_artifact_create with content ${JSON.stringify(first)}, mediaType text/plain, and label ${JSON.stringify(label)}. Do not use another tool. After it succeeds, reply only with its artifact ID.`);
+    const created = await eventually(() => {
+      const rows = rowsForLabel(label);
+      return rows.length === 1 && rows[0].version === 1 && rows[0].lifecycle_state === "available" ? rows[0] : undefined;
+    }, "Pi did not create a durable artifact");
+    await piArtifactCommand("enclavis_connect_artifact_update", `Use exactly one tool now: enclavis_connect_artifact_update with artifactId ${JSON.stringify(created.artifact_id)}, content ${JSON.stringify(second)}, mediaType text/plain, and label ${JSON.stringify(label)}. Do not use another tool. After it succeeds, reply only with its artifact ID.`);
+    const versions = await eventually(() => {
+      const rows = rowsForLabel(label);
+      return rows.length === 2 && rows[0].artifact_id === created.artifact_id && rows[0].version === 1 && rows[1].version === 2 && rows[1].prior_artifact_id === created.artifact_id && rows[0].lineage_id === rows[1].lineage_id ? rows : undefined;
+    }, "Pi did not create the next immutable artifact version");
+    const current = versions[1];
+    await restartDaemon("Pi artifacts did not survive the packaged daemon restart");
+    // The old localhost page belonged to the pre-restart endpoint.  A human
+    // reopening Connect receives a fresh one-time ticket, so make the proof do
+    // the same before it goes on to exercise the visible disconnect.
+    const artifactRestartTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+    await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"]);
+    await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing after Pi artifact replay");
+    const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
+    const firstRead = await artifactResponse(grant, created.artifact_id);
+    const secondRead = await artifactResponse(grant, current.artifact_id);
+    if (firstRead.status !== 200 || firstRead.body !== first || secondRead.status !== 200 || secondRead.body !== second) throw new Error("Pi immutable artifact bytes were not correct after restart");
+    await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
+    await piArtifactCommand("enclavis_connect_artifact_delete", `Use exactly one tool now: enclavis_connect_artifact_delete with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the word deleted.`);
+    const afterDeleteGrant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
+    const tombstoned = await artifactResponse(afterDeleteGrant, current.artifact_id);
+    const originalStillAvailable = await artifactResponse(afterDeleteGrant, created.artifact_id);
+    const rows = rowsForLabel(label);
+    if (tombstoned.status !== 404 || originalStillAvailable.status !== 200 || originalStillAvailable.body !== first || rows[1]?.lifecycle_state !== "tombstoned" || rows[1]?.sha256 !== null || rows[1]?.size !== null) throw new Error("Pi artifact tombstone did not revoke exactly the version Pi deleted");
   }
   if (exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceButton = "#connection-list button[data-connection-name='Browser OAuth source']";
@@ -197,7 +274,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed", ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), oauth_tool_invocation: "passed" } : {}) }));
+  console.log(JSON.stringify({ schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed", ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), oauth_tool_invocation: "passed" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "created-updated-restarted-read-shown-tombstoned" } : {}) }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
