@@ -365,6 +365,7 @@ const escaped = (value: string): string => [...value].map((letter) => `\\u${lett
 
 const mcpSource = async (answer: (call: Record<string, unknown>, authorization: string) => unknown): Promise<{ readonly url: string; close(): Promise<void> }> => {
   const server: Server = createServer((request, response) => {
+    if (request.method !== "POST") { response.writeHead(405).end(); return; }
     void (async () => {
       let body = "";
       for await (const chunk of request) body += String(chunk);
@@ -372,7 +373,7 @@ const mcpSource = async (answer: (call: Record<string, unknown>, authorization: 
       const authorization = String(request.headers.authorization ?? "");
       if (message.id === undefined) { response.writeHead(202).end(); return; }
       const value = message.method === "initialize"
-        ? { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18", serverInfo: { name: "test source" }, capabilities: { tools: {} } } }
+        ? { jsonrpc: "2.0", id: message.id, result: { protocolVersion: "2025-06-18", serverInfo: { name: "test source", version: "1.0.0" }, capabilities: { tools: {} } } }
         : { jsonrpc: "2.0", id: message.id, result: answer(message, authorization) };
       const text = JSON.stringify(value);
       response.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });

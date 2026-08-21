@@ -25,6 +25,7 @@ interface Source { readonly origin: string; readonly seen: Seen[]; close(): Prom
 const source = async (answer: (message: Record<string, unknown>, response: ServerResponse) => void): Promise<Source> => {
   const seen: Seen[] = [];
   const server: Server = createServer((request: IncomingMessage, response) => {
+    if (request.method !== "POST") { response.writeHead(405).end(); return; }
     void (async () => {
       let text = "";
       for await (const chunk of request) text += String(chunk);

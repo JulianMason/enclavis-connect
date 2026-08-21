@@ -358,59 +358,41 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
     if (secret !== undefined && !mayCarryCredential(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
     if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
-    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion, endsAt };
-    // The conversation is opened for each call rather than kept. Nothing has
-    // run at this point, so a failure here is still a failure before effect.
+    let client: Client | undefined;
+    let transport: StreamableHTTPClientTransport | undefined;
     try {
-      if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
+      // A conversation is opened for every operation rather than pooled. No
+      // tool has run while this handshake happens, so its failure is an honest
+      // refusal before effect; the actual tool call below remains uncertain if
+      // its answer is lost.
+      ({ client, transport } = await openSdkConversation(source, secret, endsAt));
     } catch (error) {
-      return failureOf(error);
+      return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session" };
     }
-    const id = 2;
-    // The greeting took time the pass may not have had. Nothing has been sent
-    // to the tool itself yet, so this is still a refusal before any effect.
-    const remaining = timeLeft(endsAt, toolCallTimeoutMs);
-    if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
-    let response: OutboundResponse;
     try {
-      response = await sendOutbound({
-        url: talk.source,
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": talk.negotiatedVersion,
-          ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }),
-          ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
-        },
-        body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: operationKey, arguments: input } }),
-        timeoutMs: remaining,
-        overallTimeoutMs: remaining,
-        maximumBytes: maximumAnswerBytes,
-        complete: answerDelivered(id),
-      });
+      const remaining = timeLeft(endsAt, toolCallTimeoutMs);
+      if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
+      const result = await client.callTool({ name: operationKey, arguments: input }, undefined, { timeout: remaining });
+      const received = asRecord(result);
+      if (received === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
+      // The SDK parsed the full protocol envelope. The answer still remains
+      // source-controlled data, so it crosses the same credential echo fence
+      // before an agent can see it.
+      if (secret !== undefined && carriesSecret(JSON.stringify(received), secret)) return { outcome: "uncertain", message: "the tool source sent your key back in its answer, so Connect could not pass that answer on" };
+      if (received.isError === true) return { outcome: "refused", message: "the tool source refused this call" };
+      return { outcome: "answered", result: received };
     } catch (error) {
-      // The request was written. Whether the tool ran is now unknowable from
-      // here, and a lost answer is not a refusal.
+      // Once Client.callTool has started, a transport failure cannot tell us
+      // whether a write ran. Preserve that ambiguity for the invocation owner.
+      const code = (error as { code?: unknown } | undefined)?.code;
+      if (typeof code === "number" && Number.isInteger(code) && code < 0) {
+        const message = error instanceof Error ? error.message.replace(/^MCP error -?\d+:\s*/, "") : "the tool source refused this call";
+        return { outcome: "refused", message };
+      }
       return failureOf(error);
+    } finally {
+      await transport?.terminateSession().catch(() => undefined);
+      await client?.close().catch(() => undefined);
     }
-    // The tool ran, and its answer carries the owner's key. Passing it on
-    // would hand an agent the credential this whole endpoint exists to keep
-    // from it, so the answer is dropped and the effect is reported as unknown,
-    // which is what it now is.
-    if (secret !== undefined && carriesSecret(response.body, secret)) return { outcome: "uncertain", message: "the tool source sent your key back in its answer, so Connect could not pass that answer on" };
-    // A server that turned the call down said so. A server that broke may have
-    // run it first, so those two statuses are not the same answer.
-    if (response.status >= 400 && response.status < 500) return { outcome: "refused", message: `the tool source answered ${response.status}` };
-    if (response.status < 200 || response.status > 299) return { outcome: "uncertain", message: `the tool source answered ${response.status}` };
-    const envelope = answerFor(response, id);
-    if (envelope === undefined || envelope.jsonrpc !== "2.0") return { outcome: "uncertain", message: "the tool source did not answer this call" };
-    if (envelope.error !== undefined) {
-      const error = asRecord(envelope.error);
-      return { outcome: "refused", message: text(error?.message) ?? "the tool source refused this call" };
-    }
-    const result = asRecord(envelope.result);
-    if (result === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
-    return { outcome: "answered", result };
   },
 });

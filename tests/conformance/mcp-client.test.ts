@@ -99,17 +99,18 @@ describe("the outbound tool source reader", () => {
   it("uses the official MCP SDK through Connect's HTTP adapter in the shipped JIT-less runtime", async () => {
     const server = await upstream((message, response) => {
       if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
-      const result = message.method === "initialize" ? opening : { tools: [echoTool] };
+      const result = message.method === "initialize" ? opening : message.method === "tools/call" ? { content: [{ type: "text", text: "hello" }] } : { tools: [echoTool] };
       sendJson(response, { jsonrpc: "2.0", id: message.id, result });
     });
     try {
       const script = `
-        const { createHttpToolSourceProbe } = await import(${JSON.stringify(new URL("../../packages/connect/dist/internal/upstream/mcp-client.js", import.meta.url).pathname)});
+        const { createHttpToolSourceProbe, createHttpToolCallChannel } = await import(${JSON.stringify(new URL("../../packages/connect/dist/internal/upstream/mcp-client.js", import.meta.url).pathname)});
         const result = await createHttpToolSourceProbe().discoverTools(${JSON.stringify(server.origin)}, "jitless-owner-key");
-        process.stdout.write(result?.tools[0]?.operationKey ?? "");
+        const called = await createHttpToolCallChannel().callTool(${JSON.stringify(server.origin)}, "jitless-owner-key", "echo", { text: "hello" });
+        process.stdout.write((result?.tools[0]?.operationKey ?? "") + ":" + called.outcome);
       `;
       const { stdout } = await promisify(execFile)(process.execPath, ["--jitless", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
-      expect(stdout).toBe("echo");
+      expect(stdout).toBe("echo:answered");
       expect(server.seen.every((call) => call.authorization === "Bearer jitless-owner-key")).toBe(true);
     } finally { await server.close(); }
   }, 90_000);
