@@ -12,6 +12,8 @@ import { createCanaryWitness } from "../../packages/connect/src/internal/agents/
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
 import { agentToolNames } from "../../packages/connect/src/internal/agents/mcp-resource.js";
 import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
+import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
+import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
 
 /**
  * The endpoint an attached agent talks to, against a real upstream on loopback.
@@ -73,11 +75,13 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   };
   const grants = createGrantRegister(now);
   const witness = createCanaryWitness();
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, witness, ...(addressFile === undefined ? {} : { addressFile }) });
+  const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
+  const catalogue = {} as Catalogue;
+  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(addressFile === undefined ? {} : { addressFile }) });
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.
   cleanup.push(() => endpointServer.close().catch(() => undefined));
-  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer };
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -163,6 +167,27 @@ describe("the endpoint an agent talks to", () => {
     const listed = await (await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).json() as { data: Array<{ id: string; owned_by: string }> };
 
     expect(listed.data).toEqual([{ id: "small", object: "model", owned_by: "enclavis-connect" }]);
+  });
+
+  it("delivers an immutable artifact only to a live local grant", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const stored = connect.artifacts.putJson('{"large":"result"}', new Date().toISOString());
+    if (stored.kind !== "artifact") throw new Error("fixture did not create an artifact");
+
+    const missing = await fetch(`${connect.origin}/artifacts/${stored.artifactId}`);
+    const grant = connect.grants.issue();
+    const delivered = await fetch(`${connect.origin}/artifacts/${stored.artifactId}`, { headers: { authorization: `Bearer ${grant.token}` } });
+    expect(missing.status).toBe(401);
+    expect(delivered.status).toBe(200);
+    expect(delivered.headers.get("content-type")).toBe("application/json");
+    expect(delivered.headers.get("etag")).toBe(`\"${stored.sha256}\"`);
+    expect(await delivered.text()).toBe('{"large":"result"}');
+
+    expect(connect.artifacts.remove(stored.artifactId, new Date().toISOString())).toBe(true);
+    const tombstoned = await fetch(`${connect.origin}/artifacts/${stored.artifactId}`, { headers: { authorization: `Bearer ${grant.token}` } });
+    expect(tombstoned.status).toBe(404);
   });
 
   it("answers Codex's optional resource discovery with empty lists", async () => {

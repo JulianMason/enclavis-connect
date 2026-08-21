@@ -45,4 +45,12 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
     expect(invoked.structuredContent).toMatchObject({ status: "completed", invocationId: "invoke-1", output: { content: [{ text: "ok" }] } });
   });
+
+  it("returns an authenticated local resource link for a durable artifact", async () => {
+    const owner = catalogue();
+    (owner.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ schema: "InvocationResultV1", status: "completed", invocationId: "invoke-artifact", output: { kind: "artifact", artifactId: "4a63b0e0-0a83-4fc7-9f51-4a2de5c5ad0e", sha256: "b".repeat(64), mediaType: "application/octet-stream", size: 524288 } });
+    const answered = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(5, "invoke", { address, catalogueRevision: 9, input: {} }), undefined, (artifactId) => `http://127.0.0.1:43121/artifacts/${artifactId}`));
+    expect(answered.content).toEqual([{ type: "resource_link", uri: "http://127.0.0.1:43121/artifacts/4a63b0e0-0a83-4fc7-9f51-4a2de5c5ad0e", name: "Tool result 4a63b0e0-0a83-4fc7-9f51-4a2de5c5ad0e", mimeType: "application/octet-stream" }]);
+    expect(answered.structuredContent).toMatchObject({ invocationId: "invoke-artifact", output: { kind: "artifact" } });
+  });
 });

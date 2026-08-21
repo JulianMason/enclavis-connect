@@ -9,6 +9,8 @@ import { listCatalogueModels, listModelConnections, type ModelConnectionRow } fr
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import type { ArtifactStore } from "../artifacts/local-owner.js";
+import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
@@ -43,6 +45,8 @@ export interface ModelEndpointOptions {
   readonly credentials: CredentialStore;
   readonly grants: GrantRegister;
   readonly catalogue: Catalogue;
+  /** Immutable tool results, served only through this grant-bound endpoint. */
+  readonly artifacts?: ArtifactStore;
   /**
    * Told what arrived, so an attachment is proved by this daemon's own reading
    * rather than by what an agent's command printed.
@@ -427,7 +431,7 @@ const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
     server.listen(port, "127.0.0.1");
   });
 
-export const startModelEndpoint = async ({ database, credentials, grants, catalogue, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, grants, catalogue, artifacts, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -625,6 +629,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         return;
       }
 
+      const artifact = /^\/artifacts\/([0-9a-f-]{36})$/.exec(path);
+      if (artifact !== null && request.method === "GET") {
+        deliverArtifact(response, artifacts, artifact[1]);
+        return;
+      }
+
       if (path === toolPath && request.method === "POST") {
         let message: unknown;
         try { message = JSON.parse(await readBody(request)) as unknown; }
@@ -643,7 +653,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token));
+          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`);
         } finally {
           carrying -= 1;
         }

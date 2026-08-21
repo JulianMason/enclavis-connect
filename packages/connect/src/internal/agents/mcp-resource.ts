@@ -155,7 +155,7 @@ const parsedOutput = (value: string): Record<string, unknown> | undefined => asR
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -204,7 +204,15 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (input === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
     const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, address, catalogueRevision, input }, budgetMs);
     if (outcome.status !== "completed") return content(id, outcome, true);
-    if (outcome.output.kind !== "inline_json") return toolTrouble(id, "The operation returned an artifact that this C2 foundation cannot yet deliver through MCP.");
+    if (outcome.output.kind !== "inline_json") {
+      if (artifactUri === undefined) return toolTrouble(id, "The operation returned an artifact but this Connect endpoint cannot deliver it.");
+      const output = outcome.output;
+      return result(id, {
+        content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `Tool result ${output.artifactId}`, mimeType: output.mediaType }],
+        structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output },
+        isError: false,
+      });
+    }
     const output = parsedOutput(outcome.output.canonicalJson);
     if (output === undefined) return toolTrouble(id, "The operation returned a result Connect cannot safely represent.");
     return content(id, { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output });

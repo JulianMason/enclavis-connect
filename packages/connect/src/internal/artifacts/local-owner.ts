@@ -59,8 +59,11 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     remove: (artifactId, at) => {
       const current = byId(artifactId);
       if (!current || current.lifecycle_state !== "available") return false;
-      database.prepare("INSERT INTO artifacts (artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, label, sha256, media_type, size, created_at) VALUES (?, ?, ?, ?, 'tombstoned', ?, NULL, NULL, NULL, ?)").run(randomUUID(), current.lineage_id, current.version + 1, current.artifact_id, current.label, at);
-      return true;
+      // The caller's artifact ID is the capability it was handed. Appending a
+      // separate tombstone while leaving that row available makes a deleted URL
+      // continue to serve bytes. Revoke the exact version first; content GC is
+      // deferred to reconciliation so a crash cannot break another live row.
+      return Number(database.prepare("UPDATE artifacts SET lifecycle_state = 'tombstoned', sha256 = NULL, media_type = NULL, size = NULL, created_at = ? WHERE artifact_id = ? AND lifecycle_state = 'available'").run(at, artifactId).changes) === 1;
     },
     reconcile: () => {
       ensure();
