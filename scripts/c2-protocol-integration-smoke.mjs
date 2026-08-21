@@ -52,7 +52,7 @@ let daemonError = "";
 const startDaemon = () => {
   const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], {
     cwd: staging,
-    env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") },
+    env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
@@ -87,22 +87,26 @@ try {
     await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"); if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
   };
   await addSource(sources[0]);
-  await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=attach]') !== null") === true, "Pi was not available to attach");
-  await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=attach]')?.click()");
-  await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not render the Pi review");
-  await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
-  await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"); if (typeof message === "string" && message.includes("Pi is connected.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, "Pi did not complete the initial real model and OpenAPI tool canaries", 420_000);
+  const attach = async (agentId, displayName) => {
+    await eventually(async () => await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]') !== null`) === true, `${displayName} was not available to attach`);
+    await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]')?.click()`);
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `Desktop did not render the ${displayName} review`);
+    await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
+    await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"); if (typeof message === "string" && message.includes(`${displayName} is connected.`)) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+  };
+  await attach("pi", "Pi");
+  await attach("opencode", "OpenCode");
   for (const source of sources.slice(1)) await addSource(source);
   const inventory = (status) => ({ sourceCount: status.product?.connections?.toolSources?.length, toolCount: status.product?.catalogue?.toolCount, attachedAgentCount: status.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length });
   const beforeRestart = await controlJson("/v1/control/status");
-  if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 1) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
+  if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 2) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
   const restarted = await restartDaemon("packaged daemon did not restart after seven-source setup");
-  if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 1) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);
+  if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 2) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);
   const restartTicket = await controlJson("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
-  if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("1 attached agent")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  console.log(JSON.stringify({ schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, label, count }) => ({ protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agent: "Pi", initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" }));
+  if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("2 attached agents")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
+  console.log(JSON.stringify({ schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, label, count }) => ({ protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
