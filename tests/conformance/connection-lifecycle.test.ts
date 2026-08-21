@@ -12,6 +12,7 @@ import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local
 import { currentAuthorityRevision } from "../../packages/connect/src/internal/persistence/authority-revision.js";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import { readConnectionSecret } from "../../packages/connect/src/internal/credentials/connection-secret.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import type { OAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
@@ -424,6 +425,18 @@ describe("a connection the owner ends", () => {
 });
 
 describe("an OAuth connection", () => {
+  it("makes a separate OAuth delivery origin explicit in the bound owner plan", async () => {
+    const { directory, database } = ownerDatabase();
+    const credentials = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://raw.githubusercontent.example/graph/openapi.yaml", credential: { kind: "oauth", provider: "Microsoft Graph", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", clientId: "owner-client", scopes: ["offline_access", "User.Read"], deliveryAudience: "https://graph.microsoft.com" } }));
+      expect(plan.command).toMatchObject({ credential: { kind: "oauth", provider: "Microsoft Graph", deliveryAudience: "https://graph.microsoft.com" } });
+      expect(plan.changeSummary.redactedChanges).toContain("send the OAuth grant only to https://graph.microsoft.com");
+      await expect(owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://raw.githubusercontent.example/graph/openapi.yaml", credential: { kind: "oauth", provider: "Microsoft Graph", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", clientId: "owner-client", scopes: ["offline_access", "User.Read"], deliveryAudience: "https://graph.microsoft.com/v1.0" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
+    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("returns one durable browser challenge, then settles that same staged source after the callback", async () => {
     const { directory, database } = ownerDatabase();
     const held = new Map<string, string>();
@@ -443,7 +456,7 @@ describe("an OAuth connection", () => {
     const observed: string[] = [];
     try {
       const owner = createLocalConnections({ database: database.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{}", deliveryRecipe: "{}" }] }; } } });
-      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"] } }));
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"], deliveryAudience: "https://api.example" } }));
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
       expect(begins).toBe(1);
@@ -460,6 +473,10 @@ describe("an OAuth connection", () => {
       await expect(restarted.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
       expect(observed).toEqual(["oauth-access-token"]);
       await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", toolSources: [{ label: "tools.example" }] });
+      const connected = listToolConnections(reopened.database)[0];
+      if (connected === undefined) throw new Error("OAuth source was not published");
+      expect(connected.accountLabel).toBe("oauth:https://api.example");
+      await expect(readConnectionSecret(credentials, connected)).resolves.toBe("oauth-access-token");
       reopened.close();
     } finally { try { database.close(); } catch { /* closed for restart */ } rmSync(directory, { recursive: true, force: true }); }
   });

@@ -97,4 +97,33 @@ describe("the OpenAPI protocol adapter", () => {
       expect(apiCalls).toBe(0);
     } finally { await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }); }
   });
+
+  it("sends a credential to a different API origin only when the owner bound that exact origin", async () => {
+    let authorization = "";
+    const api = createServer((request, response) => {
+      authorization = String(request.headers.authorization ?? "");
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ok: true }));
+    });
+    await new Promise<void>((resolve) => api.listen(0, "127.0.0.1", resolve));
+    const apiAddress = api.address();
+    if (apiAddress === null || typeof apiAddress === "string") throw new Error("the API test server did not take a port");
+    const apiOrigin = `http://127.0.0.1:${apiAddress.port}`;
+    const specification = createServer((_request, response) => {
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ openapi: "3.1.0", info: { title: "Pinned API", version: "1" }, servers: [{ url: apiOrigin }], paths: { "/me": { get: { operationId: "me", responses: { "200": { description: "ok" } } } } } }));
+    });
+    await new Promise<void>((resolve) => specification.listen(0, "127.0.0.1", resolve));
+    const specificationAddress = specification.address();
+    if (specificationAddress === null || typeof specificationAddress === "string") throw new Error("the specification test server did not take a port");
+    const source = `http://127.0.0.1:${specificationAddress.port}/openapi.json`;
+    try {
+      const adapter = createOpenApiProtocolAdapter();
+      const discovered = await adapter.discoverTools(source, undefined);
+      await expect(adapter.callTool?.(source, "owner-token", "me", discovered?.tools[0]?.deliveryRecipe, {}, undefined, apiOrigin)).resolves.toEqual({ outcome: "answered", result: { ok: true } });
+      expect(authorization).toBe("Bearer owner-token");
+    } finally {
+      await Promise.all([api, specification].map((server) => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); })));
+    }
+  });
 });

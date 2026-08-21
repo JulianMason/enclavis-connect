@@ -25,6 +25,7 @@ interface Fake {
   replaceChildren: (...kids: Fake[]) => void;
   querySelectorAll: (selector: string) => Fake[];
   addEventListener: (name: string, handler: (event: unknown) => void) => void;
+  dispatchEvent: (event: { type?: string }) => boolean;
 }
 
 const descendants = (node: Fake): Fake[] => node.children.flatMap((child) => [child, ...descendants(child)]);
@@ -46,12 +47,13 @@ const element = (tagName: string): Fake => {
     replaceChildren: (...kids) => { node.children = [...kids]; },
     querySelectorAll: (selector) => descendants(node).filter((child) => child.tagName === selector),
     addEventListener: (name, handler) => { node.listeners.set(name, handler); },
+    dispatchEvent: (event) => { const type = typeof event.type === "string" ? event.type : ""; node.listeners.get(type)?.(event); return true; },
     removeAttribute: (name) => { if (name === "href") node.href = ""; },
   };
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -283,6 +285,21 @@ describe("the connections panel", () => {
         credential: { kind: "api_key", value: "owner-key" },
       },
     });
+  });
+
+  it("fills Microsoft Graph's public profile but leaves the owner to provide a client ID", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#tool-provider-profile")!.value = "microsoft-graph-v1";
+    nodes.get("#tool-provider-profile")!.listeners.get("change")?.({});
+    expect(nodes.get("#tool-protocol")!.value).toBe("openapi");
+    expect(nodes.get("#tool-source")!.value).toContain("microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b");
+    expect(nodes.get("#tool-oauth-delivery-audience")!.value).toBe("https://graph.microsoft.com");
+    expect(nodes.get("#tool-oauth-client-id")!.value).toBe("");
   });
 
   it("keeps the approved OAuth plan while the owner completes the separate browser authorization", async () => {

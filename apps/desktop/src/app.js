@@ -323,6 +323,7 @@ connectPanel({
       tokenEndpoint: value("#tool-oauth-token-endpoint").trim(),
       clientId: value("#tool-oauth-client-id").trim(),
       scopes: value("#tool-oauth-scopes").split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean),
+      ...(() => { const deliveryAudience = value("#tool-oauth-delivery-audience").trim(); return deliveryAudience ? { deliveryAudience } : {}; })(),
     };
   },
 });
@@ -378,6 +379,45 @@ const presetPicker = () => {
 };
 
 presetPicker();
+
+/**
+ * Provider profiles are convenience metadata only: they fill the ordinary
+ * reviewed form and never hold a client secret, token, or connection state.
+ */
+const providerProfilePicker = () => {
+  const select = document.querySelector("#tool-provider-profile");
+  const summary = document.querySelector("#tool-provider-profile-summary");
+  if (!select || !summary) return;
+  const profiles = {
+    "microsoft-graph-v1": {
+      protocol: "openapi",
+      source: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml",
+      name: "Microsoft Graph",
+      provider: "Microsoft Graph",
+      authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+      tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+      scopes: "offline_access User.Read",
+      deliveryAudience: "https://graph.microsoft.com",
+    },
+  };
+  select.addEventListener("change", () => {
+    const profile = profiles[select.value];
+    if (!profile) { summary.textContent = "A profile fills only public protocol and OAuth details. You provide your own OAuth client ID, then review the exact connection."; return; }
+    document.querySelector("#tool-protocol").value = profile.protocol;
+    document.querySelector("#tool-source").value = profile.source;
+    document.querySelector("#tool-name").value = profile.name;
+    document.querySelector("#tool-credential-kind").value = "oauth";
+    document.querySelector("#tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
+    document.querySelector("#tool-oauth-provider").value = profile.provider;
+    document.querySelector("#tool-oauth-authorization-endpoint").value = profile.authorizationEndpoint;
+    document.querySelector("#tool-oauth-token-endpoint").value = profile.tokenEndpoint;
+    document.querySelector("#tool-oauth-scopes").value = profile.scopes;
+    document.querySelector("#tool-oauth-delivery-audience").value = profile.deliveryAudience;
+    summary.textContent = "Microsoft Graph uses your own public OAuth client ID. Connect will send its grant only to graph.microsoft.com after you review the connection.";
+  });
+};
+
+providerProfilePicker();
 
 const toolCredentialKind = document.querySelector("#tool-credential-kind");
 const toolOAuthFields = document.querySelector("#tool-oauth-fields");

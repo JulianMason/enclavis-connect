@@ -12,12 +12,12 @@ import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChan
 export interface ProtocolRegistry {
   supports(protocol: ToolProtocolV1): boolean;
   discover(protocol: ToolProtocolV1, source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
+  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number, credentialAudience?: string): Promise<ToolCallResult>;
 }
 
 export interface ProtocolAdapter {
   discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
+  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number, credentialAudience?: string): Promise<ToolCallResult>;
 }
 
 export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
@@ -30,9 +30,9 @@ export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpTool
 export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegistry => ({
   supports: (protocol) => adapters[protocol] !== undefined,
   discover: async (protocol, source, secret) => adapters[protocol]?.discoverTools(source, secret),
-  invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
     const adapter = adapters[protocol];
     if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
-    return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs);
+    return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience);
   },
 });

@@ -38,6 +38,7 @@
     "smoke:preset-directory": "node scripts/preset-directory-smoke.mjs",
     "reconcile:large-catalogue": "pnpm --filter enclavis-connect build && node scripts/reconcile-large-catalogue.mjs",
     "smoke:large-catalogue": "node scripts/large-catalogue-browser-smoke.mjs",
+    "smoke:oauth-audience": "node scripts/oauth-audience-browser-smoke.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
     "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json docs/source/executor-preset-directory.json fixtures/executor/ExecutorPresetDirectoryV1.json apps/desktop/src/preset-directory.js"
   },

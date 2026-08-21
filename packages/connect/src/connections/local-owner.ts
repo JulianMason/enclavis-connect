@@ -16,6 +16,7 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
+import { isOAuthAccountLabel, normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import {
   clearModelConnectionCredential,
@@ -54,7 +55,6 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
-
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 /**
@@ -285,7 +285,7 @@ export const createLocalConnections = ({
       // A browser authorization is intentionally a staging connection until
       // the provider callback finishes. It is not torn down by ordinary crash
       // debris recovery while its durable OAuth operation is still pending.
-      if (row.accountLabel === "oauth" && oauth !== undefined) {
+      if (isOAuthAccountLabel(row.accountLabel) && oauth !== undefined) {
         const state = await oauth.statusForConnection(row.connectionId);
         if (state.status === "authorization_pending" || state.status === "succeeded") continue;
       }
@@ -484,7 +484,7 @@ export const createLocalConnections = ({
       if (endpoint === undefined) return { reason: "invalid_command" };
       const label = (command.label ?? defaultModelLabel(provider, endpoint)).trim();
       if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
-      if (carriesSecret(secret, [provider, endpoint, label, command.endpoint])) return { reason: "invalid_command" };
+      if (carriesSecret(secret, [provider, endpoint, label, command.endpoint]) || (command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined)) return { reason: "invalid_command" };
       if (findModelConnectionByEndpoint(database, endpoint) !== undefined) return { reason: "conflict" };
       // An unfinished write still holds the one endpoint. Saying so now is
       // truthful; a ready plan that cannot be applied is not.
@@ -510,15 +510,18 @@ export const createLocalConnections = ({
     const label = (command.label ?? defaultSourceLabel(source)).trim();
     if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
     if (carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
+    const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
+    if (command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined && deliveryAudience === undefined) return { reason: "invalid_command" };
     // A source URL is configuration, not identity. Different owner grants may
     // deliberately point at one source, so only a plan/connection id is unique.
     return {
       change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
-      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
+      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }) } : { kind: command.credential.kind } },
       changes: [
         `add tool source ${label}`,
         `address ${source}`,
         command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored",
+        ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]),
         "read the list of tools the source offers before saving anything",
       ],
     };
@@ -534,7 +537,7 @@ export const createLocalConnections = ({
   const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
     const planId = plan.planId;
     const staged = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
-    if (staged?.lifecycleState === "staging" && staged.accountLabel === "oauth" && oauth !== undefined) {
+    if (staged?.lifecycleState === "staging" && isOAuthAccountLabel(staged.accountLabel) && oauth !== undefined) {
       const challenge = await oauth.challengeForConnection(staged.connectionId);
       if (challenge !== undefined) return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
       const operation = await oauth.statusForConnection(staged.connectionId);
@@ -575,7 +578,7 @@ export const createLocalConnections = ({
       revision: nextAuthorityRevision(database),
       credentialKind: change.credentialKind,
       credentialLocator: locator?.account,
-      ...(change.oauth === undefined ? {} : { accountLabel: "oauth" }),
+      ...(change.oauth === undefined ? {} : { accountLabel: oauthAccountLabel(change.oauth.deliveryAudience) }),
     });
     // The row names the credential before the credential exists. Everything
     // after this point is recoverable: the staging row is the durable record

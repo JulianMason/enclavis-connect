@@ -166,10 +166,18 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     if (operations === undefined) return undefined;
     return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
-    if (secret !== undefined && (!mayCarryCredential(operation.server) || new URL(operation.server).origin !== new URL(source).origin)) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
+    let sourceOrigin: string;
+    let serverOrigin: string;
+    let audienceOrigin: string | undefined;
+    try {
+      sourceOrigin = new URL(source).origin;
+      serverOrigin = new URL(operation.server).origin;
+      audienceOrigin = credentialAudience === undefined ? undefined : new URL(credentialAudience).origin;
+    } catch { return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." }; }
+    if (secret !== undefined && (!mayCarryCredential(operation.server) || (serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin))) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
     let target: URL;
     try {
       let path = operation.path;

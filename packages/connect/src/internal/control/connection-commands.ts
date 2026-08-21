@@ -26,7 +26,7 @@ const parseCredential = (value: unknown): ConnectionCredentialInputV1 | undefine
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
-  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text)) return { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes };
+  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience))) return { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) };
   return undefined;
 };
 

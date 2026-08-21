@@ -20,14 +20,14 @@ export interface ResourceAddressV1 {
  */
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
-  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[] }
+  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string }
   | { readonly kind: "none" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
 
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
-export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string };
+export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string };
 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }

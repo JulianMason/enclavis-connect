@@ -72,7 +72,7 @@ export const authorityDigest = (state: AuthorityState): string =>
     ]),
     state.toolSources.map((row) => [
       row.connectionId, row.protocol, row.source, row.label, row.enabled,
-      row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null,
+      row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null, row.accountLabel ?? null,
     ]),
   ])).digest("hex");
 
