@@ -13,6 +13,7 @@ const staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
+const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
@@ -27,6 +28,7 @@ const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi;
+if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
@@ -159,6 +161,24 @@ const piCatalogueCommand = async (prompt) => {
     child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi catalogue session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
+const openCodeHumanCommand = async () => {
+  const grant = JSON.parse((await control("/v1/control/grants?agent=opencode", "POST")).body);
+  return new Promise((resolve, reject) => {
+    let output = ""; let errors = ""; let settled = false;
+    const child = spawn("opencode", ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], {
+      cwd: staging,
+      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
+    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("OpenCode did not finish its human-style model session within three minutes")); }, 180_000);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
+    child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
+    child.once("error", () => finish(reject, new Error("OpenCode would not start its human-style model session")));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  });
+};
 const restartDaemon = async (message) => {
   daemon.kill("SIGTERM");
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
@@ -273,6 +293,16 @@ try {
     const before = protectedSourceCalls;
     await attach("opencode", "OpenCode");
     if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+    if (exerciseOpenCodeHuman) {
+      const transcript = await openCodeHumanCommand();
+      const answers = transcript.split("\n").flatMap((line) => {
+        try {
+          const event = JSON.parse(line);
+          return event?.type === "text" && typeof event?.part?.text === "string" ? [event.part.text] : [];
+        } catch { return []; }
+      });
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}`);
+    }
   }
   if (exercisePi) {
     const before = protectedSourceCalls;
@@ -340,7 +370,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  console.log(JSON.stringify({ schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "created-updated-restarted-read-shown-tombstoned" } : {}) }));
+  console.log(JSON.stringify({ schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "created-updated-restarted-read-shown-tombstoned" } : {}) }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
