@@ -39,7 +39,7 @@ const agentSearchPath = (): string => [join(homedir(), ".local", "bin"), "/opt/h
  * This is deliberately unavailable to production labels, and each accepted
  * value must remain under Connect's owned data directory.
  */
-const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR"): string | undefined => {
+const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR" | "PI_CODING_AGENT_DIR"): string | undefined => {
   if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
   const candidate = process.env[name];
   if (candidate === undefined) return undefined;
@@ -68,12 +68,13 @@ export const launchAgentPlist = (): string => {
   const installed = installedSidecarPath();
   const codexHome = testAgentHome("CODEX_HOME");
   const claudeConfig = testAgentHome("CLAUDE_CONFIG_DIR");
+  const piAgentDir = testAgentHome("PI_CODING_AGENT_DIR");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
