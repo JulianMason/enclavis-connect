@@ -53,7 +53,6 @@ CREATE TABLE model_connections (
   CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
 ) STRICT
 `.trim();
-
 /**
  * Version 3 makes three claims true that version 2 only implied.
  *
@@ -104,7 +103,6 @@ CREATE TABLE tool_connections (
   CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
 ) STRICT
 `.trim();
-
 /**
  * `tool_catalogue` is what one source said it can do, at one generation of that
  * connection. It is a cache of the source's own answer, so it is replaced whole
@@ -126,7 +124,6 @@ CREATE TABLE tool_catalogue (
   PRIMARY KEY (connection_id, connection_generation, operation_key)
 ) STRICT
 `.trim();
-
 /**
  * `model_catalogue` is what one model upstream said it serves, at one generation
  * of that connection. It is the same kind of thing as `tool_catalogue`: a copy
@@ -268,7 +265,7 @@ CREATE TABLE oauth_operations (
   updated_at         TEXT    NOT NULL,
   CHECK (lifecycle_state NOT IN ('staging', 'pending_callback') OR (operation_locator IS NOT NULL AND state_sha256 IS NOT NULL)),
   CHECK (lifecycle_state <> 'succeeded' OR grant_locator IS NOT NULL),
-  CHECK ((lifecycle_state = 'failed') = (failure_code IS NOT NULL)),
+  CHECK ((lifecycle_state IN ('failed', 'effect_unknown')) = (failure_code IS NOT NULL)),
   CHECK ((lifecycle_state = 'effect_unknown') = (failure_code = 'effect_unknown')),
   CHECK ((operation_kind = 'authorize') = (state_sha256 IS NOT NULL))
 ) STRICT
@@ -425,6 +422,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 15, statements: [toolCatalogueTable.replace("tool_catalogue", "tool_catalogue_v15"), "ALTER TABLE tool_catalogue_v15 ADD COLUMN delivery_recipe TEXT NOT NULL DEFAULT '{}' CHECK (length(delivery_recipe) BETWEEN 2 AND 65536)", "INSERT INTO tool_catalogue_v15 (connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe) SELECT connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe FROM tool_catalogue", "DROP TABLE tool_catalogue", "ALTER TABLE tool_catalogue_v15 RENAME TO tool_catalogue"] },
   // One logical refresh reuses its connection's grant locator; history must not forbid it.
   { version: 16, statements: ["DROP INDEX IF EXISTS oauth_operations_grant_locator", "CREATE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL"] },
+  // Correct the mutually exclusive effect-unknown constraints from version 12.
+  { version: 17, statements: [oauthOperationsTable.replace("oauth_operations", "oauth_operations_v17"), "INSERT INTO oauth_operations_v17 (operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at FROM oauth_operations", "DROP TABLE oauth_operations", "ALTER TABLE oauth_operations_v17 RENAME TO oauth_operations", "CREATE UNIQUE INDEX oauth_operations_operation_locator ON oauth_operations (operation_locator) WHERE operation_locator IS NOT NULL", "CREATE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL", "CREATE UNIQUE INDEX oauth_operations_live_connection ON oauth_operations (connection_id, operation_kind) WHERE connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')", "CREATE UNIQUE INDEX oauth_operations_state ON oauth_operations (state_sha256) WHERE state_sha256 IS NOT NULL"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -735,6 +734,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 14, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 15, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 16, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 17, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

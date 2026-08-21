@@ -273,13 +273,18 @@ describe("the one attachment transition", () => {
           operation_key TEXT NOT NULL, label TEXT NOT NULL, description TEXT NOT NULL,
           input_schema TEXT NOT NULL, created_at TEXT NOT NULL, delivery_recipe TEXT NOT NULL
         ) STRICT;
-        CREATE TABLE oauth_operations (operation_id TEXT NOT NULL PRIMARY KEY, grant_locator TEXT) STRICT;`);
+        CREATE TABLE oauth_operations (
+          operation_id TEXT NOT NULL PRIMARY KEY, connection_id TEXT, operation_kind TEXT NOT NULL,
+          provider TEXT NOT NULL, lifecycle_state TEXT NOT NULL, operation_locator TEXT, grant_locator TEXT,
+          state_sha256 TEXT, request_digest TEXT NOT NULL, expires_at TEXT NOT NULL, failure_code TEXT,
+          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        ) STRICT;`);
       database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-1", "test-agent", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "a".repeat(64), "b".repeat(64), "a".repeat(64), null, "pass", "pass", "plan-1", "c".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       database.prepare("INSERT INTO invocations VALUES (?, ?)").run("invocation-1", "attachment-1");
       database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
       database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
 
-      expect(migrateOwnerDatabase(database, 13)).toBe(16);
+      expect(migrateOwnerDatabase(database, 13)).toBe(17);
       expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
       expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get("invocation-1")).toEqual({ attachment_id: "attachment-1" });
       expect(database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}' });
