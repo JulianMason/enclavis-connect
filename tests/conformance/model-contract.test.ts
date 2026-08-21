@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
+import { chatToResponses } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {
@@ -15,5 +16,42 @@ describe("the internal model compatibility contract", () => {
       { schema: "NormalizedModelEventV1", kind: "terminal", event: "response.completed" },
       { schema: "NormalizedModelEventV1", kind: "terminal" },
     ]);
+  });
+
+  it("keeps simultaneous tool calls from separate chat choices distinct", () => {
+    const stream = [
+      'data: {"id":"chatcmpl_multi","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_glob","function":{"name":"glob","arguments":""}}]}},{"index":1,"delta":{"tool_calls":[{"index":0,"id":"call_read","function":{"name":"read","arguments":""}}]}}]}',
+      'data: {"id":"chatcmpl_multi","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"path\\":\\"src\\"}"}}]}},{"index":1,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"filePath\\":\\"README.md\\"}"}}]}}]}',
+      "data: [DONE]",
+      "",
+    ].join("\n\n");
+    const events = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).filter((event) => event.kind === "data" && event.event === "response.output_item.done");
+    expect(events).toHaveLength(2);
+    expect(events.map((event) => ({ index: event.payload.output_index, call: (event.payload.item as { call_id: string; arguments: string }).call_id, arguments: (event.payload.item as { call_id: string; arguments: string }).arguments }))).toEqual([
+      { index: 0, call: "call_glob", arguments: '{"path":"src"}' },
+      { index: 1, call: "call_read", arguments: '{"filePath":"README.md"}' },
+    ]);
+  });
+
+  it("does not invent a completed Response when the compatible upstream errors or ends early", () => {
+    const interrupted = chatToResponses('data: {"id":"partial","choices":[{"index":0,"delta":{"content":"half"}}]}\n\n', { model: "opencode" });
+    const upstreamError = chatToResponses('event: error\ndata: {"error":{"message":"rate limited"}}\n\n', { model: "opencode" });
+    for (const response of [interrupted, upstreamError]) {
+      const events = normalizeSseEvents(response);
+      expect(events.some((event) => event.kind === "data" && event.event === "response.completed")).toBe(false);
+      expect(events.find((event) => event.kind === "data" && event.event === "response.failed")?.payload.response).toMatchObject({ status: "failed" });
+    }
+  });
+
+  it("preserves text and a tool call from separate chat choices as separate output items", () => {
+    const stream = [
+      'data: {"id":"mixed","created":1,"choices":[{"index":0,"delta":{"content":"I will check."}},{"index":1,"delta":{"tool_calls":[{"index":0,"id":"call_read","function":{"name":"read","arguments":"{\\"filePath\\":\\"README.md\\"}"}}]}}]}',
+      "data: [DONE]",
+      "",
+    ].join("\n\n");
+    const completed = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).find((event) => event.kind === "terminal" && event.event === "response.completed");
+    expect(completed).toBeDefined();
+    const done = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).filter((event) => event.kind === "data" && event.event === "response.output_item.done");
+    expect(done.map((event) => ({ index: event.payload.output_index, type: (event.payload.item as { type: string }).type }))).toEqual([{ index: 0, type: "message" }, { index: 1, type: "function_call" }]);
   });
 });

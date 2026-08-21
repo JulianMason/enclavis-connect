@@ -106,7 +106,8 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
 
 /** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
 export const chatToResponses = (body: string, asked: Record<string, unknown>): string => {
-  const chunks = normalizeSseEvents(body).flatMap((event) => event.kind === "data" ? [event.payload] : []);
+  const sourceEvents = normalizeSseEvents(body);
+  const chunks = sourceEvents.flatMap((event) => event.kind === "data" ? [event.payload] : []);
   const first = chunks.find((chunk) => typeof chunk.id === "string");
   const id = typeof first?.id === "string" ? first.id : `resp_${randomBytes(12).toString("hex")}`;
   const created = typeof first?.created === "number" ? first.created : Math.floor(Date.now() / 1000);
@@ -116,50 +117,85 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
   const usage = responseUsage(chunks);
   const completedMetadata = usage === undefined ? {} : { usage };
   let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
-  let text = "";
+  // Chat Completions promises a terminal [DONE].  An EOF after partial chunks,
+  // or an upstream error event, is not a completed inference. Reporting it as
+  // completed would make a client execute an incomplete tool turn.
+  const upstreamError = sourceEvents.find((source) => source.kind === "data" && (source.event === "error" || (typeof source.payload.error === "object" && source.payload.error !== null)));
+  const terminal = sourceEvents.some((source) => source.kind === "terminal");
+  if (upstreamError !== undefined || !terminal) {
+    const error = upstreamError === undefined
+      ? { code: "upstream_stream_interrupted", message: "the upstream stream ended before its terminal event" }
+      : { code: "upstream_stream_error", message: "the upstream returned an error event" };
+    return output + event("response.failed", { response: { ...base, status: "failed", error } });
+  }
+  const textByChoice = new Map<number, string>();
   // Chat completions may stream several function calls in one delta.  Their
   // argument fragments belong to the call's index, not to the whole turn.
   // Keeping that identity is what prevents two valid `{}` arguments becoming
   // the invalid combined string `{}{}` before Codex sees them again.
-  const calls = new Map<number, { id?: string; name: string; arguments: string }>();
+  // OpenAI's tool index belongs to a choice.  A multi-choice stream therefore
+  // has more than one valid tool at index zero; keying only by that index loses
+  // one call and joins its arguments with another. CLIProxyAPI's conformance
+  // fixtures exercise exactly this collision.
+  const calls = new Map<string, { choiceIndex: number; callIndex: number; id?: string; name: string; arguments: string }>();
   for (const chunk of chunks) {
     const choices = Array.isArray(chunk.choices) ? chunk.choices : [];
     for (const choice of choices) {
       if (typeof choice !== "object" || choice === null) continue;
+      const choiceIndex = typeof (choice as { index?: unknown }).index === "number" && Number.isInteger((choice as { index: number }).index) && (choice as { index: number }).index >= 0 ? (choice as { index: number }).index : 0;
       const delta = (choice as { delta?: unknown }).delta;
       if (typeof delta !== "object" || delta === null) continue;
       const row = delta as { content?: unknown; tool_calls?: unknown };
-      if (typeof row.content === "string") text += row.content;
+      if (typeof row.content === "string") textByChoice.set(choiceIndex, `${textByChoice.get(choiceIndex) ?? ""}${row.content}`);
       if (Array.isArray(row.tool_calls)) for (const call of row.tool_calls) if (typeof call === "object" && call !== null) {
         const value = call as { id?: unknown; index?: unknown; function?: { name?: unknown; arguments?: unknown } };
-        const index = typeof value.index === "number" && Number.isInteger(value.index) && value.index >= 0 ? value.index : 0;
-        const current = calls.get(index) ?? { name: "", arguments: "" };
+        const callIndex = typeof value.index === "number" && Number.isInteger(value.index) && value.index >= 0 ? value.index : 0;
+        const key = `${choiceIndex}:${callIndex}`;
+        const current = calls.get(key) ?? { choiceIndex, callIndex, name: "", arguments: "" };
         if (typeof value.id === "string") current.id = value.id;
         if (typeof value.function?.name === "string") current.name = value.function.name;
         if (typeof value.function?.arguments === "string") current.arguments += value.function.arguments;
-        calls.set(index, current);
+        calls.set(key, current);
       }
     }
   }
-  const completeCalls = [...calls.entries()].filter(([, call]) => call.id !== undefined).sort(([left], [right]) => left - right);
+  const completeCalls = [...calls.values()].filter((call) => call.id !== undefined).sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex);
   if (completeCalls.length > 0) {
     const declarations = responseToolDeclarations(asked);
     const completed: unknown[] = [];
-    for (const [index, call] of completeCalls) {
+    let outputIndex = 0;
+    // A chat stream can carry text in one choice and a tool call in another.
+    // Preserve both as distinct Responses output items; choosing only the tool
+    // branch silently drops assistant text before a valid invocation.
+    for (const [choiceIndex, text] of [...textByChoice.entries()].filter(([, value]) => value.length > 0).sort(([left], [right]) => left - right)) {
+      const item = { id: `msg_${id}_${choiceIndex}`, type: "message", role: "assistant", status: "in_progress", content: [] as unknown[] };
+      output += event("response.output_item.added", { output_index: outputIndex, item });
+      output += event("response.content_part.added", { output_index: outputIndex, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
+      output += event("response.output_text.delta", { output_index: outputIndex, item_id: item.id, content_index: 0, delta: text });
+      const done = { ...item, status: "completed", content: [{ type: "output_text", text, annotations: [] }] };
+      output += event("response.output_text.done", { output_index: outputIndex, item_id: item.id, content_index: 0, text });
+      output += event("response.content_part.done", { output_index: outputIndex, item_id: item.id, content_index: 0, part: done.content[0] });
+      output += event("response.output_item.done", { output_index: outputIndex, item: done });
+      completed.push(done);
+      outputIndex += 1;
+    }
+    for (const call of completeCalls) {
       const callId = call.id as string;
       const declaration = declarations.find((tool) => tool.name === call.name);
       const returnedName = declaration?.localName ?? call.name;
       const item = { id: `fc_${callId}`, type: "function_call", call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "in_progress", arguments: "" };
-      output += event("response.output_item.added", { output_index: index, item });
-      output += event("response.function_call_arguments.delta", { output_index: index, item_id: item.id, call_id: callId, delta: call.arguments });
+      output += event("response.output_item.added", { output_index: outputIndex, item });
+      output += event("response.function_call_arguments.delta", { output_index: outputIndex, item_id: item.id, call_id: callId, delta: call.arguments });
       const done = { ...item, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), status: "completed", arguments: call.arguments };
-      output += event("response.function_call_arguments.done", { output_index: index, item_id: item.id, call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), arguments: call.arguments });
-      output += event("response.output_item.done", { output_index: index, item: done });
+      output += event("response.function_call_arguments.done", { output_index: outputIndex, item_id: item.id, call_id: callId, name: returnedName, ...(declaration?.namespace === undefined ? {} : { namespace: declaration.namespace }), arguments: call.arguments });
+      output += event("response.output_item.done", { output_index: outputIndex, item: done });
       completed.push(done);
+      outputIndex += 1;
     }
     output += event("response.completed", { response: { ...base, status: "completed", output: completed, tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
     return output;
   }
+  const text = [...textByChoice.entries()].sort(([left], [right]) => left - right).map(([, value]) => value).join("");
   const item = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] as unknown[] };
   output += event("response.output_item.added", { output_index: 0, item });
   output += event("response.content_part.added", { output_index: 0, item_id: item.id, content_index: 0, part: { type: "output_text", text: "", annotations: [] } });
