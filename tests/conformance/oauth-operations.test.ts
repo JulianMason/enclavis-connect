@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { createOAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 import type { CredentialLocator, CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import type { OAuthExchangeRequest } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 
 const store = (): CredentialStore & { readonly held: Map<string, string>; readonly writes: CredentialLocator[]; readonly removals: CredentialLocator[] } => {
   const held = new Map<string, string>();
@@ -85,6 +86,43 @@ describe("durable local OAuth operations", () => {
       await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
     } finally {
       database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("refreshes an expired grant after restart through one durable refresh fence", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    let clock = Date.parse("2026-08-21T12:00:00.000Z");
+    const requests: OAuthExchangeRequest[] = [];
+    const exchange = async (request: OAuthExchangeRequest) => {
+      requests.push(request);
+      if (request.kind === "authorization_code") return { accessToken: "expired-access", refreshToken: "owner-refresh", expiresAt: new Date(clock + 1_000).toISOString() };
+      expect(request).toMatchObject({ tokenEndpoint: "https://login.example/token", clientId: "public-client-id", refreshToken: "owner-refresh" });
+      return { accessToken: "fresh-access", expiresAt: new Date(clock + 3_600_000).toISOString() };
+    };
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange, now: () => new Date(clock), newId: (() => { let next = 0; return () => `operation-${++next}`; })() });
+      const challenge = await owner.begin({ connectionId: "connection-refresh", provider: "microsoft", authorizationEndpoint: "https://login.example/authorize", tokenEndpoint: "https://login.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["User.Read"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+      await expect(owner.completeByState({ state, code: "owner-code" })).resolves.toMatchObject({ status: "succeeded" });
+      const row = database.database.prepare("SELECT grant_locator FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId) as { grant_locator?: unknown };
+      if (typeof row.grant_locator !== "string") throw new Error("OAuth operation omitted grant locator");
+      database.close();
+      clock += 2_000;
+      const reopened = openOwnerDatabase(join(directory, "connect.sqlite"));
+      const restarted = createOAuthOperations({ database: reopened.database, credentials, exchange, now: () => new Date(clock), newId: () => "refresh-1" });
+      await expect(restarted.maintain({ connectionId: "connection-refresh", grantLocator: { kind: "oauth_grant", account: row.grant_locator } })).resolves.toEqual({ status: "refreshed" });
+      expect(requests.map((request) => request.kind)).toEqual(["authorization_code", "refresh_token"]);
+      expect([...credentials.held.values()].join(" ")).toContain("fresh-access");
+      expect([...credentials.held.values()].join(" ")).toContain("owner-refresh");
+      const refresh = reopened.database.prepare("SELECT lifecycle_state, operation_kind FROM oauth_operations WHERE operation_id = 'refresh-1'").get() as { lifecycle_state?: unknown; operation_kind?: unknown };
+      expect(refresh).toEqual({ lifecycle_state: "succeeded", operation_kind: "refresh" });
+      reopened.close();
+    } finally {
+      try { database.close(); } catch { /* closed for restart */ }
       rmSync(directory, { recursive: true, force: true });
     }
   });

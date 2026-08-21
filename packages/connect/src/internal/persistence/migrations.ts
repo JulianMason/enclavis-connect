@@ -1,11 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 /**
  * The one local migration chain.
- *
  * A database only moves forward. Each step runs inside its own transaction and
  * writes its own version last, so an interrupted upgrade either leaves the
  * previous version wholly intact or lands wholly on the next one.
- *
  * Version 1 is the C0 spine: metadata pragmas and no tables. Every later step
  * adds exactly the tables its owning module writes in the same slice. A table
  * whose owner does not exist yet is not created early, because an unowned table
@@ -15,10 +13,8 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-
 /** The largest integer JavaScript can read back without loss. */
 const maximumSafeInteger = "9007199254740991";
-
 /**
  * `model_connections` holds model endpoint and provider lifecycle plus safe
  * metadata only. Secret bytes never enter this table: the row carries the
@@ -427,6 +423,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // Rebuild preserves existing catalogue rows and their delivery recipe while
   // extending the ownership bound for Graph's valid long operation IDs.
   { version: 15, statements: [toolCatalogueTable.replace("tool_catalogue", "tool_catalogue_v15"), "ALTER TABLE tool_catalogue_v15 ADD COLUMN delivery_recipe TEXT NOT NULL DEFAULT '{}' CHECK (length(delivery_recipe) BETWEEN 2 AND 65536)", "INSERT INTO tool_catalogue_v15 (connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe) SELECT connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe FROM tool_catalogue", "DROP TABLE tool_catalogue", "ALTER TABLE tool_catalogue_v15 RENAME TO tool_catalogue"] },
+  // One logical refresh reuses its connection's grant locator; history must not forbid it.
+  { version: 16, statements: ["DROP INDEX IF EXISTS oauth_operations_grant_locator", "CREATE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -523,6 +521,7 @@ const currentIndexes: readonly IndexExpectation[] = [
   { name: "oauth_operations_operation_locator", table: "oauth_operations", columns: ["operation_locator"], unique: true, where: "operation_locator IS NOT NULL" }, { name: "oauth_operations_grant_locator", table: "oauth_operations", columns: ["grant_locator"], unique: true, where: "grant_locator IS NOT NULL" },
   { name: "oauth_operations_live_connection", table: "oauth_operations", columns: ["connection_id", "operation_kind"], unique: true, where: "connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')" },
 ];
+const refreshIndexes: readonly IndexExpectation[] = currentIndexes.map((index) => index.name === "oauth_operations_grant_locator" ? { ...index, unique: false } : index);
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
@@ -735,6 +734,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 13, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 14, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 15, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 16, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

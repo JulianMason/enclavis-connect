@@ -71,7 +71,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts });
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
   // Grants live in this process only, so every one of them dies with it. That
   // is the restart rule the plan asks for, and it costs nothing to keep.
   const grants = createGrantRegister();

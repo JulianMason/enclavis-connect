@@ -434,6 +434,8 @@ describe("an OAuth connection", () => {
       expect(plan.command).toMatchObject({ credential: { kind: "oauth", provider: "Microsoft Graph", deliveryAudience: "https://graph.microsoft.com" } });
       expect(plan.changeSummary.redactedChanges).toContain("send the OAuth grant only to https://graph.microsoft.com");
       await expect(owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://raw.githubusercontent.example/graph/openapi.yaml", credential: { kind: "oauth", provider: "Microsoft Graph", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", clientId: "owner-client", scopes: ["offline_access", "User.Read"], deliveryAudience: "https://graph.microsoft.com/v1.0" } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
+      const oversizedOrigin = `https://${"a".repeat(63)}.${"b".repeat(63)}.example`;
+      await expect(owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://raw.githubusercontent.example/graph/openapi.yaml", credential: { kind: "oauth", provider: "Microsoft Graph", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", clientId: "owner-client", scopes: ["offline_access", "User.Read"], deliveryAudience: oversizedOrigin } })).resolves.toMatchObject({ status: "rejected", reason: "invalid_command" });
     } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 
@@ -443,6 +445,7 @@ describe("an OAuth connection", () => {
     const credentials: CredentialStore = { put: async (locator, value) => { held.set(locator.account, value); }, read: async (locator) => held.get(locator.account), present: async (locator) => held.has(locator.account), remove: async (locator) => { held.delete(locator.account); } };
     let complete = false;
     let begins = 0;
+    let maintenance = 0;
     const challenge = { status: "authorization_pending" as const, operationId: "oauth-1", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z", authorizationUrl: "https://accounts.example/authorize?state=redacted" };
     let connectionId = "";
     const oauth: OAuthOperations = {
@@ -451,6 +454,7 @@ describe("an OAuth connection", () => {
       status: async () => complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
       statusForConnection: async (id) => id === connectionId && complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
       challengeForConnection: async (id) => id === connectionId && !complete ? challenge : undefined,
+      maintain: async () => { maintenance += 1; return { status: "current" as const }; },
       reconcile: async () => undefined,
     };
     const observed: string[] = [];
@@ -477,6 +481,14 @@ describe("an OAuth connection", () => {
       if (connected === undefined) throw new Error("OAuth source was not published");
       expect(connected.accountLabel).toBe("oauth:https://api.example");
       await expect(readConnectionSecret(credentials, connected)).resolves.toBe("oauth-access-token");
+      const delivered: string[] = [];
+      const catalogue = createLocalCatalogue({ database: reopened.database, credentials, oauth, protocolRegistry: createProtocolRegistry({ mcp: {
+        discoverTools: async () => ({ serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [] }),
+        callTool: async (_source, secret) => { delivered.push(secret ?? ""); return { outcome: "answered", result: { ok: true } }; },
+      } }) });
+      await expect(catalogue.invoke({ schema: "InvocationRequestV1", attachmentId: "agent-oauth", clientRequestId: "oauth-maintain", catalogueRevision: currentAuthorityRevision(reopened.database), address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connected.connectionId, connectionGeneration: connected.generation, resourceKind: "tool", operationKey: "read" }, input: {} })).resolves.toMatchObject({ status: "completed" });
+      expect(maintenance).toBe(1);
+      expect(delivered).toEqual(["oauth-access-token"]);
       reopened.close();
     } finally { try { database.close(); } catch { /* closed for restart */ } rmSync(directory, { recursive: true, force: true }); }
   });

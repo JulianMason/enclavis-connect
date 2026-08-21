@@ -56,7 +56,6 @@ import {
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-
 /**
  * The credential material a row is entitled to remove.
  *
@@ -66,10 +65,13 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  * live connection still needs, and clearing the pointer would throw away the
  * one marker that says the work is unfinished.
  */
-const purgeTarget = (row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined }): { readonly locator: CredentialLocator | undefined; readonly ours: boolean } => {
+const purgeTarget = (row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }): { readonly locator: CredentialLocator | undefined; readonly ours: boolean } => {
   if (row.credentialLocator === undefined) return { locator: undefined, ours: true };
-  const derived = credentialLocator(row.connectionId, "api_key", row.generation);
-  return row.credentialLocator === derived.account ? { locator: derived, ours: true } : { locator: undefined, ours: false };
+  const apiKey = credentialLocator(row.connectionId, "api_key", row.generation);
+  const oauthGrant = credentialLocator(row.connectionId, "oauth_grant", row.generation);
+  if (row.credentialLocator === apiKey.account) return { locator: apiKey, ours: true };
+  if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator === oauthGrant.account) return { locator: oauthGrant, ours: true };
+  return { locator: undefined, ours: false };
 };
 const planTimeToLiveMs = 5 * 60 * 1000;
 const oauthPlanTimeToLiveMs = 10 * 60 * 1000;
@@ -78,7 +80,6 @@ const sweepIntervalMs = 30 * 1000;
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
 const maximumLabelLength = 128;
-
 /**
  * Elapsed time that no clock change can move.
  *
@@ -118,7 +119,6 @@ interface PendingPlan {
   readonly expectedRevision: number;
   readonly change: PlannedChange;
 }
-
 /**
  * The two shapes of change a plan can hold.
  *
@@ -316,7 +316,7 @@ export const createLocalConnections = ({
    * a purge that did not finish. The locator is the trace itself, so clearing it
    * is what makes the row stop asking to be finished.
    */
-  const unpurgedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined }; readonly purged: (at: string) => void }[] => [
+  const unpurgedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }; readonly purged: (at: string) => void }[] => [
     ...listUnpurgedModelConnections(database).map((row) => ({ row, purged: (at: string) => clearModelConnectionCredential(database, row.connectionId, at) })),
     ...listUnpurgedToolConnections(database).map((row) => ({ row, purged: (at: string) => clearToolConnectionCredential(database, row.connectionId, at) })),
   ];
@@ -511,7 +511,7 @@ export const createLocalConnections = ({
     if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
     if (carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
     const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
-    if (command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined && deliveryAudience === undefined) return { reason: "invalid_command" };
+    if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined)) return { reason: "invalid_command" };
     // A source URL is configuration, not identity. Different owner grants may
     // deliberately point at one source, so only a plan/connection id is unique.
     return {
@@ -565,7 +565,7 @@ export const createLocalConnections = ({
 
     const connectionId = newId();
     const generation = 1;
-    const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, "api_key", generation) : undefined;
+    const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
     const write = connectionWrite(change.draft, {
       database,

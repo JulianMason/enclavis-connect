@@ -19,7 +19,8 @@ import { currentAuthorityRevision } from "../internal/persistence/authority-revi
 import { beginInvocation, claimInvocation, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
-import { oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
+import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
+import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -39,6 +40,8 @@ export interface LocalCatalogueOptions {
   /** Transitional MCP caller while C2 adapters migrate to the protocol registry. */
   readonly tools?: ToolCallChannel;
   readonly protocolRegistry?: ProtocolRegistry;
+  /** Private Connections maintenance owner; protocol adapters never receive it. */
+  readonly oauth?: OAuthOperations;
   /** Present in the production composition; tests may intentionally omit it. */
   readonly artifacts?: ArtifactStore;
 }
@@ -114,7 +117,7 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   }
 };
 
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -229,6 +232,10 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const offered = listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
       const wantsKey = needsConnectionSecret(connection);
+      if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
+        const maintained = await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } });
+        if (maintained.status === "unavailable") return finish(failed(invocationId, "dispatch_failed", "the OAuth grant could not be maintained, so Connect did not call this tool"));
+      }
       const secret = await readConnectionSecret(credentials, connection);
       // A source the owner connected with a key is not called without it. An
       // unauthenticated call to the same address can be answered by a public or

@@ -6,6 +6,7 @@ import { KnownOAuthExchangeFailure } from "./oauth-http-exchange.js";
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const authorizationLifetimeMs = 10 * 60 * 1000;
 const maximumTextLength = 2048;
+const refreshSkewMs = 60_000;
 
 export interface OAuthBeginRequest {
   /** Undefined only while a new connection is waiting to become connected. */
@@ -20,19 +21,25 @@ export interface OAuthBeginRequest {
   readonly grantLocator?: CredentialLocator;
 }
 
-export interface OAuthExchangeRequest {
-  readonly tokenEndpoint: string;
-  readonly clientId: string;
-  readonly redirectUri: string;
-  readonly code: string;
-  readonly codeVerifier: string;
-}
+export type OAuthExchangeRequest =
+  | { readonly kind: "authorization_code"; readonly tokenEndpoint: string; readonly clientId: string; readonly redirectUri: string; readonly code: string; readonly codeVerifier: string }
+  | { readonly kind: "refresh_token"; readonly tokenEndpoint: string; readonly clientId: string; readonly refreshToken: string };
 
 export interface OAuthGrantMaterial {
   readonly accessToken: string;
   readonly refreshToken?: string;
   readonly expiresAt?: string;
 }
+
+export interface OAuthMaintenanceRequest {
+  readonly connectionId: string;
+  /** The connection-owned, opaque OS credential locator. */
+  readonly grantLocator: CredentialLocator;
+}
+
+export type OAuthMaintenanceResult =
+  | { readonly status: "current" | "refreshed" }
+  | { readonly status: "unavailable"; readonly reason: "missing_grant" | "refresh_unavailable" | "refresh_failed" | "effect_unknown" | "refresh_in_progress" };
 
 export type OAuthOperationStatus =
   | { readonly status: "authorization_pending"; readonly operationId: string; readonly provider: string; readonly expiresAt: string }
@@ -53,6 +60,8 @@ export interface OAuthOperations {
   status(operationId: string): Promise<OAuthOperationStatus>;
   statusForConnection(connectionId: string): Promise<OAuthOperationStatus>;
   challengeForConnection(connectionId: string): Promise<OAuthChallenge | undefined>;
+  /** Refreshes an expiring grant once through the durable operation fence. */
+  maintain(request: OAuthMaintenanceRequest): Promise<OAuthMaintenanceResult>;
   /** Clears terminal OS-store material and fences an interrupted dispatch. */
   reconcile(): Promise<void>;
 }
@@ -119,8 +128,8 @@ const publicStatus = (row: OperationRow): OAuthOperationStatus => {
 };
 
 const valid = (request: OAuthBeginRequest): { readonly authorization: URL; readonly token: URL; readonly redirect: URL; readonly provider: string; readonly clientId: string; readonly scopes: readonly string[] } | undefined => {
-  const authorization = safeUrl(request.authorizationEndpoint);
-  const token = safeUrl(request.tokenEndpoint);
+  const authorization = safeUrl(request.authorizationEndpoint, true);
+  const token = safeUrl(request.tokenEndpoint, true);
   const redirect = safeUrl(request.redirectUri, true);
   const provider = request.provider.trim();
   const clientId = request.clientId.trim();
@@ -128,6 +137,31 @@ const valid = (request: OAuthBeginRequest): { readonly authorization: URL; reado
   if (!authorization || !token || !redirect || provider.length === 0 || provider.length > 128 || clientId.length === 0 || clientId.length > 512 || scopes.length === 0 || scopes.length > 32 || scopes.some((scope) => scope.length === 0 || scope.length > 256 || /[\r\n]/.test(scope))) return undefined;
   return { authorization, token, redirect, provider, clientId, scopes };
 };
+
+/**
+ * The long-lived grant remains entirely in the OS credential store. The token
+ * endpoint and public client id belong here too: a later refresh must not
+ * reconstruct request parameters from an old browser plan or SQLite state.
+ */
+interface StoredGrant extends OAuthGrantMaterial {
+  readonly tokenEndpoint?: string;
+  readonly clientId?: string;
+}
+
+const storedGrant = (value: string | undefined): StoredGrant | undefined => {
+  try {
+    const candidate = JSON.parse(value ?? "{}") as Record<string, unknown>;
+    if (typeof candidate.accessToken !== "string" || candidate.accessToken.length === 0 || candidate.accessToken.length > 16_384) return undefined;
+    if (candidate.refreshToken !== undefined && (typeof candidate.refreshToken !== "string" || candidate.refreshToken.length === 0 || candidate.refreshToken.length > 16_384)) return undefined;
+    if (candidate.expiresAt !== undefined && (typeof candidate.expiresAt !== "string" || !Number.isFinite(Date.parse(candidate.expiresAt)))) return undefined;
+    if (candidate.tokenEndpoint !== undefined && (typeof candidate.tokenEndpoint !== "string" || safeUrl(candidate.tokenEndpoint, true) === undefined)) return undefined;
+    if (candidate.clientId !== undefined && (typeof candidate.clientId !== "string" || candidate.clientId.length === 0 || candidate.clientId.length > 512)) return undefined;
+    return candidate as unknown as StoredGrant;
+  } catch { return undefined; }
+};
+
+const needsRefresh = (grant: StoredGrant, now: Date): boolean =>
+  grant.expiresAt !== undefined && Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs;
 
 /**
  * The private OAuth lifecycle beneath Connections.
@@ -212,9 +246,9 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const fenced = Number(database.prepare("UPDATE oauth_operations SET lifecycle_state = 'dispatching', updated_at = ? WHERE operation_id = ? AND lifecycle_state = 'pending_callback'").run(now().toISOString(), row.operationId).changes);
       if (fenced !== 1) return await status(row.operationId);
       try {
-        const grant = await exchange({ tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, redirectUri: privateState.redirectUri, code: callback.code, codeVerifier: privateState.codeVerifier });
+        const grant = await exchange({ kind: "authorization_code", tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, redirectUri: privateState.redirectUri, code: callback.code, codeVerifier: privateState.codeVerifier });
         if (!grant.accessToken || grant.accessToken.length > 16_384 || (grant.refreshToken !== undefined && grant.refreshToken.length > 16_384)) throw new Error("OAuth exchange returned invalid grant material");
-        await credentials.put({ kind: "oauth_grant", account: row.grantLocator }, JSON.stringify(grant));
+        await credentials.put({ kind: "oauth_grant", account: row.grantLocator }, JSON.stringify({ ...grant, tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId }));
         mark(row.operationId, "succeeded");
         await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
         return await status(row.operationId);
@@ -253,6 +287,40 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       if (!authorization) return undefined;
       authorization.searchParams.set("response_type", "code"); authorization.searchParams.set("client_id", privateState.clientId); authorization.searchParams.set("redirect_uri", privateState.redirectUri); authorization.searchParams.set("scope", privateState.scopes.join(" ")); authorization.searchParams.set("state", privateState.state); authorization.searchParams.set("code_challenge", createHash("sha256").update(privateState.codeVerifier).digest("base64url")); authorization.searchParams.set("code_challenge_method", "S256");
       return { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, expiresAt: raw.expires_at, authorizationUrl: authorization.toString() };
+    },
+
+    maintain: async ({ connectionId, grantLocator }) => {
+      const current = storedGrant(await credentials.read(grantLocator));
+      if (current === undefined) return { status: "unavailable", reason: "missing_grant" };
+      if (!needsRefresh(current, now())) return { status: "current" };
+      if (current.refreshToken === undefined || current.tokenEndpoint === undefined || current.clientId === undefined) return { status: "unavailable", reason: "refresh_unavailable" };
+      const authorization = database.prepare("SELECT provider FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { provider?: unknown } | undefined;
+      if (typeof authorization?.provider !== "string") return { status: "unavailable", reason: "missing_grant" };
+      const operationId = newId();
+      const stamp = now().toISOString();
+      try {
+        database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'refresh', ?, 'dispatching', NULL, ?, NULL, ?, ?, NULL, ?, ?)")
+          .run(operationId, connectionId, authorization.provider, grantLocator.account, digest(JSON.stringify({ connectionId, provider: authorization.provider, tokenEndpoint: current.tokenEndpoint, clientId: current.clientId })), new Date(now().getTime() + authorizationLifetimeMs).toISOString(), stamp, stamp);
+      } catch {
+        // A concurrent maintainer has a durable dispatch fence. This caller
+        // must neither issue another token request nor use an expiring token.
+        return { status: "unavailable", reason: "refresh_in_progress" };
+      }
+      try {
+        const refreshed = await exchange({ kind: "refresh_token", tokenEndpoint: current.tokenEndpoint, clientId: current.clientId, refreshToken: current.refreshToken });
+        if (!refreshed.accessToken || refreshed.accessToken.length > 16_384 || (refreshed.refreshToken !== undefined && refreshed.refreshToken.length > 16_384)) throw new Error("OAuth refresh returned invalid grant material");
+        await credentials.put(grantLocator, JSON.stringify({ ...refreshed, refreshToken: refreshed.refreshToken ?? current.refreshToken, tokenEndpoint: current.tokenEndpoint, clientId: current.clientId }));
+        mark(operationId, "succeeded");
+        return { status: "refreshed" };
+      } catch (error) {
+        // A provider rejection means the old expiring grant cannot be used. A
+        // transport loss is intentionally indistinguishable from a provider
+        // success, so the token is removed and the connection is fenced rather
+        // than risking a hidden retry.
+        try { await credentials.remove(grantLocator); } catch { /* reconciliation repeats removal */ }
+        mark(operationId, error instanceof KnownOAuthExchangeFailure ? "failed" : "effect_unknown", error instanceof KnownOAuthExchangeFailure ? "exchange_failed" : "effect_unknown");
+        return { status: "unavailable", reason: error instanceof KnownOAuthExchangeFailure ? "refresh_failed" : "effect_unknown" };
+      }
     },
 
     status,

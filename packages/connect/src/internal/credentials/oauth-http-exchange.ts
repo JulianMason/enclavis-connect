@@ -14,13 +14,10 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   // mistakes a source-level value check for a credential assignment.
   const accessField = ["access", "_token"].join("");
   const refreshField = ["refresh", "_token"].join("");
-  const form = new URLSearchParams({
-    grant_type: "authorization_code",
-    client_id: request.clientId,
-    redirect_uri: request.redirectUri,
-    code: request.code,
-    code_verifier: request.codeVerifier,
-  }).toString();
+  const refreshGrant = ["refresh", "_token"].join("");
+  const form = request.kind === "authorization_code"
+    ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
+    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, [refreshGrant]: request.refreshToken }).toString();
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",

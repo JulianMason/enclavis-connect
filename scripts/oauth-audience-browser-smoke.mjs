@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { LATEST_SCHEMA_VERSION } from "./schema-version.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const staging = mkdtempSync(join(tmpdir(), "ecoa-"));
@@ -25,6 +26,8 @@ const control = (path, method = "GET") => requestText({ label: `OAuth audience $
 let observer;
 try {
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
+  const status = JSON.parse((await control("/v1/control/status")).body);
+  if (status?.database?.schemaVersion !== LATEST_SCHEMA_VERSION) throw new Error(`packaged daemon schema was ${String(status?.database?.schemaVersion)}, expected ${LATEST_SCHEMA_VERSION}`);
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
@@ -44,7 +47,7 @@ try {
   }, "OAuth audience review plan did not render");
   const changes = JSON.parse(await observer.cdp.evaluate('JSON.stringify([...document.querySelectorAll("#tool-plan-changes li")].map((node) => node.textContent))'));
   if (!changes.includes("send the OAuth grant only to https://graph.microsoft.com")) throw new Error(`review did not bind the delivery origin: ${JSON.stringify(changes)}`);
-  console.log(JSON.stringify({ schema: "OAuthAudienceBrowserSmokeV1", status: "pass", delivery_audience: "https://graph.microsoft.com", ui: "reviewed-before-authorization" }));
+  console.log(JSON.stringify({ schema: "OAuthAudienceBrowserSmokeV1", status: "pass", schema_version: LATEST_SCHEMA_VERSION, delivery_audience: "https://graph.microsoft.com", ui: "reviewed-before-authorization" }));
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
