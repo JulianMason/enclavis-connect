@@ -254,6 +254,30 @@ CREATE TABLE artifacts (
 ) STRICT
 `.trim();
 
+/** OAuth state/token bytes stay in the OS store; SQLite has only opaque locators and recovery state. */
+const oauthOperationsTable = `
+CREATE TABLE oauth_operations (
+  operation_id       TEXT    NOT NULL PRIMARY KEY CHECK (length(operation_id) BETWEEN 1 AND 128),
+  connection_id      TEXT             CHECK (connection_id IS NULL OR length(connection_id) BETWEEN 1 AND 128),
+  operation_kind     TEXT    NOT NULL CHECK (operation_kind IN ('authorize', 'refresh', 'revoke')),
+  provider           TEXT    NOT NULL CHECK (length(provider) BETWEEN 1 AND 128),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'pending_callback', 'dispatching', 'succeeded', 'failed', 'effect_unknown', 'expired')),
+  operation_locator  TEXT             CHECK (operation_locator IS NULL OR length(operation_locator) = 64),
+  grant_locator      TEXT             CHECK (grant_locator IS NULL OR length(grant_locator) = 64),
+  state_sha256       TEXT             CHECK (state_sha256 IS NULL OR length(state_sha256) = 64),
+  request_digest     TEXT    NOT NULL CHECK (length(request_digest) = 64),
+  expires_at         TEXT    NOT NULL,
+  failure_code       TEXT             CHECK (failure_code IS NULL OR failure_code IN ('provider_denied', 'exchange_failed', 'effect_unknown', 'expired')),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  CHECK (lifecycle_state NOT IN ('staging', 'pending_callback') OR (operation_locator IS NOT NULL AND state_sha256 IS NOT NULL)),
+  CHECK (lifecycle_state <> 'succeeded' OR grant_locator IS NOT NULL),
+  CHECK ((lifecycle_state = 'failed') = (failure_code IS NOT NULL)),
+  CHECK ((lifecycle_state = 'effect_unknown') = (failure_code = 'effect_unknown')),
+  CHECK ((operation_kind = 'authorize') = (state_sha256 IS NOT NULL))
+) STRICT
+`.trim();
+
 /** Version 10 adds the restrictive artifact reference to a settled call. */
 const invocationsWithArtifactsTable = `
 CREATE TABLE invocations_v10 (
@@ -375,6 +399,17 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE INDEX tool_connections_source ON tool_connections (source)",
     ],
   },
+  {
+    // OAuth state is a Connections-owned lifecycle; the table appears only
+    // with the owner that can reconcile its OS-store material.
+    version: 12,
+    statements: [
+      oauthOperationsTable,
+      "CREATE UNIQUE INDEX oauth_operations_operation_locator ON oauth_operations (operation_locator) WHERE operation_locator IS NOT NULL",
+      "CREATE UNIQUE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL",
+      "CREATE UNIQUE INDEX oauth_operations_live_connection ON oauth_operations (connection_id, operation_kind) WHERE connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')",
+    ],
+  },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -456,6 +491,7 @@ const invocationArtifactColumns: readonly string[] = [
   "created_at", "updated_at",
 ];
 const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
+const oauthOperationColumns: readonly string[] = ["operation_id", "connection_id", "operation_kind", "provider", "lifecycle_state", "operation_locator", "grant_locator", "state_sha256", "request_digest", "expires_at", "failure_code", "created_at", "updated_at"];
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
@@ -662,6 +698,37 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
       { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
       { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 12,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationArtifactColumns },
+      { name: "artifacts", columns: artifactColumns },
+      { name: "oauth_operations", columns: oauthOperationColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: false, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+      { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+      { name: "oauth_operations_operation_locator", table: "oauth_operations", columns: ["operation_locator"], unique: true, where: "operation_locator IS NOT NULL" },
+      { name: "oauth_operations_grant_locator", table: "oauth_operations", columns: ["grant_locator"], unique: true, where: "grant_locator IS NOT NULL" },
+      { name: "oauth_operations_live_connection", table: "oauth_operations", columns: ["connection_id", "operation_kind"], unique: true, where: "connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')" },
     ],
   },
 ];

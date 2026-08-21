@@ -16,7 +16,12 @@ const securityExecutable = "/usr/bin/security";
 const serviceName = "com.enclavis.connect";
 const commandTimeoutMs = 10_000;
 
-export type CredentialKind = "api_key";
+/**
+ * One credential namespace, with separate opaque locators for each lifecycle.
+ * OAuth's short-lived PKCE/state material and its long-lived grant material
+ * never share a locator with an API key or with each other.
+ */
+export type CredentialKind = "api_key" | "oauth_operation" | "oauth_grant";
 
 export interface CredentialLocator {
   readonly kind: CredentialKind;

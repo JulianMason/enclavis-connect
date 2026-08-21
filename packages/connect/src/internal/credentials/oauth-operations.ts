@@ -1,0 +1,239 @@
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import { credentialLocator, type CredentialStore } from "./os-credential-store.js";
+
+const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+const authorizationLifetimeMs = 10 * 60 * 1000;
+const maximumTextLength = 2048;
+
+export interface OAuthBeginRequest {
+  /** Undefined only while a new connection is waiting to become connected. */
+  readonly connectionId?: string;
+  readonly provider: string;
+  readonly authorizationEndpoint: string;
+  readonly tokenEndpoint: string;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly scopes: readonly string[];
+}
+
+export interface OAuthExchangeRequest {
+  readonly tokenEndpoint: string;
+  readonly clientId: string;
+  readonly redirectUri: string;
+  readonly code: string;
+  readonly codeVerifier: string;
+}
+
+export interface OAuthGrantMaterial {
+  readonly accessToken: string;
+  readonly refreshToken?: string;
+  readonly expiresAt?: string;
+}
+
+export type OAuthOperationStatus =
+  | { readonly status: "authorization_pending"; readonly operationId: string; readonly provider: string; readonly expiresAt: string }
+  | { readonly status: "succeeded"; readonly operationId: string; readonly provider: string }
+  | { readonly status: "failed"; readonly operationId: string; readonly provider: string; readonly reason: "provider_denied" | "exchange_failed" | "expired" }
+  | { readonly status: "effect_unknown"; readonly operationId: string; readonly provider: string }
+  | { readonly status: "rejected"; readonly reason: "invalid_callback" | "unknown_operation" };
+
+export interface OAuthChallenge extends Extract<OAuthOperationStatus, { readonly status: "authorization_pending" }> {
+  readonly authorizationUrl: string;
+}
+
+export interface OAuthOperations {
+  begin(request: OAuthBeginRequest): Promise<OAuthChallenge>;
+  complete(callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
+  status(operationId: string): Promise<OAuthOperationStatus>;
+  /** Clears terminal OS-store material and fences an interrupted dispatch. */
+  reconcile(): Promise<void>;
+}
+
+export interface OAuthOperationsOptions {
+  readonly database: DatabaseSync;
+  readonly credentials: CredentialStore;
+  /** The only network seam. It is called without an SQLite transaction held. */
+  readonly exchange: (request: OAuthExchangeRequest) => Promise<OAuthGrantMaterial>;
+  readonly now?: () => Date;
+  readonly newId?: () => string;
+  readonly random?: (size: number) => Buffer;
+}
+
+type Lifecycle = "staging" | "pending_callback" | "dispatching" | "succeeded" | "failed" | "effect_unknown" | "expired";
+interface OperationRow {
+  readonly operationId: string;
+  readonly connectionId: string | undefined;
+  readonly operationKind: "authorize" | "refresh" | "revoke";
+  readonly provider: string;
+  readonly lifecycleState: Lifecycle;
+  readonly operationLocator: string | undefined;
+  readonly grantLocator: string | undefined;
+  readonly stateSha256: string | undefined;
+  readonly requestDigest: string;
+  readonly expiresAt: string;
+  readonly failureCode: "provider_denied" | "exchange_failed" | "effect_unknown" | "expired" | undefined;
+}
+
+const rawToRow = (raw: Record<string, unknown>): OperationRow => ({
+  operationId: String(raw.operation_id), connectionId: raw.connection_id == null ? undefined : String(raw.connection_id), operationKind: String(raw.operation_kind) as OperationRow["operationKind"], provider: String(raw.provider), lifecycleState: String(raw.lifecycle_state) as Lifecycle,
+  operationLocator: raw.operation_locator == null ? undefined : String(raw.operation_locator), grantLocator: raw.grant_locator == null ? undefined : String(raw.grant_locator), stateSha256: raw.state_sha256 == null ? undefined : String(raw.state_sha256), requestDigest: String(raw.request_digest), expiresAt: String(raw.expires_at), failureCode: raw.failure_code == null ? undefined : String(raw.failure_code) as OperationRow["failureCode"],
+});
+
+const rowFor = (database: DatabaseSync, operationId: string): OperationRow | undefined => {
+  const row = database.prepare("SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code FROM oauth_operations WHERE operation_id = ?").get(operationId) as Record<string, unknown> | undefined;
+  return row === undefined ? undefined : rawToRow(row);
+};
+
+const safeUrl = (value: string, allowLoopbackHttp = false): URL | undefined => {
+  if (value.length === 0 || value.length > maximumTextLength) return undefined;
+  try {
+    const parsed = new URL(value);
+    const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1";
+    if (parsed.username || parsed.password || parsed.hash || (parsed.protocol !== "https:" && !(allowLoopbackHttp && loopback && parsed.protocol === "http:"))) return undefined;
+    return parsed;
+  } catch { return undefined; }
+};
+
+const bytes = (random: (size: number) => Buffer, size = 32): string => random(size).toString("base64url");
+const same = (left: string, right: string): boolean => {
+  const a = Buffer.from(left); const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+const publicStatus = (row: OperationRow): OAuthOperationStatus => {
+  switch (row.lifecycleState) {
+    case "staging":
+    case "pending_callback": return { status: "authorization_pending", operationId: row.operationId, provider: row.provider, expiresAt: row.expiresAt };
+    case "succeeded": return { status: "succeeded", operationId: row.operationId, provider: row.provider };
+    case "effect_unknown": return { status: "effect_unknown", operationId: row.operationId, provider: row.provider };
+    case "expired": return { status: "failed", operationId: row.operationId, provider: row.provider, reason: "expired" };
+    default: return { status: "failed", operationId: row.operationId, provider: row.provider, reason: row.failureCode === "provider_denied" ? "provider_denied" : "exchange_failed" };
+  }
+};
+
+const valid = (request: OAuthBeginRequest): { readonly authorization: URL; readonly token: URL; readonly redirect: URL; readonly provider: string; readonly clientId: string; readonly scopes: readonly string[] } | undefined => {
+  const authorization = safeUrl(request.authorizationEndpoint);
+  const token = safeUrl(request.tokenEndpoint);
+  const redirect = safeUrl(request.redirectUri, true);
+  const provider = request.provider.trim();
+  const clientId = request.clientId.trim();
+  const scopes = [...new Set(request.scopes.map((scope) => scope.trim()))];
+  if (!authorization || !token || !redirect || provider.length === 0 || provider.length > 128 || clientId.length === 0 || clientId.length > 512 || scopes.length === 0 || scopes.length > 32 || scopes.some((scope) => scope.length === 0 || scope.length > 256 || /[\r\n]/.test(scope))) return undefined;
+  return { authorization, token, redirect, provider, clientId, scopes };
+};
+
+/**
+ * The private OAuth lifecycle beneath Connections.
+ *
+ * It deliberately has no browser-server, connection-row or provider-library
+ * authority. A narrow callback endpoint supplies the authorization response;
+ * Connections decides when a successful grant may settle a connection. This
+ * owner supplies the one thing both flows need: restart-safe, no-retry custody
+ * of the OAuth effect and its secret material.
+ */
+export const createOAuthOperations = ({ database, credentials, exchange, now = () => new Date(), newId = randomUUID, random = randomBytes }: OAuthOperationsOptions): OAuthOperations => {
+  const status = async (operationId: string): Promise<OAuthOperationStatus> => {
+    const row = rowFor(database, operationId);
+    return row === undefined ? { status: "rejected", reason: "unknown_operation" } : publicStatus(row);
+  };
+
+  const mark = (operationId: string, state: Lifecycle, failure?: OperationRow["failureCode"]): void => {
+    const changed = Number(database.prepare("UPDATE oauth_operations SET lifecycle_state = ?, failure_code = ?, updated_at = ? WHERE operation_id = ?").run(state, failure ?? null, now().toISOString(), operationId).changes);
+    if (changed !== 1) throw new Error("Connect could not settle its OAuth operation");
+  };
+
+  return {
+    begin: async (request) => {
+      const prepared = valid(request);
+      if (!prepared) throw new Error("Connect refused an invalid OAuth authorization request");
+      const operationId = newId();
+      const state = bytes(random);
+      const codeVerifier = bytes(random);
+      const challenge = createHash("sha256").update(codeVerifier).digest("base64url");
+      const operationLocator = credentialLocator(operationId, "oauth_operation", 1);
+      const grantLocator = credentialLocator(operationId, "oauth_grant", 1);
+      const expiresAt = new Date(now().getTime() + authorizationLifetimeMs).toISOString();
+      const requestDigest = digest(JSON.stringify({ connectionId: request.connectionId ?? null, provider: prepared.provider, authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString(), scopes: prepared.scopes }));
+      const stamp = now().toISOString();
+      // Name the OS-store entry durably before writing it. If this process dies
+      // mid-write, reconciliation knows the only material it is allowed to
+      // remove; no browser/network call is held under a database transaction.
+      database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'authorize', ?, 'staging', ?, ?, ?, ?, ?, NULL, ?, ?)")
+        .run(operationId, request.connectionId ?? null, prepared.provider, operationLocator.account, grantLocator.account, digest(state), requestDigest, expiresAt, stamp, stamp);
+      try {
+        await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString() }));
+        mark(operationId, "pending_callback");
+      } catch (error) {
+        try { await credentials.remove(operationLocator); } catch { /* original durable failure is clearer */ }
+        mark(operationId, "failed", "exchange_failed");
+        throw error;
+      }
+      prepared.authorization.searchParams.set("response_type", "code");
+      prepared.authorization.searchParams.set("client_id", prepared.clientId);
+      prepared.authorization.searchParams.set("redirect_uri", prepared.redirect.toString());
+      prepared.authorization.searchParams.set("scope", prepared.scopes.join(" "));
+      prepared.authorization.searchParams.set("state", state);
+      prepared.authorization.searchParams.set("code_challenge", challenge);
+      prepared.authorization.searchParams.set("code_challenge_method", "S256");
+      return { status: "authorization_pending", operationId, provider: prepared.provider, expiresAt, authorizationUrl: prepared.authorization.toString() };
+    },
+
+    complete: async (callback) => {
+      const row = rowFor(database, callback.operationId);
+      if (!row) return { status: "rejected", reason: "unknown_operation" };
+      if (row.lifecycleState !== "pending_callback") return publicStatus(row);
+      if (Date.parse(row.expiresAt) <= now().getTime()) {
+        if (row.operationLocator) await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
+        mark(row.operationId, "expired", "expired");
+        return await status(row.operationId);
+      }
+      if (!row.operationLocator || !row.stateSha256 || (!callback.code && !callback.error) || callback.state.length === 0 || callback.state.length > 512) return { status: "rejected", reason: "invalid_callback" };
+      const transient = await credentials.read({ kind: "oauth_operation", account: row.operationLocator });
+      let privateState: { state?: unknown; codeVerifier?: unknown; tokenEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown };
+      try { privateState = JSON.parse(transient ?? "{}") as typeof privateState; } catch { return { status: "rejected", reason: "invalid_callback" }; }
+      if (typeof privateState.state !== "string" || digest(privateState.state) !== row.stateSha256 || !same(privateState.state, callback.state)) return { status: "rejected", reason: "invalid_callback" };
+      if (callback.error) {
+        await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
+        mark(row.operationId, "failed", "provider_denied");
+        return await status(row.operationId);
+      }
+      if (typeof privateState.codeVerifier !== "string" || typeof privateState.tokenEndpoint !== "string" || typeof privateState.clientId !== "string" || typeof privateState.redirectUri !== "string" || !row.grantLocator || !callback.code || callback.code.length > maximumTextLength) return { status: "rejected", reason: "invalid_callback" };
+      // The durable dispatch fence lands before the external call. A crash or
+      // response loss after this point is never retried: reconcile reports it
+      // as effect_unknown and removes any unusable local token material.
+      const fenced = Number(database.prepare("UPDATE oauth_operations SET lifecycle_state = 'dispatching', updated_at = ? WHERE operation_id = ? AND lifecycle_state = 'pending_callback'").run(now().toISOString(), row.operationId).changes);
+      if (fenced !== 1) return await status(row.operationId);
+      try {
+        const grant = await exchange({ tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId, redirectUri: privateState.redirectUri, code: callback.code, codeVerifier: privateState.codeVerifier });
+        if (!grant.accessToken || grant.accessToken.length > 16_384 || (grant.refreshToken !== undefined && grant.refreshToken.length > 16_384)) throw new Error("OAuth exchange returned invalid grant material");
+        await credentials.put({ kind: "oauth_grant", account: row.grantLocator }, JSON.stringify(grant));
+        mark(row.operationId, "succeeded");
+        await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
+        return await status(row.operationId);
+      } catch {
+        try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
+        try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
+        mark(row.operationId, "effect_unknown", "effect_unknown");
+        return await status(row.operationId);
+      }
+    },
+
+    status,
+
+    reconcile: async () => {
+      const rows = database.prepare("SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code FROM oauth_operations WHERE lifecycle_state IN ('staging', 'pending_callback', 'dispatching')").all() as Record<string, unknown>[];
+      for (const raw of rows) {
+        const row = rawToRow(raw);
+        if (row.lifecycleState === "dispatching") {
+          // No automatic retry after a possibly-dispatched token request.
+          if (row.operationLocator) try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* retry cleanup later */ }
+          if (row.grantLocator) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* retry cleanup later */ }
+          mark(row.operationId, "effect_unknown", "effect_unknown");
+        } else if (Date.parse(row.expiresAt) <= now().getTime()) {
+          if (row.operationLocator) try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { continue; }
+          mark(row.operationId, "expired", "expired");
+        }
+      }
+    },
+  };
+};
