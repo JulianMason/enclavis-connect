@@ -6,6 +6,18 @@ say `passed` only when its sealed evidence file proves every fact for that leg.
 The manifest binds the exact C1 artifact inventory, source commit, current plan,
 agent executable hashes, upstream identities, and redacted evidence files.
 
+After a durable `scripts/c1-live.mjs` run reaches `detach`, publish its immutable
+bundle with:
+
+```sh
+C1_LIVE_STATE_ROOT=<state-root> node scripts/c1-live-publish.mjs --run-id <run-id>
+```
+
+The publisher refuses incomplete runs, changed evidence, a different source or
+artifact set, an existing final bundle, and a staging collision. It validates
+the staged bundle against the exact local release artifacts before the atomic
+publish.
+
 Validate one C1 release candidate with:
 
 ```sh
