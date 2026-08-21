@@ -24,6 +24,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
+import { createArtifactStore } from "../artifacts/local-owner.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -53,6 +54,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     throw error;
   }
   const credentials = createOsCredentialStore();
+  const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
+  artifacts.reconcile();
   const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() });
   const connections: Connections = createLocalConnections({
     database: database.database,
@@ -60,7 +63,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry });
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts });
   // Grants live in this process only, so every one of them dies with it. That
   // is the restart rule the plan asks for, and it costs nothing to keep.
   const grants = createGrantRegister();

@@ -12,6 +12,7 @@ interface InvocationRow {
   readonly input_digest: string;
   readonly lifecycle_state: LifecycleState;
   readonly result_inline: string | null;
+  readonly result_artifact_id: string | null;
   readonly result_sha256: string | null;
   readonly result_media_type: string | null;
   readonly result_size: number | null;
@@ -34,7 +35,7 @@ export type BeginInvocation =
   | { readonly status: "conflict"; readonly invocationId: string };
 
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(
-  "SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason FROM invocations WHERE invocation_id = ?",
+  "SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason FROM invocations WHERE invocation_id = ?",
 ).get(invocationId) as InvocationRow | undefined;
 
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean =>
@@ -45,8 +46,9 @@ const same = (value: InvocationRow, identity: InvocationIdentity): boolean =>
   && value.input_digest === identity.inputDigest;
 
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
-  if (value.lifecycle_state === "succeeded" && value.result_inline !== null && value.result_sha256 !== null && value.result_media_type !== null && value.result_size !== null) {
-    return { schema: "InvocationResultV1", status: "completed", invocationId: value.invocation_id, output: { kind: "inline_json", canonicalJson: value.result_inline, sha256: value.result_sha256, mediaType: "application/json", size: value.result_size } };
+  if (value.lifecycle_state === "succeeded" && value.result_sha256 !== null && value.result_media_type !== null && value.result_size !== null) {
+    const output = value.result_inline !== null ? { kind: "inline_json" as const, canonicalJson: value.result_inline, sha256: value.result_sha256, mediaType: "application/json" as const, size: value.result_size } : value.result_artifact_id !== null ? { kind: "artifact" as const, artifactId: value.result_artifact_id, sha256: value.result_sha256, mediaType: value.result_media_type, size: value.result_size } : undefined;
+    if (output !== undefined) return { schema: "InvocationResultV1", status: "completed", invocationId: value.invocation_id, output };
   }
   if (value.lifecycle_state === "failed" && value.failure_reason !== null && value.failure_message !== null) return { schema: "InvocationResultV1", status: "failed", invocationId: value.invocation_id, reason: value.failure_reason, message: value.failure_message };
   // If a process died after it recorded dispatching, this is the only honest
@@ -77,9 +79,8 @@ export const replayInvocation = (db: DatabaseSync, invocationId: string): Invoca
 
 const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string): void => {
   if (outcome.status === "completed") {
-    if (outcome.output.kind !== "inline_json") throw new Error("C2 invocation persistence cannot settle an artifact before the artifact owner exists");
-    db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'")
-      .run(outcome.output.canonicalJson, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId);
+    db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'")
+      .run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId);
     return;
   }
   if (outcome.status === "failed") {

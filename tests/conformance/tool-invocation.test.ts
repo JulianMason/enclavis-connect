@@ -9,6 +9,7 @@ import { currentAuthorityRevision } from "../../packages/connect/src/internal/pe
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import type { InvocationRequestV1 } from "../../packages/connect/src/contracts/types.js";
 
 /**
@@ -75,8 +76,9 @@ const owner = (address: string, enabled = true) => {
     present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
-  const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });
-  return { catalogue, revision: currentAuthorityRevision(database.database), owner: database, path: join(directory, "connect.sqlite"), credentials };
+  const artifacts = createArtifactStore(database.database, join(directory, "artifacts"));
+  const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel(), artifacts });
+  return { catalogue, artifacts, revision: currentAuthorityRevision(database.database), owner: database, path: join(directory, "connect.sqlite"), credentials };
 };
 
 const call = (revision: number, extra: Partial<InvocationRequestV1> = {}): InvocationRequestV1 => ({
@@ -139,6 +141,26 @@ describe("calling one connected tool", () => {
       const afterRestart = createLocalCatalogue({ database: reopened.database, credentials: first.credentials, tools: createHttpToolCallChannel() });
       const replayed = await afterRestart.invoke(call(first.revision));
       expect(replayed).toEqual(completed);
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+    } finally { await server.close(); }
+  });
+
+  it("stores a large tool answer as an immutable artifact and replays that identity", async () => {
+    const large = "x".repeat(300 * 1024);
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: large }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    try {
+      const { catalogue, artifacts, revision } = owner(server.origin);
+      const completed = await catalogue.invoke(call(revision));
+      if (completed.status !== "completed" || completed.output.kind !== "artifact") throw new Error("the large result was not stored as an artifact");
+      const bytes = artifacts.read(completed.output.artifactId);
+      expect(bytes?.sha256).toBe(completed.output.sha256);
+      expect(bytes?.mediaType).toBe("application/json");
+      expect(JSON.parse(bytes?.bytes.toString("utf8") ?? "{}")).toMatchObject({ isError: false });
+      expect(await catalogue.invoke(call(revision))).toEqual(completed);
       expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
     } finally { await server.close(); }
   });

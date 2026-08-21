@@ -230,6 +230,59 @@ CREATE TABLE invocations (
 `.trim();
 
 /**
+ * Immutable artifact metadata is the durable counterpart to bytes in the
+ * content-addressed store.  Bytes are never placed in SQLite, while a blob
+ * file without one of these rows is not an artifact and is removed on owner
+ * reconciliation.  A lineage records create/update/delete history without
+ * mutating an already issued version.
+ */
+const artifactsTable = `
+CREATE TABLE artifacts (
+  artifact_id       TEXT    NOT NULL PRIMARY KEY CHECK (length(artifact_id) BETWEEN 1 AND 128),
+  lineage_id        TEXT    NOT NULL CHECK (length(lineage_id) BETWEEN 1 AND 128),
+  version           INTEGER NOT NULL CHECK (version BETWEEN 1 AND ${maximumSafeInteger}),
+  prior_artifact_id TEXT             REFERENCES artifacts (artifact_id),
+  lifecycle_state   TEXT    NOT NULL CHECK (lifecycle_state IN ('available', 'tombstoned')),
+  label             TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 256),
+  sha256            TEXT             CHECK (sha256 IS NULL OR length(sha256) = 64),
+  media_type        TEXT             CHECK (media_type IS NULL OR length(media_type) BETWEEN 1 AND 128),
+  size              INTEGER          CHECK (size IS NULL OR size BETWEEN 0 AND 1073741824),
+  created_at        TEXT    NOT NULL,
+  UNIQUE (lineage_id, version),
+  CHECK ((lifecycle_state = 'available') = (sha256 IS NOT NULL AND media_type IS NOT NULL AND size IS NOT NULL)),
+  CHECK ((lifecycle_state = 'tombstoned') = (sha256 IS NULL AND media_type IS NULL AND size IS NULL))
+) STRICT
+`.trim();
+
+/** Version 10 adds the restrictive artifact reference to a settled call. */
+const invocationsWithArtifactsTable = `
+CREATE TABLE invocations_v10 (
+  invocation_id      TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
+  attachment_id      TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),
+  client_request_id  TEXT    NOT NULL CHECK (length(client_request_id) BETWEEN 1 AND 128),
+  resource_address   TEXT    NOT NULL CHECK (length(resource_address) BETWEEN 1 AND 4096),
+  catalogue_revision INTEGER NOT NULL CHECK (catalogue_revision BETWEEN 0 AND ${maximumSafeInteger}),
+  input_digest       TEXT    NOT NULL CHECK (length(input_digest) = 64),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('accepted', 'dispatching', 'succeeded', 'failed', 'effect_unknown')),
+  result_inline      TEXT             CHECK (result_inline IS NULL OR length(result_inline) <= 262144),
+  result_artifact_id TEXT             REFERENCES artifacts (artifact_id),
+  result_sha256      TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+  result_media_type  TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
+  result_size        INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 1073741824),
+  failure_reason     TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'unsupported_in_c0')),
+  failure_message    TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
+  reconciliation_id  TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
+  effect_reason      TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  UNIQUE (attachment_id, client_request_id),
+  CHECK ((lifecycle_state = 'succeeded') = ((result_sha256 IS NOT NULL AND result_media_type IS NOT NULL AND result_size IS NOT NULL) AND ((result_inline IS NOT NULL AND result_artifact_id IS NULL) OR (result_inline IS NULL AND result_artifact_id IS NOT NULL)))),
+  CHECK ((lifecycle_state = 'failed') = (failure_reason IS NOT NULL AND failure_message IS NOT NULL)),
+  CHECK ((lifecycle_state = 'effect_unknown') = (reconciliation_id IS NOT NULL AND effect_reason IS NOT NULL))
+) STRICT
+`.trim();
+
+/**
  * Version 7 makes a connection the owner ended a record rather than a claim on
  * its upstream.
  *
@@ -300,6 +353,18 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 9,
     statements: [
       "ALTER TABLE tool_catalogue ADD COLUMN delivery_recipe TEXT NOT NULL DEFAULT '{}' CHECK (length(delivery_recipe) BETWEEN 2 AND 65536)",
+    ],
+  },
+  {
+    version: 10,
+    statements: [
+      artifactsTable,
+      invocationsWithArtifactsTable,
+      "INSERT INTO invocations_v10 (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at) SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at FROM invocations",
+      "DROP TABLE invocations",
+      "ALTER TABLE invocations_v10 RENAME TO invocations",
+      "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
+      "CREATE INDEX artifacts_lineage ON artifacts (lineage_id, version)",
     ],
   },
 ];
@@ -377,6 +442,12 @@ const invocationColumns: readonly string[] = [
   "result_inline", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
   "created_at", "updated_at",
 ];
+const invocationArtifactColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "lifecycle_state",
+  "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
+];
+const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
@@ -529,6 +600,33 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
       { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
       { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 10,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationArtifactColumns },
+      { name: "artifacts", columns: artifactColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+      { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
     ],
   },
 ];

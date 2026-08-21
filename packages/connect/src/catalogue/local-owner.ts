@@ -21,6 +21,7 @@ import { credentialLocator, type CredentialStore } from "../internal/credentials
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
+import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -36,6 +37,8 @@ export interface LocalCatalogueOptions {
   /** Transitional MCP caller while C2 adapters migrate to the protocol registry. */
   readonly tools?: ToolCallChannel;
   readonly protocolRegistry?: ProtocolRegistry;
+  /** Present in the production composition; tests may intentionally omit it. */
+  readonly artifacts?: ArtifactStore;
 }
 
 /** The largest answer this build can hand back whole, as canonical JSON. */
@@ -109,7 +112,7 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   }
 };
 
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -247,7 +250,10 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run"));
       const size = Buffer.byteLength(canonical);
       // Cutting the answer down would return something the tool never said.
-      if (size > maximumInlineBytes) return finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the call did run"));
+      if (size > maximumInlineBytes) {
+        if (artifacts === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the artifact owner is unavailable"));
+        return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) });
+      }
       return finish({
         schema: "InvocationResultV1",
         status: "completed",
