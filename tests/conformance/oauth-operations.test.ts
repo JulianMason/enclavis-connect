@@ -90,6 +90,36 @@ describe("durable local OAuth operations", () => {
     }
   });
 
+  it("keeps the same authorization challenge available while its callback is durably dispatching", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    let release: (() => void) | undefined;
+    let signalStarted: (() => void) | undefined;
+    const started = new Promise<void>((resolve) => { signalStarted = resolve; });
+    try {
+      const exchange = async () => {
+        signalStarted?.();
+        await new Promise<void>((resolve) => { release = resolve; });
+        return { accessToken: "dispatch-access" };
+      };
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange });
+      const challenge = await owner.begin({ connectionId: "connection-dispatch", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://localhost:46321/oauth/callback", scopes: ["profile"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+      const completing = owner.completeByState({ state, code: "dispatch-code" });
+      await started;
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
+      await expect(owner.challengeForConnection("connection-dispatch")).resolves.toMatchObject({ authorizationUrl: challenge.authorizationUrl, operationId: challenge.operationId });
+      if (!release) throw new Error("OAuth exchange did not reach its durable dispatch fence");
+      release();
+      await expect(completing).resolves.toMatchObject({ status: "succeeded" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refreshes an expired grant after restart through one durable refresh fence", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
     const database = openOwnerDatabase(join(directory, "connect.sqlite"));

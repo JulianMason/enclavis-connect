@@ -119,7 +119,8 @@ const same = (left: string, right: string): boolean => {
 const publicStatus = (row: OperationRow): OAuthOperationStatus => {
   switch (row.lifecycleState) {
     case "staging":
-    case "pending_callback": return { status: "authorization_pending", operationId: row.operationId, provider: row.provider, expiresAt: row.expiresAt };
+    case "pending_callback":
+    case "dispatching": return { status: "authorization_pending", operationId: row.operationId, provider: row.provider, expiresAt: row.expiresAt };
     case "succeeded": return { status: "succeeded", operationId: row.operationId, provider: row.provider };
     case "effect_unknown": return { status: "effect_unknown", operationId: row.operationId, provider: row.provider };
     case "expired": return { status: "failed", operationId: row.operationId, provider: row.provider, reason: "expired" };
@@ -277,7 +278,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     },
 
     challengeForConnection: async (connectionId) => {
-      const raw = database.prepare("SELECT operation_id, provider, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state = 'pending_callback' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;
+      const raw = database.prepare("SELECT operation_id, provider, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state IN ('pending_callback', 'dispatching') ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;
       if (typeof raw?.operation_id !== "string" || typeof raw.provider !== "string" || typeof raw.expires_at !== "string" || typeof raw.operation_locator !== "string") return undefined;
       const privateValue = await credentials.read({ kind: "oauth_operation", account: raw.operation_locator });
       let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown };
