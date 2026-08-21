@@ -7,9 +7,29 @@ fn main() {
     // shared sources immediately before Cargo runs.  Cargo cannot infer that
     // relationship from the generated directory, so name the source assets
     // here: a changed shared UI must rebuild the embedded Desktop bytes.
+    let mut ui_fingerprint = 0xcbf29ce484222325_u64;
     for asset in ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"] {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
         println!("cargo:rerun-if-changed={}", source.display());
+        // The Tauri code generator writes an asset manifest whose Rust source
+        // can otherwise look unchanged when only a frontend byte changes.
+        // Feed the exact shared bytes into a compile-time environment value so
+        // Cargo must rebuild the context that embeds that manifest as well.
+        for byte in asset.as_bytes().iter().chain([0].iter()).chain(fs::read(&source).expect("shared UI asset").iter()) {
+            ui_fingerprint ^= u64::from(*byte);
+            ui_fingerprint = ui_fingerprint.wrapping_mul(0x100000001b3);
+        }
+    }
+    println!("cargo:rustc-env=ENCLAVIS_UI_BUILD_FINGERPRINT={ui_fingerprint:016x}");
+    // tauri-codegen names its compressed files by their input digest but keeps
+    // old files in OUT_DIR.  Its generated manifest can therefore keep naming
+    // the previous bytes across a frontend-only rebuild.  OUT_DIR is Cargo's
+    // generated directory for this exact build script, so clearing this one
+    // child before Tauri regenerates is safe and makes the manifest and shared
+    // UI source move together.
+    let generated_assets = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR")).join("tauri-codegen-assets");
+    if generated_assets.exists() {
+        fs::remove_dir_all(&generated_assets).expect("clear generated Tauri assets");
     }
     let contract = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../../packages/connect/src/contracts/host-lifecycle-actions.json");

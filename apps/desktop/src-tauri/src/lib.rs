@@ -40,6 +40,9 @@ static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLoc
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
 const UI_ASSET_NAMES: [&str; 5] = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
+// Produced from the exact shared UI bytes by build.rs. Referencing it below
+// makes a frontend-only change rebuild the Tauri context that embeds assets.
+const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
 const SIDECAR_STDERR_LIMIT: usize = 16 * 1024;
 
 struct RenderedFrame {
@@ -601,6 +604,7 @@ fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, S
 }
 
 fn app_context() -> tauri::Context<tauri::Wry> {
+    let _ = UI_BUILD_FINGERPRINT;
     tauri::generate_context!()
 }
 
