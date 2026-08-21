@@ -60,7 +60,7 @@ const connectionRows = (models, toolSources, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached, agent.generation, agent.lastGeneration]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -86,6 +86,16 @@ const agentRows = (agents, unavailable) => {
           repair.dataset.agentAction = "repair";
           repair.textContent = "Repair";
           item.append(repair);
+          if (agent.toolsAttached === false) {
+            const upgrade = document.createElement("button");
+            upgrade.type = "button";
+            upgrade.dataset.agentId = agent.agentId;
+            upgrade.dataset.agentName = agent.displayName;
+            upgrade.dataset.agentAction = "attach";
+            upgrade.dataset.agentUpgrade = "true";
+            upgrade.textContent = "Add tools";
+            item.append(upgrade);
+          }
         }
         const button = document.createElement("button");
         button.type = "button";

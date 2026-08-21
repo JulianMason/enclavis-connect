@@ -365,7 +365,7 @@ const agentPanel = () => {
     for (const button of list.querySelectorAll("button")) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "attach_model" ? "Connect models" : "Connect models + tools";
+      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
   };
 

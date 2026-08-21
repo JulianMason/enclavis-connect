@@ -178,6 +178,8 @@ export interface AgentSummaryV1 {
   readonly displayName: string;
   readonly installed: boolean;
   readonly attached: boolean;
+  /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
+  readonly toolsAttached?: boolean;
   readonly generation: number;
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;

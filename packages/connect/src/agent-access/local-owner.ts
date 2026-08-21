@@ -451,6 +451,7 @@ export const createLocalAgentAccess = ({
         displayName: adapter.displayName,
         installed: installation !== undefined,
         attached: row?.lifecycleState === "attached",
+        ...(row?.lifecycleState === "attached" ? { toolsAttached: row.toolCanary === "pass" } : {}),
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       });
@@ -496,19 +497,25 @@ export const createLocalAgentAccess = ({
     if (!installation.supported) return { reason: "unsupported_in_c0" };
 
     const live = findLiveAttachment(database, command.agentId);
-    if ((command.kind === "attach" || command.kind === "attach_model") && live !== undefined) return { reason: "conflict" };
+    const modelOnlyUpgrade = command.kind === "attach" && live?.toolCanary === "skipped";
+    if ((command.kind === "attach" || command.kind === "attach_model") && live !== undefined && !modelOnlyUpgrade) return { reason: "conflict" };
     if (command.kind !== "attach" && command.kind !== "attach_model" && live === undefined) return { reason: "conflict" };
 
     const source = await adapter.readSource(installation);
     // Connect will not edit a file it could not put back byte for byte.
     if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
     const expectedSourceDigest = sourceDigest(source);
+    // Adding tools is not a second configuration block. It replaces the
+    // model-only block Connect wrote, but only while that block is still
+    // untouched. A changed file needs the explicit repair path so an upgrade
+    // cannot overwrite an owner's intervening edit.
+    if (modelOnlyUpgrade && sourceDigest(source) !== live?.managedDigest) return { reason: "conflict" };
     // A repair is the same transition against a file that has drifted. With no
     // drift there is nothing to repair, and rewriting it would be a change the
     // owner did not ask for.
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
 
-    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
+    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: modelOnlyUpgrade ? live.restoreBytes : source };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -544,7 +551,10 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model");
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const fragment = adapter.compileManagedFragment(installation, source, surface);
+    // Compose the replacement from the pre-Connect bytes during an upgrade.
+    // This prevents adapters that append their fragment from retaining a
+    // model-only block beside the new model-and-tools configuration.
+    const fragment = adapter.compileManagedFragment(installation, modelOnlyUpgrade ? live.restoreBytes : source, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };
@@ -694,8 +704,11 @@ export const createLocalAgentAccess = ({
             configPath: installation.configPath,
             sourceDigest: plan.expectedSourceDigest,
             managedDigest: sourceDigest(plan.bytes),
-            restoreDigest: plan.expectedSourceDigest,
-            restoreBytes: plan.restoreBytes,
+            // An upgrade or repair supersedes a live generation, but its final
+            // detach must still restore the bytes that predated Connect—not the
+            // prior Connect-managed model-only file.
+            restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest,
+            restoreBytes: live?.restoreBytes ?? plan.restoreBytes,
             modelCanary: "pending",
             toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
             planId,

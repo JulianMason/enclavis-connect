@@ -294,7 +294,7 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 1, lastGeneration: 1 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 1, lastGeneration: 1 }]);
   });
 
   it("attaches a real model surface before any MCP source is chosen, without inventing a tool pass", async () => {
@@ -309,6 +309,22 @@ describe("the one attachment transition", () => {
     expect(written).toContain('model = "small"');
     expect(written).not.toContain("tool_url");
     expect(written).not.toContain("tool_invocation");
+  });
+
+  it("upgrades one model-only attachment to tools with a new proved generation", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const modelOnly = ready(await connect.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    await expect(connect.apply(modelOnly.planId, approval(modelOnly))).resolves.toMatchObject({ status: "applied", currentGeneration: 1, verification: { mcpToolCanary: "not_configured" } });
+
+    const upgrade = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    expect(upgrade).toMatchObject({ expectedGeneration: 1, nextGeneration: 2, command: { kind: "attach" } });
+    await expect(connect.apply(upgrade.planId, approval(upgrade))).resolves.toMatchObject({ status: "applied", currentGeneration: 2, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    expect(readFileSync(stage.configPath, "utf8")).toContain("tool_url");
+    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: true, generation: 2 }] });
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached", releasedGeneration: 2 });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
   });
 
   it("uses the advertised model intentionally named by its connection", async () => {
@@ -597,7 +613,7 @@ describe("the one attachment transition", () => {
     expect(written).toContain(managedMarker);
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, generation: 2, lastGeneration: 2 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 2, lastGeneration: 2 }]);
   });
 
   it("gives up on an agent that never comes back, and puts the file back", async () => {
