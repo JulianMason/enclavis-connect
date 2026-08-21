@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
+import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -13,6 +14,9 @@ const socket = join(data, "connectd.sock");
 const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const modelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const modelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR });
+let evidenceFinalized = false;
+const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const eventually = async (operation, message, timeoutMs = 30_000) => {
   const deadline = Date.now() + timeoutMs;
@@ -85,6 +89,7 @@ try {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-plan')?.hidden === false") === true, `Desktop did not review ${source.label}`);
     await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
     await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"); if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
+    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.protocol} source`, stdout: { protocol: source.protocol, label: source.label, source: source.source, expected_operation_count: source.count } });
   };
   await addSource(sources[0]);
   const attach = async (agentId, displayName) => {
@@ -93,6 +98,7 @@ try {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `Desktop did not render the ${displayName} review`);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"); if (typeof message === "string" && message.includes(`${displayName} is connected.`)) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+    evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
   };
   await attach("pi", "Pi");
   await attach("opencode", "OpenCode");
@@ -106,7 +112,12 @@ try {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("2 attached agents")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  console.log(JSON.stringify({ schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, label, count }) => ({ protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" }));
+  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, label, count }) => ({ protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
+  console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
+} catch (error) {
+  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { error: error instanceof Error ? error.message : String(error) } });
+  throw error;
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");
