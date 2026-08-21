@@ -14,6 +14,8 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { createOAuthOperations } from "../credentials/oauth-operations.js";
+import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
@@ -54,12 +56,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     throw error;
   }
   const credentials = createOsCredentialStore();
+  const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
   const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
   artifacts.reconcile();
   const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() });
   const connections: Connections = createLocalConnections({
     database: database.database,
     credentials,
+    oauth,
     protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });

@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "./os-credential-store.js";
+import { KnownOAuthExchangeFailure } from "./oauth-http-exchange.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const authorizationLifetimeMs = 10 * 60 * 1000;
@@ -210,10 +211,14 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         mark(row.operationId, "succeeded");
         await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
         return await status(row.operationId);
-      } catch {
+      } catch (error) {
         try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
         try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* reconciliation will try again */ }
-        mark(row.operationId, "effect_unknown", "effect_unknown");
+        // A decoded HTTP rejection is a definite failure. A timeout, socket
+        // loss or process interruption may have reached the provider, so it
+        // remains fenced instead of receiving an unsafe automatic retry.
+        if (error instanceof KnownOAuthExchangeFailure) mark(row.operationId, "failed", "exchange_failed");
+        else mark(row.operationId, "effect_unknown", "effect_unknown");
         return await status(row.operationId);
       }
     },

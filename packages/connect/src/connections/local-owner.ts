@@ -14,6 +14,7 @@ import type {
   ResultRejectReasonV1,
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import {
   clearModelConnectionCredential,
   deleteStagedModelConnection,
@@ -129,6 +130,8 @@ type PlannedChange =
 export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
+  /** Private durable OAuth recovery; adapters never receive this owner. */
+  readonly oauth?: OAuthOperations;
   readonly probe?: UpstreamProbe;
   readonly toolProbe?: ToolSourceProbe;
   /** Internal protocol adapters; Connections remains the only lifecycle owner. */
@@ -205,6 +208,7 @@ const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 =>
 export const createLocalConnections = ({
   database,
   credentials,
+  oauth,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
@@ -392,6 +396,9 @@ export const createLocalConnections = ({
     // file that is no longer the one at the configured path is the wrong
     // decision, however carefully the rest of the pass is guarded.
     verifyDatabaseIdentity();
+    // A token exchange found in flight is deliberately fenced before any
+    // connection can be read. OAuth never retries a possibly-dispatched call.
+    await oauth?.reconcile();
     if (reconciled && stagedRows().length === 0 && unpurgedRows().length === 0) return;
     await serialize(async () => {
       if (!reconciled) {
