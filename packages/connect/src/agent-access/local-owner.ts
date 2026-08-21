@@ -506,20 +506,12 @@ export const createLocalAgentAccess = ({
     // Connect will not edit a file it could not put back byte for byte.
     if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
     const expectedSourceDigest = sourceDigest(source);
-    // Adding tools is not a second configuration block. It replaces the
-    // model-only block Connect wrote, but only while that block is still
-    // untouched. A changed file needs the explicit repair path so an upgrade
-    // cannot overwrite an owner's intervening edit.
     if (modelOnlyUpgrade && sourceDigest(source) !== live?.managedDigest) return { reason: "conflict" };
     // A repair is the same transition against a file that has drifted. With no
     // drift there is nothing to repair, and rewriting it would be a change the
     // owner did not ask for.
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
 
-    // The staged row always restores the exact pre-image it replaced. An
-    // upgrade failure must leave the already-proved model-only attachment in
-    // place; on success we replace this with the original pre-Connect bytes
-    // before the new generation becomes live.
     const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
@@ -556,9 +548,6 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model");
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    // Compose the replacement from the pre-Connect bytes during an upgrade.
-    // This prevents adapters that append their fragment from retaining a
-    // model-only block beside the new model-and-tools configuration.
     const fragment = adapter.compileManagedFragment(installation, modelOnlyUpgrade ? live.restoreBytes : source, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
@@ -709,9 +698,6 @@ export const createLocalAgentAccess = ({
             configPath: installation.configPath,
             sourceDigest: plan.expectedSourceDigest,
             managedDigest: sourceDigest(plan.bytes),
-            // While staging, this is the exact file an unsuccessful change
-            // restores. A successful replacement receives the older
-            // pre-Connect bytes atomically when it is settled below.
             restoreDigest: plan.expectedSourceDigest,
             restoreBytes: plan.restoreBytes,
             modelCanary: "pending",
@@ -720,9 +706,6 @@ export const createLocalAgentAccess = ({
             planDigest: plan.planDigest,
           };
           try {
-            // One live attachment per agent is a database rule. A repair is a new
-            // generation for an agent that already has one, so the old record is
-            // released and the new one staged together.
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
             else supersedeAttachment(database, live, row, at.toISOString());
           }
@@ -791,9 +774,6 @@ export const createLocalAgentAccess = ({
             return failed;
           }
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-          // A model-only-to-tools upgrade that rolled back has restored the
-          // prior proved configuration. Make that generation live again rather
-          // than stranding a working model attachment without its record.
           reinstateSupersededAttachment(database, row, at.toISOString());
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
