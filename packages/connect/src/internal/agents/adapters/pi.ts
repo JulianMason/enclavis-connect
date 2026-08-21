@@ -120,7 +120,14 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the Enclavis Connect tool enclavis_connect_invoke now with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: {} })}. Do not describe the call. Reply with the single word ok after it returns.`
           : "Reply with the single word ok.";
-        const child = spawn(request.installation.binaryPath, ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--print", prompt], { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+        // A canary should establish only the route it claims.  Pi's ordinary
+        // coding tools and session store make a small local model choose or
+        // persist unrelated work before it reaches Connect.  The model check
+        // needs no tool; the tool check may use exactly Connect's own invoke
+        // bridge.  This is the same ephemeral launch shape a real owner gets
+        // for a bounded one-off command, not an alternate integration path.
+        const arguments_ = ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--no-session", ...(kind === "tool" ? ["--no-builtin-tools", "--tools", "enclavis_connect_invoke"] : ["--no-tools"]), "--print", prompt];
+        const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();
         child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));

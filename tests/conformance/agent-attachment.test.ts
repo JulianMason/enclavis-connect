@@ -202,6 +202,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
     accountLabel: undefined, planId: "tool-plan", planDigest: "b".repeat(64), revision: 2,
   }, at);
   replaceCatalogueTools(owner.database, "tools-1", [
+    { connectionId: "tools-1", connectionGeneration: 1, operationKey: "a-required", label: "Required", description: "Needs an owner-provided field", inputSchema: JSON.stringify({ type: "object", required: ["owner"], properties: { owner: { type: "string" } } }) },
     { connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) },
     { connectionId: "tools-1", connectionGeneration: 1, operationKey: "shout", label: "Shout", description: "Says it back loudly", inputSchema: JSON.stringify({ type: "object" }) },
   ], at);

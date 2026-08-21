@@ -36,6 +36,7 @@ import {
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { selectCanaryTool } from "./canary-tool.js";
 
 /**
  * The one attachment transition.
@@ -322,10 +323,9 @@ export const createLocalAgentAccess = ({
     // cannot use and make a good connection look broken.
     const named = models.find((candidate) => connections.get(candidate.connectionId)?.label === candidate.operationKey);
     const model = named ?? (models.length === 1 ? models[0] : undefined);
-    // The agent always calls Connect's stable `invoke` tool. The source's
-    // operation stays an address in an argument, so adding catalogue breadth
-    // never changes the agent's MCP configuration or tool vocabulary.
-    const tool = withTools ? listCatalogueTools(database)[0] : undefined;
+    // The agent calls Connect's stable `invoke`; the source operation stays an
+    // address argument, so catalogue breadth never changes its MCP vocabulary.
+    const tool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined;
     if (model === undefined) return models.length > 1 ? "model_selection_required" : undefined;
     if (withTools && tool === undefined) return undefined;
     const origin = modelOrigin();
