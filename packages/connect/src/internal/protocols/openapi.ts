@@ -4,8 +4,13 @@ import type { ProtocolAdapter } from "./registry.js";
 
 const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
 type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
-const maximumSpecBytes = 4 * 1024 * 1024;
-const maximumOperations = 4_096;
+// Microsoft Graph's pinned OpenAPI v1.0 source is currently about 43 MiB and
+// declares 17,531 operations.  This remains bounded: a larger source is
+// rejected whole, never partially catalogued as if it were complete.
+const maximumSpecBytes = 48 * 1024 * 1024;
+const maximumOperations = 20_000;
+const maximumOperationKeyLength = 512;
+const operationKeyPattern = new RegExp(`^[A-Za-z0-9._:-]{1,${maximumOperationKeyLength}}$`);
 
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const parse = (text: string): Record<string, unknown> | undefined => {
@@ -46,16 +51,39 @@ interface OpenApiDeliveryRecipeV1 {
   readonly bodyRequired: boolean;
 }
 
-const parameter = (value: unknown): Parameter | undefined => {
-  const entry = record(value);
+/**
+ * Resolve only an OpenAPI component held in these already-downloaded bytes.
+ * A source cannot turn catalogue ingestion into a second network fetch, and a
+ * reference chain is deliberately bounded so malformed component graphs fail
+ * the whole source rather than consuming unbounded work.
+ */
+const localComponent = (document: Record<string, unknown>, value: unknown, kind: "parameters" | "requestBodies"): Record<string, unknown> | undefined => {
+  let entry = record(value);
+  for (let depth = 0; entry !== undefined && depth < 4; depth += 1) {
+    const reference = text(entry.$ref);
+    if (reference === undefined) return entry;
+    if (!reference.startsWith(`#/components/${kind}/`)) return undefined;
+    const encoded = reference.slice(`#/components/${kind}/`.length);
+    if (encoded.length === 0 || encoded.includes("/")) return undefined;
+    const name = encoded.replaceAll("~1", "/").replaceAll("~0", "~");
+    const components = record(document.components);
+    const entries = record(components?.[kind]);
+    if (entries === undefined || !Object.hasOwn(entries, name)) return undefined;
+    entry = record(entries?.[name]);
+  }
+  return undefined;
+};
+
+const parameter = (document: Record<string, unknown>, value: unknown): Parameter | undefined => {
+  const entry = localComponent(document, value, "parameters");
   const name = text(entry?.name);
   const location = text(entry?.in);
   if (name === undefined || (location !== "path" && location !== "query" && location !== "header")) return undefined;
   return { name, location, required: entry?.required === true || location === "path", schema: record(entry?.schema) ?? {} };
 };
 
-const requestBody = (value: unknown): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown> } => {
-  const body = record(value);
+const requestBody = (document: Record<string, unknown>, value: unknown): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown> } => {
+  const body = localComponent(document, value, "requestBodies");
   const content = record(body?.content);
   const json = record(content?.["application/json"]);
   return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: record(json.schema) ?? {} };
@@ -106,11 +134,11 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
       const operation = record(raw);
       if (operation === undefined) return undefined;
       const key = text(operation.operationId) ?? `${method.toLowerCase()}:${path}`;
-      if (!/^[A-Za-z0-9._:-]{1,256}$/.test(key)) return undefined;
-      const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map(parameter);
+      if (!operationKeyPattern.test(key)) return undefined;
+      const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map((value) => parameter(document, value));
       if (parameters.some((entry) => entry === undefined)) return undefined;
       const resolvedParameters = parameters as Parameter[];
-      const body = requestBody(operation.requestBody);
+      const body = requestBody(document, operation.requestBody);
       const properties: Record<string, unknown> = {};
       const required: string[] = [];
       for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }

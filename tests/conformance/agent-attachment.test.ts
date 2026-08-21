@@ -265,13 +265,23 @@ describe("the one attachment transition", () => {
           tool_canary TEXT NOT NULL, plan_id TEXT NOT NULL, plan_digest TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
           CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
         ) STRICT;
-        CREATE TABLE invocations (invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL) STRICT;`);
+        CREATE TABLE invocations (invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL) STRICT;
+        -- A version-13 owner database already has these source-owned tables.
+        CREATE TABLE tool_connections (connection_id TEXT NOT NULL PRIMARY KEY) STRICT;
+        CREATE TABLE tool_catalogue (
+          connection_id TEXT NOT NULL, connection_generation INTEGER NOT NULL,
+          operation_key TEXT NOT NULL, label TEXT NOT NULL, description TEXT NOT NULL,
+          input_schema TEXT NOT NULL, created_at TEXT NOT NULL, delivery_recipe TEXT NOT NULL
+        ) STRICT;`);
       database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-1", "test-agent", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "a".repeat(64), "b".repeat(64), "a".repeat(64), null, "pass", "pass", "plan-1", "c".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       database.prepare("INSERT INTO invocations VALUES (?, ?)").run("invocation-1", "attachment-1");
+      database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
+      database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
 
-      expect(migrateOwnerDatabase(database, 13)).toBe(14);
+      expect(migrateOwnerDatabase(database, 13)).toBe(15);
       expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
       expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get("invocation-1")).toEqual({ attachment_id: "attachment-1" });
+      expect(database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}' });
       expect(() => database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-2", "model-only", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "d".repeat(64), "e".repeat(64), "d".repeat(64), null, "pass", "skipped", "plan-2", "f".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z")).not.toThrow();
     } finally { database.close(); }
   });

@@ -137,7 +137,7 @@ export const render = (value) => {
   const details = value ? {
     "#transport": `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,
     "#connections": `${count(value.product.connections.models.length, "model", "models")} · ${count(value.product.connections.toolSources.length, "tool source", "tool sources")}`,
-    "#catalogue": `${count(value.product.catalogue.models.length, "model", "models")} · ${count(value.product.catalogue.tools.length, "tool", "tools")}`,
+    "#catalogue": `${count(value.product.catalogue.modelCount, "model", "models")} · ${count(value.product.catalogue.toolCount, "tool", "tools")}`,
     "#agents": `${count(attached, "attached agent", "attached agents")}`,
   } : {
     "#transport": "Waiting for the one local owner",

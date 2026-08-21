@@ -9,7 +9,7 @@ const address: ResourceAddressV1 = {
 };
 
 const catalogue = (): Catalogue => ({
-  search: vi.fn(async () => ({ schema: "SearchPageV1", status: "ready", authorityRevision: 9, nextCursor: null, items: [{ address, label: "Echo", description: "Returns the supplied text" }] })),
+  search: vi.fn(async () => ({ schema: "SearchPageV1", status: "ready", authorityRevision: 9, nextCursor: null, total: 1, items: [{ address, label: "Echo", description: "Returns the supplied text" }] })),
   describe: vi.fn(async () => ({ schema: "ResourceDescriptionV1", status: "available", address, label: "Echo", description: "Returns the supplied text", inputSchema: { type: "object" }, outputSchema: {} })),
   invoke: vi.fn(async () => ({ schema: "InvocationResultV1", status: "completed", invocationId: "invoke-1", output: { kind: "inline_json", canonicalJson: '{"content":[{"type":"text","text":"ok"}]}', sha256: "a".repeat(64), mediaType: "application/json", size: 42 } })),
   resume: vi.fn(),

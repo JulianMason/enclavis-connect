@@ -7,18 +7,18 @@ export interface ProductProjection {
   snapshot(): Promise<ProductProjectionV1>;
 }
 
-const catalogueSnapshot = (page: Awaited<ReturnType<Catalogue["search"]>>): CatalogueSnapshotV1 => {
-  const models = page.items.filter((item) => item.address.resourceKind === "model");
-  const tools = page.items.filter((item) => item.address.resourceKind === "tool");
-  if (page.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [] };
-  if (page.status === "degraded") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: page.authorityRevision, models, tools, degradation: page.degradation };
-  if (page.status === "catalogue_changed") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: page.authorityRevision, models: [], tools: [], degradation: "stale_projection" };
+const catalogueSnapshot = (models: Awaited<ReturnType<Catalogue["search"]>>, tools: Awaited<ReturnType<Catalogue["search"]>>): CatalogueSnapshotV1 => {
+  if (models.status === "empty" && tools.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [], modelCount: 0, toolCount: 0 };
+  if (models.status === "degraded" || tools.status === "degraded") return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision), models: models.items, tools: tools.items, modelCount: models.total, toolCount: tools.total, degradation: models.status === "degraded" ? models.degradation : tools.status === "degraded" ? tools.degradation : "stale_projection" };
+  if (models.status === "catalogue_changed" || tools.status === "catalogue_changed" || models.authorityRevision !== tools.authorityRevision) return { schema: "CatalogueSnapshotV1", status: "degraded", authorityRevision: Math.max(models.authorityRevision, tools.authorityRevision), models: [], tools: [], modelCount: 0, toolCount: 0, degradation: "stale_projection" };
   return {
     schema: "CatalogueSnapshotV1",
-    status: page.status,
-    authorityRevision: page.authorityRevision,
-    models,
-    tools,
+    status: "ready",
+    authorityRevision: models.authorityRevision,
+    models: models.items,
+    tools: tools.items,
+    modelCount: models.total,
+    toolCount: tools.total,
   };
 };
 
@@ -28,23 +28,24 @@ export const createProductProjection = (
   agentAccess: AgentAccess,
 ): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, searchPage, agentSnapshot] = await Promise.all([
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot] = await Promise.all([
       connections.snapshot({ authorityId: "local" }),
-      catalogue.search({}),
+      catalogue.search({ resourceKind: "model" }),
+      catalogue.search({ resourceKind: "tool" }),
       agentAccess.snapshot({}),
     ]);
-    const isDegraded = connectionSnapshot.status === "degraded" || searchPage.status === "degraded" || searchPage.status === "catalogue_changed" || agentSnapshot.status === "degraded";
+    const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded";
     // An agent that is only installed is a fact about this machine, not
     // something the owner set up. Connect finds Codex on a laptop that has
     // never heard of Connect, and that laptop is still empty. What counts is
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
-    const isEmpty = connectionSnapshot.status === "empty" && searchPage.status === "empty" && !anyAttached;
+    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && !anyAttached;
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
-      catalogue: catalogueSnapshot(searchPage),
+      catalogue: catalogueSnapshot(modelPage, toolPage),
       agentAccess: agentSnapshot,
     };
   },

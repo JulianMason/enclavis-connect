@@ -35,18 +35,18 @@ describe("catalogue revision-bound pagination", () => {
   it("returns deterministic bounded pages and rejects a cursor once the catalogue revision changes", async () => {
     const { catalogue, database } = catalogueWith(51);
     const first = await catalogue.search({ resourceKind: "tool" });
-    expect(first).toMatchObject({ status: "ready", authorityRevision: 1 });
+    expect(first).toMatchObject({ status: "ready", authorityRevision: 1, total: 51 });
     expect(first.items).toHaveLength(50);
     expect(first.nextCursor).toEqual(expect.any(String));
     expect(first.items[0]?.address.operationKey).toBe("operation-000");
 
     const second = await catalogue.search({ resourceKind: "tool", cursor: first.nextCursor ?? undefined });
-    expect(second).toMatchObject({ status: "ready", authorityRevision: 1, nextCursor: null });
+    expect(second).toMatchObject({ status: "ready", authorityRevision: 1, nextCursor: null, total: 51 });
     expect(second.items.map((item) => item.address.operationKey)).toEqual(["operation-050"]);
 
     ownerChange(database);
     const stale = await catalogue.search({ resourceKind: "tool", cursor: first.nextCursor ?? undefined });
-    expect(stale).toEqual({ schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, authorityRevision: 2 });
+    expect(stale).toEqual({ schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: 2 });
   });
 });
 

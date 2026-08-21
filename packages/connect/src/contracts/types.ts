@@ -122,6 +122,8 @@ export interface EmptySearchPageV1 {
   readonly status: "empty";
   readonly items: readonly [];
   readonly nextCursor: null;
+  /** Exact number of resources matching this query at authorityRevision. */
+  readonly total: 0;
   readonly authorityRevision: 0;
 }
 export interface AvailableSearchPageV1 {
@@ -129,6 +131,8 @@ export interface AvailableSearchPageV1 {
   readonly status: "ready";
   readonly items: readonly ResourceSummaryV1[];
   readonly nextCursor: string | null;
+  /** Exact number of resources matching this query at authorityRevision. */
+  readonly total: number;
   readonly authorityRevision: number;
 }
 export interface DegradedSearchPageV1 {
@@ -136,6 +140,7 @@ export interface DegradedSearchPageV1 {
   readonly status: "degraded";
   readonly items: readonly ResourceSummaryV1[];
   readonly nextCursor: string | null;
+  readonly total: number;
   readonly authorityRevision: number;
   readonly degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue";
 }
@@ -145,6 +150,7 @@ export interface ChangedSearchPageV1 {
   readonly status: "catalogue_changed";
   readonly items: readonly [];
   readonly nextCursor: null;
+  readonly total: 0;
   readonly authorityRevision: number;
 }
 export type SearchPageV1 = EmptySearchPageV1 | AvailableSearchPageV1 | DegradedSearchPageV1 | ChangedSearchPageV1;
@@ -155,6 +161,8 @@ export interface EmptyCatalogueSnapshotV1 {
   readonly authorityRevision: 0;
   readonly models: readonly [];
   readonly tools: readonly [];
+  readonly modelCount: 0;
+  readonly toolCount: 0;
 }
 export interface AvailableCatalogueSnapshotV1 {
   readonly schema: "CatalogueSnapshotV1";
@@ -162,6 +170,9 @@ export interface AvailableCatalogueSnapshotV1 {
   readonly authorityRevision: number;
   readonly models: readonly ResourceSummaryV1[];
   readonly tools: readonly ResourceSummaryV1[];
+  /** Exact totals, not the bounded preview arrays above. */
+  readonly modelCount: number;
+  readonly toolCount: number;
 }
 export interface DegradedCatalogueSnapshotV1 {
   readonly schema: "CatalogueSnapshotV1";
@@ -169,6 +180,8 @@ export interface DegradedCatalogueSnapshotV1 {
   readonly authorityRevision: number;
   readonly models: readonly ResourceSummaryV1[];
   readonly tools: readonly ResourceSummaryV1[];
+  readonly modelCount: number;
+  readonly toolCount: number;
   readonly degradation: "authority_unavailable" | "stale_projection" | "partial_catalogue";
 }
 export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueSnapshotV1 | DegradedCatalogueSnapshotV1;

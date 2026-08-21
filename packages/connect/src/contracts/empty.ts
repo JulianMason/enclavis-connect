@@ -20,6 +20,8 @@ export const EMPTY_CATALOGUE: CatalogueSnapshotV1 = {
   authorityRevision: 0,
   models: [],
   tools: [],
+  modelCount: 0,
+  toolCount: 0,
 };
 
 export const EMPTY_AGENTS: AgentSnapshotV1 = {

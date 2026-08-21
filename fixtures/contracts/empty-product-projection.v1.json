@@ -18,7 +18,9 @@
     "status": "empty",
     "authorityRevision": 0,
     "models": [],
-    "tools": []
+    "tools": [],
+    "modelCount": 0,
+    "toolCount": 0
   },
   "agentAccess": {
     "schema": "AgentSnapshotV1",

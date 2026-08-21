@@ -16,6 +16,7 @@ export const createEmptyCatalogue = (): Catalogue => ({
     status: "empty",
     items: [],
     nextCursor: null,
+    total: 0,
     authorityRevision: 0,
   }),
   describe: async (_address: ResourceAddressV1, _revision: number): Promise<ResourceDescriptionV1> => {

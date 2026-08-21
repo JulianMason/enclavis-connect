@@ -1,0 +1,16 @@
+{
+  "schema": "C2LargeCatalogueSourceSetV1",
+  "sources": [
+    {
+      "id": "microsoft-graph-v1-openapi",
+      "protocol": "openapi",
+      "repository": "https://github.com/microsoftgraph/msgraph-metadata",
+      "commit": "f54f11b60956ea7b185ca0447b2b80805836ec7b",
+      "source": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml",
+      "source_bytes": 42899291,
+      "source_sha256": "87a5e3d5a4e80c1d83b8eae67b3f36ac78388b82d928a9ea2136493a1385266d",
+      "operation_count": 17531,
+      "operation_key_digest": "10fc42a4f576e788f6c66dd8fa95d77e0fcab4a1dd82889eca9fa9c4ffe4ffc3"
+    }
+  ]
+}

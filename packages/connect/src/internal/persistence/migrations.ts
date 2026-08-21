@@ -1,5 +1,4 @@
 import type { DatabaseSync } from "node:sqlite";
-
 /**
  * The one local migration chain.
  *
@@ -123,7 +122,7 @@ const toolCatalogueTable = `
 CREATE TABLE tool_catalogue (
   connection_id         TEXT    NOT NULL REFERENCES tool_connections (connection_id) ON DELETE CASCADE,
   connection_generation INTEGER NOT NULL CHECK (connection_generation BETWEEN 1 AND ${maximumSafeInteger}),
-  operation_key         TEXT    NOT NULL CHECK (length(operation_key) BETWEEN 1 AND 256),
+  operation_key         TEXT    NOT NULL CHECK (length(operation_key) BETWEEN 1 AND 512),
   label                 TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
   description           TEXT    NOT NULL CHECK (length(description) <= 2048),
   input_schema          TEXT    NOT NULL CHECK (length(input_schema) <= 65536),
@@ -425,10 +424,11 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE UNIQUE INDEX attachments_live ON attachments (agent_id) WHERE lifecycle_state <> 'detached'",
     ],
   },
+  // Rebuild preserves existing catalogue rows and their delivery recipe while
+  // extending the ownership bound for Graph's valid long operation IDs.
+  { version: 15, statements: [toolCatalogueTable.replace("tool_catalogue", "tool_catalogue_v15"), "ALTER TABLE tool_catalogue_v15 ADD COLUMN delivery_recipe TEXT NOT NULL DEFAULT '{}' CHECK (length(delivery_recipe) BETWEEN 2 AND 65536)", "INSERT INTO tool_catalogue_v15 (connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe) SELECT connection_id, connection_generation, operation_key, label, description, input_schema, created_at, delivery_recipe FROM tool_catalogue", "DROP TABLE tool_catalogue", "ALTER TABLE tool_catalogue_v15 RENAME TO tool_catalogue"] },
 ];
-
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
-
 /**
  * What each version's schema must actually contain.
  *
@@ -734,6 +734,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 12, tables: currentTables, indexes: currentIndexes },
   { version: 13, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 14, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 15, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

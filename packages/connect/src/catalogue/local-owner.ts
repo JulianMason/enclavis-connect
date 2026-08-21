@@ -126,7 +126,7 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
 
   return {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
-      const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, authorityRevision: 0 };
+      const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const supplied = query.cursor === undefined ? undefined : parseCursor(query.cursor, cursorKey);
       const text = supplied?.text ?? query.text?.trim().toLowerCase() ?? "";
       const resourceKind = supplied?.resourceKind ?? query.resourceKind;
@@ -135,19 +135,24 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       // request for a different page. The agent must search again and receive
       // addresses belonging to one complete current revision.
       if (query.cursor !== undefined && (supplied === undefined || supplied.revision !== revision || supplied.text !== (query.text?.trim().toLowerCase() ?? supplied.text) || supplied.resourceKind !== (query.resourceKind ?? supplied.resourceKind))) {
-        return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, authorityRevision: revision };
+        return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       }
+      // "empty" means this owner has no catalogue at all. A ready catalogue
+      // may legitimately have no models (or no match for this search), and it
+      // must retain the current revision so a compact projection can combine
+      // independently paged model and tool previews without becoming stale.
+      if (allItems(undefined).length === 0) return empty;
       const offset = supplied?.offset ?? 0;
       const items = ordered(allItems(resourceKind).filter((item) => text.length === 0 || matches(item, text)));
-      if (items.length === 0) return empty;
+      if (items.length === 0) return { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const page = items.slice(offset, offset + searchPageSize);
-      if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, authorityRevision: revision };
+      if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const nextOffset = offset + page.length;
       const nextCursor = nextOffset >= items.length ? null : (() => {
         const payload = cursorPayload({ schema: "SearchCursorV1", revision, text, resourceKind, offset: nextOffset });
         return `${payload}.${cursorSignature(cursorKey, payload).toString("base64url")}`;
       })();
-      return { schema: "SearchPageV1", status: "ready", items: page, nextCursor, authorityRevision: revision };
+      return { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
     },
 
     describe: async (address: ResourceAddressV1, revision: number): Promise<ResourceDescriptionV1> => {

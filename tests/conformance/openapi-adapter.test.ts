@@ -38,6 +38,29 @@ const openApiServer = async (): Promise<OpenApiServer> => {
 };
 
 describe("the OpenAPI protocol adapter", () => {
+  it("keeps every operation from a large source or refuses the whole source", async () => {
+    const longOperationKey = `get${"x".repeat(300)}`;
+    const paths = Object.fromEntries(Array.from({ length: 5_001 }, (_, index) => {
+      const operationKey = index === 0 ? longOperationKey : `operation-${String(index).padStart(5, "0")}`;
+      return [`/operations/${index}`, { get: { operationId: operationKey, summary: `Operation ${index}`, ...(index === 0 ? { parameters: [{ $ref: "#/components/parameters/page" }] } : {}), responses: { "200": { description: "ok" } } } }];
+    }));
+    const server = createServer((request, response) => {
+      if (request.url !== "/openapi.json") { response.writeHead(404).end(); return; }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ openapi: "3.1.0", info: { title: "Large API", version: "1" }, servers: [{ url: `http://${String(request.headers.host)}` }], components: { parameters: { page: { name: "page", in: "query", schema: { type: "integer" } } } }, paths }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("the OpenAPI test server did not take a port");
+    try {
+      const discovered = await createOpenApiProtocolAdapter().discoverTools(`http://127.0.0.1:${address.port}/openapi.json`, undefined);
+      expect(discovered?.tools).toHaveLength(5_001);
+      expect(discovered?.tools[0]?.operationKey).toBe(longOperationKey);
+      expect(JSON.parse(discovered?.tools[0]?.inputSchema ?? "{}")).toMatchObject({ properties: { page: { type: "integer" } } });
+      expect(new Set(discovered?.tools.map((tool) => tool.operationKey)).size).toBe(5_001);
+    } finally { await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }); }
+  });
+
   it("compiles YAML then calls its declared operation through the actual local API", async () => {
     const server = await openApiServer();
     try {

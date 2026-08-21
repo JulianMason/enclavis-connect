@@ -35,7 +35,7 @@ export const validateOwnerConfirmation = (input: unknown): input is OwnerConfirm
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
   if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess)) return false;
   const projection = input as unknown as ProductProjectionV1;
-  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Array.isArray(projection.agentAccess.agents)) return false;
+  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents)) return false;
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";
   const agentsEmpty = projection.agentAccess.status === "empty";
@@ -48,7 +48,7 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;
   if (!connectionsEmpty && (!Number.isInteger(projection.connections.generation) || projection.connections.generation < 1 || connectionItems === 0)) return false;
-  if (catalogueEmpty && (projection.catalogue.authorityRevision !== 0 || catalogueItems !== 0)) return false;
+  if (catalogueEmpty && (projection.catalogue.authorityRevision !== 0 || catalogueItems !== 0 || projection.catalogue.modelCount !== 0 || projection.catalogue.toolCount !== 0)) return false;
   if (!catalogueEmpty && (!Number.isInteger(projection.catalogue.authorityRevision) || projection.catalogue.authorityRevision < 1 || catalogueItems === 0)) return false;
   if (agentsEmpty && projection.agentAccess.agents.length !== 0) return false;
   if (!agentsEmpty && projection.agentAccess.agents.length === 0) return false;
