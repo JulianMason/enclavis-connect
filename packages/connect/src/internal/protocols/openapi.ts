@@ -10,7 +10,12 @@ type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPT
 const maximumSpecBytes = 48 * 1024 * 1024;
 const maximumOperations = 20_000;
 const maximumOperationKeyLength = 512;
-const operationKeyPattern = new RegExp(`^[A-Za-z0-9._:-]{1,${maximumOperationKeyLength}}$`);
+// OpenAPI only requires an operationId to be unique.  Well-known published
+// specifications (including GitHub's OAS 3.1 description) use `/` to express
+// a namespace, so an agent-tool-name character class is the wrong boundary:
+// Connect names agent tools separately.  Keep the durable address bounded and
+// reject controls/NUL, which have no safe representation in the catalogue.
+const operationKeyPattern = new RegExp(`^[^\\u0000-\\u001F\\u007F]{1,${maximumOperationKeyLength}}$`);
 
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const parse = (text: string): Record<string, unknown> | undefined => {

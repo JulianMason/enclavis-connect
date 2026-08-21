@@ -89,6 +89,14 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     // answer this call already gave.
     let settled = false;
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
+    // Several standards-compliant public APIs (notably GitHub's published
+    // OpenAPI 3.1 server) reject an otherwise valid request with no
+    // User-Agent.  It is connection-neutral metadata, never owner identity or
+    // credential material.  Preserve an explicitly supplied value so a
+    // protocol with its own contractual user agent can still use it.
+    const requestHeaders = Object.keys(headers).some((name) => name.toLowerCase() === "user-agent")
+      ? headers
+      : { "user-agent": "Enclavis-Connect/0.1", ...headers };
     const request = send(
       {
         protocol: target.protocol,
@@ -99,7 +107,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         port: target.port,
         path: `${target.pathname}${target.search}`,
         method,
-        headers: { ...headers, ...(body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) }) },
+        headers: { ...requestHeaders, ...(body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) }) },
       },
       (response) => {
         const received: Record<string, string> = {};

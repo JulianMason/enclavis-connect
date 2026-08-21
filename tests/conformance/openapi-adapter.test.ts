@@ -24,7 +24,7 @@ const openApiServer = async (): Promise<OpenApiServer> => {
     if (request.url === "/openapi.yaml") {
       discoveries.count += 1;
       response.writeHead(200, { "content-type": "application/yaml" });
-      response.end(`openapi: 3.1.0\ninfo:\n  title: Pet API\n  version: 1.0.0\nservers:\n  - url: ${origin}/api\npaths:\n  /pets/{petId}:\n    get:\n      operationId: getPet\n      summary: Get one pet\n      parameters:\n        - name: petId\n          in: path\n          required: true\n          schema: { type: string }\n        - name: include\n          in: query\n          schema: { type: string }\n      responses:\n        '200': { description: A pet }\n`);
+      response.end(`openapi: 3.1.0\ninfo:\n  title: Pet API\n  version: 1.0.0\nservers:\n  - url: ${origin}/api\npaths:\n  /pets/{petId}:\n    get:\n      operationId: pets/get\n      summary: Get one pet\n      parameters:\n        - name: petId\n          in: path\n          required: true\n          schema: { type: string }\n        - name: include\n          in: query\n          schema: { type: string }\n      responses:\n        '200': { description: A pet }\n`);
       return;
     }
     calls.push({ method: String(request.method), path: String(request.url), authorization: String(request.headers.authorization ?? "") });
@@ -66,10 +66,10 @@ describe("the OpenAPI protocol adapter", () => {
     try {
       const adapter = createOpenApiProtocolAdapter();
       const discovered = await adapter.discoverTools(server.source, "owner-openapi-key");
-      expect(discovered).toMatchObject({ serverLabel: "Pet API", protocolVersion: "3.1.0", tools: [{ operationKey: "getPet", label: "Get one pet" }] });
+      expect(discovered).toMatchObject({ serverLabel: "Pet API", protocolVersion: "3.1.0", tools: [{ operationKey: "pets/get", label: "Get one pet" }] });
       expect(JSON.parse(discovered?.tools[0]?.inputSchema ?? "{}")).toMatchObject({ properties: { petId: { type: "string" }, include: { type: "string" } }, required: ["petId"], additionalProperties: false });
 
-      await expect(adapter.callTool?.(server.source, "owner-openapi-key", "getPet", discovered?.tools[0]?.deliveryRecipe, { petId: "cat", include: "owner" })).resolves.toEqual({ outcome: "answered", result: { id: "cat", species: "cat" } });
+      await expect(adapter.callTool?.(server.source, "owner-openapi-key", "pets/get", discovered?.tools[0]?.deliveryRecipe, { petId: "cat", include: "owner" })).resolves.toEqual({ outcome: "answered", result: { id: "cat", species: "cat" } });
       expect(server.calls).toEqual([{ method: "GET", path: "/api/pets/cat?include=owner", authorization: "Bearer owner-openapi-key" }]);
       expect(server.discoveries.count).toBe(1);
     } finally { await server.close(); }

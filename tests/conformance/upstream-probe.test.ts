@@ -12,12 +12,12 @@ import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/ups
  * below runs against a server on loopback rather than against a stub, because a
  * stub cannot show what the shipped runtime does to a real socket.
  */
-interface Upstream { readonly origin: string; readonly requests: Array<{ path: string; authorization: string }>; close(): Promise<void> }
+interface Upstream { readonly origin: string; readonly requests: Array<{ path: string; authorization: string; userAgent: string }>; close(): Promise<void> }
 
 const upstream = async (respond: (path: string) => { status: number; body: string; headers?: Record<string, string> }): Promise<Upstream> => {
-  const requests: Array<{ path: string; authorization: string }> = [];
+  const requests: Array<{ path: string; authorization: string; userAgent: string }> = [];
   const server: Server = createServer((request, response) => {
-    requests.push({ path: String(request.url), authorization: String(request.headers.authorization ?? "") });
+    requests.push({ path: String(request.url), authorization: String(request.headers.authorization ?? ""), userAgent: String(request.headers["user-agent"] ?? "") });
     const answer = respond(String(request.url));
     response.writeHead(answer.status, { "content-type": "application/json", ...(answer.headers ?? {}) });
     response.end(answer.body);
@@ -35,7 +35,7 @@ describe("the outbound model check", () => {
     const server = await upstream(() => ({ status: 200, body: modelList }));
     try {
       await expect(createHttpUpstreamProbe().listModels(`${server.origin}/v1`, "probe-key")).resolves.toEqual(["qwen2.5:7b-instruct"]);
-      expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key" }]);
+      expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key", userAgent: "Enclavis-Connect/0.1" }]);
     } finally { await server.close(); }
   });
 
