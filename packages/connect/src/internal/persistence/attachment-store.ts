@@ -176,9 +176,26 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
 
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. */
-export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, tool: "pass" | "skipped", at: string): void => {
-  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', model_canary = 'pass', tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(tool, at, attachmentId).changes;
+export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = 'pass', tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
+};
+
+/**
+ * Puts back a model-only attachment after its explicit tools upgrade failed.
+ *
+ * The staged row's pre-image is the former managed model-only file, so a
+ * successful rollback has restored an already-proved attachment—not an
+ * unrelated owner file.  The exact managed digest guards this narrow recovery
+ * and makes repair failures ineligible.
+ */
+export const reinstateSupersededAttachment = (db: DatabaseSync, staged: AttachmentRow, at: string): boolean => {
+  const changes = db.prepare(
+    "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ("
+      + "SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'detached' AND model_canary = 'pass' AND tool_canary = 'skipped' AND managed_digest = ? ORDER BY generation DESC LIMIT 1"
+      + ")",
+  ).run(at, staged.agentId, staged.sourceDigest).changes;
+  return Number(changes) === 1;
 };
 
 /**

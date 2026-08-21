@@ -327,6 +327,22 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
   });
 
+  it("keeps the proved model-only attachment when its explicit tools upgrade fails", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const modelOnly = ready(await connect.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    await connect.apply(modelOnly.planId, approval(modelOnly));
+
+    stage.adapter.style = "wrong-tool";
+    const upgrade = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(connect.apply(upgrade.planId, approval(upgrade))).resolves.toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
+
+    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: false, generation: 1 }] });
+    const restored = readFileSync(stage.configPath, "utf8");
+    expect(restored).toContain('model = "small"');
+    expect(restored).not.toContain("tool_url");
+  });
+
   it("uses the advertised model intentionally named by its connection", async () => {
     const stage = await world({ selectedModel: "chosen-model" });
     const connect = stage.access();

@@ -26,6 +26,7 @@ import {
   nextAttachmentGeneration,
   recordAttachmentCanaries,
   releaseAttachment,
+  reinstateSupersededAttachment,
   settleStagedAttachment,
   supersedeAttachment,
   stagedAttachments,
@@ -515,7 +516,11 @@ export const createLocalAgentAccess = ({
     // owner did not ask for.
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
 
-    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: modelOnlyUpgrade ? live.restoreBytes : source };
+    // The staged row always restores the exact pre-image it replaced. An
+    // upgrade failure must leave the already-proved model-only attachment in
+    // place; on success we replace this with the original pre-Connect bytes
+    // before the new generation becomes live.
+    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -704,11 +709,11 @@ export const createLocalAgentAccess = ({
             configPath: installation.configPath,
             sourceDigest: plan.expectedSourceDigest,
             managedDigest: sourceDigest(plan.bytes),
-            // An upgrade or repair supersedes a live generation, but its final
-            // detach must still restore the bytes that predated Connect—not the
-            // prior Connect-managed model-only file.
-            restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest,
-            restoreBytes: live?.restoreBytes ?? plan.restoreBytes,
+            // While staging, this is the exact file an unsuccessful change
+            // restores. A successful replacement receives the older
+            // pre-Connect bytes atomically when it is settled below.
+            restoreDigest: plan.expectedSourceDigest,
+            restoreBytes: plan.restoreBytes,
             modelCanary: "pending",
             toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
             planId,
@@ -762,7 +767,10 @@ export const createLocalAgentAccess = ({
             const after = await adapter.readSource(installation).catch(() => undefined);
             holds = sourceDigest(after) === row.managedDigest;
             if (holds) {
-              settleStagedAttachment(database, row.attachmentId, tool, at.toISOString());
+              settleStagedAttachment(database, row.attachmentId, tool, {
+                restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest,
+                restoreBytes: live?.restoreBytes ?? plan.restoreBytes,
+              }, at.toISOString());
               return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass" } };
             }
           }
@@ -783,6 +791,10 @@ export const createLocalAgentAccess = ({
             return failed;
           }
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
+          // A model-only-to-tools upgrade that rolled back has restored the
+          // prior proved configuration. Make that generation live again rather
+          // than stranding a working model attachment without its record.
+          reinstateSupersededAttachment(database, row, at.toISOString());
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
           grants.revokeFor(plan.command.agentId);
