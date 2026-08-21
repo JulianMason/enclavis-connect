@@ -111,7 +111,7 @@ try {
   await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
   // The provider has answered at this point; let the callback owner finish its
   // durable Keychain write and state transition before the owner resumes Apply.
-  await wait(2_000);
+  await wait(5_000);
   await observer.cdp.evaluate("document.getElementById('tool-authorization-complete').click()");
   await eventually(async () => {
     const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
