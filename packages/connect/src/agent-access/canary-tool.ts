@@ -15,5 +15,34 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
       && schema.oneOf === undefined;
   } catch { return false; }
 };
-export const selectCanaryTool = <T extends { readonly inputSchema: string }>(tools: readonly T[]): T | undefined =>
-  tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema)) ?? tools[0];
+
+type CanaryTool = { readonly inputSchema: string; readonly deliveryRecipe?: string };
+export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Readonly<Record<string, unknown>> }
+
+/**
+ * A fixed public Books query is the only non-empty probe declared today.
+ *
+ * The declaration is carried inside the adapter's own normalized recipe, not
+ * by a source-controlled label or description.  Keeping this allow-list here
+ * means an arbitrary Discovery document cannot turn attachment into a write or
+ * cause Connect to invent an owner-specific value.
+ */
+const declaredSafeInput = (tool: CanaryTool): Readonly<Record<string, unknown>> | undefined => {
+  if (tool.deliveryRecipe === undefined) return undefined;
+  try {
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly canaryInput?: unknown };
+    const input = recipe.canaryInput;
+    if (recipe.schema !== "GoogleDiscoveryDeliveryRecipeV1" || recipe.operationKey !== "volumes.list" || typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
+    const keys = Object.keys(input);
+    return keys.length === 1 && keys[0] === "q" && typeof (input as { readonly q?: unknown }).q === "string" && (input as { readonly q: string }).q === "Enclavis Connect" ? { q: "Enclavis Connect" } : undefined;
+  } catch { return undefined; }
+};
+
+export const selectCanaryTool = <T extends CanaryTool>(tools: readonly T[]): SelectedCanaryTool<T> | undefined => {
+  for (const tool of tools) {
+    const input = declaredSafeInput(tool);
+    if (input !== undefined) return { tool, input };
+  }
+  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema));
+  return empty === undefined ? undefined : { tool: empty, input: {} };
+};

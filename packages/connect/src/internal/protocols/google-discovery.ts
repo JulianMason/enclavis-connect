@@ -11,7 +11,7 @@ const parse = (value: string): Record<string, unknown> | undefined => { try { re
 
 interface Parameter { readonly name: string; readonly location: "path" | "query"; readonly required: boolean; readonly schema: Record<string, unknown> }
 interface Operation { readonly key: string; readonly method: Method; readonly endpoint: string; readonly path: string; readonly parameters: readonly Parameter[]; readonly body: boolean; readonly bodyRequired: boolean; readonly label: string; readonly description: string; readonly schema: string }
-interface Recipe { readonly schema: "GoogleDiscoveryDeliveryRecipeV1"; readonly operationKey: string; readonly method: Method; readonly endpoint: string; readonly path: string; readonly parameters: readonly Pick<Parameter, "name" | "location" | "required">[]; readonly body: boolean; readonly bodyRequired: boolean }
+interface Recipe { readonly schema: "GoogleDiscoveryDeliveryRecipeV1"; readonly operationKey: string; readonly method: Method; readonly endpoint: string; readonly path: string; readonly parameters: readonly Pick<Parameter, "name" | "location" | "required">[]; readonly body: boolean; readonly bodyRequired: boolean; readonly canaryInput?: Readonly<Record<string, string>> }
 
 const jsonSchema = (raw: unknown): Record<string, unknown> => {
   const value = record(raw);
@@ -22,7 +22,7 @@ const jsonSchema = (raw: unknown): Record<string, unknown> => {
   if (type === "array") return { type: "array", items: jsonSchema(value?.items) };
   return { type: "string" };
 };
-const recipeFor = (operation: Operation): string => JSON.stringify({ schema: "GoogleDiscoveryDeliveryRecipeV1", operationKey: operation.key, method: operation.method, endpoint: operation.endpoint, path: operation.path, parameters: operation.parameters.map(({ name, location, required }) => ({ name, location, required })), body: operation.body, bodyRequired: operation.bodyRequired } satisfies Recipe);
+const recipeFor = (operation: Operation, books: boolean): string => JSON.stringify({ schema: "GoogleDiscoveryDeliveryRecipeV1", operationKey: operation.key, method: operation.method, endpoint: operation.endpoint, path: operation.path, parameters: operation.parameters.map(({ name, location, required }) => ({ name, location, required })), body: operation.body, bodyRequired: operation.bodyRequired, ...(books && operation.key === "volumes.list" && operation.method === "GET" ? { canaryInput: { q: "Enclavis Connect" } } : {}) } satisfies Recipe);
 const recipe = (value: string | undefined, operationKey: string): Recipe | undefined => {
   if (value === undefined || value.length > 65_536) return undefined;
   const item = parse(value);
@@ -74,7 +74,7 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source) => {
     const value = await document(source); const operations = value === undefined ? undefined : compile(source, value);
     if (operations === undefined) return undefined;
-    return { serverLabel: text(value?.title) ?? "Google Discovery", protocolVersion: text(value?.revision) ?? "discovery", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
+    return { serverLabel: text(value?.title) ?? "Google Discovery", protocolVersion: text(value?.revision) ?? "discovery", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation, text(value?.name) === "books") })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
     const operation = recipe(deliveryRecipe, operationKey);

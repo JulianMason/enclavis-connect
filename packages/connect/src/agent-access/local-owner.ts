@@ -325,13 +325,14 @@ export const createLocalAgentAccess = ({
     const model = named ?? (models.length === 1 ? models[0] : undefined);
     // The agent calls Connect's stable `invoke`; the source operation stays an
     // address argument, so catalogue breadth never changes its MCP vocabulary.
-    const tool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined;
+    const selectedTool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined;
     if (model === undefined) return models.length > 1 ? "model_selection_required" : undefined;
-    if (withTools && tool === undefined) return undefined;
+    if (withTools && selectedTool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
-    if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database) } };
+    if (selectedTool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
+    const tool = selectedTool.tool;
+    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool.input } };
   };
 
   /**

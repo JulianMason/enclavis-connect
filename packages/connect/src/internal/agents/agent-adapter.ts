@@ -51,7 +51,7 @@ export interface ConnectSurfaceV1 {
   /** The stable Connect MCP tool that executes the canary operation. */
   readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
-  readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number };
+  readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number; readonly input?: Readonly<Record<string, unknown>> };
 }
 
 /** The whole configuration file as Connect would write it, and what to tell the owner. */
