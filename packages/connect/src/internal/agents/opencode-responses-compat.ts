@@ -75,6 +75,10 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
   if (tools.length > 0) converted.tools = tools.map((tool) => ({ type: "function", function: { name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }), parameters: tool.parameters } }));
   if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
   if (typeof asked.tool_choice === "object" && asked.tool_choice !== null && (asked.tool_choice as { type?: unknown }).type === "function" && typeof (asked.tool_choice as { name?: unknown }).name === "string") converted.tool_choice = { type: "function", function: { name: (asked.tool_choice as { name: string }).name } };
+  // CLIProxyAPI's Responses fixtures preserve this flag.  It is not an
+  // execution policy for Connect; it is the caller's wire-level request to the
+  // upstream, and dropping it can silently serialize a valid multi-tool turn.
+  if (typeof asked.parallel_tool_calls === "boolean") converted.parallel_tool_calls = asked.parallel_tool_calls;
   return converted;
 };
 

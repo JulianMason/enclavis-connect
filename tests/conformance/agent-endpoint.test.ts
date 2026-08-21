@@ -282,7 +282,7 @@ describe("the endpoint an agent talks to", () => {
     const response = await fetch(`${connect.origin}/v1/responses`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
-      body: JSON.stringify({ model: "small", stream: true, input: "call both", tools: [{ type: "function", name: "first", parameters: { type: "object", properties: {} } }, { type: "function", name: "second", parameters: { type: "object", properties: {} } }], tool_choice: "required" }),
+      body: JSON.stringify({ model: "small", stream: true, input: "call both", tools: [{ type: "function", name: "first", parameters: { type: "object", properties: {} } }, { type: "function", name: "second", parameters: { type: "object", properties: {} } }], tool_choice: "required", parallel_tool_calls: true }),
     });
     const body = await response.text();
 
@@ -290,6 +290,7 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"call_id":"call-one"');
     expect(body).toContain('"call_id":"call-two"');
     expect(body).not.toContain('"arguments":"{}{}"');
+    expect(JSON.parse(server.seen[0]?.body ?? "{}")).toMatchObject({ parallel_tool_calls: true });
   });
 
   it("counts a streamed answer only when the model said yes", async () => {
