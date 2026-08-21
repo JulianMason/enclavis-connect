@@ -1,5 +1,5 @@
 import type { ToolProtocolV1 } from "../../contracts/types.js";
-import type { ToolSourceDiscovery, ToolSourceProbe } from "../upstream/mcp-client.js";
+import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolCallResult, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 
 /**
  * The narrow seam every protocol adapter crosses.
@@ -12,11 +12,27 @@ import type { ToolSourceDiscovery, ToolSourceProbe } from "../upstream/mcp-clien
 export interface ProtocolRegistry {
   supports(protocol: ToolProtocolV1): boolean;
   discover(protocol: ToolProtocolV1, source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
+  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
 }
 
-export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ToolSourceProbe>>;
+export interface ProtocolAdapter {
+  discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
+  callTool?(source: string, secret: string | undefined, operationKey: string, input: Readonly<Record<string, unknown>>, budgetMs?: number): Promise<ToolCallResult>;
+}
+
+export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
+
+export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpToolSourceProbe(), calls: ToolCallChannel = createHttpToolCallChannel()): ProtocolAdapter => ({
+  discoverTools: (source, secret) => probe.discoverTools(source, secret),
+  callTool: (source, secret, operationKey, input, budgetMs) => calls.callTool(source, secret, operationKey, input, budgetMs),
+});
 
 export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegistry => ({
   supports: (protocol) => adapters[protocol] !== undefined,
   discover: async (protocol, source, secret) => adapters[protocol]?.discoverTools(source, secret),
+  invoke: async (protocol, source, secret, operationKey, input, budgetMs) => {
+    const adapter = adapters[protocol];
+    if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
+    return adapter.callTool(source, secret, operationKey, input, budgetMs);
+  },
 });

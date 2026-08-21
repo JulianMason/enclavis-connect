@@ -18,6 +18,7 @@ import { catalogueToolSummary, listCatalogueTools, listToolConnections } from ".
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { beginInvocation, claimInvocation, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 
@@ -32,7 +33,9 @@ import { canonicalJson } from "../internal/canonical-json.js";
 export interface LocalCatalogueOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
-  readonly tools: ToolCallChannel;
+  /** Transitional MCP caller while C2 adapters migrate to the protocol registry. */
+  readonly tools?: ToolCallChannel;
+  readonly protocolRegistry?: ProtocolRegistry;
 }
 
 /** The largest answer this build can hand back whole, as canonical JSON. */
@@ -106,7 +109,8 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   }
 };
 
-export const createLocalCatalogue = ({ database, credentials, tools }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry }: LocalCatalogueOptions): Catalogue => {
+  const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
   // short-lived signer changes; the caller then has to read the new revision.
@@ -230,7 +234,7 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (still === undefined || still.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
-      const answer = await tools.callTool(connection.source, secret, address.operationKey, input, budgetMs);
+      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, input, budgetMs);
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
