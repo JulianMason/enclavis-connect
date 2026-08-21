@@ -38,6 +38,7 @@ import { createHttpToolSourceProbe, type ToolSourceProbe } from "../internal/ups
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import { createOpenApiProtocolAdapter } from "../internal/protocols/openapi.js";
 import { createGraphqlProtocolAdapter } from "../internal/protocols/graphql.js";
+import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/google-discovery.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -205,7 +206,7 @@ export const createLocalConnections = ({
   credentials,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
-  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter() }),
+  protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter() }),
   verifyDatabaseIdentity = () => undefined,
   now = () => new Date(),
   newId = randomUUID,

@@ -21,6 +21,7 @@ import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
 import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/registry.js";
 import { createOpenApiProtocolAdapter } from "../protocols/openapi.js";
 import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
+import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -50,7 +51,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     throw error;
   }
   const credentials = createOsCredentialStore();
-  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter() });
+  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter() });
   const connections: Connections = createLocalConnections({
     database: database.database,
     credentials,
