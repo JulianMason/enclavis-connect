@@ -40,6 +40,7 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(compiled?.bytes).toContain('"enclavis-connect"');
       expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
       expect(compiled?.bytes).toContain('"Authorization": "Bearer {env:ENCLAVIS_CONNECT_TOKEN}"');
+      expect(compiled?.bytes).toContain('"codemode": false');
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
       const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toContain('"permission"');
