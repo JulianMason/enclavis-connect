@@ -72,6 +72,10 @@ const browserHost = async () => {
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
+    openAuthorization: (url) => {
+      const opened = window.open(url, "_blank", "noopener,noreferrer");
+      if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
+    },
     prepareAgent: (command) => post("/v1/ui/agents/prepare", command),
     applyAgent: (planId, planDigest, decision) => post("/v1/ui/agents/apply", { planId, planDigest, decision }),
   };
@@ -83,6 +87,7 @@ const host = invoke
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
+      openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
     }
@@ -177,7 +182,10 @@ const disconnectRejectionText = {
  * Both panels work the same way. Only the fields they read, and the sentence
  * they end on, differ, so the behaviour is written once.
  */
-const connectPanel = ({ name, draft, success }) => {
+const connectPanel = ({ name, draft, success, credential = () => {
+  const key = value(`#${name}-key`);
+  return key ? { kind: "api_key", value: key } : { kind: "none" };
+} }) => {
   const form = document.querySelector(`#add-${name}`);
   if (!form) return;
   const planBox = document.querySelector(`#${name}-plan`);
@@ -187,6 +195,9 @@ const connectPanel = ({ name, draft, success }) => {
   const approve = document.querySelector(`#${name}-approve`);
   const secret = document.querySelector(`#${name}-key`);
   const cancel = document.querySelector(`#${name}-cancel`);
+  const authorization = document.querySelector(`#${name}-authorization`);
+  const authorizationLink = document.querySelector(`#${name}-authorization-link`);
+  const authorizationComplete = document.querySelector(`#${name}-authorization-complete`);
   let pending;
   let answering = false;
 
@@ -194,6 +205,8 @@ const connectPanel = ({ name, draft, success }) => {
     pending = undefined;
     planBox.hidden = true;
     changes.replaceChildren();
+    if (authorization) authorization.hidden = true;
+    if (authorizationLink) authorizationLink.removeAttribute("href");
   };
 
   const showPlan = (plan) => {
@@ -212,9 +225,8 @@ const connectPanel = ({ name, draft, success }) => {
       clearPlan();
       message.textContent = "Preparing this change…";
       review.disabled = true;
-      const key = secret.value;
-      try {
-        const plan = await host.prepareConnection({ ...draft(), credential: key ? { kind: "api_key", value: key } : { kind: "none" } });
+        try {
+        const plan = await host.prepareConnection({ ...draft(), credential: credential() });
         // connectd now holds the key for this one pending change, so the page drops it.
         secret.value = "";
         if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
@@ -240,6 +252,15 @@ const connectPanel = ({ name, draft, success }) => {
     message.textContent = decision === "approve" ? "Saving this change…" : "Cancelling…";
     try {
       const result = await host.applyConnection(planId, planDigest, decision);
+      if (result.status === "authorization_pending") {
+        planBox.hidden = true;
+        if (authorization && authorizationLink) {
+          authorizationLink.href = result.authorizationUrl;
+          authorization.hidden = false;
+        }
+        message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
+        return;
+      }
       clearPlan();
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
@@ -268,6 +289,11 @@ const connectPanel = ({ name, draft, success }) => {
 
   approve.addEventListener("click", () => void decide("approve"));
   cancel.addEventListener("click", () => void decide("deny"));
+  authorizationComplete?.addEventListener("click", () => void decide("approve"));
+  authorizationLink?.addEventListener("click", (event) => {
+    event.preventDefault();
+    void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
+  });
 };
 
 const named = (id) => { const name = value(id).trim(); return name ? { label: name } : {}; };
@@ -282,7 +308,29 @@ connectPanel({
   name: "tool",
   draft: () => ({ kind: "add_tool_source", protocol: value("#tool-protocol"), source: value("#tool-source").trim(), ...named("#tool-name") }),
   success: "Connected. Your agents can use these tools.",
+  credential: () => {
+    const kind = value("#tool-credential-kind");
+    if (kind === "api_key") {
+      const key = value("#tool-key");
+      return key ? { kind: "api_key", value: key } : { kind: "none" };
+    }
+    if (kind !== "oauth") return { kind: "none" };
+    return {
+      kind: "oauth",
+      provider: value("#tool-oauth-provider").trim(),
+      authorizationEndpoint: value("#tool-oauth-authorization-endpoint").trim(),
+      tokenEndpoint: value("#tool-oauth-token-endpoint").trim(),
+      clientId: value("#tool-oauth-client-id").trim(),
+      scopes: value("#tool-oauth-scopes").split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean),
+    };
+  },
 });
+
+const toolCredentialKind = document.querySelector("#tool-credential-kind");
+const toolOAuthFields = document.querySelector("#tool-oauth-fields");
+const reflectToolCredential = () => { if (toolOAuthFields) toolOAuthFields.hidden = toolCredentialKind?.value !== "oauth"; };
+toolCredentialKind?.addEventListener("change", reflectToolCredential);
+reflectToolCredential();
 
 /**
  * The agents panel.

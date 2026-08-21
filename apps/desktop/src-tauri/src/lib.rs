@@ -1,6 +1,8 @@
 #[cfg(all(feature = "wdio", any(feature = "shipping", not(debug_assertions))))]
 const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a shipping or non-debug build";
 
+mod authorization;
+
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
@@ -628,7 +630,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, connect_agent_prepare, connect_agent_apply, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

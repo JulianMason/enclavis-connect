@@ -17,6 +17,8 @@ interface Fake {
   hidden: boolean;
   disabled: boolean;
   value: string;
+  href: string;
+  removeAttribute: (name: string) => void;
   children: Fake[];
   listeners: Map<string, (event: unknown) => void>;
   append: (...kids: Fake[]) => void;
@@ -37,17 +39,19 @@ const element = (tagName: string): Fake => {
     hidden: false,
     disabled: false,
     value: "",
+    href: "",
     children: [],
     listeners: new Map(),
     append: (...kids) => { node.children.push(...kids); },
     replaceChildren: (...kids) => { node.children = [...kids]; },
     querySelectorAll: (selector) => descendants(node).filter((child) => child.tagName === selector),
     addEventListener: (name, handler) => { node.listeners.set(name, handler); },
+    removeAttribute: (name) => { if (name === "href") node.href = ""; },
   };
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -260,6 +264,7 @@ describe("the connections panel", () => {
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
     nodes.get("#tool-protocol")!.value = "openapi";
+    nodes.get("#tool-credential-kind")!.value = "api_key";
     nodes.get("#tool-source")!.value = "https://api.example/openapi.json";
     nodes.get("#tool-name")!.value = "Pet API";
     nodes.get("#tool-key")!.value = "owner-key";
@@ -278,5 +283,43 @@ describe("the connections panel", () => {
         credential: { kind: "api_key", value: "owner-key" },
       },
     });
+  });
+
+  it("keeps the approved OAuth plan while the owner completes the separate browser authorization", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-oauth", planDigest: "e".repeat(64), changeSummary: { redactedChanges: ["authorize Google in your system browser"] } };
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      if (name === "connect_connection_apply") return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: "plan-oauth", planDigest: "e".repeat(64), operationId: "oauth-1", authorizationUrl: "https://accounts.example/authorize?state=redacted", expiresAt: "2030-01-01T00:00:00.000Z" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#tool-protocol")!.value = "discovery";
+    nodes.get("#tool-credential-kind")!.value = "oauth";
+    nodes.get("#tool-source")!.value = "https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest";
+    nodes.get("#tool-oauth-provider")!.value = "Google";
+    nodes.get("#tool-oauth-authorization-endpoint")!.value = "https://accounts.example/authorize";
+    nodes.get("#tool-oauth-token-endpoint")!.value = "https://accounts.example/token";
+    nodes.get("#tool-oauth-client-id")!.value = "public-client";
+    nodes.get("#tool-oauth-scopes")!.value = "calendar.readonly profile";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toMatchObject({ command: { credential: { kind: "oauth", provider: "Google", scopes: ["calendar.readonly", "profile"] } } });
+    nodes.get("#tool-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(nodes.get("#tool-authorization")!.hidden).toBe(false);
+    expect(nodes.get("#tool-authorization-link")!.href).toBe("https://accounts.example/authorize?state=redacted");
+    expect(nodes.get("#tool-message")!.textContent).toContain("system browser");
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(1);
+
+    nodes.get("#tool-authorization-complete")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(2);
   });
 });

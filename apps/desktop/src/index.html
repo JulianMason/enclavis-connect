@@ -67,7 +67,21 @@
           </select></label>
           <label>Address<input id="tool-source" type="text" required="" placeholder="http://127.0.0.1:9000/mcp" maxlength="2048"></label>
           <label>Name<span class="optional">optional</span><input id="tool-name" type="text" maxlength="128"></label>
+          <label>Authorization<select id="tool-credential-kind">
+            <option value="api_key">API key (optional)</option>
+            <option value="none">No credential</option>
+            <option value="oauth">Sign in with OAuth</option>
+          </select></label>
           <label>API key<span class="optional">optional</span><input id="tool-key" type="password" maxlength="4096"></label>
+          <fieldset id="tool-oauth-fields" hidden="">
+            <legend>OAuth provider settings</legend>
+            <p class="hint">Use the provider's public OAuth application details. Connect opens its system-browser authorization after you approve this change.</p>
+            <label>Provider<input id="tool-oauth-provider" type="text" maxlength="128" autocomplete="off"></label>
+            <label>Authorization endpoint<input id="tool-oauth-authorization-endpoint" type="url" maxlength="2048" autocomplete="off"></label>
+            <label>Token endpoint<input id="tool-oauth-token-endpoint" type="url" maxlength="2048" autocomplete="off"></label>
+            <label>Client ID<input id="tool-oauth-client-id" type="text" maxlength="512" autocomplete="off"></label>
+            <label>Scopes<input id="tool-oauth-scopes" type="text" maxlength="2048" placeholder="calendar.readonly profile" autocomplete="off"></label>
+          </fieldset>
           <button id="tool-review" type="submit" class="primary">Review this change</button>
         </form>
         <div id="tool-plan" class="plan" hidden="">
@@ -79,6 +93,14 @@
           </div>
         </div>
         <p id="tool-message" class="hint" role="status"></p>
+        <div id="tool-authorization" class="plan" hidden="">
+          <p class="plan-title">Finish authorization in your system browser.</p>
+          <p class="hint">When the provider says authorization is complete, return here and let Connect finish checking this source.</p>
+          <div class="plan-actions">
+            <a id="tool-authorization-link" class="button primary" target="_blank" rel="noopener noreferrer">Open provider sign-in</a>
+            <button id="tool-authorization-complete" type="button">I finished authorizing</button>
+          </div>
+        </div>
       </section>
       <section class="agents" aria-label="Your agents">
         <h2>Your agents</h2>
