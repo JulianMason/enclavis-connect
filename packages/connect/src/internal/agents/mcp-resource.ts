@@ -168,7 +168,7 @@ const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined 
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -230,6 +230,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (input === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
     const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, address, catalogueRevision, input }, budgetMs);
     if (outcome.status !== "completed") return content(id, outcome, true);
+    onCompletedInvocation?.();
     if (outcome.output.kind !== "inline_json") {
       if (artifactUri === undefined) return toolTrouble(id, "The operation returned an artifact but this Connect endpoint cannot deliver it.");
       const output = outcome.output;

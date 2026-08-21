@@ -648,12 +648,13 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }
         carrying += 1;
         let answer: McpAnswer;
+        let completedInvocation = false;
         try {
           // Every agent at this address is one caller for now. Telling them
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts);
+          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
         } finally {
           carrying -= 1;
         }
@@ -662,7 +663,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         // that claim means this exact tool actually ran upstream.
         const answered = answer.status >= 200 && answer.status <= 299 && !refuses(answer.value);
         const calledTool = asks(message, "tools/call") ? toolNamed(message) : undefined;
-        if (answered && calledTool !== undefined) witness?.saw(token, "tool", calledTool);
+        if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
         response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });

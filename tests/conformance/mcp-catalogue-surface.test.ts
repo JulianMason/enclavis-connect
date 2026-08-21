@@ -26,6 +26,7 @@ const toolResult = (answer: Awaited<ReturnType<typeof answerMcpMessage>>): Recor
 describe("the fixed Connect MCP catalogue surface", () => {
   it("lists its stable catalogue and artifact tools, then resolves one qualified operation through them", async () => {
     const owner = catalogue();
+    const completed = vi.fn();
 
     const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
@@ -41,9 +42,10 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(owner.describe).toHaveBeenCalledWith(address, 9);
     expect(described.structuredContent).toMatchObject({ status: "available", address });
 
-    const invoked = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(4, "invoke", { clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } })));
+    const invoked = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(4, "invoke", { clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined, undefined, undefined, completed));
     expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
     expect(invoked.structuredContent).toMatchObject({ status: "completed", invocationId: "invoke-1", output: { content: [{ text: "ok" }] } });
+    expect(completed).toHaveBeenCalledTimes(1);
   });
 
   it("returns an authenticated local resource link for a durable artifact", async () => {
