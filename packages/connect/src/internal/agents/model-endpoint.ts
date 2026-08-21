@@ -653,7 +653,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`);
+          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts);
         } finally {
           carrying -= 1;
         }

@@ -24,12 +24,12 @@ const toolResult = (answer: Awaited<ReturnType<typeof answerMcpMessage>>): Recor
 };
 
 describe("the fixed Connect MCP catalogue surface", () => {
-  it("lists only stable search, describe and invoke tools, then resolves one qualified operation through them", async () => {
+  it("lists its stable catalogue and artifact tools, then resolves one qualified operation through them", async () => {
     const owner = catalogue();
 
     const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
-    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke"]);
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
     expect(owner.search).not.toHaveBeenCalled();
     expect(owner.describe).not.toHaveBeenCalled();
 

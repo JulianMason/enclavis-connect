@@ -73,15 +73,22 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
     present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
-  const grants = createGrantRegister(now);
   const witness = createCanaryWitness();
   const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
   const catalogue = {} as Catalogue;
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(addressFile === undefined ? {} : { addressFile }) });
+  let grants = createGrantRegister(now);
+  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(addressFile === undefined ? {} : { addressFile }) });
+  let endpointServer = await start();
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.
   cleanup.push(() => endpointServer.close().catch(() => undefined));
-  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts };
+  const restart = async () => {
+    await endpointServer.close();
+    grants = createGrantRegister(now);
+    endpointServer = await start();
+    return { origin: endpointServer.origin, grants };
+  };
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, restart };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -188,6 +195,53 @@ describe("the endpoint an agent talks to", () => {
     expect(connect.artifacts.remove(stored.artifactId, new Date().toISOString())).toBe(true);
     const tombstoned = await fetch(`${connect.origin}/artifacts/${stored.artifactId}`, { headers: { authorization: `Bearer ${grant.token}` } });
     expect(tombstoned.status).toBe(404);
+  });
+
+  it("lets an attached MCP agent create, show, update and tombstone a durable artifact", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    let origin = connect.origin;
+    let token = connect.grants.issue().token;
+    const askMcp = async (id: number, name: string, arguments_: Record<string, unknown>) => {
+      const response = await fetch(`${origin}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: arguments_ } }),
+      });
+      expect(response.status).toBe(200);
+      return await response.json() as { result: { structuredContent: Record<string, unknown> } };
+    };
+
+    const binary = Buffer.alloc(300 * 1024, 0x5a);
+    const created = await askMcp(1, "artifact_create", { contentBase64: binary.toString("base64"), mediaType: "application/octet-stream", label: "Agent binary" });
+    const first = created.result.structuredContent.output as { artifactId: string; sha256: string };
+    const firstUri = String(created.result.structuredContent.uri);
+    expect(first.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const initiallyDelivered = await fetch(firstUri, { headers: { authorization: `Bearer ${token}` } });
+    expect(initiallyDelivered.status).toBe(200);
+    expect(Buffer.from(await initiallyDelivered.arrayBuffer())).toEqual(binary);
+
+    const restarted = await connect.restart();
+    origin = restarted.origin;
+    token = restarted.grants.issue().token;
+
+    const shown = await askMcp(2, "artifact_show", { artifactId: first.artifactId });
+    const replayUri = String(shown.result.structuredContent.uri);
+    expect(shown.result.structuredContent).toMatchObject({ artifactId: first.artifactId, sha256: first.sha256, uri: replayUri });
+    expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
+
+    const updated = await askMcp(3, "artifact_update", { artifactId: first.artifactId, content: "second version", mediaType: "text/plain", label: "Agent note v2" });
+    const second = updated.result.structuredContent.output as { artifactId: string; sha256: string };
+    const secondUri = String(updated.result.structuredContent.uri);
+    expect(second.artifactId).not.toBe(first.artifactId);
+    expect(second.sha256).not.toBe(first.sha256);
+    expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
+    expect(await (await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).text()).toBe("second version");
+
+    const deleted = await askMcp(4, "artifact_delete", { artifactId: second.artifactId });
+    expect(deleted.result.structuredContent).toEqual({ artifactId: second.artifactId, tombstoned: true });
+    expect((await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
   });
 
   it("answers Codex's optional resource discovery with empty lists", async () => {

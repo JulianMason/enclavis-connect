@@ -6,6 +6,7 @@ import type { InvocationArtifactOutputV1 } from "../../contracts/types.js";
 
 /** The only owner of artifact metadata and content-addressed bytes. */
 export interface ArtifactStore {
+  put(bytes: Buffer, mediaType: string, label: string, at: string): InvocationArtifactOutputV1;
   putJson(canonicalJson: string, at: string): InvocationArtifactOutputV1;
   read(artifactId: string): { readonly bytes: Buffer; readonly mediaType: string; readonly sha256: string } | undefined;
   update(artifactId: string, bytes: Buffer, mediaType: string, label: string, at: string): InvocationArtifactOutputV1 | undefined;
@@ -44,6 +45,7 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     return { kind: "artifact", artifactId, sha256, mediaType, size: bytes.byteLength };
   };
   return {
+    put: (bytes, mediaType, label, at) => put(bytes, mediaType, label, at),
     putJson: (canonicalJson, at) => put(Buffer.from(canonicalJson, "utf8"), "application/json", "Tool result", at),
     read: (artifactId) => {
       const row = byId(artifactId);

@@ -1,5 +1,6 @@
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ResourceAddressV1 } from "../../contracts/types.js";
+import type { ArtifactStore } from "../artifacts/local-owner.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -136,6 +137,10 @@ const catalogueTools = [
   { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
+  { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact.", inputSchema: { type: "object", anyOf: [{ required: ["content"] }, { required: ["contentBase64"] }], properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
+  { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
+  { name: "artifact_update", description: "Create the next immutable version of an artifact.", inputSchema: { type: "object", required: ["artifactId"], anyOf: [{ required: ["content"] }, { required: ["contentBase64"] }], properties: { artifactId: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
+  { name: "artifact_delete", description: "Tombstone an artifact so its link stops serving bytes.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
 ] as const;
 
 const asAddress = (value: unknown): ResourceAddressV1 | undefined => {
@@ -150,12 +155,20 @@ const content = (id: unknown, structuredContent: object, isError = false): McpAn
 
 const parsedOutput = (value: string): Record<string, unknown> | undefined => asRecord((() => { try { return JSON.parse(value) as unknown; } catch { return undefined; } })());
 
+/** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
+const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined => {
+  if (typeof arguments_.content === "string" && arguments_.contentBase64 === undefined) return Buffer.from(arguments_.content, "utf8");
+  if (arguments_.content !== undefined || typeof arguments_.contentBase64 !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(arguments_.contentBase64)) return undefined;
+  const bytes = Buffer.from(arguments_.contentBase64, "base64");
+  return bytes.toString("base64") === arguments_.contentBase64 ? bytes : undefined;
+};
+
 /**
  * `budgetMs` is what is left of the pass the caller sent. Every call this
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -187,6 +200,19 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const arguments_ = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
     if (arguments_ === undefined) return error(id, -32602, "The arguments must be an object.");
+    if (asked.startsWith("artifact_")) {
+      const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
+      const bytes = artifactBytes(arguments_);
+      if (artifacts === undefined) return toolTrouble(id, "Artifact storage is unavailable.");
+      if (asked === "artifact_create" && bytes !== undefined) {
+        const output = artifacts.put(bytes, typeof arguments_.mediaType === "string" ? arguments_.mediaType : "text/plain", typeof arguments_.label === "string" ? arguments_.label : "Agent artifact", new Date().toISOString());
+        return content(id, { output, ...(artifactUri === undefined ? {} : { uri: artifactUri(output.artifactId) }) });
+      }
+      if (asked === "artifact_show" && artifactId !== undefined) { const value = artifacts.read(artifactId); return value === undefined ? toolTrouble(id, "This artifact is unavailable.") : content(id, { artifactId, sha256: value.sha256, mediaType: value.mediaType, size: value.bytes.byteLength, ...(artifactUri === undefined ? {} : { uri: artifactUri(artifactId) }) }); }
+      if (asked === "artifact_update" && artifactId !== undefined && bytes !== undefined) { const output = artifacts.update(artifactId, bytes, typeof arguments_.mediaType === "string" ? arguments_.mediaType : "text/plain", typeof arguments_.label === "string" ? arguments_.label : "Agent artifact", new Date().toISOString()); return output === undefined ? toolTrouble(id, "This artifact is unavailable.") : content(id, { output, ...(artifactUri === undefined ? {} : { uri: artifactUri(output.artifactId) }) }); }
+      if (asked === "artifact_delete" && artifactId !== undefined) return content(id, { artifactId, tombstoned: artifacts.remove(artifactId, new Date().toISOString()) });
+      return error(id, -32602, "Artifact arguments are invalid.");
+    }
     if (asked === "search") {
       const text = arguments_.text;
       const resourceKind = arguments_.resourceKind;
