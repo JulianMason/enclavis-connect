@@ -4,10 +4,11 @@
   "title": "LiveProofC2V1",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "milestone", "commit_sha", "plan_sha256", "artifact_set_sha256", "predecessor_artifact_set_sha256", "expires_at", "operator", "started_at", "finished_at", "verdict", "legs", "agents", "upstreams", "artifacts", "evidence_files"],
+  "required": ["schema", "milestone", "run_id", "commit_sha", "plan_sha256", "artifact_set_sha256", "predecessor_artifact_set_sha256", "expires_at", "operator", "started_at", "finished_at", "verdict", "legs", "agents", "upstreams", "artifacts", "evidence_files"],
   "properties": {
     "schema": { "const": "LiveProofC2V1" },
     "milestone": { "const": "C2-LIVE" },
+    "run_id": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$" },
     "commit_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
     "plan_sha256": { "$ref": "#/$defs/digest" },
     "artifact_set_sha256": { "$ref": "#/$defs/digest" },
@@ -37,7 +38,7 @@
   },
   "$defs": {
     "digest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
-    "leg": { "type": "object", "additionalProperties": false, "required": ["status", "evidence_path"], "properties": { "status": { "enum": ["passed", "blocked", "failed"] }, "evidence_path": { "type": "string", "minLength": 1 }, "reason": { "type": "string", "minLength": 1 } } },
+    "leg": { "type": "object", "additionalProperties": false, "required": ["status", "evidence_path", "witness_paths"], "properties": { "status": { "enum": ["passed", "blocked", "failed"] }, "evidence_path": { "type": "string", "minLength": 1 }, "witness_paths": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }, "reason": { "type": "string", "minLength": 1 } } },
     "agent": { "type": "object", "additionalProperties": false, "required": ["name", "version", "executable_sha256"], "properties": { "name": { "enum": ["codex", "claude-code", "pi", "opencode"] }, "version": { "type": "string", "minLength": 1 }, "executable_sha256": { "$ref": "#/$defs/digest" } } },
     "upstream": { "type": "object", "additionalProperties": false, "required": ["protocol", "identity"], "properties": { "protocol": { "enum": ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"] }, "identity": { "type": "string", "minLength": 1 } } }
   }

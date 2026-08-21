@@ -3,8 +3,11 @@ export const c2Legs = ["preflight", "upgrade", "protocol_inventory", "oauth_life
 const digest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const nonNegative = (value) => Number.isSafeInteger(value) && value >= 0;
 const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+const requiredWitnesses = { preflight: 1, upgrade: 2, protocol_inventory: 7, oauth_lifecycle: 2, reconciliation: 1, agent_protocols: 7, revision_outage: 2, pi_opencode: 2, artifact_lifecycle: 4 };
+const requiredWitnessSources = { preflight: ["system"], upgrade: ["desktop"], protocol_inventory: ["desktop"], oauth_lifecycle: ["desktop", "upstream"], reconciliation: ["upstream"], agent_protocols: ["agent"], revision_outage: ["desktop", "upstream"], pi_opencode: ["agent"], artifact_lifecycle: ["agent"] };
 const exactly = (entries, names) => Array.isArray(entries) && entries.length === names.length && new Set(entries.map((entry) => entry?.name)).size === names.length && names.every((name) => entries.some((entry) => entry?.name === name));
 const pass = (fact, test) => { try { return test(fact) === true; } catch { return false; } };
+const timestamp = (value) => Number.isFinite(Date.parse(value));
 
 export const c2LegFacts = {
   preflight: [["a clean C1 accepted baseline", (fact) => fact.clean_state === true && digest(fact.predecessor_artifact_set_sha256) && fact.c1_live_accepted === true]],
@@ -28,19 +31,40 @@ const sealEvidence = ({ entries, safe, within, exists, isFile, digest: fileDiges
     sealed.add(entry.path);
   }
   walk(new Set(["manifest.json", "artifact_inventory.json", ...sealed]));
-  return (path) => { if (!sealed.has(path)) fail(`C2 evidence path is not sealed: ${path}`); return parse(path); };
+  return { read: (path) => { if (!sealed.has(path)) fail(`C2 evidence path is not sealed: ${path}`); return parse(path); }, entry: (path) => { if (!sealed.has(path)) fail(`C2 evidence path is not sealed: ${path}`); return entries.find((candidate) => candidate.path === path); } };
+};
+
+const verifyRawWitnesses = ({ name, leg, manifest, evidence, fail }) => {
+  const paths = leg.witness_paths;
+  if (!Array.isArray(paths) || new Set(paths).size !== paths.length || paths.length < requiredWitnesses[name]) fail(`leg ${name} needs ${requiredWitnesses[name]} independent raw witnesses`);
+  const transcriptPaths = new Set(); const sources = new Set(); const started = Date.parse(manifest.started_at); const finished = Date.parse(manifest.finished_at);
+  for (const path of paths) {
+    const witness = evidence.read(path);
+    if (!witness || witness.schema !== "C2RawWitnessV1" || witness.leg !== name || witness.run_id !== manifest.run_id || !["desktop", "agent", "upstream", "system"].includes(witness.source) || !timestamp(witness.observed_at) || typeof witness.transcript_path !== "string" || !digest(witness.transcript_sha256)) fail(`leg ${name} has an invalid raw witness`);
+    if (Date.parse(witness.observed_at) < started || Date.parse(witness.observed_at) > finished || transcriptPaths.has(witness.transcript_path)) fail(`leg ${name} raw witnesses are not independent journey observations`);
+    transcriptPaths.add(witness.transcript_path); sources.add(witness.source);
+    const entry = evidence.entry(witness.transcript_path); const transcript = evidence.read(witness.transcript_path);
+    if (entry.sha256 !== witness.transcript_sha256 || !transcript || transcript.schema !== "C2RawTranscriptV1" || typeof transcript.producer !== "string" || transcript.producer.length === 0 || transcript.run_id !== manifest.run_id || !timestamp(transcript.recorded_at) || Date.parse(transcript.recorded_at) < started || Date.parse(transcript.recorded_at) > finished || typeof transcript.command !== "string" || transcript.command.length === 0 || !Number.isInteger(transcript.exit_code) || typeof transcript.stdout !== "string" || transcript.stdout.length === 0 || typeof transcript.stderr !== "string") fail(`leg ${name} raw witness is not an immutable transcript`);
+  }
+  if (!requiredWitnessSources[name].every((source) => sources.has(source))) fail(`leg ${name} is missing its required raw observation source`);
 };
 
 export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, safe, within, exists, isFile, digest: fileDigest, parse, walk, artifactExists, artifactIsFile, artifactDigest, rejectPrivateData, containsHostPath, planDigest, inventoryDigest, resourceProfileDigest, ancestry, fail }) => {
   rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory");
   if (containsHostPath(manifest) || containsHostPath(inventory)) fail("bundle contains an unredacted host path");
-  const read = sealEvidence({ entries: manifest.evidence_files, safe, within, exists, isFile, digest: fileDigest, parse, walk, fail });
+  const evidence = sealEvidence({ entries: manifest.evidence_files, safe, within, exists, isFile, digest: fileDigest, parse, walk, fail }); const read = evidence.read;
   if (manifest.schema !== "LiveProofC2V1" || manifest.milestone !== "C2-LIVE") fail("bundle is not a C2-LIVE proof");
+  if (typeof manifest.run_id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(manifest.run_id)) fail("C2 proof is missing a valid run identity");
   for (const name of c2Legs) {
     const leg = manifest.legs?.[name];
     if (leg === undefined) fail(`leg is missing: ${name}`);
     if (leg.status !== "passed" && typeof leg.reason !== "string") fail(`leg ${name} is ${leg.status} without a reason`);
-    if (leg.status === "passed" && !c2LegFacts[name].every(([, test]) => pass(read(leg.evidence_path), test))) fail(`leg ${name} says it passed, and its evidence does not show the required C2 facts`);
+    if (leg.status === "passed") {
+      const observation = read(leg.evidence_path);
+      if (observation?.schema !== "C2LegObservationV1" || observation.leg !== name || observation.run_id !== manifest.run_id) fail(`leg ${name} says it passed without a run-bound observation`);
+      verifyRawWitnesses({ name, leg, manifest, evidence, fail });
+      if (!c2LegFacts[name].every(([, test]) => pass(observation, test))) fail(`leg ${name} says it passed, and its evidence does not show the required C2 facts`);
+    }
   }
   const verdict = c2Verdict(manifest.legs ?? {});
   if (manifest.verdict !== verdict) fail(`manifest verdict is ${manifest.verdict} and its legs read ${verdict}`);
