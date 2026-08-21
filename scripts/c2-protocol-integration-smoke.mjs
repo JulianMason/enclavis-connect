@@ -43,8 +43,8 @@ if (customAddress === null || typeof customAddress === "string") throw new Error
 customOrigin = `http://127.0.0.1:${customAddress.port}`;
 
 const sources = [
-  { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", count: 1221 },
-  { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", count: 1221 },
+  { protocol: "openapi", evidenceProtocol: "openapi31", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", count: 1221 },
+  { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", count: 1221 },
   { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", count: 6 },
   { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification", count: 6 },
   { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/books/v1/rest", label: "Google Books Discovery", count: 51 },
@@ -89,7 +89,7 @@ try {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-plan')?.hidden === false") === true, `Desktop did not review ${source.label}`);
     await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
     await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"); if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
-    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.protocol} source`, stdout: { protocol: source.protocol, label: source.label, source: source.source, expected_operation_count: source.count } });
+    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, expected_operation_count: source.count } });
   };
   await addSource(sources[0]);
   const attach = async (agentId, displayName) => {
@@ -112,11 +112,11 @@ try {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("2 attached agents")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, label, count }) => ({ protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "seven-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
-  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { error: error instanceof Error ? error.message : String(error) } });
+  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
   throw error;
 } finally {
   await observer?.close().catch(() => undefined);

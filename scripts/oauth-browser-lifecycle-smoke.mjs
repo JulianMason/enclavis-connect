@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
+import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -34,9 +35,9 @@ if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 
 if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
-  ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
+  ? { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
   : exerciseOpenApi31
-  ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", expectedToolCount: 1221, schema: "OpenApi31BrowserSmokeV1" }
+  ? { protocol: "openapi", evidenceProtocol: "openapi31", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", expectedToolCount: 1221, schema: "OpenApi31BrowserSmokeV1" }
   : exerciseGraphql
     ? { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", expectedToolCount: 6, schema: "GraphqlBrowserSmokeV1" }
     : exerciseMcp
@@ -52,6 +53,9 @@ if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAg
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" });
+let evidenceFinalized = false;
+const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
 const accessField = ["access", "_token"].join("");
@@ -249,6 +253,7 @@ try {
       if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
       return false;
     }, `${directSource.label} did not settle through Desktop`, 120_000);
+    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop connected ${directSource.evidenceProtocol ?? directSource.protocol} source`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, label: directSource.label, source: directSource.source, expected_operation_count: directSource.expectedToolCount } });
   } else {
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
     const authorizationUrl = await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href");
@@ -331,6 +336,7 @@ try {
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
     }
   }
   if (exercisePiArtifacts) {
@@ -391,7 +397,12 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  console.log(JSON.stringify({ schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) }));
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
+  console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
+} catch (error) {
+  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
+  throw error;
 } finally {
   await observer?.close().catch(() => undefined);
   daemon.kill("SIGTERM");

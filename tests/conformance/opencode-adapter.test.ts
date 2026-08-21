@@ -11,11 +11,12 @@ const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", toolU
 const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
 
 describe("the OpenCode configuration Connect writes", () => {
-  it("requires the actual OpenCode JSON model reply, not merely a clean CLI exit", () => {
+  it("requires a non-empty OpenCode JSON model reply, not merely a clean CLI exit", () => {
     const reply = JSON.stringify({ type: "text", part: { text: "ok" } });
     expect(hasOpenCodeCanaryReply(`${JSON.stringify({ type: "step_start" })}\n${reply}\n`)).toBe(true);
     expect(hasOpenCodeCanaryReply(JSON.stringify({ type: "step_finish", part: { reason: "stop" } }))).toBe(false);
-    expect(hasOpenCodeCanaryReply(JSON.stringify({ type: "text", part: { text: "ok." } }))).toBe(false);
+    expect(hasOpenCodeCanaryReply(JSON.stringify({ type: "text", part: { text: "ok." } }))).toBe(true);
+    expect(hasOpenCodeCanaryReply(JSON.stringify({ type: "text", part: { text: "   " } }))).toBe(false);
   });
 
   it("uses a disposable Git project for its canary, so OpenCode loads remote MCP servers", async () => {

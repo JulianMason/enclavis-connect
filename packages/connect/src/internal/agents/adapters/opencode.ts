@@ -47,15 +47,16 @@ const ownedMcpShape = (value: unknown): boolean => record(value) && value.type =
 /**
  * OpenCode's JSON mode reports the completed assistant text as a `text` event.
  * An exit code only says its CLI stopped; it does not prove the selected model
- * answered through Connect. Keep the acceptance predicate deliberately narrow
- * because the canary prompt requests exactly this one word.
+ * answered through Connect. The endpoint witness proves the selected route;
+ * requiring one exact prose spelling on top of that makes a healthy local
+ * model look broken when it replies with harmless punctuation or casing.
  */
 export const hasOpenCodeCanaryReply = (stdout: string): boolean => stdout
   .split("\n")
   .some((line) => {
     try {
       const event = JSON.parse(line) as { type?: unknown; part?: { text?: unknown } };
-      return event.type === "text" && event.part?.text === "ok";
+      return event.type === "text" && typeof event.part?.text === "string" && event.part.text.trim().length > 0;
     } catch { return false; }
   });
 
@@ -141,8 +142,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
         child.on("close", (code) => {
           if (code !== 0) return finish({ ran: false, detail: `the agent exited with code ${String(code ?? -1)}` });
           return finish(hasOpenCodeCanaryReply(stdout)
-            ? { ran: true, detail: "the agent returned the required model reply" }
-            : { ran: false, detail: "the agent exited without the required model reply" });
+            ? { ran: true, detail: "the agent returned a model reply" }
+            : { ran: false, detail: "the agent exited without a model reply" });
         });
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
