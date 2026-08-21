@@ -15,6 +15,7 @@ const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
+const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
 const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
@@ -25,6 +26,7 @@ const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraph
 const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi;
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
+if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
   ? { protocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
@@ -134,6 +136,22 @@ const piArtifactCommand = async (tool, prompt) => {
     child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} artifact session`)));
     child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  });
+};
+const piCatalogueCommand = async (prompt) => {
+  const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
+  return new Promise((resolve, reject) => {
+    let output = ""; let errors = ""; let settled = false;
+    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", "enclavis_connect_search,enclavis_connect_describe,enclavis_connect_invoke", "--mode", "json", "--print", prompt], {
+      cwd: staging,
+      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
+    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("Pi did not finish its catalogue session within three minutes")); }, 180_000);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
+    child.once("error", () => finish(reject, new Error("Pi would not start its catalogue session")));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi catalogue session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -255,6 +273,11 @@ try {
     const before = protectedSourceCalls;
     await attach("pi", "Pi");
     if (directSource === undefined && protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+  }
+  if (exercisePiCatalogue) {
+    if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
+    const transcript = await piCatalogueCommand(`Use exactly these Enclavis Connect tools in order: first enclavis_connect_search to search connected tools for ${JSON.stringify(directSource.label)}, then enclavis_connect_describe for one returned harmless tool address and its catalogue revision, then enclavis_connect_invoke for that same harmless tool with its required empty input. Do not use any other tool. Finish only after all three have returned.`);
+    for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
