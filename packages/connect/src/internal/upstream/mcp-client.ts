@@ -1,5 +1,8 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
 
 /**
  * The one outbound reader of a tool source.
@@ -61,6 +64,56 @@ const maximumLabelLength = 128;
 const maximumDescriptionLength = 2048;
 const maximumSchemaLength = 65536;
 const maximumPages = 128;
+
+/**
+ * Adapts the official MCP SDK to Connect's one outbound HTTP boundary.
+ *
+ * The bundled daemon runs JIT-less, where platform fetch cannot perform an
+ * outbound request. Supplying this Fetch-shaped adapter keeps the SDK's current
+ * protocol implementation while preserving Connect's redirect, byte, timeout
+ * and credential rules. It intentionally does not carry OAuth: that belongs to
+ * Connections' durable lifecycle, not to an adapter-local SDK provider.
+ */
+const sdkFetch = (deadline: number | undefined): FetchLike => async (url, init) => {
+  if (init?.signal?.aborted === true) throw Object.assign(new Error("the call was stopped"), { name: "AbortError" });
+  const target = typeof url === "string" ? url : url.toString();
+  const method = String(init?.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "DELETE" && method !== "PATCH" && method !== "HEAD" && method !== "OPTIONS") throw new Error("the MCP SDK asked for an unsupported HTTP method");
+  const headers = Object.fromEntries(new Headers(init?.headers).entries());
+  const body = init?.body === undefined || init.body === null ? undefined : typeof init.body === "string" ? init.body : await new Response(init.body).text();
+  const remaining = timeLeft(deadline, callTimeoutMs);
+  if (remaining <= 0) throw new Error("the pass that started this call has run out");
+  const answer = await sendOutbound({
+    url: target,
+    method,
+    headers,
+    body,
+    timeoutMs: remaining,
+    overallTimeoutMs: remaining,
+    maximumBytes: maximumAnswerBytes,
+    stop: init?.signal ?? undefined,
+    // Streamable HTTP may return a single JSON-RPC response as SSE and leave
+    // the stream open. The SDK can consume that whole event after the core
+    // client releases this socket; it does not need the server to close it.
+    complete: typeof body === "string" && /"id"\s*:\s*\d+/.test(body)
+      ? (soFar) => /\n\r?\n/.test(soFar) && /"id"\s*:\s*\d+/.test(soFar)
+      : undefined,
+  });
+  return new Response(answer.body, { status: answer.status, headers: answer.headers });
+};
+
+const openSdkConversation = async (source: string, secret: string | undefined, endsAt: number | undefined): Promise<{ readonly client: Client; readonly transport: StreamableHTTPClientTransport }> => {
+  const transport = new StreamableHTTPClientTransport(new URL(source), {
+    requestInit: { headers: secret === undefined ? {} : { authorization: `Bearer ${secret}` } },
+    fetch: sdkFetch(endsAt),
+    // Connect owns liveness and retries. An SDK reconnect is an implicit second
+    // network action outside a Connection or invocation lifecycle, so it is off.
+    reconnectionOptions: { initialReconnectionDelay: 1_000, maxReconnectionDelay: 1_000, reconnectionDelayGrowFactor: 1, maxRetries: 0 },
+  });
+  const client = new Client({ name: "Enclavis Connect", version: "0.1.0" }, { capabilities: {} });
+  await client.connect(transport);
+  return { client, transport };
+};
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -229,17 +282,17 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
     // source's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
     if (secret !== undefined && !mayCarryCredential(source)) return undefined;
-    const talk: Conversation = { source, secret, sessionId: undefined, negotiatedVersion: clientProtocolVersion, endsAt: undefined };
+    let client: Client | undefined;
+    let transport: StreamableHTTPClientTransport | undefined;
     try {
-      const opened = await openConversation(talk);
-      if (opened === undefined) return undefined;
-      const { serverLabel, negotiated } = opened;
+      ({ client, transport } = await openSdkConversation(source, secret, undefined));
+      const server = client.getServerVersion();
+      if (server?.name === undefined || server.name.length === 0) return undefined;
 
       const tools: McpToolDescriptor[] = [];
       let cursor: string | undefined;
       for (let page = 0; page < maximumPages; page += 1) {
-        const listing = await ask(talk, 2 + page, "tools/list", cursor === undefined ? {} : { cursor });
-        if (listing === undefined) return undefined;
+        const listing = await client.listTools(cursor === undefined ? {} : { cursor });
         const offered = listing.tools;
         if (!Array.isArray(offered)) return undefined;
         for (const entry of offered) {
@@ -253,11 +306,16 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
         // would be saved as a catalogue that claims to be complete.
         if (tools.length > maximumTools) return undefined;
         cursor = text(listing.nextCursor);
-        if (cursor === undefined) return { serverLabel, protocolVersion: negotiated, tools };
+        if (cursor === undefined) return { serverLabel: server.name, protocolVersion: clientProtocolVersion, tools };
       }
       return undefined;
     } catch {
       return undefined;
+    } finally {
+      // The SDK may have created a server session while listing. Discovery is a
+      // bounded probe, not a pool: close it before Connections publishes a row.
+      await transport?.terminateSession().catch(() => undefined);
+      await client?.close().catch(() => undefined);
     }
   },
 });

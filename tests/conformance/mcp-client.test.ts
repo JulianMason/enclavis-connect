@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { createHttpToolSourceProbe } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 
 /**
@@ -22,6 +24,11 @@ const body = async (request: IncomingMessage): Promise<Record<string, unknown>> 
 const upstream = async (answer: (message: Record<string, unknown>, response: ServerResponse, seen: Recorded[]) => void): Promise<Upstream> => {
   const seen: Recorded[] = [];
   const server: Server = createServer((request, response) => {
+    // The current Streamable HTTP SDK probes the optional server-to-client SSE
+    // channel before its JSON-RPC conversation. This fixture intentionally
+    // provides request/response transport only, so it advertises that truth in
+    // the standard 405 shape instead of letting a GET be mistaken for JSON.
+    if (request.method !== "POST") { response.writeHead(405).end(); return; }
     void (async () => {
       const message = await body(request);
       seen.push({
@@ -88,6 +95,24 @@ describe("the outbound tool source reader", () => {
       expect(server.seen.every((call) => call.authorization === "")).toBe(true);
     } finally { await server.close(); }
   });
+
+  it("uses the official MCP SDK through Connect's HTTP adapter in the shipped JIT-less runtime", async () => {
+    const server = await upstream((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { tools: [echoTool] };
+      sendJson(response, { jsonrpc: "2.0", id: message.id, result });
+    });
+    try {
+      const script = `
+        const { createHttpToolSourceProbe } = await import(${JSON.stringify(new URL("../../packages/connect/dist/internal/upstream/mcp-client.js", import.meta.url).pathname)});
+        const result = await createHttpToolSourceProbe().discoverTools(${JSON.stringify(server.origin)}, "jitless-owner-key");
+        process.stdout.write(result?.tools[0]?.operationKey ?? "");
+      `;
+      const { stdout } = await promisify(execFile)(process.execPath, ["--jitless", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+      expect(stdout).toBe("echo");
+      expect(server.seen.every((call) => call.authorization === "Bearer jitless-owner-key")).toBe(true);
+    } finally { await server.close(); }
+  }, 90_000);
 
   it("reads every page a server offers", async () => {
     const server = await upstream((message, response) => {

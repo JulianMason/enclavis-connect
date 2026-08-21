@@ -3,27 +3,63 @@
   "version": "0.1.0-c0.0",
   "description": "Enclavis Connect public contracts, client and CLI",
   "license": "MIT",
-  "os": ["darwin"],
-  "cpu": ["arm64"],
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
   "type": "module",
-  "engines": { "node": ">=24.19.0 <25" },
-  "bin": { "enclavis-connect": "./dist/public/cli.js" },
+  "engines": {
+    "node": ">=24.19.0 <25"
+  },
+  "bin": {
+    "enclavis-connect": "./dist/public/cli.js"
+  },
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/public/index.js" },
-    "./client": { "types": "./dist/client.d.ts", "import": "./dist/public/client.js" },
-    "./connections": { "types": "./dist/connections/index.d.ts", "import": "./dist/connections/index.js" },
-    "./catalogue": { "types": "./dist/catalogue/index.d.ts", "import": "./dist/catalogue/index.js" },
-    "./agent-access": { "types": "./dist/agent-access/index.d.ts", "import": "./dist/agent-access/index.js" },
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/public/index.js"
+    },
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "import": "./dist/public/client.js"
+    },
+    "./connections": {
+      "types": "./dist/connections/index.d.ts",
+      "import": "./dist/connections/index.js"
+    },
+    "./catalogue": {
+      "types": "./dist/catalogue/index.d.ts",
+      "import": "./dist/catalogue/index.js"
+    },
+    "./agent-access": {
+      "types": "./dist/agent-access/index.d.ts",
+      "import": "./dist/agent-access/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
     "dist/index.d.ts",
-    "dist/public/index.js", "dist/public/client.js", "dist/public/cli.js",
-    "dist/client.d.ts", "dist/cli.d.ts",
-    "dist/connections/index.js", "dist/connections/index.d.ts",
-    "dist/catalogue/index.js", "dist/catalogue/index.d.ts",
-    "dist/agent-access/index.js", "dist/agent-access/index.d.ts",
-    "dist/contracts/*.d.ts", "dist/contracts/*.js", "dist/runtime", "dist/ui", "THIRD_PARTY_NOTICES", "LICENSE", "NODE_RUNTIME_LICENSE", "README.md"
+    "dist/public/index.js",
+    "dist/public/client.js",
+    "dist/public/cli.js",
+    "dist/client.d.ts",
+    "dist/cli.d.ts",
+    "dist/connections/index.js",
+    "dist/connections/index.d.ts",
+    "dist/catalogue/index.js",
+    "dist/catalogue/index.d.ts",
+    "dist/agent-access/index.js",
+    "dist/agent-access/index.d.ts",
+    "dist/contracts/*.d.ts",
+    "dist/contracts/*.js",
+    "dist/runtime",
+    "dist/ui",
+    "THIRD_PARTY_NOTICES",
+    "LICENSE",
+    "NODE_RUNTIME_LICENSE",
+    "README.md"
   ],
   "scripts": {
     "build": "node ../../scripts/build-connect.mjs",
@@ -31,6 +67,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "1.29.0",
     "js-yaml": "4.1.1"
   },
   "devDependencies": {
