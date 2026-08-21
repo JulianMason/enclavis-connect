@@ -34,6 +34,18 @@ interface Operation {
   readonly bodyRequired: boolean;
 }
 
+/** The immutable, secret-free delivery contract stored beside the catalogue row. */
+interface OpenApiDeliveryRecipeV1 {
+  readonly schema: "OpenApiDeliveryRecipeV1";
+  readonly operationKey: string;
+  readonly method: OpenApiMethod;
+  readonly path: string;
+  readonly server: string;
+  readonly parameters: readonly Pick<Parameter, "name" | "location" | "required">[];
+  readonly acceptsBody: boolean;
+  readonly bodyRequired: boolean;
+}
+
 const parameter = (value: unknown): Parameter | undefined => {
   const entry = record(value);
   const name = text(entry?.name);
@@ -47,6 +59,32 @@ const requestBody = (value: unknown): { readonly accepts: boolean; readonly requ
   const content = record(body?.content);
   const json = record(content?.["application/json"]);
   return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: record(json.schema) ?? {} };
+};
+
+const recipeFor = (operation: Operation): string => JSON.stringify({
+  schema: "OpenApiDeliveryRecipeV1",
+  operationKey: operation.key,
+  method: operation.method,
+  path: operation.path,
+  server: operation.server,
+  parameters: operation.parameters.map(({ name, location, required }) => ({ name, location, required })),
+  acceptsBody: operation.acceptsBody,
+  bodyRequired: operation.bodyRequired,
+} satisfies OpenApiDeliveryRecipeV1);
+
+const recipe = (value: string | undefined, operationKey: string): OpenApiDeliveryRecipeV1 | undefined => {
+  if (value === undefined || value.length > 65_536) return undefined;
+  let parsed: Record<string, unknown> | undefined;
+  try { parsed = record(JSON.parse(value)); } catch { return undefined; }
+  if (parsed?.schema !== "OpenApiDeliveryRecipeV1" || parsed.operationKey !== operationKey || typeof parsed.path !== "string" || !parsed.path.startsWith("/") || typeof parsed.server !== "string" || !methods.has(String(parsed.method).toLowerCase()) || typeof parsed.acceptsBody !== "boolean" || typeof parsed.bodyRequired !== "boolean" || !Array.isArray(parsed.parameters)) return undefined;
+  try { new URL(parsed.server); } catch { return undefined; }
+  const parameters = parsed.parameters.map((entry) => {
+    const item = record(entry);
+    if (typeof item?.name !== "string" || item.name.length === 0 || (item.location !== "path" && item.location !== "query" && item.location !== "header") || typeof item.required !== "boolean") return undefined;
+    return { name: item.name, location: item.location, required: item.required } as const;
+  });
+  if (parameters.some((entry) => entry === undefined)) return undefined;
+  return { schema: "OpenApiDeliveryRecipeV1", operationKey, method: String(parsed.method).toUpperCase() as OpenApiMethod, path: parsed.path, server: parsed.server, parameters: parameters as OpenApiDeliveryRecipeV1["parameters"], acceptsBody: parsed.acceptsBody, bodyRequired: parsed.bodyRequired };
 };
 
 const read = (source: string, document: Record<string, unknown>): readonly Operation[] | undefined => {
@@ -98,12 +136,11 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     if (document === undefined) return undefined;
     const operations = read(source, document);
     if (operations === undefined) return undefined;
-    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema })) };
+    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
-  callTool: async (source, secret, operationKey, input, budgetMs) => {
-    const document = await sourceDocument(source);
-    const operation = document === undefined ? undefined : read(source, document)?.find((candidate) => candidate.key === operationKey);
-    if (operation === undefined) return { outcome: "refused", message: "The OpenAPI operation is no longer in the complete source." };
+  callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
+    const operation = recipe(deliveryRecipe, operationKey);
+    if (operation === undefined) return { outcome: "refused", message: "This OpenAPI catalogue entry has no valid durable delivery recipe; reconnect the source." };
     if (secret !== undefined && (!mayCarryCredential(operation.server) || new URL(operation.server).origin !== new URL(source).origin)) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
     let target: URL;
     try {

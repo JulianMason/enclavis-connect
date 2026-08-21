@@ -219,6 +219,7 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
           label: tool.label,
           description: tool.description,
           inputSchema: tool.inputSchema,
+          deliveryRecipe: tool.deliveryRecipe,
         })),
         at,
       );

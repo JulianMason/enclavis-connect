@@ -427,15 +427,15 @@ describe("the injected protocol registry", () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();
     const calls: Array<{ source: string; secret: string | undefined }> = [];
-    const deliveries: Array<{ operationKey: string; input: Readonly<Record<string, unknown>> }> = [];
+    const deliveries: Array<{ operationKey: string; deliveryRecipe: string | undefined; input: Readonly<Record<string, unknown>> }> = [];
     const protocols = createProtocolRegistry({
       openapi: {
         discoverTools: async (source, secret) => {
           calls.push({ source, secret });
-          return { serverLabel: "Example API", protocolVersion: "openapi-3.1", tools: [{ operationKey: "pets.list", label: "List pets", description: "Lists pets", inputSchema: "{}" }] };
+          return { serverLabel: "Example API", protocolVersion: "openapi-3.1", tools: [{ operationKey: "pets.list", label: "List pets", description: "Lists pets", inputSchema: "{}", deliveryRecipe: "{\"schema\":\"FakeOpenApiDeliveryV1\"}" }] };
         },
-        callTool: async (_source, _secret, operationKey, input) => {
-          deliveries.push({ operationKey, input });
+        callTool: async (_source, _secret, operationKey, deliveryRecipe, input) => {
+          deliveries.push({ operationKey, deliveryRecipe, input });
           return { outcome: "answered", result: { pets: [] } };
         },
       },
@@ -446,7 +446,7 @@ describe("the injected protocol registry", () => {
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
       expect(calls).toEqual([{ source: "https://api.example/openapi.json", secret: "owner-key" }]);
       expect(listToolConnections(database.database)).toMatchObject([{ protocol: "openapi" }]);
-      expect(listCatalogueTools(database.database).map((row) => row.operationKey)).toEqual(["pets.list"]);
+      expect(listCatalogueTools(database.database).map((row) => [row.operationKey, row.deliveryRecipe])).toEqual([["pets.list", "{\"schema\":\"FakeOpenApiDeliveryV1\"}"]]);
       const connection = listToolConnections(database.database)[0];
       if (connection === undefined) throw new Error("tool connection was not published");
       const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols });
@@ -454,7 +454,7 @@ describe("the injected protocol registry", () => {
         schema: "InvocationRequestV1", attachmentId: "agent-1", clientRequestId: "openapi-1", catalogueRevision: currentAuthorityRevision(database.database),
         address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "pets.list" }, input: { limit: 10 },
       })).resolves.toMatchObject({ status: "completed" });
-      expect(deliveries).toEqual([{ operationKey: "pets.list", input: { limit: 10 } }]);
+      expect(deliveries).toEqual([{ operationKey: "pets.list", deliveryRecipe: "{\"schema\":\"FakeOpenApiDeliveryV1\"}", input: { limit: 10 } }]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

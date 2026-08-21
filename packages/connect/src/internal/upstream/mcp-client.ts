@@ -19,6 +19,8 @@ export interface McpToolDescriptor {
   readonly description: string;
   /** The server's own input schema, as it sent it. */
   readonly inputSchema: string;
+  /** A secret-free, normalized recipe captured with this published operation. */
+  readonly deliveryRecipe?: string;
 }
 
 export interface ToolSourceDiscovery {

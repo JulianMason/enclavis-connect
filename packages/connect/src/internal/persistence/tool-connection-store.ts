@@ -32,6 +32,8 @@ export interface CatalogueToolRow {
   readonly label: string;
   readonly description: string;
   readonly inputSchema: string;
+  /** Normalized secret-free transport recipe; old fixture callers may omit it. */
+  readonly deliveryRecipe?: string;
 }
 
 interface RawRow {
@@ -140,20 +142,20 @@ export const deleteToolConnectionByPlan = (db: DatabaseSync, planId: string): vo
 export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, tools: readonly CatalogueToolRow[], at: string): void => {
   db.prepare("DELETE FROM tool_catalogue WHERE connection_id = ?").run(connectionId);
   const insert = db.prepare(
-    "INSERT INTO tool_catalogue (connection_id, connection_generation, operation_key, label, description, input_schema, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO tool_catalogue (connection_id, connection_generation, operation_key, label, description, input_schema, delivery_recipe, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  for (const tool of tools) insert.run(tool.connectionId, tool.connectionGeneration, tool.operationKey, tool.label, tool.description, tool.inputSchema, at);
+  for (const tool of tools) insert.run(tool.connectionId, tool.connectionGeneration, tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? JSON.stringify({ schema: "McpDeliveryV1", operationKey: tool.operationKey }), at);
 };
 
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
   (db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
-  ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; input_schema: string }>)
+  ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; input_schema: string; delivery_recipe: string }>)
     .map((raw) => ({
       connectionId: raw.connection_id,
       connectionGeneration: Number(raw.connection_generation),
@@ -161,6 +163,7 @@ export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[
       label: raw.label,
       description: raw.description,
       inputSchema: raw.input_schema,
+      deliveryRecipe: raw.delivery_recipe,
     }));
 
 /** Makes a tool source ineligible, durably, before anything is removed. The model table's twin. */

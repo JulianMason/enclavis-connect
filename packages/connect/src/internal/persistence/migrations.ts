@@ -293,6 +293,15 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
     ],
   },
+  {
+    // Each catalogue row is an operation Connect itself knows how to deliver,
+    // not a label that must be re-derived from mutable source bytes at call
+    // time. Recipes carry no credential material and are bounded like schemas.
+    version: 9,
+    statements: [
+      "ALTER TABLE tool_catalogue ADD COLUMN delivery_recipe TEXT NOT NULL DEFAULT '{}' CHECK (length(delivery_recipe) BETWEEN 2 AND 65536)",
+    ],
+  },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -348,6 +357,9 @@ const toolConnectionColumns: readonly string[] = [
 
 const toolCatalogueColumns: readonly string[] = [
   "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at",
+];
+const toolCatalogueRecipeColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at", "delivery_recipe",
 ];
 
 const modelCatalogueColumns: readonly string[] = [
@@ -475,6 +487,31 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
       { name: "tool_connections", columns: toolConnectionColumns },
       { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 9,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
       { name: "model_catalogue", columns: modelCatalogueColumns },
       { name: "attachments", columns: attachmentColumns },
       { name: "invocations", columns: invocationColumns },

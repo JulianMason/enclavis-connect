@@ -234,7 +234,7 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (still === undefined || still.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
-      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, input, budgetMs);
+      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, input, budgetMs);
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
