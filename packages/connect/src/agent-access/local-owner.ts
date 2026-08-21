@@ -426,7 +426,10 @@ export const createLocalAgentAccess = ({
       // approve an edit, and the next status read will render its settled
       // result. A failed probe is different: the owner needs that surfaced.
       if (discovery === undefined) { void discover(adapter); }
-      if (discovery === undefined || discovery.status === "pending") { degraded = true; stale = true; }
+      // Discovery is advisory until the owner asks to attach. A slow `--version`
+      // must not turn the whole daemon degraded merely because a newly added
+      // agent takes longer to start than the existing adapters.
+      if (discovery === undefined || discovery.status === "pending") { /* shown as not installed until settled */ }
       if (discovery?.status === "failed") degraded = true;
       const installation = discovery?.status === "ready" ? discovery.installation : undefined;
       // A version Connect cannot safely edit stays visible, because the owner
