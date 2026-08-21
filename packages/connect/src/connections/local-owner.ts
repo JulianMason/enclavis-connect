@@ -35,6 +35,7 @@ import {
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { createHttpUpstreamProbe, type UpstreamProbe } from "../internal/upstream/model-probe.js";
 import { createHttpToolSourceProbe, type ToolSourceProbe } from "../internal/upstream/mcp-client.js";
+import { createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -126,6 +127,8 @@ export interface LocalConnectionsOptions {
   readonly credentials: CredentialStore;
   readonly probe?: UpstreamProbe;
   readonly toolProbe?: ToolSourceProbe;
+  /** Internal protocol adapters; Connections remains the only lifecycle owner. */
+  readonly protocolRegistry?: ProtocolRegistry;
   /** Throws when the open database is no longer the file at the configured path. */
   readonly verifyDatabaseIdentity?: () => void;
   readonly now?: () => Date;
@@ -200,6 +203,7 @@ export const createLocalConnections = ({
   credentials,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
+  protocolRegistry = createProtocolRegistry({ mcp: toolProbe }),
   verifyDatabaseIdentity = () => undefined,
   now = () => new Date(),
   newId = randomUUID,
@@ -472,9 +476,10 @@ export const createLocalConnections = ({
         ],
       };
     }
-    // Only the tool protocol this product can actually read is offered. A plan
-    // for a protocol nothing implements would be a promise Connect cannot keep.
-    if (command.protocol !== "mcp") return { reason: "unsupported_in_c0" };
+    // A protocol becomes eligible only when an injected adapter can normalize
+    // it completely. The connection owner—not the adapter—still owns the
+    // plan, OS credential lease, persistence and publication.
+    if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
     const source = normalizedAddress(command.source.trim());
     if (source === undefined) return { reason: "invalid_command" };
     const label = (command.label ?? defaultSourceLabel(source)).trim();
@@ -483,8 +488,8 @@ export const createLocalConnections = ({
     if (findToolConnectionBySource(database, source) !== undefined) return { reason: "conflict" };
     if (listStagedToolConnections(database).some((row) => row.source === source)) return { reason: "conflict" };
     return {
-      change: { kind: "add", draft: { kind: "add_tool_source", protocol: "mcp", source, label }, credentialKind: command.credential.kind, secret },
-      command: { kind: "add_tool_source", protocol: "mcp", source, label, credential: { kind: command.credential.kind } },
+      change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind, secret },
+      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: { kind: command.credential.kind } },
       changes: [
         `add tool source ${label}`,
         `address ${source}`,
@@ -520,7 +525,7 @@ export const createLocalConnections = ({
     const write = connectionWrite(change.draft, {
       database,
       models: probe,
-      tools: toolProbe,
+      protocols: protocolRegistry,
       planId,
       planDigest: plan.planDigest,
       connectionId,

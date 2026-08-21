@@ -23,7 +23,8 @@ import {
   type ToolConnectionRow,
 } from "../internal/persistence/tool-connection-store.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
-import type { ToolSourceDiscovery, ToolSourceProbe } from "../internal/upstream/mcp-client.js";
+import type { ToolSourceDiscovery } from "../internal/upstream/mcp-client.js";
+import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 
 /**
  * The two-store write, once, for each kind of connection.
@@ -111,7 +112,7 @@ export interface ConnectionWrite {
 export interface ConnectionWriteOptions {
   readonly database: DatabaseSync;
   readonly models: UpstreamProbe;
-  readonly tools: ToolSourceProbe;
+  readonly protocols: ProtocolRegistry;
   readonly planId: string;
   readonly planDigest: string;
   readonly connectionId: string;
@@ -196,7 +197,7 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
   return {
     stage: (at) => insertStagedToolConnection(options.database, row, at),
     verify: async (secret) => {
-      const answer = await options.tools.discoverTools(draft.source, secret);
+      const answer = await options.protocols.discover(draft.protocol, draft.source, secret);
       if (answer === undefined) return false;
       // A source that offers nothing is not a connection the owner can use.
       if (answer.tools.length === 0) return false;

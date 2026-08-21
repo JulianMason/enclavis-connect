@@ -6,6 +6,8 @@ import { createLocalConnections } from "../../packages/connect/src/connections/l
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { latestSchemaVersion, verifyOwnerSchema } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { listCatalogueModels } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import { listCatalogueTools, listToolConnections } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { createProtocolRegistry } from "../../packages/connect/src/internal/protocols/registry.js";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
@@ -411,6 +413,33 @@ describe("a connection the owner ends", () => {
       database.database.exec("DROP INDEX model_connections_endpoint");
       database.database.exec("CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state = 'disconnected'");
       expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies where lifecycle_state = 'disconnected'/);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("the injected protocol registry", () => {
+  it("lets Connections own an OpenAPI-shaped source lifecycle while the adapter only discovers operations", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    const calls: Array<{ source: string; secret: string | undefined }> = [];
+    const protocols = createProtocolRegistry({
+      openapi: {
+        discoverTools: async (source, secret) => {
+          calls.push({ source, secret });
+          return { serverLabel: "Example API", protocolVersion: "openapi-3.1", tools: [{ operationKey: "pets.list", label: "List pets", description: "Lists pets", inputSchema: "{}" }] };
+        },
+      },
+    });
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", credential: { kind: "api_key", value: "owner-key" } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+      expect(calls).toEqual([{ source: "https://api.example/openapi.json", secret: "owner-key" }]);
+      expect(listToolConnections(database.database)).toMatchObject([{ protocol: "openapi" }]);
+      expect(listCatalogueTools(database.database).map((row) => row.operationKey)).toEqual(["pets.list"]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
