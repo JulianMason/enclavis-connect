@@ -14,11 +14,12 @@ describe("the OpenCode configuration Connect writes", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {
       const adapter = createOpenCodeAdapter({ home: directory });
-      const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), "{}\n", modelOnlySurface);
-      expect(compiled?.bytes).toContain('"providers"');
+      const original = "{}\n";
+      const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), original, modelOnlySurface);
+      expect(compiled?.bytes).toContain('"provider"');
       expect(compiled?.bytes).not.toContain('"mcp"');
       expect(adapter.holdsConnect(compiled?.bytes, modelOnlySurface.modelOrigin)).toBe(true);
-      expect(adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true })?.bytes).not.toContain('"enclavis-connect"');
+      expect(adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true })?.bytes).toBe(original);
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
   it("adds only its provider and MCP server, then removes that exact managed shape", () => {
@@ -31,15 +32,24 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
       expect(compiled?.bytes).toContain('"Authorization": "Bearer {env:ENCLAVIS_CONNECT_TOKEN}"');
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
-      const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true });
+      const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toContain('"permission"');
       expect(removed?.bytes).not.toContain('"enclavis-connect"');
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
+  it("temporarily replaces an existing selection and refuses to overwrite a changed owner file on detach", () => {
+    const adapter = createOpenCodeAdapter();
+    const original = '{"model":"anthropic/owner-model","provider":{"anthropic":{"options":{"baseURL":"https://api.anthropic.com"}}}}\n';
+    const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), original, modelOnlySurface);
+    expect(compiled?.bytes).toContain('"model": "enclavis-connect/small"');
+    expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true })?.bytes).toBe(original);
+    expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })).toBeUndefined();
+  });
+
   it("leaves an entry that merely borrows Connect's name alone", () => {
     const adapter = createOpenCodeAdapter();
-    const ownerEntry = JSON.stringify({ model: "enclavis-connect/small", providers: { "enclavis-connect": { name: "Enclavis Connect", package: "other-provider", settings: { baseURL: "http://127.0.0.1:43121/v1" }, models: { small: { modelID: "small" } }, env: ["ENCLAVIS_CONNECT_TOKEN"] } }, mcp: { servers: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:43121/mcp", headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" }, codemode: false } } } });
+    const ownerEntry = JSON.stringify({ model: "enclavis-connect/small", provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "other-provider", options: { baseURL: "http://127.0.0.1:43121/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}" }, models: { small: { name: "small" } } } }, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:43121/mcp", headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
     expect(adapter.holdsOwnFragment(ownerEntry)).toBe(false);
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.jsonc"), ownerEntry, { fileExistedBefore: true })).toBeUndefined();
   });
