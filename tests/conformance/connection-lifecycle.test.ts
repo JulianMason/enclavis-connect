@@ -495,6 +495,36 @@ describe("an OAuth connection", () => {
 });
 
 describe("the injected protocol registry", () => {
+  it("revalidates a persisted source immediately when the owner restarts", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    let reachable = true;
+    const protocols = createProtocolRegistry({ openapi: {
+      discoverTools: async () => reachable ? {
+        serverLabel: "Restarted API", protocolVersion: "3.1",
+        tools: [{ operationKey: "read", label: "Read", description: "A complete source", inputSchema: "{}", deliveryRecipe: "{}" }],
+      } : undefined,
+    } });
+    let restarted: ReturnType<typeof createLocalConnections> | undefined;
+    const eventually = async (message: string): Promise<void> => {
+      const deadline = Date.now() + 500;
+      while (Date.now() < deadline) {
+        if (restarted !== undefined && (await restarted.snapshot({ authorityId: "local" })).status === "degraded") return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      throw new Error(message);
+    };
+    try {
+      const first = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols });
+      const plan = readyPlan(await first.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", credential: { kind: "none" } }));
+      await expect(first.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+      reachable = false;
+      restarted = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefreshMs: 60_000 });
+      await eventually("a persisted unreachable source was not revalidated promptly after restart");
+      expect(listCatalogueTools(database.database).map((tool) => tool.operationKey)).toEqual(["read"]);
+    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("keeps the last complete source while unavailable, then atomically publishes a changed revision", async () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();

@@ -50,6 +50,12 @@ export const createToolSourceMaintenance = ({ database, credentials, protocols, 
 
 export const startToolSourceMaintenance = (options: Parameters<typeof createToolSourceMaintenance>[0], intervalMs: number): void => {
   const maintenance = createToolSourceMaintenance(options);
+  // Restart is a fresh opportunity to discover that an upstream changed or is
+  // unavailable.  Waiting a whole cadence leaves an honest but stale
+  // projection in front of the owner when the daemon already has everything
+  // needed to check it now.  The coalescing guard in `run` makes this safe if
+  // the first interval lands while the initial check is still in flight.
+  void maintenance.run().catch(() => undefined);
   const timer = setInterval(() => { void maintenance.run().catch(() => undefined); }, intervalMs);
   timer.unref();
 };
