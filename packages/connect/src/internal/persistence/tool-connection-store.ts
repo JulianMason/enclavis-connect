@@ -136,6 +136,27 @@ export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, to
   for (const tool of tools) insert.run(tool.connectionId, tool.connectionGeneration, tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? JSON.stringify({ schema: "McpDeliveryV1", operationKey: tool.operationKey }), at);
 };
 
+/** Marks a source unavailable without discarding the last complete catalogue. */
+export const markToolSourceUnavailable = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, at: string): void => {
+  db.prepare("UPDATE tool_connections SET lifecycle_state = 'verification_required', updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state IN ('connected', 'verification_required')").run(at, row.connectionId, row.generation, row.revision);
+};
+
+/** Makes an unchanged complete source callable again without inventing a revision. */
+export const restoreToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, at: string): void => {
+  db.prepare("UPDATE tool_connections SET lifecycle_state = 'connected', updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state = 'verification_required'").run(at, row.connectionId, row.generation, row.revision);
+};
+
+/** Replaces one source catalogue and its revision atomically, never as a prefix. */
+export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, tools: readonly Omit<CatalogueToolRow, "connectionId" | "connectionGeneration">[], revision: number, at: string): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    replaceCatalogueTools(db, row.connectionId, tools.map((tool) => ({ ...tool, connectionId: row.connectionId, connectionGeneration: row.generation })), at);
+    const changed = db.prepare("UPDATE tool_connections SET lifecycle_state = 'connected', revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state IN ('connected', 'verification_required')").run(revision, at, row.connectionId, row.generation, row.revision).changes;
+    if (changed !== 1) throw new Error("connectd source changed during maintenance");
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+};
+
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
   (db.prepare(

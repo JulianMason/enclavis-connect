@@ -44,6 +44,7 @@ import { createGraphqlProtocolAdapter } from "../internal/protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../internal/protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
+import { startToolSourceMaintenance } from "./tool-source-maintenance.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -144,6 +145,8 @@ export interface LocalConnectionsOptions {
   readonly protocolRegistry?: ProtocolRegistry;
   /** Throws when the open database is no longer the file at the configured path. */
   readonly verifyDatabaseIdentity?: () => void;
+  /** Private cadence for full source revalidation; production uses five minutes. */
+  readonly sourceRefreshMs?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
 }
@@ -199,17 +202,10 @@ const defaultModelLabel = (provider: string, endpoint: string): string => {
 
 const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
 
-const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 =>
-  state.models.length === 0 && state.toolSources.length === 0
-    ? EMPTY_CONNECTIONS
-    : {
-        schema: "ConnectionSnapshotV1",
-        authorityId: "local",
-        status: "ready",
-        models: state.models.map(modelSummary),
-        toolSources: state.toolSources.map(toolSourceSummary),
-        generation: authorityRevision(state),
-      };
+const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? EMPTY_CONNECTIONS : (() => {
+  const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models: state.models.map(modelSummary), toolSources: state.toolSources.map(toolSourceSummary), generation: authorityRevision(state) };
+  return state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
+})();
 
 export const createLocalConnections = ({
   database,
@@ -220,10 +216,12 @@ export const createLocalConnections = ({
   toolProbe = createHttpToolSourceProbe(),
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
   verifyDatabaseIdentity = () => undefined,
+  sourceRefreshMs,
   now = () => new Date(),
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections => {
   const pending = new Map<string, PendingPlan>();
+  if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, now }, sourceRefreshMs);
   // A refusal has no durable effect, so it is remembered only for this run. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, ConnectionResultV1>();

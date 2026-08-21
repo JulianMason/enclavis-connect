@@ -70,6 +70,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     oauthRedirectUri: `${oauthCallback.origin}/oauth/callback`,
     protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
+    sourceRefreshMs: 5 * 60 * 1000,
   });
   const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
   // Grants live in this process only, so every one of them dies with it. That

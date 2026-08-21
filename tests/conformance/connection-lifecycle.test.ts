@@ -495,6 +495,45 @@ describe("an OAuth connection", () => {
 });
 
 describe("the injected protocol registry", () => {
+  it("keeps the last complete source while unavailable, then atomically publishes a changed revision", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    let state: "available" | "unavailable" | "changed" = "available";
+    const protocols = createProtocolRegistry({ openapi: {
+      discoverTools: async () => state === "unavailable" ? undefined : {
+        serverLabel: "Revisioned API", protocolVersion: "3.1",
+        tools: state === "available"
+          ? [{ operationKey: "before", label: "Before", description: "The original complete source", inputSchema: "{}", deliveryRecipe: "{}" }]
+          : [{ operationKey: "after", label: "After", description: "The next complete source", inputSchema: "{}", deliveryRecipe: "{}" }],
+      },
+    } });
+    const eventually = async <T>(action: () => Promise<T | undefined>, message: string): Promise<T> => {
+      const deadline = Date.now() + 2_000;
+      while (Date.now() < deadline) { const found = await action(); if (found !== undefined) return found; await new Promise((resolve) => setTimeout(resolve, 5)); }
+      throw new Error(message);
+    };
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, sourceRefreshMs: 5 });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "openapi", source: "https://api.example/openapi.json", credential: { kind: "none" } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+      const originalRevision = currentAuthorityRevision(database.database);
+      const source = listToolConnections(database.database)[0];
+      if (source === undefined) throw new Error("source was not connected");
+      const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols });
+
+      state = "unavailable";
+      await eventually(async () => (await owner.snapshot({ authorityId: "local" })).status === "degraded" ? true : undefined, "source outage was not surfaced");
+      expect(listCatalogueTools(database.database).map((tool) => tool.operationKey)).toEqual(["before"]);
+      await expect(catalogue.search({ resourceKind: "tool" })).resolves.toMatchObject({ status: "degraded", authorityRevision: originalRevision, items: [{ address: { operationKey: "before" } }] });
+
+      state = "changed";
+      await eventually(async () => currentAuthorityRevision(database.database) > originalRevision ? true : undefined, "changed source was not published as a new revision");
+      expect(listToolConnections(database.database)[0]).toMatchObject({ connectionId: source.connectionId, generation: source.generation, lifecycleState: "connected" });
+      expect(listCatalogueTools(database.database).map((tool) => tool.operationKey)).toEqual(["after"]);
+      await expect(catalogue.search({ resourceKind: "tool" })).resolves.toMatchObject({ status: "ready", items: [{ address: { operationKey: "after" } }] });
+    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("lets Connections own an OpenAPI-shaped source lifecycle while the adapter only discovers operations", async () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();

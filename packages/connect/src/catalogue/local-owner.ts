@@ -135,6 +135,7 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const text = supplied?.text ?? query.text?.trim().toLowerCase() ?? "";
       const resourceKind = supplied?.resourceKind ?? query.resourceKind;
       const revision = currentAuthorityRevision(database);
+      const sourceUnavailable = resourceKind !== "model" && listToolConnections(database).some((source) => source.lifecycleState === "verification_required");
       // A malformed, restarted or stale cursor is never interpreted as a
       // request for a different page. The agent must search again and receive
       // addresses belonging to one complete current revision.
@@ -148,7 +149,9 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (allItems(undefined).length === 0) return empty;
       const offset = supplied?.offset ?? 0;
       const items = ordered(allItems(resourceKind).filter((item) => text.length === 0 || matches(item, text)));
-      if (items.length === 0) return { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
+      if (items.length === 0) return sourceUnavailable
+        ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
+        : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const page = items.slice(offset, offset + searchPageSize);
       if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const nextOffset = offset + page.length;
@@ -156,7 +159,9 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
         const payload = cursorPayload({ schema: "SearchCursorV1", revision, text, resourceKind, offset: nextOffset });
         return `${payload}.${cursorSignature(cursorKey, payload).toString("base64url")}`;
       })();
-      return { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
+      return sourceUnavailable
+        ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: revision, degradation: "stale_projection" }
+        : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
     },
 
     describe: async (address: ResourceAddressV1, revision: number): Promise<ResourceDescriptionV1> => {
