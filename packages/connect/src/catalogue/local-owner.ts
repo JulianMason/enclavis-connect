@@ -16,6 +16,7 @@ import type {
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { beginInvocation, claimInvocation, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -194,15 +195,25 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
       // chat protocol directly. Routing one through here would be a second way
       // to reach the same upstream, with its own rules to keep in step.
       if (address.resourceKind !== "tool") return failed(invocationId, "invalid_request", "a model is used through the model endpoint, not through a tool call");
-      if (request.catalogueRevision !== currentAuthorityRevision(database)) return failed(invocationId, "stale_address", "the catalogue has changed since this address was read");
+      const resourceAddress = canonicalJson(address);
+      if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
+      const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest }, new Date().toISOString());
+      if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
+      if (started.status === "replay") return started.outcome;
+      if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
+      const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
+        if (outcome.status === "continuation") return outcome;
+        return settleInvocation(database, outcome, new Date().toISOString());
+      };
+      if (request.catalogueRevision !== currentAuthorityRevision(database)) return finish(failed(invocationId, "stale_address", "the catalogue has changed since this address was read"));
       // The source is resolved before the tool, because a source that is off
       // publishes no tools at all, and "no such tool" would be the wrong answer
       // to give an owner who simply switched it off.
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      if (connection === undefined || connection.lifecycleState !== "connected") return failed(invocationId, "stale_address", "this tool source is not connected");
-      if (!connection.enabled) return failed(invocationId, "permission_denied", "the owner has turned this tool source off");
+      if (connection === undefined || connection.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
+      if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const offered = listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
-      if (offered === undefined) return failed(invocationId, "stale_address", "this tool is not in the current catalogue");
+      if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
       const wantsKey = connection.credentialKind === "api_key";
       const secret = wantsKey && connection.credentialLocator !== undefined
         ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
@@ -211,34 +222,34 @@ export const createLocalCatalogue = ({ database, credentials, tools }: LocalCata
       // unauthenticated call to the same address can be answered by a public or
       // default identity, and this product would report that as the owner's own
       // tool having run.
-      if (wantsKey && secret === undefined) return failed(invocationId, "dispatch_failed", "the key this tool source needs could not be read, so Connect did not call it");
+      if (wantsKey && secret === undefined) return finish(failed(invocationId, "dispatch_failed", "the key this tool source needs could not be read, so Connect did not call it"));
       // Reading the key went to the credential store and came back. The owner
       // may have turned the source off while it did, and a call sent after that
       // is a call they did not allow.
-      if (request.catalogueRevision !== currentAuthorityRevision(database)) return failed(invocationId, "stale_address", "the catalogue changed while this call was being prepared");
+      if (request.catalogueRevision !== currentAuthorityRevision(database)) return finish(failed(invocationId, "stale_address", "the catalogue changed while this call was being prepared"));
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      if (still === undefined || still.lifecycleState !== "connected") return failed(invocationId, "stale_address", "this tool source is not connected");
-      if (!still.enabled) return failed(invocationId, "permission_denied", "the owner has turned this tool source off");
+      if (still === undefined || still.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
+      if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const answer = await tools.callTool(connection.source, secret, address.operationKey, input, budgetMs);
-      if (answer.outcome === "unreachable") return failed(invocationId, "dispatch_failed", answer.message);
-      if (answer.outcome === "refused") return failed(invocationId, "dispatch_failed", answer.message);
+      if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
+      if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
         // The request went out and the answer was lost. Saying it failed would
         // invite a second call, and the first one may have already changed
         // something at the source.
-        return { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" };
+        return finish({ schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" });
       }
       const canonical = canonicalJson(answer.result);
-      if (canonical === undefined) return failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run");
+      if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run"));
       const size = Buffer.byteLength(canonical);
       // Cutting the answer down would return something the tool never said.
-      if (size > maximumInlineBytes) return failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the call did run");
-      return {
+      if (size > maximumInlineBytes) return finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the call did run"));
+      return finish({
         schema: "InvocationResultV1",
         status: "completed",
         invocationId,
         output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size },
-      };
+      });
     },
     resume: async (_request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       throw new C0BoundaryError("Catalogue.resume");

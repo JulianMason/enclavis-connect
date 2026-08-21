@@ -195,6 +195,41 @@ CREATE TABLE attachments (
 `.trim();
 
 /**
+ * `invocations` is the only durable lifecycle for a local operation.  The
+ * caller's request id is unique per attachment: reusing it for different
+ * address, revision or input cannot silently become a different effect.
+ *
+ * A process stamps `dispatching` before it reaches upstream.  Recovery can
+ * safely claim `accepted`; it must report a found `dispatching` row as effect
+ * unknown rather than make a second call whose first outcome is unknowable.
+ */
+const invocationsTable = `
+CREATE TABLE invocations (
+  invocation_id      TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
+  attachment_id      TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),
+  client_request_id  TEXT    NOT NULL CHECK (length(client_request_id) BETWEEN 1 AND 128),
+  resource_address   TEXT    NOT NULL CHECK (length(resource_address) BETWEEN 1 AND 4096),
+  catalogue_revision INTEGER NOT NULL CHECK (catalogue_revision BETWEEN 0 AND ${maximumSafeInteger}),
+  input_digest       TEXT    NOT NULL CHECK (length(input_digest) = 64),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('accepted', 'dispatching', 'succeeded', 'failed', 'effect_unknown')),
+  result_inline      TEXT             CHECK (result_inline IS NULL OR length(result_inline) <= 262144),
+  result_sha256      TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+  result_media_type  TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
+  result_size        INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 262144),
+  failure_reason     TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'unsupported_in_c0')),
+  failure_message    TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
+  reconciliation_id  TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
+  effect_reason      TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  UNIQUE (attachment_id, client_request_id),
+  CHECK ((lifecycle_state = 'succeeded') = (result_inline IS NOT NULL AND result_sha256 IS NOT NULL AND result_media_type IS NOT NULL AND result_size IS NOT NULL)),
+  CHECK ((lifecycle_state = 'failed') = (failure_reason IS NOT NULL AND failure_message IS NOT NULL)),
+  CHECK ((lifecycle_state = 'effect_unknown') = (reconciliation_id IS NOT NULL AND effect_reason IS NOT NULL))
+) STRICT
+`.trim();
+
+/**
  * Version 7 makes a connection the owner ended a record rather than a claim on
  * its upstream.
  *
@@ -251,6 +286,13 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ],
   },
   { version: 7, statements: disconnectedRowsFreeTheirUpstream },
+  {
+    version: 8,
+    statements: [
+      invocationsTable,
+      "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
+    ],
+  },
 ];
 
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
@@ -316,6 +358,12 @@ const attachmentColumns: readonly string[] = [
   "attachment_id", "agent_id", "generation", "lifecycle_state", "binary_path", "binary_version",
   "config_path", "source_digest", "managed_digest", "restore_digest", "restore_bytes",
   "model_canary", "tool_canary", "plan_id", "plan_digest", "created_at", "updated_at",
+];
+
+const invocationColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "lifecycle_state",
+  "result_inline", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
 ];
 
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
@@ -419,6 +467,31 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
       { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
       { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+    ],
+  },
+  {
+    version: 8,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
     ],
   },
 ];

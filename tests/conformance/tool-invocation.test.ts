@@ -57,7 +57,7 @@ const owner = (address: string, enabled = true) => {
   const directory = mkdtempSync(join(tmpdir(), "connect-invoke-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const database = openOwnerDatabase(join(directory, "connect.sqlite"));
-  cleanup.push(() => database.close());
+  cleanup.push(() => { try { database.close(); } catch {} });
   const connectionId = "tools-1";
   const locator = credentialLocator(connectionId, "api_key", 1);
   const at = new Date(0).toISOString();
@@ -75,7 +75,7 @@ const owner = (address: string, enabled = true) => {
     remove: async () => undefined,
   };
   const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel() });
-  return { catalogue, revision: currentAuthorityRevision(database.database) };
+  return { catalogue, revision: currentAuthorityRevision(database.database), owner: database, path: join(directory, "connect.sqlite"), credentials };
 };
 
 const call = (revision: number, extra: Partial<InvocationRequestV1> = {}): InvocationRequestV1 => ({
@@ -113,6 +113,32 @@ describe("calling one connected tool", () => {
       // The same request asked twice is the same call, named by what it is.
       const again = await catalogue.invoke(call(revision));
       expect(again.invocationId).toBe(outcome.invocationId);
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+      const changed = await catalogue.invoke(call(revision, { input: { text: "different" } }));
+      expect(changed).toMatchObject({ status: "failed", reason: "invalid_request" });
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+    } finally { await server.close(); }
+  });
+
+  it("replays a settled call after the SQLite owner restarts without reaching the source twice", async () => {
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: "once" }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    try {
+      const first = owner(server.origin);
+      const completed = await first.catalogue.invoke(call(first.revision));
+      expect(completed.status).toBe("completed");
+      first.owner.close();
+
+      const reopened = openOwnerDatabase(first.path);
+      cleanup.push(() => { try { reopened.close(); } catch {} });
+      const afterRestart = createLocalCatalogue({ database: reopened.database, credentials: first.credentials, tools: createHttpToolCallChannel() });
+      const replayed = await afterRestart.invoke(call(first.revision));
+      expect(replayed).toEqual(completed);
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
     } finally { await server.close(); }
   });
 
