@@ -134,7 +134,12 @@ const waitForLoaded = async (timeout = 5_000): Promise<void> => {
   }
   throw new Error("timed out waiting for connectd LaunchAgent bootstrap");
 };
-const waitForSocket = async (timeout = 5_000): Promise<void> => {
+// A user LaunchAgent can be registered immediately after macOS login while
+// launchd is still bringing the owner session's services online.  Five seconds
+// is enough for a normal in-session restart but not a reliable post-login
+// recovery window; wait long enough to distinguish a slow healthy launch from
+// a genuinely unavailable control socket.
+const waitForSocket = async (timeout = 30_000): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try {
