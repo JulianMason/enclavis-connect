@@ -491,7 +491,14 @@ const agentPanel = () => {
       else if (result.status === "detached") message.textContent = result.settingsLeftBehind === true
         ? `${name} is disconnected. Connect could not take its own lines out, because the marks naming them are gone from your file. Settings shaped like Connect's, pointed at an address on this machine, are still in it. Connect cannot tell whether they reach this Connect. Check the file yourself.`
         : `${name} is disconnected. Its own settings were put back.`;
-      else if (result.status === "rolled_back") message.textContent = kind === "attach_model" ? `${name} did not answer on your model, so nothing was kept and its own settings were put back.` : `${name} did not answer on your models and tools, so nothing was kept and its own settings were put back.`;
+      else if (result.status === "rolled_back") {
+        const failedCheck = result.reason === "mcp_canary_failed"
+          ? "passed the model check but did not complete the tool check"
+          : result.reason === "both_canaries_failed"
+            ? "did not complete either the model check or the tool check"
+            : "did not complete the model check";
+        message.textContent = `${name} ${failedCheck}, so nothing was kept and its own settings were put back.`;
+      }
       else message.textContent = agentRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {
       // The daemon may have finished this before the answer was lost, so the

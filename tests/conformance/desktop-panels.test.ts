@@ -177,6 +177,28 @@ describe("the agent panel", () => {
     // not claim a tool check ran before the owner chose to add tools.
     expect(nodes.get("#agent-message")!.textContent).toContain("starts Claude Code once");
   });
+
+  it("tells the owner whether a rolled-back attachment failed at the model or tool check", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(status([agent(true, false)]));
+      if (name === "connect_agent_prepare") return Promise.resolve(plan);
+      if (name === "connect_agent_apply") return Promise.resolve({ schema: "AgentResultV1", status: "rolled_back", planId: "plan-1", planDigest: "a".repeat(64), reason: "mcp_canary_failed" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const list = nodes.get("#agent-list")!;
+    list.listeners.get("click")?.({ target: { closest: () => buttons(list)[1]! } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#agent-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#agent-message")!.textContent).toContain("tool check");
+    expect(nodes.get("#agent-message")!.textContent).not.toContain("model check failed");
+  });
 });
 
 describe("the connections panel", () => {
