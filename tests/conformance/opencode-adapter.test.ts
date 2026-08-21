@@ -48,11 +48,19 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
       expect(compiled?.bytes).toContain('"Authorization": "Bearer {env:ENCLAVIS_CONNECT_TOKEN}"');
       expect(compiled?.bytes).toContain('"codemode": false');
+      expect(compiled?.bytes).toContain('"oauth": false');
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
       const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toContain('"permission"');
       expect(removed?.bytes).not.toContain('"enclavis-connect"');
     } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+  it("upgrades its legacy bearer MCP entry to explicitly disable OAuth discovery", () => {
+    const adapter = createOpenCodeAdapter();
+    const legacy = JSON.stringify({ model: "enclavis-connect/small", provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:43121/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}" }, models: { small: { name: "small" } } } }, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:43121/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
+    const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.jsonc"), legacy, surface);
+    expect(compiled?.bytes).toContain('"oauth": false');
+    expect(adapter.removeManagedFragment(installation("/tmp/opencode.jsonc"), legacy, { fileExistedBefore: true, restoreBytes: "{}", sourceMatchesManaged: true })?.bytes).toBe("{}");
   });
 
   it("temporarily replaces an existing selection and refuses to overwrite a changed owner file on detach", () => {

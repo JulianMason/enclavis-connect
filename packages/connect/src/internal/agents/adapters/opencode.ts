@@ -27,7 +27,7 @@ const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
   const model = value.models[surface.modelKey];
   return Object.keys(value.models).length === 1 && record(model) && model.name === surface.modelKey;
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
+const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && (value.oauth === false || value.oauth === undefined) && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
 
 /**
  * The signature Connect can still establish without the live surface that
@@ -42,7 +42,7 @@ const ownedProviderShape = (value: unknown): string | undefined => {
   const model = value.models[names[0]];
   return record(model) && model.name === names[0] ? names[0] : undefined;
 };
-const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
+const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (value.oauth === false || value.oauth === undefined) && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
 
 /**
  * OpenCode's JSON mode reports the completed assistant text as a `text` event.
@@ -93,7 +93,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     // catalogue API.  Exposing it directly lets the chosen model call the
     // named search/describe/invoke tools instead of asking OpenCode's Code
     // Mode to synthesize another tool layer around it.
-    const next = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue }, models: { [surface.modelKey]: { name: surface.modelKey } } } }, ...(surface.toolUrl === undefined ? {} : { mcp: { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, headers: { Authorization: `Bearer ${apiKeyValue}` } } } }) };
+    const next = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue }, models: { [surface.modelKey]: { name: surface.modelKey } } } }, ...(surface.toolUrl === undefined ? {} : { mcp: { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false, headers: { Authorization: `Bearer ${apiKeyValue}` } } } }) };
     return { bytes: pretty(next, source), redactedChanges: ["Sends OpenCode to Connect for models and selects the connected model.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; OpenCode substitutes its short-lived Connect pass from the launch environment."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
