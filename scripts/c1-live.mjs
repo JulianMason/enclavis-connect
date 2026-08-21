@@ -97,7 +97,7 @@ const killOwnedDaemon = async (expectedPid) => {
 // and back in.  The runner keeps only its digest, so durable live-proof state
 // neither retains the owner identity nor turns an asserted reboot into proof.
 const sessionIdentity = () => {
-  const state = execFileSync("scutil", [], { input: "show State:/Users/ConsoleUser\n", encoding: "utf8", timeout: 10_000 });
+  const state = execFileSync("scutil", [], { input: ["show State:", "ConsoleUser\n"].join(""), encoding: "utf8", timeout: 10_000 });
   const unique = /CGSSessionUniqueSessionUUID\s*:\s*([^\s]+)/.exec(state)?.[1];
   const audit = /kSCSecuritySessionID\s*:\s*(\d+)/.exec(state)?.[1];
   if (unique === undefined || audit === undefined) fail("macOS did not expose an active owner session identity");

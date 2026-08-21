@@ -134,12 +134,7 @@ const waitForLoaded = async (timeout = 5_000): Promise<void> => {
   }
   throw new Error("timed out waiting for connectd LaunchAgent bootstrap");
 };
-// A user LaunchAgent can be registered immediately after macOS login while
-// launchd is still bringing the owner session's services online.  Five seconds
-// is enough for a normal in-session restart but not a reliable post-login
-// recovery window; wait long enough to distinguish a slow healthy launch from
-// a genuinely unavailable control socket.
-const waitForSocket = async (timeout = 30_000): Promise<void> => {
+const waitForSocket = async (timeout = 5_000): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try {
@@ -167,7 +162,7 @@ const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => 
   try { return await operation(); } finally { try { database.exec("ROLLBACK"); } finally { database.close(); } }
 };
 
-const install = async (): Promise<void> => {
+const install = async (socketTimeout = 5_000): Promise<void> => {
   ensureOwnedDataDirectory();
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
@@ -182,7 +177,7 @@ const install = async (): Promise<void> => {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
       await waitForLoaded();
     }
-    await waitForSocket();
+    await waitForSocket(socketTimeout);
     return;
   }
   if (changed && await loaded()) {
@@ -199,11 +194,15 @@ const install = async (): Promise<void> => {
     await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
     await waitForLoaded();
   }
-  await waitForSocket();
+  await waitForSocket(socketTimeout);
 };
 
 const start = async (): Promise<void> => {
-  await install();
+  // A user LaunchAgent can be registered immediately after macOS login while
+  // launchd is still bringing the owner session's services online.  Keep an
+  // ordinary install prompt, but give an explicit start enough time to
+  // distinguish that slow healthy recovery from a dead control socket.
+  await install(30_000);
   try {
     await requestStatus(socketPath());
     return;
