@@ -1,0 +1,37 @@
+import { describe, expect, it } from "vitest";
+import { request } from "node:http";
+import { startOAuthCallbackServer } from "../../packages/connect/src/internal/credentials/oauth-callback-server.js";
+
+const get = (url: string): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+  const call = request(url, { method: "GET" }, (response) => {
+    let body = "";
+    response.setEncoding("utf8");
+    response.on("data", (chunk) => { body += chunk; });
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+  });
+  call.on("error", reject);
+  call.end();
+});
+
+describe("the OAuth callback listener", () => {
+  it("uses no Desktop session and gives a browser callback only to the matching pending operation", async () => {
+    const calls: unknown[] = [];
+    const callbacks = await startOAuthCallbackServer({
+      begin: async () => { throw new Error("not used"); },
+      status: async () => ({ status: "rejected", reason: "unknown_operation" }),
+      reconcile: async () => undefined,
+      completeByState: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: "op-1", provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
+      complete: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: value.operationId, provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
+    });
+    try {
+      const accepted = await get(`${callbacks.origin}/oauth/callback?state=right-state&code=provider-code`);
+      expect(accepted.status).toBe(200);
+      expect(accepted.body).toContain("Authorization completed");
+      expect(calls).toEqual([{ state: "right-state", code: "provider-code" }]);
+      await expect(get(`${callbacks.origin}/oauth/callback?state=wrong-state&code=provider-code`)).resolves.toMatchObject({ status: 400 });
+      await expect(get(`${callbacks.origin}/v1/ui/session`)).resolves.toMatchObject({ status: 404 });
+    } finally {
+      await callbacks.close();
+    }
+  });
+});

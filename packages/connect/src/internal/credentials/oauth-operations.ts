@@ -46,6 +46,8 @@ export interface OAuthChallenge extends Extract<OAuthOperationStatus, { readonly
 export interface OAuthOperations {
   begin(request: OAuthBeginRequest): Promise<OAuthChallenge>;
   complete(callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
+  /** The loopback callback knows OAuth state, never a Connect operation ID. */
+  completeByState(callback: { readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
   status(operationId: string): Promise<OAuthOperationStatus>;
   /** Clears terminal OS-store material and fences an interrupted dispatch. */
   reconcile(): Promise<void>;
@@ -143,7 +145,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     if (changed !== 1) throw new Error("Connect could not settle its OAuth operation");
   };
 
-  return {
+  let owner: OAuthOperations;
+  owner = {
     begin: async (request) => {
       const prepared = valid(request);
       if (!prepared) throw new Error("Connect refused an invalid OAuth authorization request");
@@ -223,6 +226,13 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       }
     },
 
+    completeByState: async (callback) => {
+      if (callback.state.length === 0 || callback.state.length > 512) return { status: "rejected", reason: "invalid_callback" };
+      const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE state_sha256 = ? AND lifecycle_state = 'pending_callback'").get(digest(callback.state)) as { operation_id?: unknown } | undefined;
+      if (typeof raw?.operation_id !== "string") return { status: "rejected", reason: "invalid_callback" };
+      return await owner.complete({ operationId: raw.operation_id, ...callback });
+    },
+
     status,
 
     reconcile: async () => {
@@ -241,4 +251,5 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       }
     },
   };
+  return owner;
 };

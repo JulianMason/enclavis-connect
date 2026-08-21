@@ -16,6 +16,7 @@ import { startBrowserServer, type BrowserServer } from "../control/browser-serve
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { createOAuthOperations } from "../credentials/oauth-operations.js";
 import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
+import { startOAuthCallbackServer, type OAuthCallbackServer } from "../credentials/oauth-callback-server.js";
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
 import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
@@ -38,6 +39,7 @@ export interface ProductionHost {
   readonly browser: BrowserServer;
   readonly agent: ModelEndpoint;
   readonly grants: GrantRegister;
+  readonly oauthCallback: OAuthCallbackServer;
   readonly lock: OwnerLock;
   close(): Promise<void>;
 }
@@ -57,6 +59,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   }
   const credentials = createOsCredentialStore();
   const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
+  const oauthCallback = await startOAuthCallbackServer(oauth);
   const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
   artifacts.reconcile();
   const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() });
@@ -102,6 +105,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
+    await oauthCallback.close().catch(() => undefined);
     database.close();
     lock.release();
     throw error;
@@ -117,6 +121,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     browser,
     agent,
     grants,
+    oauthCallback,
     lock,
     close: async () => {
       if (closed) return;
@@ -127,7 +132,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         // closed, whatever any one of them says, because one that refuses must
         // not leave the others open and listening.
         grants.revokeAll();
-        const closings = await Promise.allSettled([control.close(), browser.close(), agent.close()]);
+        const closings = await Promise.allSettled([control.close(), browser.close(), agent.close(), oauthCallback.close()]);
         const refused = closings.find((closing) => closing.status === "rejected");
         if (refused !== undefined) throw refused.reason;
       } finally {
