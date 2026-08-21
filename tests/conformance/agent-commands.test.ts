@@ -55,8 +55,8 @@ const stub = (options: { readonly delayMs?: number } = {}) => {
 const body = (value: unknown): string => JSON.stringify(value);
 
 describe("the one agent command boundary", () => {
-  it("makes a command of the three kinds it knows and of nothing else", () => {
-    for (const kind of ["attach", "repair", "detach"]) {
+  it("makes a command of the four kinds it knows and of nothing else", () => {
+    for (const kind of ["attach", "attach_model", "repair", "detach"]) {
       expect(parseAgentCommand({ kind, agentId: "codex" })).toStrictEqual({ kind, agentId: "codex" });
     }
     // A shape it does not know is refused rather than guessed at.

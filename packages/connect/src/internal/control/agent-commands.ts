@@ -25,6 +25,7 @@ export const parseAgentCommand = (value: unknown): AgentCommandV1 | undefined =>
   if (!record(value) || !text(value.agentId)) return undefined;
   switch (value.kind) {
     case "attach":
+    case "attach_model":
     case "repair":
     case "detach":
       return { kind: value.kind, agentId: value.agentId };

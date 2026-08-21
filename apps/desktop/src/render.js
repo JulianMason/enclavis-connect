@@ -91,10 +91,19 @@ const agentRows = (agents, unavailable) => {
         button.type = "button";
         button.dataset.agentId = agent.agentId;
         button.dataset.agentName = agent.displayName;
-        button.dataset.agentAction = agent.attached ? "detach" : "attach";
+        button.dataset.agentAction = agent.attached ? "detach" : "attach_model";
         if (!agent.attached) button.className = "primary";
-        button.textContent = agent.attached ? "Disconnect" : "Connect";
+        button.textContent = agent.attached ? "Disconnect" : "Connect models";
         item.append(button);
+        if (!agent.attached) {
+          const withTools = document.createElement("button");
+          withTools.type = "button";
+          withTools.dataset.agentId = agent.agentId;
+          withTools.dataset.agentName = agent.displayName;
+          withTools.dataset.agentAction = "attach";
+          withTools.textContent = "Connect models + tools";
+          item.append(withTools);
+        }
       }
       return item;
     });

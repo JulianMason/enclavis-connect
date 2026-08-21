@@ -90,7 +90,7 @@ describe("the agent rows", () => {
     const list = nodes.get("#agent-list")!;
 
     render(status([agent(true, false)]));
-    expect(buttons(list).map((button) => button.textContent)).toStrictEqual(["Connect"]);
+    expect(buttons(list).map((button) => button.textContent)).toStrictEqual(["Connect models", "Connect models + tools"]);
 
     // The owner attaches it, and then its program leaves the machine. Their
     // settings are still edited, so the one change that puts those back must
@@ -167,9 +167,9 @@ describe("the agent panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#agent-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    // Attaching runs the agent's own program twice. Saying once would be the
-    // page telling the owner something that is not so about their machine.
-    expect(nodes.get("#agent-message")!.textContent).toContain("starts Claude Code twice");
+    // Model-first attachment runs exactly one native model canary. The UI must
+    // not claim a tool check ran before the owner chose to add tools.
+    expect(nodes.get("#agent-message")!.textContent).toContain("starts Claude Code once");
   });
 });
 

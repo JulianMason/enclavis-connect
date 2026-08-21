@@ -316,7 +316,7 @@ const agentPanel = () => {
     for (const button of list.querySelectorAll("button")) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : "Connect";
+      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "attach_model" ? "Connect models" : "Connect models + tools";
     }
   };
 
@@ -334,6 +334,7 @@ const agentPanel = () => {
     message.textContent = decision !== "approve" ? "Cancelling…"
       : kind === "detach" ? `Putting ${name}'s own settings back…`
       : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.`
+      : kind === "attach_model" ? `Checking that ${name} can use your model. Connect starts ${name} once, so this can take a few minutes.`
       : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
     try {
       const result = await host.applyAgent(planId, planDigest, decision);
@@ -344,11 +345,11 @@ const agentPanel = () => {
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
       }
-      if (result.status === "applied") message.textContent = `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
+      if (result.status === "applied") message.textContent = result.verification?.mcpToolCanary === "not_configured" ? `${name} is connected to your model. Add tools later with an explicit upgrade.` : `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
       else if (result.status === "detached") message.textContent = result.settingsLeftBehind === true
         ? `${name} is disconnected. Connect could not take its own lines out, because the marks naming them are gone from your file. Settings shaped like Connect's, pointed at an address on this machine, are still in it. Connect cannot tell whether they reach this Connect. Check the file yourself.`
         : `${name} is disconnected. Its own settings were put back.`;
-      else if (result.status === "rolled_back") message.textContent = `${name} did not answer on your models and tools, so nothing was kept and its own settings were put back.`;
+      else if (result.status === "rolled_back") message.textContent = kind === "attach_model" ? `${name} did not answer on your model, so nothing was kept and its own settings were put back.` : `${name} did not answer on your models and tools, so nothing was kept and its own settings were put back.`;
       else message.textContent = agentRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {
       // The daemon may have finished this before the answer was lost, so the
