@@ -240,6 +240,26 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
 
+  it("keeps late chat-completions usage in the final OpenCode Responses event", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-usage","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"content":"done"},"finish_reason":"stop"}]}\n\ndata: {"id":"chatcmpl-usage","object":"chat.completion.chunk","created":1,"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":7,"total_tokens":18}}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, input: "say done" }),
+    });
+    const body = await response.text();
+    const completed = body.split("\n\n").find((event) => event.startsWith("event: response.completed"));
+
+    expect(completed).toContain('"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}');
+  });
+
   it("carries Codex additional_tools through the OpenCode Responses seam", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

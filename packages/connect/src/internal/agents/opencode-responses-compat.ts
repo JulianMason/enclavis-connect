@@ -10,6 +10,27 @@ const responseContent = (value: unknown): string => {
   return value.map((part) => typeof part === "object" && part !== null && typeof (part as { text?: unknown }).text === "string" ? (part as { text: string }).text : "").join("");
 };
 
+/**
+ * A few OpenAI-compatible services emit usage only after `finish_reason`.
+ * The completed Responses event is assembled after the whole upstream stream,
+ * so take the last valid usage object rather than treating the first finished
+ * choice as the end.  This mirrors CLIProxyAPI's stream fixtures without
+ * importing its translator/runtime.
+ */
+const responseUsage = (chunks: readonly Record<string, unknown>[]): Record<string, number> | undefined => {
+  for (let index = chunks.length - 1; index >= 0; index -= 1) {
+    const usage = chunks[index]?.usage;
+    if (typeof usage !== "object" || usage === null || Array.isArray(usage)) continue;
+    const value = usage as { prompt_tokens?: unknown; completion_tokens?: unknown; total_tokens?: unknown };
+    const input = value.prompt_tokens;
+    const output = value.completion_tokens;
+    const total = value.total_tokens;
+    if (![input, output, total].every((count) => typeof count === "number" && Number.isSafeInteger(count) && count >= 0)) continue;
+    return { input_tokens: input as number, output_tokens: output as number, total_tokens: total as number };
+  }
+  return undefined;
+};
+
 interface ChatToolDeclaration {
   readonly name: string;
   readonly localName: string;
@@ -91,6 +112,8 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
   let sequence = 0;
   const event = (type: string, value: Record<string, unknown>): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
   const base = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] as unknown[] };
+  const usage = responseUsage(chunks);
+  const completedMetadata = usage === undefined ? {} : { usage };
   let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
   let text = "";
   // Chat completions may stream several function calls in one delta.  Their
@@ -133,7 +156,7 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
       output += event("response.output_item.done", { output_index: index, item: done });
       completed.push(done);
     }
-    output += event("response.completed", { response: { ...base, status: "completed", output: completed, tools: asked.tools, tool_choice: asked.tool_choice } });
+    output += event("response.completed", { response: { ...base, status: "completed", output: completed, tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
     return output;
   }
   const item = { id: `msg_${id}`, type: "message", role: "assistant", status: "in_progress", content: [] as unknown[] };
@@ -144,5 +167,5 @@ export const chatToResponses = (body: string, asked: Record<string, unknown>): s
   output += event("response.output_text.done", { output_index: 0, item_id: item.id, content_index: 0, text });
   output += event("response.content_part.done", { output_index: 0, item_id: item.id, content_index: 0, part: done.content[0] });
   output += event("response.output_item.done", { output_index: 0, item: done });
-  return output + event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice } });
+  return output + event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
 };
