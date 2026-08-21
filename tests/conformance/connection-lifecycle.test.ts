@@ -14,6 +14,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
+import type { OAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 
 const readyPlan = (plan: ConnectionPlanV1): Extract<ConnectionPlanV1, { status: "ready" }> => {
   if (plan.status !== "ready") throw new Error(`expected a ready plan, got ${plan.status}`);
@@ -419,6 +420,48 @@ describe("a connection the owner ends", () => {
       database.close();
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+describe("an OAuth connection", () => {
+  it("returns one durable browser challenge, then settles that same staged source after the callback", async () => {
+    const { directory, database } = ownerDatabase();
+    const held = new Map<string, string>();
+    const credentials: CredentialStore = { put: async (locator, value) => { held.set(locator.account, value); }, read: async (locator) => held.get(locator.account), present: async (locator) => held.has(locator.account), remove: async (locator) => { held.delete(locator.account); } };
+    let complete = false;
+    let begins = 0;
+    const challenge = { status: "authorization_pending" as const, operationId: "oauth-1", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z", authorizationUrl: "https://accounts.example/authorize?state=redacted" };
+    let connectionId = "";
+    const oauth: OAuthOperations = {
+      begin: async (request) => { begins += 1; connectionId = request.connectionId ?? ""; await credentials.put(request.grantLocator!, JSON.stringify({ accessToken: "oauth-access-token" })); return challenge; },
+      complete: async () => ({ status: "rejected", reason: "invalid_callback" }), completeByState: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      status: async () => complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
+      statusForConnection: async (id) => id === connectionId && complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
+      challengeForConnection: async (id) => id === connectionId && !complete ? challenge : undefined,
+      reconcile: async () => undefined,
+    };
+    const observed: string[] = [];
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{}", deliveryRecipe: "{}" }] }; } } });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"] } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
+      expect(begins).toBe(1);
+      // The original prepared plan is intentionally in-memory, but an OAuth
+      // approval has already become durable: the staging row names the exact
+      // operation. Restarting therefore resumes that one operation instead of
+      // claiming the plan disappeared or beginning a second authorization.
+      database.close();
+      const reopened = openOwnerDatabase(join(directory, "connect.sqlite"));
+      const restarted = createLocalConnections({ database: reopened.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{}", deliveryRecipe: "{}" }] }; } } });
+      await expect(restarted.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
+      expect(begins).toBe(1);
+      complete = true;
+      await expect(restarted.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+      expect(observed).toEqual(["oauth-access-token"]);
+      await expect(restarted.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", toolSources: [{ label: "tools.example" }] });
+      reopened.close();
+    } finally { try { database.close(); } catch { /* closed for restart */ } rmSync(directory, { recursive: true, force: true }); }
   });
 });
 

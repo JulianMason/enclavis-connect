@@ -20,13 +20,14 @@ export interface ResourceAddressV1 {
  */
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
+  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[] }
   | { readonly kind: "none" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
 
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
-export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" };
+export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string };
 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
@@ -235,8 +236,10 @@ export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentP
 
 export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "apply_failed" | "unsupported_in_c0";
 export interface AppliedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly currentStateDigest: string }
+/** The owner confirmed a connection change; a system browser must now finish its OAuth challenge. */
+export interface AuthorizationPendingConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "authorization_pending"; readonly planId: string; readonly planDigest: string; readonly operationId: string; readonly authorizationUrl: string; readonly expiresAt: string }
 export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
-export type ConnectionResultV1 = AppliedConnectionResultV1 | RejectedConnectionResultV1;
+export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendingConnectionResultV1 | RejectedConnectionResultV1;
 
 export interface AgentVerificationV1 { readonly modelCanary: "pass"; readonly mcpToolCanary: "pass" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }

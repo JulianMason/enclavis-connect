@@ -5,6 +5,7 @@ import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { Connections } from "./index.js";
 import type {
   ConnectionCommandV1,
+  ConnectionCredentialInputV1,
   ConnectionPlanV1,
   ConnectionQueryV1,
   ConnectionResultV1,
@@ -15,6 +16,7 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
+import { readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import {
   clearModelConnectionCredential,
   deleteStagedModelConnection,
@@ -51,6 +53,7 @@ import {
   type ConnectionDraft,
   type DisconnectDraft,
 } from "./connection-writes.js";
+import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
@@ -69,6 +72,7 @@ const purgeTarget = (row: { readonly connectionId: string; readonly generation: 
   return row.credentialLocator === derived.account ? { locator: derived, ours: true } : { locator: undefined, ours: false };
 };
 const planTimeToLiveMs = 5 * 60 * 1000;
+const oauthPlanTimeToLiveMs = 10 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
 const maximumEndpointLength = 2048;
@@ -124,7 +128,7 @@ interface PendingPlan {
  * apart rather than as optional fields on one record.
  */
 type PlannedChange =
-  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined }
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
 export interface LocalConnectionsOptions {
@@ -132,6 +136,8 @@ export interface LocalConnectionsOptions {
   readonly credentials: CredentialStore;
   /** Private durable OAuth recovery; adapters never receive this owner. */
   readonly oauth?: OAuthOperations;
+  /** Dedicated loopback callback address, never the authenticated Desktop UI origin. */
+  readonly oauthRedirectUri?: string;
   readonly probe?: UpstreamProbe;
   readonly toolProbe?: ToolSourceProbe;
   /** Internal protocol adapters; Connections remains the only lifecycle owner. */
@@ -209,6 +215,7 @@ export const createLocalConnections = ({
   database,
   credentials,
   oauth,
+  oauthRedirectUri,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
@@ -256,7 +263,7 @@ export const createLocalConnections = ({
     return run;
   };
 
-  const stagedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined }; readonly drop: () => void }[] => [
+  const stagedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }; readonly drop: () => void }[] => [
     ...listStagedModelConnections(database).map((row) => ({ row, drop: () => deleteStagedModelConnection(database, row.connectionId) })),
     ...listStagedToolConnections(database).map((row) => ({ row, drop: () => deleteStagedToolConnection(database, row.connectionId) })),
   ];
@@ -275,6 +282,13 @@ export const createLocalConnections = ({
    */
   const clearStagedWrites = async (): Promise<void> => {
     for (const { row, drop } of stagedRows()) {
+      // A browser authorization is intentionally a staging connection until
+      // the provider callback finishes. It is not torn down by ordinary crash
+      // debris recovery while its durable OAuth operation is still pending.
+      if (row.accountLabel === "oauth" && oauth !== undefined) {
+        const state = await oauth.statusForConnection(row.connectionId);
+        if (state.status === "authorization_pending" || state.status === "succeeded") continue;
+      }
       // Read again, immediately before acting on what was read. A file swapped
       // at the configured path while this pass runs would otherwise name a key
       // this daemon then removes, and the row it names is not this daemon's.
@@ -476,13 +490,13 @@ export const createLocalConnections = ({
       // truthful; a ready plan that cannot be applied is not.
       if (listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
       return {
-        change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind, secret },
-        command: { kind: "add_model", provider, endpoint, label, credential: { kind: command.credential.kind } },
+        change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
+        command: { kind: "add_model", provider, endpoint, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
         changes: [
           `add model connection ${label}`,
           `provider ${provider}`,
           `endpoint ${endpoint}`,
-          command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : "no credential is stored",
+          command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored",
           "check the endpoint answers before saving anything",
         ],
       };
@@ -499,12 +513,12 @@ export const createLocalConnections = ({
     // A source URL is configuration, not identity. Different owner grants may
     // deliberately point at one source, so only a plan/connection id is unique.
     return {
-      change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind, secret },
-      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: { kind: command.credential.kind } },
+      change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
+      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
       changes: [
         `add tool source ${label}`,
         `address ${source}`,
-        command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : "no credential is stored",
+        command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored",
         "read the list of tools the source offers before saving anything",
       ],
     };
@@ -519,6 +533,23 @@ export const createLocalConnections = ({
    */
   const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
     const planId = plan.planId;
+    const staged = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
+    if (staged?.lifecycleState === "staging" && staged.accountLabel === "oauth" && oauth !== undefined) {
+      const challenge = await oauth.challengeForConnection(staged.connectionId);
+      if (challenge !== undefined) return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+      const operation = await oauth.statusForConnection(staged.connectionId);
+      if (operation.status !== "succeeded") return rejectedResult(planId, "apply_failed");
+      const draft: ConnectionDraft = "provider" in staged
+        ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label }
+        : { kind: "add_tool_source", protocol: staged.protocol, source: staged.source, label: staged.label };
+      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel });
+      const secret = await readConnectionSecret(credentials, staged);
+      if (secret === undefined || !await write.verify(secret)) return rejectedResult(planId, "verification_failed");
+      write.settle(at.toISOString());
+      pending.delete(planId);
+      const applied = write.appliedState(state);
+      return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+    }
     // A staging row the last attempt could not clear still holds the unique
     // index on this upstream. Left alone it would turn every later attempt
     // into a constraint failure until the daemon restarts, so the unfinished
@@ -544,17 +575,40 @@ export const createLocalConnections = ({
       revision: nextAuthorityRevision(database),
       credentialKind: change.credentialKind,
       credentialLocator: locator?.account,
+      ...(change.oauth === undefined ? {} : { accountLabel: "oauth" }),
     });
     // The row names the credential before the credential exists. Everything
     // after this point is recoverable: the staging row is the durable record
     // of what to remove.
     write.stage(stamp);
+    if (change.oauth !== undefined) {
+      if (oauth === undefined || oauthRedirectUri === undefined || locator === undefined) {
+        write.discard();
+        return rejectedResult(planId, "apply_failed");
+      }
+      try {
+        const challenge = await oauth.begin({
+          connectionId,
+          provider: change.oauth.provider,
+          authorizationEndpoint: change.oauth.authorizationEndpoint,
+          tokenEndpoint: change.oauth.tokenEndpoint,
+          clientId: change.oauth.clientId,
+          scopes: change.oauth.scopes,
+          redirectUri: oauthRedirectUri,
+          grantLocator: locator,
+        });
+        return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+      } catch {
+        try { write.discard(); } catch { /* staging recovery owns a failed cleanup */ }
+        return rejectedResult(planId, "apply_failed");
+      }
+    }
     let verified = false;
     try {
       if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
       // The upstream is asked, with the material as it was stored, before
       // the owner is told their agents can use it.
-      const stored = locator === undefined ? undefined : await credentials.read(locator);
+      const stored = await readConnectionSecret(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
       verified = (locator === undefined || stored !== undefined) && await write.verify(stored);
       if (verified) write.settle(stamp);
     } catch (error) {
@@ -662,14 +716,19 @@ export const createLocalConnections = ({
 
       const state = currentState();
       const expectedSourceDigest = authorityDigest(state);
-      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      // Browser authorization has the same lifetime as the durable OAuth
+      // operation. Normal confirmation plans stay deliberately short.
+      const timeToLiveMs = outcome.change.kind === "add" && outcome.change.oauth !== undefined
+        ? oauthPlanTimeToLiveMs
+        : planTimeToLiveMs;
+      const expiresAtMs = at.getTime() + timeToLiveMs;
       const expiresAt = new Date(expiresAtMs).toISOString();
       const changeSummary = { redactedChanges: outcome.changes };
       const planDigest = digest(JSON.stringify({ planId, command: outcome.command, expiresAt, expectedGeneration: authorityRevision(state), expectedSourceDigest, changeSummary }));
       pending.set(planId, {
         planId,
         planDigest,
-        deadlineMs: elapsedMs() + planTimeToLiveMs,
+        deadlineMs: elapsedMs() + timeToLiveMs,
         issuedAtMs: at.getTime(),
         expiresAtMs,
         command: outcome.command,
@@ -703,18 +762,31 @@ export const createLocalConnections = ({
         if (already !== undefined) return already;
 
         const at = now();
-        const plan = pending.get(planId);
+        let plan = pending.get(planId);
+        const resumed = plan === undefined;
+        if (plan === undefined) {
+          const restored = await recoverOAuthPlan(database, oauth, planId, confirmation.planDigest);
+          if (restored !== undefined) plan = {
+            planId, planDigest: confirmation.planDigest,
+            deadlineMs: Number.MAX_SAFE_INTEGER, issuedAtMs: Number.NEGATIVE_INFINITY, expiresAtMs: Number.MAX_SAFE_INTEGER,
+            command: restored.command, expectedSourceDigest: restored.expectedSourceDigest, expectedRevision: restored.expectedRevision,
+            change: { kind: "add", draft: restored.draft, credentialKind: "api_key", secret: undefined },
+          };
+        }
         if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
-        if (expired(plan, elapsedMs(), at.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
+        if (!resumed && expired(plan, elapsedMs(), at.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
         if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
         // An approval carries the instant it was made. One from before the plan
         // existed, or from after it died, did not come from this interaction.
         const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-        if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
-        if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
+        if (!resumed && (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs)) return rejectedResult(planId, "invalid_confirmation");
+        if (confirmation.decision === "deny") {
+          if (resumed) return rejectedResult(planId, "invalid_confirmation");
+          pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied;
+        }
 
         const state = currentState();
-        if (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+        if (!resumed && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
         if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
         return addConnection(plan, plan.change, state, at);

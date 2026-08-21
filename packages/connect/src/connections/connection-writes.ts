@@ -120,6 +120,8 @@ export interface ConnectionWriteOptions {
   readonly revision: number;
   readonly credentialKind: "api_key" | "none";
   readonly credentialLocator: string | undefined;
+  /** Safe marker for the owner of a non-key credential at this opaque locator. */
+  readonly accountLabel?: string;
 }
 
 const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, options: ConnectionWriteOptions): ConnectionWrite => {
@@ -133,7 +135,7 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
     lifecycleState: "staging",
     credentialKind: options.credentialKind,
     credentialLocator: options.credentialLocator,
-    accountLabel: undefined,
+    accountLabel: options.accountLabel,
     planId: options.planId,
     planDigest: options.planDigest,
     revision: options.revision,
@@ -189,7 +191,7 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
     lifecycleState: "staging",
     credentialKind: options.credentialKind,
     credentialLocator: options.credentialLocator,
-    accountLabel: undefined,
+    accountLabel: options.accountLabel,
     planId: options.planId,
     planDigest: options.planDigest,
   };

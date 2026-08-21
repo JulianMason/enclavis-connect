@@ -74,7 +74,7 @@ const selectColumns = "connection_id, protocol, source, label, enabled, generati
 const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
 
 export const listToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE ${live} ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE ${live} ORDER BY revision, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
 export const listStagedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);

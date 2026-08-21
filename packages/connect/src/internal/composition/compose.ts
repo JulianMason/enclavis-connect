@@ -67,6 +67,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     database: database.database,
     credentials,
     oauth,
+    oauthRedirectUri: `${oauthCallback.origin}/oauth/callback`,
     protocolRegistry,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });

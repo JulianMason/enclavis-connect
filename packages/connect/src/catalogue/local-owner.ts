@@ -17,7 +17,8 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { catalogueToolSummary, listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { beginInvocation, claimInvocation, replayInvocation, settleInvocation } from "../internal/persistence/invocation-store.js";
-import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -221,10 +222,8 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const offered = listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
-      const wantsKey = connection.credentialKind === "api_key";
-      const secret = wantsKey && connection.credentialLocator !== undefined
-        ? await credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation))
-        : undefined;
+      const wantsKey = needsConnectionSecret(connection);
+      const secret = await readConnectionSecret(credentials, connection);
       // A source the owner connected with a key is not called without it. An
       // unauthenticated call to the same address can be answered by a public or
       // default identity, and this product would report that as the owner's own

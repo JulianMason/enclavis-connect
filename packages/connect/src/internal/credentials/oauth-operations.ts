@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { credentialLocator, type CredentialStore } from "./os-credential-store.js";
+import { credentialLocator, type CredentialLocator, type CredentialStore } from "./os-credential-store.js";
 import { KnownOAuthExchangeFailure } from "./oauth-http-exchange.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -16,6 +16,8 @@ export interface OAuthBeginRequest {
   readonly clientId: string;
   readonly redirectUri: string;
   readonly scopes: readonly string[];
+  /** Connect derives this from the staging connection before any token exists. */
+  readonly grantLocator?: CredentialLocator;
 }
 
 export interface OAuthExchangeRequest {
@@ -49,6 +51,8 @@ export interface OAuthOperations {
   /** The loopback callback knows OAuth state, never a Connect operation ID. */
   completeByState(callback: { readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus>;
   status(operationId: string): Promise<OAuthOperationStatus>;
+  statusForConnection(connectionId: string): Promise<OAuthOperationStatus>;
+  challengeForConnection(connectionId: string): Promise<OAuthChallenge | undefined>;
   /** Clears terminal OS-store material and fences an interrupted dispatch. */
   reconcile(): Promise<void>;
 }
@@ -155,7 +159,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const codeVerifier = bytes(random);
       const challenge = createHash("sha256").update(codeVerifier).digest("base64url");
       const operationLocator = credentialLocator(operationId, "oauth_operation", 1);
-      const grantLocator = credentialLocator(operationId, "oauth_grant", 1);
+      const grantLocator = request.grantLocator ?? credentialLocator(operationId, "oauth_grant", 1);
       const expiresAt = new Date(now().getTime() + authorizationLifetimeMs).toISOString();
       const requestDigest = digest(JSON.stringify({ connectionId: request.connectionId ?? null, provider: prepared.provider, authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString(), scopes: prepared.scopes }));
       const stamp = now().toISOString();
@@ -165,7 +169,7 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       database.prepare("INSERT INTO oauth_operations (operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) VALUES (?, ?, 'authorize', ?, 'staging', ?, ?, ?, ?, ?, NULL, ?, ?)")
         .run(operationId, request.connectionId ?? null, prepared.provider, operationLocator.account, grantLocator.account, digest(state), requestDigest, expiresAt, stamp, stamp);
       try {
-        await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString() }));
+        await credentials.put(operationLocator, JSON.stringify({ state, codeVerifier, authorizationEndpoint: prepared.authorization.toString(), tokenEndpoint: prepared.token.toString(), clientId: prepared.clientId, redirectUri: prepared.redirect.toString(), scopes: prepared.scopes }));
         mark(operationId, "pending_callback");
       } catch (error) {
         try { await credentials.remove(operationLocator); } catch { /* original durable failure is clearer */ }
@@ -231,6 +235,24 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE state_sha256 = ? AND lifecycle_state = 'pending_callback'").get(digest(callback.state)) as { operation_id?: unknown } | undefined;
       if (typeof raw?.operation_id !== "string") return { status: "rejected", reason: "invalid_callback" };
       return await owner.complete({ operationId: raw.operation_id, ...callback });
+    },
+
+    statusForConnection: async (connectionId) => {
+      const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
+      return typeof raw?.operation_id === "string" ? await status(raw.operation_id) : { status: "rejected", reason: "unknown_operation" };
+    },
+
+    challengeForConnection: async (connectionId) => {
+      const raw = database.prepare("SELECT operation_id, provider, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state = 'pending_callback' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;
+      if (typeof raw?.operation_id !== "string" || typeof raw.provider !== "string" || typeof raw.expires_at !== "string" || typeof raw.operation_locator !== "string") return undefined;
+      const privateValue = await credentials.read({ kind: "oauth_operation", account: raw.operation_locator });
+      let privateState: { state?: unknown; codeVerifier?: unknown; authorizationEndpoint?: unknown; clientId?: unknown; redirectUri?: unknown; scopes?: unknown };
+      try { privateState = JSON.parse(privateValue ?? "{}") as typeof privateState; } catch { return undefined; }
+      if (typeof privateState.state !== "string" || typeof privateState.codeVerifier !== "string" || typeof privateState.authorizationEndpoint !== "string" || typeof privateState.clientId !== "string" || typeof privateState.redirectUri !== "string" || !Array.isArray(privateState.scopes) || !privateState.scopes.every((scope) => typeof scope === "string")) return undefined;
+      const authorization = safeUrl(privateState.authorizationEndpoint);
+      if (!authorization) return undefined;
+      authorization.searchParams.set("response_type", "code"); authorization.searchParams.set("client_id", privateState.clientId); authorization.searchParams.set("redirect_uri", privateState.redirectUri); authorization.searchParams.set("scope", privateState.scopes.join(" ")); authorization.searchParams.set("state", privateState.state); authorization.searchParams.set("code_challenge", createHash("sha256").update(privateState.codeVerifier).digest("base64url")); authorization.searchParams.set("code_challenge_method", "S256");
+      return { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, expiresAt: raw.expires_at, authorizationUrl: authorization.toString() };
     },
 
     status,

@@ -3,7 +3,8 @@ import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFi
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
+import type { CredentialStore } from "../credentials/os-credential-store.js";
+import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
@@ -456,9 +457,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     const lease = grants.remainingMs(token);
     if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
-    const secret = connection.credentialKind === "api_key" && connection.credentialLocator !== undefined
-      ? await beforeDeadline(credentials.read(credentialLocator(connection.connectionId, "api_key", connection.generation)), Math.min(credentialReadMs, lease), stale)
-      : undefined;
+    const secret = await beforeDeadline(readConnectionSecret(credentials, connection), Math.min(credentialReadMs, lease), stale);
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
     const left = grants.remainingMs(token);
