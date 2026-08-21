@@ -56,6 +56,8 @@
       <section class="connect-tools" aria-label="Connect a tool source">
         <h2>Connect a tool source</h2>
         <p class="hint">Choose the kind of tool source, then give Connect its address. Your key is kept in the macOS keychain on this machine. Connect reads the complete list of tools the source offers, and shows you the exact change before anything is saved.</p>
+        <label>Connection directory<select id="tool-preset"><option value="">Custom address</option></select></label>
+        <p id="tool-preset-summary" class="hint">Choose a supported preset to fill the ordinary connection form. Entries that still need a Connect-owned OAuth flow or local-stdio adapter are shown but cannot be selected.</p>
         <form id="add-tool" autocomplete="off">
           <label>Kind<select id="tool-protocol">
             <option value="mcp">MCP server</option>

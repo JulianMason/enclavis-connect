@@ -72,6 +72,14 @@ const publicEvidence = (commit, path, line) =>
 
 const sourceRead = (checkout, path) => readFileSync(join(checkout, path), "utf8");
 
+export const EXECUTOR_PRESET_FILES = [
+  ["openapi", "packages/plugins/openapi/src/sdk/presets.ts"],
+  ["graphql", "packages/plugins/graphql/src/sdk/presets.ts"],
+  ["mcp", "packages/plugins/mcp/src/sdk/presets.ts"],
+  ["google_discovery", "packages/plugins/openapi/src/providers/google/presets.ts"],
+  ["microsoft_graph", "packages/plugins/openapi/src/providers/microsoft/presets.ts"],
+];
+
 const sameSet = (actual, expected) =>
   actual.length === expected.length && actual.every((value) => expected.includes(value));
 
@@ -219,15 +227,8 @@ export const parseSemanticBehaviorInventory = (checkout) => {
 };
 
 export const parsePresetRecords = (checkout) => {
-  const presetFiles = [
-    ["openapi", "packages/plugins/openapi/src/sdk/presets.ts"],
-    ["graphql", "packages/plugins/graphql/src/sdk/presets.ts"],
-    ["mcp", "packages/plugins/mcp/src/sdk/presets.ts"],
-    ["google_discovery", "packages/plugins/openapi/src/providers/google/presets.ts"],
-    ["microsoft_graph", "packages/plugins/openapi/src/providers/microsoft/presets.ts"],
-  ];
   const entries = [];
-  for (const [category, path] of presetFiles) {
+  for (const [category, path] of EXECUTOR_PRESET_FILES) {
     const content = sourceRead(checkout, path);
     const matches = [...content.matchAll(/\bid:\s*["']([^"']+)["']/g)];
     if (matches.length === 0) throw new Error(`${path}: no stable preset record ids extracted`);
@@ -242,4 +243,125 @@ export const parsePresetRecords = (checkout) => {
     if (actual !== expected) throw new Error(`${category}: preset registry changed; expected ${expected}, got ${actual}`);
   }
   return entries;
+};
+
+/**
+ * This deliberately reads only the literal records that make up Executor's
+ * public preset registries.  It is not a TypeScript evaluator: accepting an
+ * arbitrary expression here would turn a pinned source change into silently
+ * different Connect configuration.  A changed registry shape instead fails
+ * generation, where the new source semantics can be reviewed explicitly.
+ */
+const objectAt = (content, offset, path) => {
+  const start = content.lastIndexOf("{", offset);
+  if (start < 0) throw new Error(`${path}: preset has no containing object`);
+  let quote;
+  let escaped = false;
+  let depth = 0;
+  for (let index = start; index < content.length; index += 1) {
+    const character = content[index];
+    if (quote !== undefined) {
+      if (escaped) escaped = false;
+      else if (character === "\\") escaped = true;
+      else if (character === quote) quote = undefined;
+      continue;
+    }
+    if (character === "\"" || character === "'" || character === "`") { quote = character; continue; }
+    if (character === "{") depth += 1;
+    if (character === "}") {
+      depth -= 1;
+      if (depth === 0) return content.slice(start, index + 1);
+    }
+  }
+  throw new Error(`${path}: preset object is not closed`);
+};
+
+const literal = (object, field) => {
+  const match = new RegExp(`\\b${field}:\\s*["']([^"']+)["']`).exec(object);
+  return match?.[1];
+};
+
+const literals = (object, field) => {
+  const fieldMatch = new RegExp(`\\b${field}:\\s*\\[([\\s\\S]*?)\\]`).exec(object);
+  return fieldMatch === null ? [] : [...fieldMatch[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
+};
+
+const googleDiscoveryUrl = (object) => {
+  const direct = literal(object, "url");
+  if (direct !== undefined) return direct;
+  const match = /\\burl:\\s*gd\\(\\s*["']([^"']+)["']\\s*,\\s*["']([^"']+)["']\\s*\\)/.exec(object);
+  return match === null ? undefined : `https://www.googleapis.com/discovery/v1/apis/${match[1]}/${match[2]}/rest`;
+};
+
+const presetProtocol = (category) => ({
+  openapi: "openapi",
+  graphql: "graphql",
+  mcp: "mcp",
+  google_discovery: "discovery",
+  microsoft_graph: "openapi",
+}[category]);
+
+const addressWithoutCredentials = (value) => {
+  try {
+    const url = new URL(value);
+    return url.username.length === 0 && url.password.length === 0 && url.search.length === 0 && url.hash.length === 0;
+  } catch { return false; }
+};
+
+/**
+ * Produces a bounded, auditable directory record for every source preset.
+ * The output represents a Connect mapping, never Executor runtime authority.
+ */
+export const parsePresetDirectoryRecords = (checkout) => {
+  const indexed = new Map(parsePresetRecords(checkout).map((entry) => [entry.capability_id, entry]));
+  const records = [];
+  for (const [category, path] of EXECUTOR_PRESET_FILES) {
+    const content = sourceRead(checkout, path);
+    const identifiers = [...content.matchAll(/\bid:\s*["']([^"']+)["']/g)];
+    for (const match of identifiers) {
+      const id = match[1];
+      const capabilityId = `${category}:${id}`;
+      const locator = indexed.get(capabilityId)?.locators[0];
+      if (locator === undefined) throw new Error(`${path}: ${id} is not in the fail-closed preset registry`);
+      const object = objectAt(content, match.index ?? 0, path);
+      const name = literal(object, "name");
+      const summary = literal(object, "summary");
+      if (name === undefined || summary === undefined) throw new Error(`${path}: ${id} is missing a literal name or summary`);
+      const protocol = presetProtocol(category);
+      if (protocol === undefined) throw new Error(`${path}: ${id} has no Connect protocol mapping`);
+      const endpoint = category === "graphql" || category === "mcp"
+        ? literal(object, "endpoint")
+        : category === "google_discovery" ? googleDiscoveryUrl(object)
+          : category === "microsoft_graph" ? "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/openapi/v1.0/openapi.yaml"
+            : literal(object, "url");
+      const unsupportedReason = category === "microsoft_graph" || category === "google_discovery"
+        ? "provider_oauth_preset_not_yet_owned"
+        : literal(object, "transport") === "stdio"
+          ? "local_stdio_transport_not_supported"
+          : endpoint === undefined
+            ? "preset_has_no_remote_address"
+            : !addressWithoutCredentials(endpoint)
+              ? "preset_address_requires_query_or_fragment"
+              : undefined;
+      records.push({
+        capability_id: capabilityId,
+        category,
+        preset_id: id,
+        protocol,
+        name,
+        summary,
+        ...(endpoint !== undefined && unsupportedReason === undefined ? { source: endpoint } : {}),
+        ...(literal(object, "icon") === undefined ? {} : { icon: literal(object, "icon") }),
+        ...(category === "google_discovery" ? { oauth_audience: literal(object, "oauthAudience") ?? "unknown" } : {}),
+        ...(category === "microsoft_graph" ? { scope_hints: literals(object, "scopes") } : {}),
+        disposition: unsupportedReason === undefined ? "ported_with_attribution" : "unsupported_with_gap",
+        ...(unsupportedReason === undefined ? {} : { gap: unsupportedReason }),
+        source_locator: `${locator.path}#L${locator.line}`,
+      });
+    }
+  }
+  if (records.length !== indexed.size) throw new Error(`directory parser extracted ${records.length} records, expected ${indexed.size}`);
+  const unique = new Set(records.map((record) => record.capability_id));
+  if (unique.size !== records.length) throw new Error("directory parser emitted duplicate capability ids");
+  return records.sort((a, b) => a.capability_id.localeCompare(b.capability_id));
 };

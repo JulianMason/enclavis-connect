@@ -11,10 +11,11 @@
   "scripts": {
     "build": "pnpm run release:preview",
     "build:types": "pnpm --filter enclavis-connect build",
-    "generate:artifacts": "pnpm run sources:verify && pnpm run generate:rust-licenses && pnpm run generate:provenance && pnpm run generate:manifest",
+    "generate:artifacts": "pnpm run sources:verify && pnpm run generate:rust-licenses && pnpm run generate:provenance && pnpm run generate:manifest && pnpm run generate:directory",
     "generate:rust-licenses": "node scripts/generate-rust-license-inventory.mjs",
     "generate:provenance": "node scripts/generate-provenance.mjs",
     "generate:manifest": "node scripts/generate-executor-manifest.mjs",
+    "generate:directory": "node scripts/generate-executor-preset-directory.mjs",
     "sources:fetch": "node scripts/fetch-public-sources.mjs",
     "sources:verify": "node scripts/fetch-public-sources.mjs",
     "test": "vitest run",
@@ -34,8 +35,9 @@
     "smoke:host-lifecycle": "node scripts/host-lifecycle-smoke.mjs",
     "smoke:desktop": "node scripts/desktop-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
+    "smoke:preset-directory": "node scripts/preset-directory-smoke.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
-    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json"
+    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json docs/source/executor-preset-directory.json fixtures/executor/ExecutorPresetDirectoryV1.json apps/desktop/src/preset-directory.js"
   },
   "devDependencies": {
     "@types/node": "^24.13.3",

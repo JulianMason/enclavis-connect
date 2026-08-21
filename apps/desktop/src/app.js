@@ -1,4 +1,5 @@
 import { createVisibleRefreshController } from "./refresh-controller.js";
+import { executorPresetDirectory } from "./preset-directory.js";
 import { render } from "./render.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
@@ -325,6 +326,58 @@ connectPanel({
     };
   },
 });
+
+/**
+ * The picker is intentionally only a source of form values.  It cannot submit
+ * a connection or retain a credential: every selected entry still crosses the
+ * same reviewed `add_tool_source` command and Connections lifecycle as a
+ * manually typed address.
+ */
+const presetPicker = () => {
+  const select = document.querySelector("#tool-preset");
+  const summary = document.querySelector("#tool-preset-summary");
+  const protocol = document.querySelector("#tool-protocol");
+  const source = document.querySelector("#tool-source");
+  const name = document.querySelector("#tool-name");
+  if (!select || !summary || !protocol || !source || !name) return;
+  const categoryLabels = {
+    openapi: "OpenAPI",
+    graphql: "GraphQL",
+    mcp: "MCP",
+    google_discovery: "Google Discovery (OAuth setup pending)",
+    microsoft_graph: "Microsoft Graph (OAuth setup pending)",
+  };
+  const records = executorPresetDirectory.records;
+  for (const category of Object.keys(categoryLabels)) {
+    const group = document.createElement("optgroup");
+    group.label = categoryLabels[category];
+    for (const record of records.filter((entry) => entry.category === category)) {
+      const option = document.createElement("option");
+      option.value = record.capability_id;
+      option.textContent = record.disposition === "ported_with_attribution" ? record.name : `${record.name} — unavailable`;
+      option.disabled = record.disposition !== "ported_with_attribution";
+      group.append(option);
+    }
+    select.append(group);
+  }
+  select.addEventListener("change", () => {
+    const record = records.find((entry) => entry.capability_id === select.value);
+    if (!record) {
+      summary.textContent = "Enter any supported source address, or choose a supported preset to fill this form.";
+      return;
+    }
+    if (record.disposition !== "ported_with_attribution" || typeof record.source !== "string") {
+      summary.textContent = `${record.name} is listed with attribution, but Connect cannot install it yet: ${record.gap ?? "unsupported"}.`;
+      return;
+    }
+    protocol.value = record.protocol;
+    source.value = record.source;
+    name.value = record.name;
+    summary.textContent = `${record.summary} Source: Executor ${record.attribution.commit.slice(0, 12)} at ${record.source_locator}. You still review and approve the exact connection below.`;
+  });
+};
+
+presetPicker();
 
 const toolCredentialKind = document.querySelector("#tool-credential-kind");
 const toolOAuthFields = document.querySelector("#tool-oauth-fields");

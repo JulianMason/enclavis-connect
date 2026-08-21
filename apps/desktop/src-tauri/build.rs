@@ -8,7 +8,7 @@ fn main() {
     // relationship from the generated directory, so name the source assets
     // here: a changed shared UI must rebuild the embedded Desktop bytes.
     let mut ui_fingerprint = 0xcbf29ce484222325_u64;
-    for asset in ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"] {
+    for asset in ["index.html", "app.js", "preset-directory.js", "render.js", "styles.css", "refresh-controller.js"] {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
         println!("cargo:rerun-if-changed={}", source.display());
         // The Tauri code generator writes an asset manifest whose Rust source

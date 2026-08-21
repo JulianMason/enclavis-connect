@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseCommands, parseMcpTools, parseSemanticBehaviorInventory } from "../../scripts/executor-manifest-parser.mjs";
+import { parseCommands, parseMcpTools, parsePresetDirectoryRecords, parseSemanticBehaviorInventory } from "../../scripts/executor-manifest-parser.mjs";
 
 const executorRoot = ".cache/public-sources/executor";
 const behaviorCategories = [
@@ -17,6 +17,27 @@ const behaviorCategories = [
 ];
 
 describe("source-generated Executor manifest", () => {
+  it("generates the complete attributed preset directory without claiming unavailable provider flows", () => {
+    const directory = JSON.parse(readFileSync("fixtures/executor/ExecutorPresetDirectoryV1.json", "utf8"));
+    expect(directory.schema).toBe("ExecutorPresetDirectoryV1");
+    expect(directory.source_commit).toBe("d572658d74097917412256f10a3ea2e3974f44dd");
+    expect(directory.records).toHaveLength(86);
+    expect(directory.records.filter((entry: { category: string }) => entry.category === "openapi")).toHaveLength(19);
+    expect(directory.records.filter((entry: { category: string }) => entry.category === "graphql")).toHaveLength(5);
+    expect(directory.records.filter((entry: { category: string }) => entry.category === "mcp")).toHaveLength(14);
+    expect(directory.records.filter((entry: { category: string }) => entry.category === "google_discovery")).toHaveLength(21);
+    expect(directory.records.filter((entry: { category: string }) => entry.category === "microsoft_graph")).toHaveLength(27);
+    expect(directory.records.filter((entry: { disposition: string }) => entry.disposition === "ported_with_attribution")).toHaveLength(36);
+    expect(directory.records.filter((entry: { disposition: string }) => entry.disposition === "unsupported_with_gap")).toHaveLength(50);
+    expect(directory.records.every((entry: { source_locator: string; attribution: { commit: string; evidence_ref: string } }) => entry.source_locator.includes("#L") && entry.attribution.commit === directory.source_commit && entry.attribution.evidence_ref.includes(entry.source_locator))).toBe(true);
+    expect(directory.records.filter((entry: { disposition: string }) => entry.disposition === "ported_with_attribution").every((entry: { source?: string }) => typeof entry.source === "string" && !/[?#]/.test(entry.source))).toBe(true);
+    expect(directory.records.find((entry: { capability_id: string }) => entry.capability_id === "mcp:chrome-devtools")).toMatchObject({ disposition: "unsupported_with_gap", gap: "local_stdio_transport_not_supported" });
+    expect(directory.records.find((entry: { capability_id: string }) => entry.capability_id === "google_discovery:google-calendar")).toMatchObject({ disposition: "unsupported_with_gap", gap: "provider_oauth_preset_not_yet_owned" });
+    const { directory_digest: _digest, ...base } = directory;
+    expect(createHash("sha256").update(JSON.stringify(base)).digest("hex")).toBe(directory.directory_digest);
+    expect(parsePresetDirectoryRecords(executorRoot).map((entry) => entry.capability_id)).toEqual(directory.records.map((entry: { capability_id: string }) => entry.capability_id));
+  });
+
   it("contains the exact pinned preset records and required behavior inventory", () => {
     const manifest = JSON.parse(readFileSync("fixtures/executor/ExecutorCapabilityManifestV1.json", "utf8"));
     expect(manifest.source_commit).toBe("d572658d74097917412256f10a3ea2e3974f44dd");
