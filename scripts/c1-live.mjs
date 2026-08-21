@@ -216,13 +216,15 @@ const install = async () => {
 };
 
 const modelConnection = async () => {
-  if (!modelEndpoint || !modelKeyPath || !modelProvider || !modelName) fail("requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_KEY_FILE, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME");
-  if (!existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
-  const key = readFileSync(modelKeyPath, "utf8").trim(); if (key.length === 0) fail("C1 model credential is empty");
+  if (!modelEndpoint || !modelProvider || !modelName) fail("requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME; C1_LIVE_MODEL_KEY_FILE is optional for a keyless local model");
+  if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
+  const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
+  if (key !== undefined && key.length === 0) fail("C1 model credential is empty");
   return useDesktop(async (observer) => {
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
     if (!before.sources.some((row) => row.includes(modelName))) {
-      await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName); await typeIn(observer, "model-key", key);
+      await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName);
+      if (key !== undefined) await typeIn(observer, "model-key", key);
       await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
