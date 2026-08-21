@@ -45,6 +45,7 @@ export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, s
   const verdict = c2Verdict(manifest.legs ?? {});
   if (manifest.verdict !== verdict) fail(`manifest verdict is ${manifest.verdict} and its legs read ${verdict}`);
   if (verdict !== "pass") return verdict;
+  if (read(manifest.legs.preflight.evidence_path).predecessor_artifact_set_sha256 !== manifest.predecessor_artifact_set_sha256) fail("C2 preflight evidence is not bound to the named accepted C1 artifact set");
   if (manifest.predecessor_artifact_set_sha256 === manifest.artifact_set_sha256) fail("C2 proof does not name a distinct accepted C1 predecessor artifact set");
   if (!Array.isArray(manifest.agents) || !exactly(manifest.agents, ["codex", "claude-code", "pi", "opencode"])) fail("C2 proof does not seal all four attached agent identities");
   if (!Array.isArray(manifest.upstreams) || manifest.upstreams.length !== protocols.length || !protocols.every((protocol) => manifest.upstreams.some((upstream) => upstream.protocol === protocol && typeof upstream.identity === "string" && upstream.identity.length > 0))) fail("C2 proof does not seal all seven protocol sources");
