@@ -24,6 +24,7 @@ describe("the OAuth callback listener", () => {
       complete: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: value.operationId, provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
     });
     try {
+      expect(callbacks.origin).toMatch(/^http:\/\/localhost:\d+$/);
       const accepted = await get(`${callbacks.origin}/oauth/callback?state=right-state&code=provider-code`);
       expect(accepted.status).toBe(200);
       expect(accepted.body).toContain("Authorization completed");

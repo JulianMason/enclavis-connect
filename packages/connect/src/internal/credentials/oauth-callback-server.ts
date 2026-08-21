@@ -35,6 +35,9 @@ export const startOAuthCallbackServer = async (operations: OAuthOperations): Pro
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Connect OAuth callback server did not bind loopback");
-  origin = `http://127.0.0.1:${address.port}`;
+  // Microsoft’s desktop public-client registration accepts `http://localhost`
+  // for a system-browser loopback redirect. The listener still binds only the
+  // IPv4 loopback interface; this is merely the provider-facing spelling.
+  origin = `http://localhost:${address.port}`;
   return { origin, close: () => new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())) };
 };
