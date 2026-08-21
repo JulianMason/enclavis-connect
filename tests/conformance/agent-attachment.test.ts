@@ -16,6 +16,7 @@ import { startModelEndpoint } from "../../packages/connect/src/internal/agents/m
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { selectCanaryTool } from "../../packages/connect/src/agent-access/canary-tool.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
@@ -38,6 +39,20 @@ afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await un
 
 const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
+
+describe("agent tool canary selection", () => {
+  it("prefers an adapter-declared safe input over an empty but unactionable operation", () => {
+    const selected = selectCanaryTool([
+      { operationKey: "private.empty", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "GoogleDiscoveryDeliveryRecipeV1", operationKey: "private.empty" }) },
+      { operationKey: "volumes.list", inputSchema: JSON.stringify({ type: "object", required: ["q"] }), deliveryRecipe: JSON.stringify({ schema: "GoogleDiscoveryDeliveryRecipeV1", operationKey: "volumes.list", canaryInput: { q: "Enclavis Connect" } }) },
+    ]);
+    expect(selected).toMatchObject({ tool: { operationKey: "volumes.list" }, input: { q: "Enclavis Connect" } });
+  });
+
+  it("uses empty input only when no adapter declared a safer call", () => {
+    expect(selectCanaryTool([{ operationKey: "read", inputSchema: JSON.stringify({ type: "object" }) }])).toMatchObject({ tool: { operationKey: "read" }, input: {} });
+  });
+});
 
 /** An upstream model that answers, and an MCP source that has one tool. */
 const upstreams = async (): Promise<{ readonly models: string; readonly tools: string }> => {
