@@ -233,10 +233,14 @@ describe("C2 Package and native projection foundation", () => {
     const manifest = normalizeSkillDirectory({ rootPath: source, locator: "file:///preimage", packageId: "preimage.example", license: "MIT" });
     const first = await effect.prepare(manifest, "install-preimage", 1);
     await effect.apply(first);
+    const originalMarker = readFileSync(join(first.targetRoot, ".enclavis-connect-ownership.json"), "utf8");
     const before = await effect.prepare(manifest, "install-preimage", 2);
     if (before.intent === undefined) throw new Error("expected durable rollback intent");
-    const installationRow = findPackageInstallation(owner.database, "missing");
-    expect(installationRow).toBeUndefined();
+    writeFileSync(join(source, "SKILL.md"), "# Replacement\n");
+    const replacement = normalizeSkillDirectory({ rootPath: source, locator: "file:///preimage", packageId: "preimage.example", license: "MIT" });
+    const replacementPlan = await effect.prepare(replacement, "install-preimage", 1);
+    await effect.apply(replacementPlan);
+    expect(readFileSync(join(before.targetRoot, "SKILL.md"), "utf8")).toBe("# Replacement\n");
     // Store the exact artifact in the existing Package intent store, then
     // reopen that store to model the crash/restart boundary.
     const dbPath = join(root, "connect.sqlite");
@@ -255,6 +259,7 @@ describe("C2 Package and native projection foundation", () => {
     const restored = await effect.apply(restoredPlan);
     expect(restored.status).toBe("applied");
     expect(readFileSync(join(before.targetRoot, "SKILL.md"), "utf8")).toBe("# Original\n");
+    expect(readFileSync(join(before.targetRoot, ".enclavis-connect-ownership.json"), "utf8")).toBe(originalMarker);
   });
 
   it("refuses approval when the reviewed Skill source changes", async () => {

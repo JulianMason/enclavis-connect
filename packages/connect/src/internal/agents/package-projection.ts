@@ -34,7 +34,6 @@ export interface SealedPackageProjectionCommandV1 {
   readonly nativePath?: string;
   readonly bytes?: string;
   readonly expectedNativeSourceDigest?: string;
-  readonly intentDigest?: string;
   /** Durable preimage supplied only for same-generation rollback recovery. */
   readonly rollbackArtifact?: ProjectionRollbackArtifactV1;
   readonly receipt?: PackageProjectionReceiptV1;
@@ -332,6 +331,7 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
     return { path: file.path, bytes };
   });
   if (artifact.state === "absent" && files.length !== 0) throw new Error("Absent Package rollback artifact contains bytes");
+  if (new Set(files.map((file) => file.path)).size !== files.length) throw new Error("Package rollback artifact contains duplicate paths");
   if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: artifact.files }) ?? "")) throw new Error("Package rollback artifact reference changed");
   return files;
 };
