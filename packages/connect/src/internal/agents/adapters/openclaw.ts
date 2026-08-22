@@ -121,7 +121,7 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     let done = false; let stdout = "";
     const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
-      ? `Use the attached Enclavis Connect MCP tool to invoke this exact JSON now: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.`
+      ? `Use the attached OpenClaw MCP tool named ${ownName}__invoke now with this exact JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.`
       : "Reply with the single word ok.";
     // OpenClaw intentionally requires a session target even for `--local`.
     // This named, bounded canary session lives in the disposable state dir and
