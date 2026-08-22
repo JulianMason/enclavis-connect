@@ -77,9 +77,22 @@ export interface PreparedPackageProjectionV1 {
   readonly targetRoot: string;
 }
 
+export interface PackageProjectionSnapshotFileV1 {
+  readonly path: string;
+  readonly bytes: Buffer;
+  readonly sha256: string;
+  readonly size: number;
+}
+export type PackageProjectionInspectionStateV1 = "not_applied" | "settled_exact" | "conflict";
+export interface PackageProjectionInspectionV1 {
+  readonly state: PackageProjectionInspectionStateV1;
+  readonly observedDigest: string;
+}
+
 export interface PackageProjectionEffectV1 {
-  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PreparedPackageProjectionV1>;
-  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PreparedPackageProjectionV1>;
+  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): Promise<PreparedPackageProjectionV1>;
+  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): Promise<PreparedPackageProjectionV1>;
+  inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1): Promise<PackageProjectionInspectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
 }
@@ -121,13 +134,17 @@ export const createCodexPackageProjectionEffect = (options: {
   const leaf: NativeSkillsLeafV1 | undefined = createCodexNativeSkillsLeaf(options.installation, options.home);
   if (leaf === undefined) throw new Error("Codex native Skills projection is unsupported for this exact installation");
   return {
-    prepare: async (manifest, installationId, installationGeneration) => {
+    prepare: async (manifest, installationId, installationGeneration, snapshotFiles) => {
       const contribution = skillContribution(manifest);
-      const files = contribution.files.map((file) => {
+      const files = snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
         return { path: file.path, bytes };
+      }) : snapshotFiles.map((file) => {
+        safePath(file.path);
+        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
+        return { path: file.path, bytes: file.bytes };
       });
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const before = readTree(targetRoot);
@@ -136,16 +153,20 @@ export const createCodexPackageProjectionEffect = (options: {
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest, rollbackDigest: beforeDigest };
       return { receipt, files, beforeFiles: before, targetRoot };
     },
-    prepareRemoval: async (manifest, installationId, installationGeneration) => {
+    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles) => {
       const contribution = skillContribution(manifest);
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
-      const expectedFiles = contribution.files.map((file) => {
+      const expectedFiles = snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
         return { path: file.path, bytes };
+      }) : snapshotFiles.map((file) => {
+        safePath(file.path);
+        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
+        return { path: file.path, bytes: file.bytes };
       });
       // Fail closed. Never delete or rewrite a directory that no longer is
       // exactly the contribution Connect projected for this revision.
@@ -183,13 +204,19 @@ export const createCodexPackageProjectionEffect = (options: {
         const observed = readTree(prepared.targetRoot);
         if (digestFiles(observed) !== prepared.receipt.afterDigest) throw new Error("Codex native Skill projection verification failed");
         rmSync(backup, { recursive: true, force: true });
-        return { ...prepared.receipt, status: "applied", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "applied" }) };
+      return { ...prepared.receipt, status: "applied", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "applied" }) };
       } catch (error) {
         rmSync(temporary, { recursive: true, force: true });
         if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
         if (existsSync(backup)) renameSync(backup, prepared.targetRoot);
         throw error;
       }
+    },
+    inspect: async (manifest, receipt) => {
+      const contribution = skillContribution(manifest);
+      const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const observedDigest = digestFiles(readTree(targetRoot));
+      return { observedDigest, state: observedDigest === receipt.afterDigest ? "settled_exact" : observedDigest === receipt.beforeDigest ? "not_applied" : "conflict" };
     },
     rollback: async (prepared) => {
       try {

@@ -10,7 +10,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
 import { createCodexNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
-import { findPackageInstallation, listPackageInstallations, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../../packages/connect/src/internal/persistence/package-store.js";
+import { findPackageInstallation, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../../packages/connect/src/internal/persistence/package-store.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
@@ -66,6 +66,44 @@ describe("C2 Package and native projection foundation", () => {
     expect(leaf?.invocation).toBe("agent_prompt");
     expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/skill-portable/SKILL.md");
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.146.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
+  });
+
+  it("reprojects from the durable snapshot after the source directory is gone", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-snapshot-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Durable\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///snapshot" }, label: "Durable", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const applied = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "snapshot", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (applied.status !== "applied") throw new Error("expected install result");
+    expect(listPackageProjectionIntents(owner.database, applied.installationId)[0]).toMatchObject({ targetId: "codex", ownershipMarker: "enclavis-connect:package-projection:v1", inspectionState: "settled_exact", desiredState: "present" });
+    rmSync(skillRoot, { recursive: true, force: true });
+    const disable = await packages.prepare({ kind: "disable", packageId: applied.packageId, revision: applied.revision });
+    if (disable.status !== "ready") throw new Error("expected disable plan");
+    expect(await packages.apply(disable.planId, createOwnerConfirmation({ planId: disable.planId, planDigest: disable.planDigest, decision: "approve", confirmationContext: "snapshot", confirmedAt: "2026-08-22T12:00:02.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "disabled" });
+    expect(listPackageProjectionIntents(owner.database, applied.installationId)[0]?.inspectionState).toBe("settled_exact");
+    const enable = await packages.prepare({ kind: "enable", packageId: applied.packageId, revision: applied.revision });
+    if (enable.status !== "ready") throw new Error("expected enable plan");
+    expect(await packages.apply(enable.planId, createOwnerConfirmation({ planId: enable.planId, planDigest: enable.planDigest, decision: "approve", confirmationContext: "snapshot", confirmedAt: "2026-08-22T12:00:03.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "enabled" });
+  });
+
+  it("marks a missing target as not_applied during restart reconciliation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-reconcile-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Reconcile\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const first = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await first.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///reconcile" }, label: "Reconcile", license: "MIT", desiredState: "enabled" });
+    if (plan.status !== "ready") throw new Error("expected install plan");
+    const result = await first.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "reconcile", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (result.status !== "applied") throw new Error("expected install result");
+    rmSync(join(root, "codex", "skills", "skill-portable"), { recursive: true, force: true });
+    const restarted = createLocalPackages({ database: owner.database, projectionEffectFactory: async () => effect, now: () => "2026-08-22T12:00:02.000Z" });
+    await restarted.reconcile?.();
+    expect(listPackageProjectionIntents(owner.database, result.installationId)[0]?.inspectionState).toBe("not_applied");
+    expect(findPackageInstallation(owner.database, result.installationId)?.lifecycleState).toBe("recovery_required");
   });
 
   it("refuses approval when the reviewed Skill source changes", async () => {

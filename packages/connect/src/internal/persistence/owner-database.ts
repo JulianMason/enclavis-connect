@@ -30,6 +30,8 @@ export const plannedTableNames = [
   "package_revisions",
   "package_installations",
   "package_projection_receipts",
+  "package_revision_files",
+  "package_projection_intents",
 ] as const;
 
 const defaultDataDirectory = (): string =>

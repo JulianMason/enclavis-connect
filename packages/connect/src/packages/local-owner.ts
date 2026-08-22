@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
+import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
-import { findPackageRevision, insertPackageRevision, listPackageInstallations, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState } from "../internal/persistence/package-store.js";
+import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
-import { packageReceiptDigest, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
-import { settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { packageReceiptDigest, type PackageProjectionEffectV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
+import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
 
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
 
@@ -18,6 +20,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingEffects = new Map<string, PackageProjectionEffectV1 | undefined>();
+  const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -54,6 +57,20 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     pending.set(planId, plan);
     pendingEffects.set(planId, effect);
+    if (command.kind === "install") {
+      try {
+        const contribution = manifest.contributions.find((entry) => entry.kind === "skill");
+        if (contribution === undefined || contribution.kind !== "skill") throw new Error("missing skill contribution");
+        pendingSnapshots.set(planId, contribution.files.map((file) => {
+          const bytes = readFileSync(join(command.source.rootPath, file.path));
+          if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("source changed");
+          return { path: file.path, bytes, sha256: file.sha256, size: file.size };
+        }));
+      } catch {
+        pending.delete(planId); pendingEffects.delete(planId);
+        return rejected(planId, "source_changed");
+      }
+    }
     return plan;
   };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
@@ -62,6 +79,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     pending.delete(planId);
     const pendingEffect = pendingEffects.get(planId);
     pendingEffects.delete(planId);
+    const pendingSnapshot = pendingSnapshots.get(planId);
+    pendingSnapshots.delete(planId);
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     if (Date.parse(plan.expiresAt) <= Date.parse(clock())) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
@@ -81,6 +100,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (lifecycleCommand !== undefined && existing === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
+    const snapshotFiles = pendingSnapshot ?? listPackageRevisionFiles(options.database, manifest.packageId, revision);
+    if (snapshotFiles.length === 0) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     let projectionEffect = pendingEffect;
     if (desiredState === "enabled" && options.projectionEffect === undefined && options.projectionEffectFactory !== undefined) {
       projectionEffect = await options.projectionEffectFactory(manifest, installationId, generation);
@@ -97,6 +118,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     try {
       if (lifecycleCommand === undefined) {
         insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
+        insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
         stagePackageInstallation(options.database, { installationId, packageId: manifest.packageId, revision, generation, desiredState }, clock());
       } else {
         stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock());
@@ -115,13 +137,14 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     let prepared;
     try {
       const preparedPromise = lifecycleCommand !== undefined && desiredState === "disabled"
-        ? projectionEffect.prepareRemoval?.(manifest, installationId, generation)
-        : projectionEffect.prepare(manifest, installationId, generation);
+        ? projectionEffect.prepareRemoval?.(manifest, installationId, generation, snapshotFiles)
+        : projectionEffect.prepare(manifest, installationId, generation, snapshotFiles);
       if (preparedPromise === undefined) throw new Error("Package projection removal is unsupported");
       prepared = await preparedPromise;
       options.database.exec("BEGIN IMMEDIATE");
       try {
         stagePackageProjectionReceipt(options.database, prepared.receipt, clock());
+        upsertPackageProjectionIntent(options.database, { installationId, packageId: prepared.receipt.packageId, packageRevision: prepared.receipt.packageRevision, installationGeneration: prepared.receipt.installationGeneration, targetId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: desiredState === "enabled" ? "present" : "absent", expectedDigest: prepared.receipt.afterDigest, inspectionState: "not_applied" }, clock());
         setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
         options.database.exec("COMMIT");
       } catch (error) {
@@ -132,6 +155,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       options.database.exec("BEGIN IMMEDIATE");
       try {
         settlePackageProjectionReceipt(options.database, { installationId, attachmentId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
+        updatePackageProjectionIntentInspection(options.database, { installationId, targetId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId }, settled.status === "applied" || settled.status === "removed" ? "settled_exact" : "not_applied", clock());
         const lifecycleState = lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState === "enabled" ? "enabled" : settled.status === "removed" ? "disabled" : "disabled";
         setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock());
         options.database.exec("COMMIT");
@@ -147,6 +171,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         options.database.exec("BEGIN IMMEDIATE");
         try {
           settlePackageProjectionReceipt(options.database, { installationId, attachmentId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock());
+          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId }, recovery === "recovery_required" ? "conflict" : "not_applied", clock());
           setPackageInstallationState(options.database, installationId, recovery === "recovery_required" ? "recovery_required" : "failed", undefined, clock());
           options.database.exec("COMMIT");
         } catch (error) {
@@ -162,5 +187,25 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       return { schema: "PackageResultV1", status: "rejected", planId, reason: recovery === "recovery_required" ? "apply_failed" : "apply_failed" };
     }
   };
-  return { snapshot, prepare, apply };
+  const reconcile = async (): Promise<void> => {
+    for (const installation of listPackageInstallations(options.database)) {
+      const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
+      if (revision === undefined) continue;
+      const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+      for (const intent of listPackageProjectionIntents(options.database, installation.installationId)) {
+        const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+        if (receipt === undefined) continue;
+        const effect = options.projectionEffect ?? (options.projectionEffectFactory === undefined ? undefined : await options.projectionEffectFactory(revision.manifest, installation.installationId, installation.generation));
+        if (effect?.inspect === undefined) continue;
+        const inspection = await effect.inspect(revision.manifest, receipt);
+        updatePackageProjectionIntentInspection(options.database, { installationId: intent.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspection.state, clock());
+        if (inspection.state === "settled_exact") {
+          setPackageInstallationState(options.database, installation.installationId, intent.desiredState === "present" ? "enabled" : "disabled", installation.revision, clock());
+        } else {
+          setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.revision, clock());
+        }
+      }
+    }
+  };
+  return { snapshot, prepare, apply, reconcile };
 };
