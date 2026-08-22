@@ -179,6 +179,47 @@ describe("C2 Package and native projection foundation", () => {
     expect(findPackageInstallation(owner.database, result.installationId)?.lifecycleState).toBe("recovery_required");
   });
 
+  it("recovers the same generation by completing a post-write/pre-receipt target", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-recover-complete-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Recover complete\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///recover-complete" }, label: "Recover", license: "MIT", desiredState: "enabled" });
+    if (plan.status !== "ready") throw new Error("expected install plan");
+    const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (result.status !== "applied") throw new Error("expected installed Package");
+    rmSync(join(root, "codex", "skills", "skill-recover"), { recursive: true, force: true });
+    setPackageInstallationState(owner.database, result.installationId, "recovery_required", result.revision, "2026-08-22T12:00:02.000Z");
+    const recovery = await packages.prepare({ kind: "recover", packageId: result.packageId, revision: result.revision });
+    expect(recovery.status).toBe("ready");
+    if (recovery.status !== "ready") throw new Error("expected recovery plan");
+    expect(recovery.recoveryChoices).toEqual(["complete_original_generation", "rollback_original_generation"]);
+    const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:03.000Z" }));
+    expect(completed).toMatchObject({ status: "applied", lifecycleState: "enabled", installationId: result.installationId });
+    expect(findPackageInstallation(owner.database, result.installationId)?.generation).toBe(1);
+  });
+
+  it("rolls back the same generation without deleting its durable receipt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-recover-rollback-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Recover rollback\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///recover-rollback" }, label: "Recover rollback", license: "MIT", desiredState: "enabled" });
+    if (plan.status !== "ready") throw new Error("expected install plan");
+    const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (result.status !== "applied") throw new Error("expected installed Package");
+    setPackageInstallationState(owner.database, result.installationId, "recovery_required", result.revision, "2026-08-22T12:00:02.000Z");
+    const recovery = await packages.prepare({ kind: "recover", packageId: result.packageId, revision: result.revision });
+    if (recovery.status !== "ready") throw new Error("expected recovery plan");
+    const rolledBack = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "rollback_original_generation", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:03.000Z" }));
+    expect(rolledBack).toMatchObject({ status: "applied", lifecycleState: "disabled", installationId: result.installationId });
+    expect(findPackageInstallation(owner.database, result.installationId)?.generation).toBe(1);
+    expect(listPackageProjectionReceipts(owner.database, result.installationId)[0]?.status).toBe("rolled_back");
+    expect(() => readFileSync(join(root, "codex", "skills", "skill-recover-rollback", "SKILL.md"))).toThrow();
+  });
+
   it("refuses approval when the reviewed Skill source changes", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-package-drift-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "skill"); mkdirSync(skillRoot);

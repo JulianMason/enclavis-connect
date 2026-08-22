@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { ApprovalResumeV1, BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
+import type { ApprovalResumeV1, BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, PackageRecoveryChoiceV1, ProductProjectionV1 } from "./types.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 /**
@@ -8,8 +8,8 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  * authentication token. Who may speak at all is decided by the 0600 control
  * socket and the browser session, and both of those are the owner.
  */
-const canonicalDecision = (planId: string, planDigest: string, decision: OwnerDecisionV1, confirmationContext: string, confirmedAt: string): string =>
-  JSON.stringify({ planId, planDigest, decision, confirmationContext, confirmedAt });
+const canonicalDecision = (planId: string, planDigest: string, decision: OwnerDecisionV1, confirmationContext: string, confirmedAt: string, recoveryChoice?: PackageRecoveryChoiceV1): string =>
+  JSON.stringify({ planId, planDigest, decision, confirmationContext, confirmedAt, recoveryChoice });
 
 /** The sole constructor for content-bound owner confirmation. */
 export const createOwnerConfirmation = (input: {
@@ -18,17 +18,19 @@ export const createOwnerConfirmation = (input: {
   readonly decision: OwnerDecisionV1;
   readonly confirmationContext: string;
   readonly confirmedAt: string;
+  readonly recoveryChoice?: PackageRecoveryChoiceV1;
 }): OwnerConfirmationV1 => ({
   schema: "OwnerConfirmationV1",
   ...input,
-  decisionDigest: digest(canonicalDecision(input.planId, input.planDigest, input.decision, input.confirmationContext, input.confirmedAt)),
+  decisionDigest: digest(canonicalDecision(input.planId, input.planDigest, input.decision, input.confirmationContext, input.confirmedAt, input.recoveryChoice)),
 });
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const validateOwnerConfirmation = (input: unknown): input is OwnerConfirmationV1 => {
   if (!record(input) || input.schema !== "OwnerConfirmationV1" || typeof input.planId !== "string" || typeof input.planDigest !== "string" || !/^[0-9a-f]{64}$/.test(input.planDigest) || !["approve", "deny"].includes(String(input.decision)) || typeof input.confirmationContext !== "string" || typeof input.confirmedAt !== "string" || typeof input.decisionDigest !== "string") return false;
-  return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext, input.confirmedAt));
+  if (input.recoveryChoice !== undefined && input.recoveryChoice !== "complete_original_generation" && input.recoveryChoice !== "rollback_original_generation") return false;
+  return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext, input.confirmedAt, input.recoveryChoice as PackageRecoveryChoiceV1 | undefined));
 };
 
 /**

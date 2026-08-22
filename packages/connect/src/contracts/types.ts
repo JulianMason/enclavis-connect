@@ -114,7 +114,9 @@ export type PackageCommandV1 =
   | { readonly kind: "install"; readonly source: PackageSourceV1; readonly label: string; readonly license: string; readonly desiredState: PackageDesiredStateV1 }
   | { readonly kind: "enable"; readonly packageId: string; readonly revision: number }
   | { readonly kind: "disable"; readonly packageId: string; readonly revision: number }
-  | { readonly kind: "uninstall"; readonly packageId: string; readonly revision: number };
+  | { readonly kind: "uninstall"; readonly packageId: string; readonly revision: number }
+  | { readonly kind: "recover"; readonly packageId: string; readonly revision: number };
+export type PackageRecoveryChoiceV1 = "complete_original_generation" | "rollback_original_generation";
 export interface ReadyPackagePlanV1 {
   readonly schema: "PackagePlanV1";
   readonly planId: string;
@@ -123,6 +125,7 @@ export interface ReadyPackagePlanV1 {
   readonly manifest: PackageManifestV1;
   readonly planDigest: string;
   readonly expiresAt: string;
+  readonly recoveryChoices?: readonly PackageRecoveryChoiceV1[];
 }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict" }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
@@ -140,6 +143,7 @@ export interface OwnerConfirmationV1 {
   readonly confirmationContext: string;
   readonly decisionDigest: string;
   readonly confirmedAt: string;
+  readonly recoveryChoice?: PackageRecoveryChoiceV1;
 }
 
 export interface ConnectionQueryV1 { readonly authorityId?: AuthorityIdV1 }

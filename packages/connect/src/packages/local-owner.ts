@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
 import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
@@ -42,6 +42,23 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
       const revision = findPackageRevision(options.database, command.packageId, command.revision);
       if (installation === undefined || revision === undefined) return rejected(planId, "conflict");
+      if (command.kind === "recover") {
+        if (installation.lifecycleState !== "recovery_required") return rejected(planId, "conflict");
+        const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+        const intents = listPackageProjectionIntents(options.database, installation.installationId);
+        if (intents.length === 0 || receipts.length !== intents.length) return rejected(planId, "conflict");
+        for (const intent of intents) {
+          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+          if (receipt === undefined) return rejected(planId, "conflict");
+          const inspection = await options.agentAccess.prepare(sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: revision.manifest.packageId, packageRevision: revision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: revision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, revision.manifest.packageId, revision.manifest.revision), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity, intentDigest: intent.effectIdentity }));
+          if (inspection.status !== "ready" || inspection.inspection === undefined || inspection.inspection.state === "conflict") return rejected(planId, "conflict");
+        }
+        manifest = revision.manifest;
+        const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
+        const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
+        pending.set(planId, recoveryPlan);
+        return recoveryPlan;
+      }
       if (command.kind === "enable" && installation.lifecycleState === "enabled") return rejected(planId, "conflict");
       if ((command.kind === "disable" || command.kind === "uninstall") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
@@ -76,6 +93,57 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     if (Date.parse(plan.expiresAt) <= Date.parse(clock())) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
+    if (plan.command.kind === "recover") {
+      const recoveryCommand = plan.command;
+      const choice = confirmation.recoveryChoice;
+      if (choice === undefined || !plan.recoveryChoices?.includes(choice)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+      const installation = listPackageInstallations(options.database).find((row) => row.packageId === recoveryCommand.packageId && row.revision === recoveryCommand.revision && row.lifecycleState === "recovery_required");
+      if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
+      if (revision === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      const intents = listPackageProjectionIntents(options.database, installation.installationId);
+      const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+      const settle = (receipt: PackageProjectionReceiptV1, status: PackageProjectionReceiptV1["status"]): void => {
+        const terminal = { ...receipt, status, receiptDigest: digest(JSON.stringify({ ...receipt, status })) };
+        settlePackageProjectionReceipt(options.database, { installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, status, receiptDigest: terminal.receiptDigest }, clock(), true);
+      };
+      try {
+        for (const intent of intents) {
+          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+          if (receipt === undefined) throw new Error("missing recovery receipt");
+          const inspectionCommand = sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: revision.manifest.packageId, packageRevision: revision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: revision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, revision.manifest.packageId, revision.manifest.revision), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity, intentDigest: intent.effectIdentity });
+          const inspected = await options.agentAccess.prepare(inspectionCommand);
+          if (inspected.status !== "ready" || inspected.inspection === undefined || inspected.inspection.state === "conflict") throw new Error("recovery target conflict");
+          if (choice === "complete_original_generation" && inspected.inspection.state === "settled_exact") {
+            settle(receipt, intent.desiredState === "present" ? "applied" : "removed");
+            updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, "settled_exact", clock());
+            continue;
+          }
+          if (choice === "rollback_original_generation" && intent.preimageState !== "absent") throw new Error("rollback preimage is not safely restorable");
+          if (choice === "rollback_original_generation" && inspected.inspection.state === "not_applied") {
+            settle(receipt, "rolled_back");
+            updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, "not_applied", clock());
+            continue;
+          }
+          const desiredState = choice === "rollback_original_generation" ? "disabled" : intent.desiredState === "present" ? "enabled" : "disabled";
+          const projectionCommand = sealPackageProjectionCommand({ kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment", packageId: revision.manifest.packageId, packageRevision: revision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: revision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, revision.manifest.packageId, revision.manifest.revision), desiredState, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
+          const prepared = await options.agentAccess.prepare(projectionCommand);
+          if (prepared.status !== "ready") throw new Error("recovery projection preparation failed");
+          const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: revision.manifest.packageId, packageRevision: revision.manifest.revision, installationGeneration: installation.generation, installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, projectionIntentId: intent.effectIdentity });
+          const settled = await options.agentAccess.apply(prepared.planId, authorization);
+          if (choice === "rollback_original_generation") settle(settled, "rolled_back");
+          else if (settled.status !== "applied" && settled.status !== "removed") throw new Error("recovery projection did not settle");
+          else settle(settled, settled.status);
+          updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
+        }
+        const lifecycleState = choice === "rollback_original_generation" ? "disabled" : installation.desiredState;
+        setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState };
+      } catch {
+        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.revision, clock()); } catch { /* preserve durable recovery state */ }
+        return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
+      }
+    }
     if (plan.command.kind === "install") {
       try {
         const current = normalizeSkillDirectory({ rootPath: plan.command.source.rootPath, locator: plan.command.source.locator, packageId: plan.manifest.packageId, label: plan.command.label, license: plan.command.license });
