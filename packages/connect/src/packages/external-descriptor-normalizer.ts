@@ -10,7 +10,7 @@ const sha256 = (value: string | Uint8Array): string => createHash("sha256").upda
 const protocols = new Set<ToolProtocolV1>(["mcp", "openapi", "graphql", "discovery", "website", "custom"]);
 interface ExternalRecipeRecord { readonly contributionId?: string; readonly label?: string; readonly protocol?: string; readonly source?: string }
 interface ExternalDescriptorRecord { readonly schema?: string; readonly packageId?: string; readonly skillPath?: string; readonly connectionRecipes?: readonly ExternalRecipeRecord[] }
-const isText = (value: string | undefined): value is string => Object.prototype.toString.call(value) === "[object String]" && value.length > 0;
+const isText = (value: string | undefined): value is string => value !== undefined && Object.prototype.toString.call(value) === "[object String]" && value.length > 0;
 const safeSource = (value: string): boolean => { try { const url = new URL(value); if (url.username.length !== 0 || url.password.length !== 0) return false; if (url.protocol === "https:") return true; return url.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname); } catch { return false; } };
 const ownKeys = (value: ExternalDescriptorRecord | ExternalRecipeRecord, allowed: readonly string[]): boolean => Object.keys(value).every((key) => allowed.includes(key));
 
