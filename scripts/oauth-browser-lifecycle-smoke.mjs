@@ -87,8 +87,20 @@ const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
 // command transcripts; Desktop carries it once into Connect's credential
 // store, then clears its password field.
 const localModelKeyPath = process.env.C2_LIVE_MODEL_KEY_FILE;
+const localModelAuthPath = process.env.C2_LIVE_OPENCODE_AUTH_FILE;
 if (localModelKeyPath !== undefined && !existsSync(localModelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
-const localModelKey = localModelKeyPath === undefined ? undefined : readFileSync(localModelKeyPath, "utf8").trim();
+if (localModelAuthPath !== undefined && !existsSync(localModelAuthPath)) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE is unavailable");
+if (localModelKeyPath !== undefined && localModelAuthPath !== undefined) throw new Error("choose only one live model credential source");
+const localModelKey = localModelKeyPath === undefined
+  ? localModelAuthPath === undefined
+    ? undefined
+    : (() => {
+      const auth = JSON.parse(readFileSync(localModelAuthPath, "utf8"));
+      const key = auth?.opencode?.key;
+      if (typeof key !== "string" || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
+      return key.trim();
+    })()
+  : readFileSync(localModelKeyPath, "utf8").trim();
 if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" });
 let evidenceFinalized = false;
