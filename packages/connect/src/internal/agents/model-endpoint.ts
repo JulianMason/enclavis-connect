@@ -15,6 +15,7 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsOpenCodeResponsesChat, responsesToChat } from "./opencode-responses-compat.js";
+import { parseWireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
@@ -710,9 +711,10 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
 
       const upstreamPath = relayedPaths[path];
       if (upstreamPath !== undefined && request.method === "POST") {
-        let asked: Record<string, unknown>;
-        try { asked = JSON.parse(await readBody(request)) as Record<string, unknown>; }
+        let asked: ReturnType<typeof parseWireObject>;
+        try { asked = parseWireObject(JSON.parse(await readBody(request))); }
         catch { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
+        if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         const normalized = normalizeModelRequest(path, asked);
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
         const model = normalized.model;

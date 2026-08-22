@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { normalizeSseEvents } from "./model-contract.js";
-import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, type WireObject, type WireValue } from "./wire-value.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
 /**
  * Whether this approved provider needs the explicit Responses-to-chat seam.
@@ -43,6 +43,20 @@ const responseUsage = (chunks: readonly WireObject[]): WireObject | undefined =>
     return { input_tokens: input, output_tokens: output, total_tokens: total };
   }
   return undefined;
+};
+
+const wireDataChunks = (body: string): WireObject[] => normalizeSseEvents(body).flatMap((event) => {
+  if (event.kind !== "data") return [];
+  // SAFETY: normalizeSseEvents only exposes JSON object payloads from JSON.parse.
+  const parsed = parseWireObject(event.payload as WireInput);
+  return parsed === undefined ? [] : [parsed];
+});
+
+const isUpstreamError = (event: ReturnType<typeof normalizeSseEvents>[number]): boolean => {
+  if (event.kind !== "data") return false;
+  // SAFETY: normalizeSseEvents only exposes JSON object payloads from JSON.parse.
+  const payload = parseWireObject(event.payload as WireInput);
+  return event.event === "error" || (payload !== undefined && isWireObject(payload.error));
 };
 
 interface ChatToolDeclaration {
@@ -100,13 +114,13 @@ export const hasAdditionalTools = (asked: WireObject): boolean =>
  */
 export const lowerOllamaAdditionalTools = (asked: WireObject): WireObject => {
   if (!hasAdditionalTools(asked) || !isWireArray(asked.input)) return asked;
-  const input = asked.input.filter((item) => !isWireObject(item) || item.type !== "additional_tools");
+  const filteredInput = asked.input.filter((item) => !isWireObject(item) || item.type !== "additional_tools");
   const tools = responseToolDeclarations(asked).map((tool) => {
     const value: WireObject = { type: "function", name: tool.name, parameters: tool.parameters };
     if (tool.description !== undefined) value.description = tool.description;
     return value;
   });
-  return { ...asked, input, tools };
+  return { ...asked, input: filteredInput, tools };
 };
 
 /** Restore Codex's namespace shape after Ollama emitted a flat native tool call. */
@@ -134,8 +148,8 @@ export const restoreOllamaAdditionalToolNamespaces = (value: WireObject, asked: 
 export const responsesToChat = (asked: WireObject): WireObject => {
   const messages: WireValue[] = [];
   if (isWireText(asked.instructions) && asked.instructions.length > 0) messages.push({ role: "system", content: asked.instructions });
-  const input = isWireText(asked.input) ? [{ type: "message", role: "user", content: [{ text: asked.input }] }] : isWireArray(asked.input) ? asked.input : [];
-  for (const item of input) {
+  const items: readonly WireValue[] = isWireText(asked.input) ? [{ type: "message", role: "user", content: [{ text: asked.input }] }] : isWireArray(asked.input) ? asked.input : [];
+  for (const item of items) {
     if (!isWireObject(item)) continue;
     const row = item;
     // Pi's Responses provider sends ordinary role/content messages without
@@ -224,7 +238,7 @@ export const messagesToChat = (asked: WireObject): WireObject => {
 /** Rebuild Anthropic's stream framing from a completed Chat Completions stream. */
 export const chatToMessages = (body: string, asked: WireObject): string => {
   const events = normalizeSseEvents(body);
-  const chunks = events.flatMap((event) => event.kind === "data" ? [event.payload] : []);
+  const chunks = wireDataChunks(body);
   const first = chunks.find((chunk) => isWireText(chunk.id));
   const id = isWireText(first?.id) ? `msg_${first.id}` : `msg_${randomBytes(12).toString("hex")}`;
   const textByChoice = new Map<number, string>();
@@ -255,7 +269,7 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
     }
   }
   const event = (name: string, value: WireObject): string => `event: ${name}\ndata: ${JSON.stringify({ type: name, ...value })}\n\n`;
-  const upstreamError = events.find((source) => source.kind === "data" && (source.event === "error" || isWireObject(source.payload.error)));
+  const upstreamError = events.find(isUpstreamError);
   const terminal = events.some((source) => source.kind === "terminal");
   if (upstreamError !== undefined || !terminal) return event("error", { error: { type: "api_error", message: upstreamError === undefined ? "the upstream stream ended before its terminal event" : "the upstream returned an error event" } });
   const usage = responseUsage(chunks);
@@ -269,7 +283,7 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
 /** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
 export const chatToResponses = (body: string, asked: WireObject): string => {
   const sourceEvents = normalizeSseEvents(body);
-  const chunks = sourceEvents.flatMap((event) => event.kind === "data" ? [event.payload] : []);
+  const chunks = wireDataChunks(body);
   const first = chunks.find((chunk) => isWireText(chunk.id));
   const id = isWireText(first?.id) ? first.id : `resp_${randomBytes(12).toString("hex")}`;
   const created = isWireNumber(first?.created) ? first.created : Math.floor(Date.now() / 1000);
@@ -282,7 +296,7 @@ export const chatToResponses = (body: string, asked: WireObject): string => {
   // Chat Completions promises a terminal [DONE].  An EOF after partial chunks,
   // or an upstream error event, is not a completed inference. Reporting it as
   // completed would make a client execute an incomplete tool turn.
-  const upstreamError = sourceEvents.find((source) => source.kind === "data" && (source.event === "error" || isWireObject(source.payload.error)));
+  const upstreamError = sourceEvents.find(isUpstreamError);
   const terminal = sourceEvents.some((source) => source.kind === "terminal");
   if (upstreamError !== undefined || !terminal) {
     const error = upstreamError === undefined

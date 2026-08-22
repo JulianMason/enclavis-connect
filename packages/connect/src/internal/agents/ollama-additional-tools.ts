@@ -1,5 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
+import { parseWireObject, type WireInput } from "./wire-value.js";
 
 /**
  * Reframe complete native Responses SSE records without buffering a turn.
@@ -9,7 +10,8 @@ import { restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-comp
  * the returned call to its MCP client. Only JSON `data:` records are changed;
  * malformed records and terminal markers remain the upstream's own bytes.
  */
-export const createOllamaAdditionalToolsStreamRewriter = (asked: Record<string, unknown>) => {
+export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
+  const wireAsked = parseWireObject(asked) ?? {};
   const decoder = new StringDecoder("utf8");
   let pending = "";
 
@@ -18,9 +20,9 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: Record<string, 
     const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, ""));
     if (data.length === 0) return record;
     try {
-      const parsed = JSON.parse(data.join("\n")) as unknown;
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return record;
-      const mapped = JSON.stringify(restoreOllamaAdditionalToolNamespaces(parsed as Record<string, unknown>, asked));
+      const parsed = parseWireObject(JSON.parse(data.join("\n")));
+      if (parsed === undefined) return record;
+      const mapped = JSON.stringify(restoreOllamaAdditionalToolNamespaces(parsed, wireAsked));
       const next: string[] = [];
       let replaced = false;
       for (const line of lines) {
