@@ -3,6 +3,24 @@ import { describe, expect, it } from "vitest";
 import { createGoogleDiscoveryProtocolAdapter } from "../../packages/connect/src/internal/protocols/google-discovery.js";
 
 describe("the Google Discovery protocol adapter", () => {
+  it("admits a complete bounded document above four MiB and still refuses one above eight MiB", async () => {
+    const base = { title: "Large Discovery", rootUrl: "http://unused.invalid", servicePath: "api/", methods: { list: { id: "large.list", path: "items", httpMethod: "GET" } } };
+    const server: Server = createServer((request, response) => {
+      const padding = request.url === "/within.json" ? 5 * 1024 * 1024 : 9 * 1024 * 1024;
+      const origin = `http://${String(request.headers.host)}`;
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ ...base, rootUrl: origin, padding: "x".repeat(padding) }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("the large Discovery test server did not take a port");
+    try {
+      const adapter = createGoogleDiscoveryProtocolAdapter();
+      await expect(adapter.discoverTools(`http://127.0.0.1:${address.port}/within.json`, undefined)).resolves.toMatchObject({ tools: [{ operationKey: "list" }] });
+      await expect(adapter.discoverTools(`http://127.0.0.1:${address.port}/over.json`, undefined)).resolves.toBeUndefined();
+    } finally { await new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }); }
+  });
+
   it("declares one fixed public Books search as its only non-empty attachment canary", async () => {
     const server: Server = createServer((request, response) => {
       const origin = `http://${String(request.headers.host)}`;

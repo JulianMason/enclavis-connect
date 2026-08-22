@@ -1,7 +1,10 @@
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
 
-const maximumDocumentBytes = 4 * 1024 * 1024;
+// Compute Engine's public Discovery document is about 6.3 MiB. Keep the raw
+// generation bounded, but admit that normal first-party document rather than
+// silently excluding it from the C2 catalogue corpus.
+const maximumDocumentBytes = 8 * 1024 * 1024;
 const maximumOperations = 4_096;
 const methods = new Set(["GET", "POST", "PUT", "PATCH", "DELETE"]);
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";

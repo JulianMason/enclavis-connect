@@ -49,6 +49,7 @@ const sources = [
   { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", count: 6 },
   { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification", count: 6 },
   { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/books/v1/rest", label: "Google Books Discovery", count: 51 },
+  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest", label: "Google Compute Discovery", count: 1007 },
   { protocol: "website", source: "https://example.com", label: "Example governed website", count: 1 },
   { protocol: "custom", source: `${customOrigin}/manifest.json`, label: "C2 portable custom manifest", count: 1 },
 ];
