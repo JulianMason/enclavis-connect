@@ -8,9 +8,10 @@ import { createLocalPackages } from "../../packages/connect/src/packages/local-o
 import { normalizeSkillDirectory } from "../../packages/connect/src/packages/skill-normalizer.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
-import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import { findPackageInstallation, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../../packages/connect/src/internal/persistence/package-store.js";
+import { createProjectionOnlyAgentAccess, createUnavailableAgentAccess } from "./support/package-agent-access.js";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const undo of cleanup.splice(0).reverse()) undo(); });
@@ -39,7 +40,7 @@ describe("C2 Package and native projection foundation", () => {
     const owner = openOwnerDatabase(dbPath); cleanup.push(() => owner.close());
     writeFileSync(join(skillRoot, "SKILL.md"), "# Portable skill\n");
     const projectionEffect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 4 });
-    const packages = createLocalPackages({ database: owner.database, projectionEffect, now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(projectionEffect), now: () => "2026-08-22T12:00:00.000Z" });
     const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///portable" }, label: "Portable", license: "MIT", desiredState: "enabled" });
     expect(plan.status).toBe("ready");
     if (plan.status !== "ready") throw new Error("expected a ready Package plan");
@@ -79,6 +80,34 @@ describe("C2 Package and native projection foundation", () => {
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
   });
 
+  it("claims Pi 0.80.3's global Skills leaf from the attached config parent only", () => {
+    const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: "/tmp/custom-pi-agent/models.json", supported: true };
+    const leaf = createPiNativeSkillsLeaf(installation);
+    expect(leaf?.discoveryRoot).toBe("/tmp/custom-pi-agent/skills");
+    expect(leaf?.reload).toBe("new_process");
+    expect(leaf?.invocation).toBe("agent_prompt");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/custom-pi-agent/skills/skill-portable/SKILL.md");
+    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" })).toBeUndefined();
+    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" })).toBeUndefined();
+    expect(createPiNativeSkillsLeaf({ ...installation, supported: false })).toBeUndefined();
+  });
+
+  it("projects a Pi Skill under the attached agent directory, without .agents fallback", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-pi-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "---\ndescription: portable\n---\n# Portable Pi\n");
+    const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: join(root, "pi-agent", "models.json"), supported: true };
+    const leaf = createPiNativeSkillsLeaf(installation);
+    if (leaf === undefined) throw new Error("expected Pi native Skills leaf");
+    const effect = createNativeSkillsPackageProjectionEffect({ installation, home: join(root, "wrong-home"), attachmentGeneration: 2, leaf });
+    const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///pi", packageId: "portable.pi", license: "MIT" });
+    const prepared = await effect.prepare(manifest, "install-pi", 1);
+    const applied = await effect.apply(prepared);
+    expect(applied.status).toBe("applied");
+    expect(readFileSync(join(root, "pi-agent", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable Pi");
+    expect(() => readFileSync(join(root, "wrong-home", "skills", "skill-portable", "SKILL.md"))).toThrow();
+    expect(() => readFileSync(join(root, "pi-agent", ".agents", "skills", "skill-portable", "SKILL.md"))).toThrow();
+  });
+
   it("uses the same durable projection effect for Claude Skills", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-claude-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "---\ndescription: portable\n---\n# Portable\n");
@@ -101,7 +130,7 @@ describe("C2 Package and native projection foundation", () => {
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Durable\n");
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
     const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
-    const packages = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
     const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///snapshot" }, label: "Durable", license: "MIT", desiredState: "enabled" });
     if (install.status !== "ready") throw new Error("expected install plan");
     const applied = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "snapshot", confirmedAt: "2026-08-22T12:00:01.000Z" }));
@@ -122,13 +151,13 @@ describe("C2 Package and native projection foundation", () => {
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Reconcile\n");
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
     const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
-    const first = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const first = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
     const plan = await first.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///reconcile" }, label: "Reconcile", license: "MIT", desiredState: "enabled" });
     if (plan.status !== "ready") throw new Error("expected install plan");
     const result = await first.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "reconcile", confirmedAt: "2026-08-22T12:00:01.000Z" }));
     if (result.status !== "applied") throw new Error("expected install result");
     rmSync(join(root, "codex", "skills", "skill-portable"), { recursive: true, force: true });
-    const restarted = createLocalPackages({ database: owner.database, projectionEffectFactory: async () => effect, now: () => "2026-08-22T12:00:02.000Z" });
+    const restarted = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:02.000Z" });
     await restarted.reconcile?.();
     expect(listPackageProjectionIntents(owner.database, result.installationId)[0]?.inspectionState).toBe("not_applied");
     expect(findPackageInstallation(owner.database, result.installationId)?.lifecycleState).toBe("recovery_required");
@@ -139,7 +168,7 @@ describe("C2 Package and native projection foundation", () => {
     const skillRoot = join(root, "skill"); mkdirSync(skillRoot);
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
     writeFileSync(join(skillRoot, "SKILL.md"), "# Original\n");
-    const packages = createLocalPackages({ database: owner.database, now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createUnavailableAgentAccess(), now: () => "2026-08-22T12:00:00.000Z" });
     const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///drift" }, label: "Drift", license: "MIT", desiredState: "enabled" });
     if (plan.status !== "ready") throw new Error("expected a ready Package plan");
     writeFileSync(join(skillRoot, "SKILL.md"), "# Changed\n");
@@ -159,7 +188,7 @@ describe("C2 Package and native projection foundation", () => {
       apply: async () => { throw new Error("simulated native write failure"); },
       rollback: async () => "rolled_back",
     };
-    const packages = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
     const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///fail" }, label: "Failing", license: "MIT", desiredState: "enabled" });
     if (plan.status !== "ready") throw new Error("expected a ready Package plan");
     const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "package-failure-test", confirmedAt: "2026-08-22T12:00:01.000Z" }));
@@ -175,7 +204,7 @@ describe("C2 Package and native projection foundation", () => {
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Removable\n");
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
     const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
-    const packages = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
     const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///remove" }, label: "Removable", license: "MIT", desiredState: "enabled" });
     if (install.status !== "ready") throw new Error("expected install plan");
     const applied = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:01.000Z" }));

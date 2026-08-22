@@ -41,8 +41,18 @@ import { listCatalogueTools } from "../internal/persistence/tool-connection-stor
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
-import { createNativeSkillsPackageProjectionEffect, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
-import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import {
+  createNativeSkillsPackageProjectionEffect,
+  isSealedPackageAuthorization,
+  isSealedPackageProjectionCommand,
+  sealPackageProjectionPlan,
+  packageReceiptDigest,
+  type PackageProjectionEffectV1,
+  type PackageProjectionReceiptV1,
+  type SealedPackageProjectionCommandV1,
+  type SealedPackageProjectionPlanV1,
+} from "../internal/agents/package-projection.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
 
 /**
  * The one attachment transition.
@@ -165,8 +175,6 @@ interface PendingPlan extends PreparedPlan {
 export interface LocalAgentAccess extends AgentAccess {
   /** Undoes any change the last run of this daemon did not finish. */
   recover(): Promise<void>;
-  /** Select the exact currently attached Codex target for a native projection. */
-  packageProjectionEffect(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined>;
 }
 
 export interface LocalAgentAccessOptions {
@@ -209,6 +217,7 @@ export const createLocalAgentAccess = ({
   // agent that would not answer.
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
+  const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
   // A refusal changes nothing durable, so it is remembered for this run only. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, AgentResultV1>();
@@ -419,7 +428,7 @@ export const createLocalAgentAccess = ({
     }
   };
 
-  const packageProjectionEffect = async (_manifest: PackageManifestV1, _installationId: string, _installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined> => {
+  const findPackageProjectionEffect = async (_manifest: PackageManifestV1, _installationId: string, _installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined> => {
     // A discovered executable is not an eligible target by itself. Packages
     // may project only into an attachment that AgentAccess has already proved.
     await initialDiscovery;
@@ -429,6 +438,7 @@ export const createLocalAgentAccess = ({
     for (const candidate of [
       { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
       { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
+      { agentId: "pi", home: process.env.PI_CODING_AGENT_DIR?.startsWith("/") === true ? process.env.PI_CODING_AGENT_DIR : join(homedir(), ".pi", "agent"), leaf: createPiNativeSkillsLeaf },
     ] as const) {
       const adapter = byId.get(candidate.agentId);
       if (adapter === undefined) continue;
@@ -443,6 +453,56 @@ export const createLocalAgentAccess = ({
       try { return createNativeSkillsPackageProjectionEffect({ installation, home: candidate.home, attachmentGeneration: live.generation, leaf }); } catch { continue; }
     }
     return undefined;
+  };
+
+  /**
+   * Package projection deliberately enters through the same AgentAccess
+   * prepare/apply seam as a host transition. The adapter effect is selected
+   * here, never returned to Packages, and the prepared effect is retained only
+   * behind the opaque plan id until its matching sealed authorization arrives.
+   */
+  const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => {
+    if (!isSealedPackageProjectionCommand(command)) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId: newId(), status: "rejected", planDigest: "", reason: "invalid_command" });
+    const planId = newId();
+    const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration);
+    if (effect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+    try {
+      if (command.kind === "inspect_package_fragment") {
+        if (command.receipt === undefined || effect.inspect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "invalid_command" });
+        const inspection = await effect.inspect(command.manifest, command.receipt);
+        const planDigest = digest(JSON.stringify({ planId, command, inspection }));
+        return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
+      }
+      const prepared = command.desiredState === "disabled"
+        ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles)
+        : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles);
+      if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+      const receipt = prepared.receipt;
+      if (command.intentDigest !== undefined && command.intentDigest !== digest(JSON.stringify({ packageId: receipt.packageId, packageRevision: receipt.packageRevision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, beforeDigest: receipt.beforeDigest, afterDigest: receipt.afterDigest, rollbackDigest: receipt.rollbackDigest }))) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });
+      const planDigest = digest(JSON.stringify({ planId, command, receipt }));
+      const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt });
+      pendingPackageProjections.set(planId, { command, effect, prepared, plan });
+      return plan;
+    } catch {
+      return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+    }
+  };
+
+  const applyPackageProjection = async (planId: string, authorization: import("../internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1> => {
+    if (!isSealedPackageAuthorization(authorization)) throw new Error("invalid sealed Package authorization");
+    const pendingProjection = pendingPackageProjections.get(planId);
+    if (pendingProjection === undefined || pendingProjection.plan.status !== "ready" || authorization.planDigest !== pendingProjection.plan.planDigest || authorization.packageId !== pendingProjection.command.packageId || authorization.packageRevision !== pendingProjection.command.packageRevision || authorization.installationGeneration !== pendingProjection.command.installationGeneration || (authorization.installationId !== undefined && authorization.installationId !== pendingProjection.command.installationId) || (authorization.targetId !== undefined && authorization.targetId !== pendingProjection.plan.receipt?.attachmentId) || (authorization.contributionId !== undefined && authorization.contributionId !== pendingProjection.plan.receipt?.contributionId)) throw new Error("invalid sealed Package authorization");
+    pendingPackageProjections.delete(planId);
+    const prepared = pendingProjection.prepared;
+    if (prepared === undefined) throw new Error("Package inspection cannot be applied");
+    try {
+      const settled = await pendingProjection.effect.apply(prepared);
+      return { ...settled, receiptDigest: settled.receiptDigest || packageReceiptDigest({ ...settled, status: settled.status }) };
+    } catch {
+      const recovery = await pendingProjection.effect.rollback(prepared);
+      const receipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
+      return receipt;
+    }
   };
 
   /**
@@ -594,7 +654,6 @@ export const createLocalAgentAccess = ({
   };
 
   return {
-    packageProjectionEffect,
     recover: () => serialize(recover),
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
@@ -615,7 +674,10 @@ export const createLocalAgentAccess = ({
       return { schema: "AgentSnapshotV1", status: "ready", agents };
     },
 
-    prepare: async (command: AgentCommandV1): Promise<AgentPlanV1> => {
+    // SAFETY: implementation overloads are runtime-dispatched by the private
+    // package brand before host commands enter this function.
+    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
+      if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recover);
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
@@ -654,9 +716,12 @@ export const createLocalAgentAccess = ({
         expectedSourceDigest: outcome.expectedSourceDigest,
         changeSummary,
       };
-    },
+    }) as AgentAccess["prepare"],
 
-    apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1> => {
+    // SAFETY: implementation overloads are runtime-dispatched by the private
+    // authorization brand before either result leaves this owner.
+    apply: (async (planId: string, confirmation: OwnerConfirmationV1 | import("../internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<AgentResultV1 | PackageProjectionReceiptV1> => {
+      if (isSealedPackageAuthorization(confirmation)) return applyPackageProjection(planId, confirmation);
       // The clock stops here, before any waiting, because everything after this
       // line may queue behind a change that runs for minutes.
       const arrivedMs = elapsedMs();
@@ -845,6 +910,6 @@ export const createLocalAgentAccess = ({
         if (mine >= 0) waiting.splice(mine, 1);
         if (waiting.length > 0) arriving.set(planId, waiting); else arriving.delete(planId);
       }
-    },
+    }) as AgentAccess["apply"],
   };
 };

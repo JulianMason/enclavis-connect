@@ -93,7 +93,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     modelOrigin: () => agent?.origin ?? "",
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  const packages: Packages = createLocalPackages({ database: database.database, projectionEffectFactory: (manifest, installationId, installationGeneration) => agentAccess.packageProjectionEffect(manifest, installationId, installationGeneration) });
+  const packages: Packages = createLocalPackages({ database: database.database, agentAccess });
   const projection = createProductProjection(connections, catalogue, agentAccess);
   let browser: BrowserServer | undefined;
   let control: ControlServer;

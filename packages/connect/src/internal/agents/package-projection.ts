@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname, relative, sep } from "node:path";
-import type { PackageDesiredStateV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
@@ -13,20 +13,50 @@ import type { AgentInstallationV1 } from "./agent-adapter.js";
  * only the Packages owner can construct it while applying a staged generation.
  */
 const projectionBrand = Symbol("enclavis.package-projection");
+const projectionPlanBrand = Symbol("enclavis.package-projection-plan");
 export interface SealedPackageProjectionCommandV1 {
   readonly [projectionBrand]: true;
   readonly kind: "install_package_fragment" | "remove_package_fragment" | "inspect_package_fragment";
   readonly packageId: string;
   readonly packageRevision: number;
+  readonly installationId: string;
   readonly installationGeneration: number;
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
   readonly contributionId: string;
-  readonly nativePath: string;
-  readonly bytes: string;
-  readonly expectedNativeSourceDigest: string;
+  /** The immutable Package revision is inspected by AgentAccess, never by an adapter caller. */
+  readonly manifest: PackageManifestV1;
+  readonly snapshotFiles: readonly PackageProjectionSnapshotFileV1[];
+  /** Content-bound target facts are carried when known; never decoded from a host request. */
+  readonly canonicalProjectionTarget?: Readonly<Record<string, string>>;
+  readonly consumerAttachmentGenerations?: readonly Readonly<{ readonly attachmentId: string; readonly generation: number }>[];
+  readonly projectionIntentId?: string;
+  readonly nativePath?: string;
+  readonly bytes?: string;
+  readonly expectedNativeSourceDigest?: string;
+  readonly intentDigest?: string;
+  readonly receipt?: PackageProjectionReceiptV1;
   readonly desiredState: PackageDesiredStateV1;
 }
+
+export interface ReadySealedPackageProjectionPlanV1 {
+  readonly [projectionPlanBrand]: true;
+  readonly schema: "AgentPackageProjectionPlanV1";
+  readonly planId: string;
+  readonly status: "ready";
+  readonly planDigest: string;
+  readonly receipt?: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
+  readonly inspection?: PackageProjectionInspectionV1;
+}
+export interface RejectedSealedPackageProjectionPlanV1 {
+  readonly [projectionPlanBrand]: true;
+  readonly schema: "AgentPackageProjectionPlanV1";
+  readonly planId: string;
+  readonly status: "rejected";
+  readonly planDigest: string;
+  readonly reason: "invalid_command" | "conflict" | "generation_conflict" | "apply_failed";
+}
+export type SealedPackageProjectionPlanV1 = ReadySealedPackageProjectionPlanV1 | RejectedSealedPackageProjectionPlanV1;
 
 const authorizationBrand = Symbol("enclavis.package-authorization");
 export interface SealedPackageAuthorizationV1 {
@@ -35,6 +65,10 @@ export interface SealedPackageAuthorizationV1 {
   readonly packageId: string;
   readonly packageRevision: number;
   readonly installationGeneration: number;
+  readonly installationId?: string;
+  readonly targetId?: string;
+  readonly contributionId?: string;
+  readonly projectionIntentId?: string;
 }
 
 export interface PackageProjectionReceiptV1 {
@@ -64,6 +98,17 @@ export const sealPackageAuthorization = (input: Omit<SealedPackageAuthorizationV
   // SAFETY: this constructor is the only writer of the private brand; callers
   // cannot manufacture the symbol and the input omits it by type.
   Object.freeze({ ...input, [authorizationBrand]: true } as SealedPackageAuthorizationV1);
+
+export const isSealedPackageProjectionCommand = (value: AgentCommandV1 | SealedPackageProjectionCommandV1 | null): value is SealedPackageProjectionCommandV1 =>
+  value !== null && Object.getOwnPropertySymbols(value).some((symbol) => symbol === projectionBrand);
+
+export const isSealedPackageAuthorization = (value: OwnerConfirmationV1 | SealedPackageAuthorizationV1 | null): value is SealedPackageAuthorizationV1 =>
+  value !== null && Object.getOwnPropertySymbols(value).some((symbol) => symbol === authorizationBrand);
+
+export const sealPackageProjectionPlan = (input: Omit<ReadySealedPackageProjectionPlanV1, typeof projectionPlanBrand> | Omit<RejectedSealedPackageProjectionPlanV1, typeof projectionPlanBrand>): SealedPackageProjectionPlanV1 =>
+  // SAFETY: only this module can write the private plan brand; callers receive
+  // an immutable plan and cannot serialize it back into an accepted command.
+  Object.freeze({ ...input, [projectionPlanBrand]: true } as SealedPackageProjectionPlanV1);
 
 export const packageReceiptDigest = (receipt: Omit<PackageProjectionReceiptV1, "receiptDigest">): string =>
   digest(JSON.stringify(receipt));
