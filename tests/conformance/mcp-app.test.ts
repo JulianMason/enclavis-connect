@@ -95,6 +95,48 @@ describe("MCP App artifact admission", () => {
     } finally { await browser.close(); }
   });
 
+  it("lets the Desktop bridge read only declared bundle members after the one-use document has loaded", async () => {
+    const artifacts = opened();
+    const entry = artifacts.put(Buffer.from("<!doctype html><p>app</p>"), "text/html", "Entry", new Date().toISOString());
+    const declared = artifacts.put(Buffer.from('{"message":"declared"}'), "application/json", "Data", new Date().toISOString());
+    const undeclared = artifacts.put(Buffer.from('{"message":"private"}'), "application/json", "Private", new Date().toISOString());
+    const bundle = artifacts.put(Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId, declared.artifactId] })), "application/vnd.enclavis.mcp-app-bundle+json", "Bundle", new Date().toISOString());
+    const empty = {} as never;
+    const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
+    try {
+      const app = browser.openMcpApp(bundle.artifactId);
+      expect(app).toBeDefined();
+      expect(browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toBeUndefined();
+      expect((await fetch(app!.url)).status).toBe(200);
+      expect(browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toMatchObject({ schema: "McpAppArtifactReadV1", artifactId: declared.artifactId, sha256: declared.sha256, contentBase64: Buffer.from('{"message":"declared"}').toString("base64") });
+      expect(browser.readMcpAppArtifact(app!.bridgeToken, undeclared.artifactId)).toBeUndefined();
+      expect((await fetch(app!.url)).status).toBe(404);
+    } finally { await browser.close(); }
+  });
+
+  it("requires the Desktop session and the loaded app scope before its browser bridge returns bytes", async () => {
+    const artifacts = opened();
+    const entry = artifacts.put(Buffer.from("<!doctype html><p>app</p>"), "text/html", "Entry", new Date().toISOString());
+    const declared = artifacts.put(Buffer.from("visible"), "text/plain", "Visible", new Date().toISOString());
+    const hidden = artifacts.put(Buffer.from("hidden"), "text/plain", "Hidden", new Date().toISOString());
+    const bundle = artifacts.put(Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId, declared.artifactId] })), "application/vnd.enclavis.mcp-app-bundle+json", "Bundle", new Date().toISOString());
+    const empty = {} as never;
+    const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
+    try {
+      const ticket = browser.issueTicket();
+      const session = await fetch(`${browser.origin}/v1/ui/session`, { method: "POST", headers: { origin: browser.origin, authorization: `Bearer ${ticket.ticket}` } });
+      const token = (await session.json() as { token: string }).token;
+      const headers = { origin: browser.origin, authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const app = await fetch(`${browser.origin}/v1/ui/apps/open`, { method: "POST", headers, body: JSON.stringify({ artifactId: bundle.artifactId }) }).then(async (response) => response.json() as Promise<{ bridgeToken: string; url: string }>);
+      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers: { origin: browser.origin, "content-type": "application/json" }, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) })).status).toBe(401);
+      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) })).status).toBe(404);
+      expect((await fetch(app.url)).status).toBe(200);
+      const read = await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) });
+      expect(await read.json()).toMatchObject({ schema: "McpAppArtifactReadV1", artifactId: declared.artifactId, contentBase64: Buffer.from("visible").toString("base64") });
+      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: hidden.artifactId }) })).status).toBe(404);
+    } finally { await browser.close(); }
+  });
+
   it("runs an intended interaction in a real Chrome renderer while network and storage stay denied", async () => {
     const artifacts = opened();
     const entry = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html", "Interactive", new Date().toISOString());

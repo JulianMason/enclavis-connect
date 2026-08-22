@@ -15,7 +15,7 @@ import type { GrantRegister } from "../agents/grants.js";
 import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { handleInvocationResume } from "./invocation-commands.js";
-import { handleMcpAppOpen } from "./mcp-app-commands.js";
+import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
 
 /**
  * Answers one command on this socket.
@@ -233,6 +233,10 @@ export const startControlServer = async ({
     }
     if (req.method === "POST" && req.url === "/v1/control/apps/open") {
       void answerCommand(req, res, async (raw) => handleMcpAppOpen(browser, raw), "invalid_mcp_app_request");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/apps/read") {
+      void answerCommand(req, res, async (raw) => handleMcpAppRead(browser, raw), "invalid_mcp_app_bridge_request");
       return;
     }
     // Attaching an agent runs that agent's own binary twice and waits for both

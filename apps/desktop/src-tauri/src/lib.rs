@@ -461,7 +461,7 @@ pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -516,6 +516,8 @@ fn connect_mcp_app_open(artifact_id: String) -> Result<serde_json::Value, String
     let body = serde_json::json!({ "artifactId": artifact_id.to_ascii_lowercase() }).to_string();
     control_request_within(&control_post_request("/v1/control/apps/open", &body)?, COMMAND_TIMEOUT)
 }
+#[tauri::command]
+fn connect_mcp_app_read(bridge_token: String, artifact_id: String) -> Result<serde_json::Value, String> { if bridge_token.len() != 43 || !bridge_token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') || artifact_id.len() != 36 || !artifact_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid Connect app bridge request".to_string()); } let body = serde_json::json!({ "bridgeToken": bridge_token, "artifactId": artifact_id.to_ascii_lowercase() }).to_string(); control_request_within(&control_post_request("/v1/control/apps/read", &body)?, COMMAND_TIMEOUT) }
 
 #[tauri::command]
 async fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status: RenderedFrameStatus) -> Result<(), String> {
@@ -644,7 +646,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_invocation_resume, connect_mcp_app_open, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -702,8 +704,7 @@ mod tests {
         assert!(text.starts_with("POST /v1/control/connections/prepare HTTP/1.1\r\n"));
         assert!(text.contains("content-length: 20\r\n"));
         assert!(text.ends_with("\r\n\r\n{\"kind\":\"add_model\"}"));
-        assert!(super::control_post_request("/v1/control/invocations/resume", "{}").is_ok());
-        assert!(super::control_post_request("/v1/control/apps/open", "{}").is_ok());
+        assert!(super::control_post_request("/v1/control/invocations/resume", "{}").is_ok()); assert!(super::control_post_request("/v1/control/apps/open", "{}").is_ok()); assert!(super::control_post_request("/v1/control/apps/read", "{}").is_ok());
         for path in ["/v1/control/status", "/v1/control/lifecycle", "/v1/control/connections/prepare/../status", ""] {
             assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
         }

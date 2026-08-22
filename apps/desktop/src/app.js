@@ -75,6 +75,7 @@ const browserHost = async () => {
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
     resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
     openMcpApp: (artifactId) => post("/v1/ui/apps/open", { artifactId }),
+    readMcpAppArtifact: (bridgeToken, artifactId) => post("/v1/ui/apps/read", { bridgeToken, artifactId }),
     openAuthorization: (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
@@ -92,6 +93,7 @@ const host = invoke
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
       resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
       openMcpApp: (artifactId) => invoke("connect_mcp_app_open", { artifactId }),
+      readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_mcp_app_read", { bridgeToken, artifactId }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
@@ -173,13 +175,26 @@ const mcpAppArtifactId = document.querySelector("#mcp-app-artifact-id");
 const mcpAppMessage = document.querySelector("#mcp-app-message");
 const mcpAppHost = document.querySelector("#mcp-app-host");
 const validMcpAppUrl = (value) => /^http:\/\/127\.0\.0\.1:\d+\/v1\/apps\/[A-Za-z0-9_-]{43}$/.test(value);
+const mcpAppFrames = new Map();
+const replyToMcpApp = (frame, requestId, response) => frame.contentWindow?.postMessage({ schema: "EnclavisMcpAppBridgeV1", requestId, ...response }, "*");
+window.addEventListener("message", (event) => {
+  const frame = [...mcpAppFrames.keys()].find((candidate) => candidate.isConnected && candidate.contentWindow === event.source);
+  const request = event.data;
+  if (!frame || !request || typeof request !== "object" || Array.isArray(request) || request.schema !== "EnclavisMcpAppBridgeV1" || request.operation !== "read_artifact" || typeof request.requestId !== "string" || request.requestId.length === 0 || request.requestId.length > 128 || typeof request.artifactId !== "string" || !/^[0-9a-f-]{36}$/.test(request.artifactId)) return;
+  const app = mcpAppFrames.get(frame);
+  if (!app || !app.declaredArtifactIds.includes(request.artifactId)) { replyToMcpApp(frame, request.requestId, { status: "failed", error: "artifact_not_declared" }); return; }
+  void host.readMcpAppArtifact(app.bridgeToken, request.artifactId).then((artifact) => {
+    if (artifact?.schema !== "McpAppArtifactReadV1" || artifact.artifactId !== request.artifactId || !/^[0-9a-f]{64}$/.test(artifact.sha256) || typeof artifact.mediaType !== "string" || typeof artifact.contentBase64 !== "string") throw new Error("Connect refused an invalid app bridge response.");
+    replyToMcpApp(frame, request.requestId, { status: "completed", artifact });
+  }).catch(() => replyToMcpApp(frame, request.requestId, { status: "failed", error: "artifact_unavailable" }));
+});
 if (mcpAppForm && mcpAppArtifactId && mcpAppMessage && mcpAppHost) mcpAppForm.addEventListener("submit", (event) => {
   event.preventDefault();
   const artifactId = mcpAppArtifactId.value.trim().toLowerCase();
   if (!/^[0-9a-f-]{36}$/.test(artifactId)) { mcpAppMessage.textContent = "Enter the full immutable artifact ID."; return; }
   mcpAppMessage.textContent = "Opening the sandboxed app…";
   void host.openMcpApp(artifactId).then((app) => {
-    if (app?.schema !== "McpAppOpenV1" || app.artifactId !== artifactId || !/^[0-9a-f]{64}$/.test(app.sha256) || typeof app.url !== "string" || !validMcpAppUrl(app.url)) throw new Error("Connect refused an invalid app address.");
+    if (app?.schema !== "McpAppOpenV1" || app.artifactId !== artifactId || !/^[0-9a-f]{64}$/.test(app.sha256) || !Array.isArray(app.declaredArtifactIds) || !app.declaredArtifactIds.every((value) => typeof value === "string" && /^[0-9a-f-]{36}$/.test(value)) || typeof app.bridgeToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(app.bridgeToken) || typeof app.url !== "string" || !validMcpAppUrl(app.url)) throw new Error("Connect refused an invalid app address.");
     const frame = document.createElement("iframe");
     // This removes the app's origin even though its short-lived document has a
     // loopback address. It has no Tauri bridge, storage, cookies or parent DOM.
@@ -187,6 +202,8 @@ if (mcpAppForm && mcpAppArtifactId && mcpAppMessage && mcpAppHost) mcpAppForm.ad
     frame.setAttribute("sandbox", "allow-scripts");
     frame.referrerPolicy = "no-referrer";
     frame.src = app.url;
+    mcpAppFrames.clear();
+    mcpAppFrames.set(frame, app);
     mcpAppHost.replaceChildren(frame);
     mcpAppHost.hidden = false;
     mcpAppMessage.textContent = `Opened immutable artifact ${app.sha256.slice(0, 12)}… in its sandbox.`;
