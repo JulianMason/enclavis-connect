@@ -143,8 +143,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           else settle(settled, settled.status);
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
-        const lifecycleState = choice === "rollback_original_generation" ? "disabled" : installation.desiredState;
-        if (choice === "rollback_original_generation" && installation.currentRevision !== undefined) settlePackageInstallationRollback(options.database, installation.installationId, clock());
+        const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
+        const lifecycleState = choice === "rollback_original_generation" ? (updatingGeneration ? installation.desiredState : "disabled") : installation.desiredState;
+        if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock());
         else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState };
@@ -194,7 +195,10 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     // A disabled install is a durable immutable revision only. It must not
     // probe, remove or otherwise touch a native target until enablement.
-    if (plan.command.kind === "install" && desiredState === "disabled") return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "disabled" };
+    if ((plan.command.kind === "install" || plan.command.kind === "update") && desiredState === "disabled") {
+      if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "disabled" };
+    }
     let prepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1 | undefined;
     let preparedReceipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest"> | undefined;
     try {

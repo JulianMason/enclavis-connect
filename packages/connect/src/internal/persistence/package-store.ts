@@ -219,8 +219,8 @@ export const markPackageInstallationUpdating = (db: DatabaseSync, installationId
 };
 
 /** Roll an updating installation back to the revision recorded before the switch. */
-export const settlePackageInstallationRollback = (db: DatabaseSync, installationId: string, at: string): void => {
-  db.prepare("UPDATE package_installations SET revision = current_revision, current_revision = NULL, lifecycle_state = 'disabled', updated_at = ? WHERE installation_id = ? AND current_revision IS NOT NULL").run(at, installationId);
+export const settlePackageInstallationRollback = (db: DatabaseSync, installationId: string, state: "enabled" | "disabled", at: string): void => {
+  db.prepare("UPDATE package_installations SET revision = current_revision, current_revision = NULL, lifecycle_state = ?, updated_at = ? WHERE installation_id = ? AND current_revision IS NOT NULL").run(state, at, installationId);
 };
 
 /** Stage a state transition without creating a second visible installation row. */

@@ -94,6 +94,13 @@ describe("C2 Package and native projection foundation", () => {
     const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "disabled", confirmedAt: "2026-08-22T12:00:01.000Z" }));
     expect(result).toMatchObject({ status: "applied", lifecycleState: "disabled" });
     expect(listPackageProjectionReceipts(owner.database, result.status === "applied" ? result.installationId : "missing")).toEqual([]);
+    if (result.status !== "applied") throw new Error("expected disabled install result");
+    writeFileSync(join(skillRoot, "SKILL.md"), "# Disabled v2\n");
+    const update = await packages.prepare({ kind: "update", packageId: result.packageId, revision: result.revision, source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///disabled" }, label: "Disabled v2", license: "MIT" });
+    if (update.status !== "ready") throw new Error("expected disabled update plan");
+    const updated = await packages.apply(update.planId, createOwnerConfirmation({ planId: update.planId, planDigest: update.planDigest, decision: "approve", confirmationContext: "disabled", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+    expect(updated).toMatchObject({ status: "applied", revision: 2, lifecycleState: "disabled" });
+    expect(listPackageProjectionReceipts(owner.database, result.installationId)).toEqual([]);
   });
 
   it("keeps the old revision anchor while an update requires same-generation recovery", async () => {
@@ -128,9 +135,9 @@ describe("C2 Package and native projection foundation", () => {
     expect(recovery.status).toBe("ready");
     if (recovery.status !== "ready") throw new Error("expected same-generation recovery");
     const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "rollback_original_generation", confirmationContext: "update-recovery", confirmedAt: "2026-08-22T12:00:03.000Z" }));
-    expect(completed).toMatchObject({ status: "applied", revision: 1, installationId: first.installationId, lifecycleState: "disabled" });
+    expect(completed).toMatchObject({ status: "applied", revision: 1, installationId: first.installationId, lifecycleState: "enabled" });
     expect(readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe("# Original\n");
-    expect(findPackageInstallation(owner.database, first.installationId)).toMatchObject({ revision: 1, currentRevision: undefined, generation: 2, lifecycleState: "disabled" });
+    expect(findPackageInstallation(owner.database, first.installationId)).toMatchObject({ revision: 1, currentRevision: undefined, generation: 2, lifecycleState: "enabled" });
   });
 
   it("only claims the grounded Codex 0.145.0 native Skills leaf", () => {
