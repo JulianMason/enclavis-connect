@@ -43,6 +43,6 @@ export const normalizeExternalPackageDescriptor = (source: ExternalDescriptorPac
     return { kind: "connection_recipe", contributionId, label, protocol: protocol as ToolProtocolV1, source: sourceUrl };
   });
   if (recipes.length > 64) throw new Error("external descriptor recipes are invalid");
-  const contributions = [...skillManifest.contributions, ...recipes]; const unsigned = { schema: "PackageManifestV1" as const, packageId, revision: 1, label: metadata.label, source: { kind: "local_directory" as const, rootPath: skillRoot, locator: `file://${source.descriptorPath}` }, license: metadata.license, rootSha256: "", sourceDigest: descriptorHash, contributions };
+  const contributions = [...skillManifest.contributions, ...recipes]; const unsigned = { schema: "PackageManifestV1" as const, packageId, revision: 1, label: metadata.label, source: { kind: "external_descriptor" as const, descriptorPath: source.descriptorPath, rootPath: skillRoot, locator: `file://${source.descriptorPath}` }, license: metadata.license, rootSha256: "", sourceDigest: descriptorHash, contributions };
   return Object.freeze({ ...unsigned, rootSha256: sha256(canonicalJson({ ...unsigned, rootSha256: undefined }) ?? "") });
 };

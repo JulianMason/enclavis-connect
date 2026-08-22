@@ -26,7 +26,11 @@ const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packag
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
   }
-  if (source.kind === "external_descriptor") return { manifest: normalizeExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license }) };
+  if (source.kind === "external_descriptor") {
+    const manifest = normalizeExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
+    if (manifest.source.kind !== "external_descriptor") throw new Error("missing external Package source");
+    return { manifest, snapshotRootPath: manifest.source.rootPath };
+  }
   return { manifest: normalizeSkillDirectory({ rootPath: source.rootPath, locator: source.locator, packageId: metadata.packageId, label: metadata.label, license: metadata.license }), snapshotRootPath: source.rootPath };
 };
 
@@ -100,11 +104,11 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
     pending.set(planId, plan);
-    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory")) {
+    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contribution = manifest.contributions.find((entry) => entry.kind === "skill");
         if (contribution === undefined || contribution.kind !== "skill") throw new Error("missing skill contribution");
-        if (manifest.source.kind !== "local_directory") throw new Error("missing local Package source");
+        if (manifest.source.kind !== "local_directory" && manifest.source.kind !== "external_descriptor") throw new Error("missing filesystem Package source");
         const sourceRootPath = manifest.source.rootPath;
         pendingSnapshots.set(planId, contribution.files.map((file) => {
           const bytes = readFileSync(join(sourceRootPath, file.path));
