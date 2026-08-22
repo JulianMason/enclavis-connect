@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, dirname, relative, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
 import { canonicalJson } from "../canonical-json.js";
@@ -28,7 +28,7 @@ export interface SealedPackageProjectionCommandV1 {
   readonly manifest: PackageManifestV1;
   readonly snapshotFiles: readonly PackageProjectionSnapshotFileV1[];
   /** Content-bound target facts are carried when known; never decoded from a host request. */
-  readonly canonicalProjectionTarget?: Readonly<Record<string, string>>;
+  readonly canonicalProjectionTarget?: CanonicalProjectionTargetV1;
   readonly consumerAttachmentGenerations?: readonly Readonly<{ readonly attachmentId: string; readonly generation: number }>[];
   readonly projectionIntentId?: string;
   readonly nativePath?: string;
@@ -39,6 +39,32 @@ export interface SealedPackageProjectionCommandV1 {
   readonly desiredState: PackageDesiredStateV1;
 }
 
+/**
+ * The physical target identity used by Package projection.  A path string is
+ * not sufficient: a symlink or a replaced parent can make the same spelling
+ * name a different native object between prepare and apply.
+ */
+export interface CanonicalProjectionTargetV1 {
+  readonly schema: "CanonicalProjectionTargetV1";
+  readonly canonicalParentIdentity: string;
+  readonly normalizedRelativePath: string;
+  readonly filesystemCaseMode: "sensitive" | "insensitive";
+  readonly materializationMode: "atomic_directory" | "atomic_file";
+  readonly managedObjectKind: "native_skill_directory";
+  readonly canonicalTargetId: string;
+}
+
+export interface ProjectionIntentV1 {
+  readonly schema: "ProjectionIntentV1";
+  readonly effectIdentity: string;
+  readonly canonicalTarget: CanonicalProjectionTargetV1;
+  readonly preimageDigest: string;
+  readonly preimageState: "absent" | "present";
+  readonly desiredDigest: string;
+  readonly rollbackReference: string;
+  readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
+}
+
 export interface ReadySealedPackageProjectionPlanV1 {
   readonly [projectionPlanBrand]: true;
   readonly schema: "AgentPackageProjectionPlanV1";
@@ -46,6 +72,7 @@ export interface ReadySealedPackageProjectionPlanV1 {
   readonly status: "ready";
   readonly planDigest: string;
   readonly receipt?: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
+  readonly intent?: ProjectionIntentV1;
   readonly inspection?: PackageProjectionInspectionV1;
 }
 export interface RejectedSealedPackageProjectionPlanV1 {
@@ -88,6 +115,77 @@ export interface PackageProjectionReceiptV1 {
 
 const digest = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
 
+const existingAncestor = (path: string): string => {
+  let current = path;
+  while (!existsSync(current)) {
+    const parent = dirname(current);
+    if (parent === current) throw new Error("Package projection target has no existing filesystem ancestor");
+    current = parent;
+  }
+  return current;
+};
+
+/** Bind a target to a real filesystem object rather than a path spelling. */
+export const canonicalProjectionTarget = (targetPath: string, kind: CanonicalProjectionTargetV1["managedObjectKind"] = "native_skill_directory"): CanonicalProjectionTargetV1 => {
+  if (!isAbsolute(targetPath) || targetPath.includes("\0")) throw new Error("Package projection target must be an absolute path");
+  const target = normalize(targetPath);
+  const parent = dirname(target);
+  const anchor = existingAncestor(parent);
+  const realAnchor = realpathSync(anchor);
+  // `realAnchor` may be `/private/tmp` while the caller used `/tmp`; derive
+  // the suffix from the lexical anchor so a harmless platform symlink is not
+  // mistaken for an escape.
+  const relativeParent = relative(anchor, parent);
+  const normalizedRelativePath = join(relativeParent, target.split(sep).at(-1) ?? "").split(sep).join("/");
+  if (normalizedRelativePath.startsWith("../") || normalizedRelativePath === ".." || normalizedRelativePath.includes("\0")) throw new Error("Package projection target escapes its parent");
+  const anchorStat = statSync(realAnchor);
+  const canonicalParentIdentity = `${anchorStat.dev}:${anchorStat.ino}:${realAnchor}`;
+  const filesystemCaseMode: CanonicalProjectionTargetV1["filesystemCaseMode"] = process.platform === "darwin" || process.platform === "win32" ? "insensitive" : "sensitive";
+  const identity = { canonicalParentIdentity, normalizedRelativePath, filesystemCaseMode, materializationMode: "atomic_directory" as const, managedObjectKind: kind };
+  return Object.freeze({ schema: "CanonicalProjectionTargetV1" as const, ...identity, canonicalTargetId: digest(canonicalJson(identity) ?? "") });
+};
+
+/** Repeat all identity checks at the mutation boundary. */
+export const verifyCanonicalProjectionTarget = (targetPath: string, target: CanonicalProjectionTargetV1): void => {
+  const identityParts = target.canonicalParentIdentity.split(":");
+  const anchorPath = identityParts.slice(2).join(":");
+  if (anchorPath.length === 0 || !existsSync(anchorPath)) throw new Error("Package projection target parent disappeared");
+  const anchorStat = statSync(realpathSync(anchorPath));
+  if (`${anchorStat.dev}:${anchorStat.ino}:${realpathSync(anchorPath)}` !== target.canonicalParentIdentity) throw new Error("Package projection target parent was replaced");
+  const expectedPath = join(anchorPath, target.normalizedRelativePath.split("/").join(sep));
+  if (existsSync(targetPath) && existsSync(expectedPath) && realpathSync(targetPath) !== realpathSync(expectedPath)) throw new Error("Package projection target identity changed");
+  let cursor = dirname(normalize(targetPath));
+  const anchorReal = realpathSync(anchorPath);
+  while (existsSync(cursor)) {
+    const entry = lstatSync(cursor);
+    if (entry.isSymbolicLink()) throw new Error("Package projection target parent contains a symlink");
+    if (realpathSync(cursor) === anchorReal) break;
+    const parent = dirname(cursor);
+    if (parent === cursor || !existsSync(parent)) break;
+    cursor = parent;
+  }
+  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) throw new Error("Package projection target is a symlink");
+  if (target.filesystemCaseMode === "insensitive") {
+    const parent = dirname(targetPath);
+    const wanted = targetPath.split(sep).at(-1) ?? "";
+    if (existsSync(parent)) {
+      const actual = readdirSync(parent).find((entry) => entry.toLocaleLowerCase() === wanted.toLocaleLowerCase());
+      if (actual !== undefined && actual !== wanted) throw new Error("Package projection target case spelling changed");
+    }
+  }
+};
+
+const ownershipMarkerName = ".enclavis-connect-ownership.json";
+const ownershipMarkerPath = (root: string): string => join(root, ownershipMarkerName);
+const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify(intent)}\n`, "utf8");
+const markerIntent = (root: string): ProjectionIntentV1 | undefined => {
+  try {
+    const parsed = JSON.parse(readFileSync(ownershipMarkerPath(root), "utf8")) as ProjectionIntentV1;
+    if (parsed?.schema !== "ProjectionIntentV1" || typeof parsed.effectIdentity !== "string" || parsed.canonicalTarget?.schema !== "CanonicalProjectionTargetV1") return undefined;
+    return parsed;
+  } catch { return undefined; }
+};
+
 /** Internal constructor used by Packages only; it never crosses a public decoder. */
 export const sealPackageProjectionCommand = (input: Omit<SealedPackageProjectionCommandV1, typeof projectionBrand>): SealedPackageProjectionCommandV1 =>
   // SAFETY: this constructor is the only writer of the private brand; callers
@@ -120,6 +218,8 @@ export interface PreparedPackageProjectionV1 {
   readonly files: readonly { readonly path: string; readonly bytes: Buffer }[];
   readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer }[];
   readonly targetRoot: string;
+  readonly canonicalTarget?: CanonicalProjectionTargetV1;
+  readonly intent?: ProjectionIntentV1;
 }
 
 export interface PackageProjectionSnapshotFileV1 {
@@ -191,15 +291,23 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         return { path: file.path, bytes: file.bytes };
       });
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot);
       const before = readTree(targetRoot);
       const beforeDigest = digestFiles(before);
       const afterDigest = digestFiles(files);
-      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest, rollbackDigest: beforeDigest };
-      return { receipt, files, beforeFiles: before, targetRoot };
+      const effectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
+      const existingMarker = markerIntent(targetRoot);
+      if (before.length !== 0 && existingMarker === undefined) throw new Error("Codex native Skill projection conflicts with foreign content");
+      if (existingMarker !== undefined && existingMarker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId) throw new Error("Codex native Skill projection target conflicts");
+      const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState: before.length === 0 ? "absent" : "present", desiredDigest: afterDigest, rollbackReference: beforeDigest, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
+      const projectedFiles = [...files, { path: ownershipMarkerName, bytes: markerBytes(intent) }].sort((a, b) => a.path.localeCompare(b.path));
+      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: beforeDigest };
+      return { receipt, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
     prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles) => {
       const contribution = skillContribution(manifest);
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot);
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
       const expectedFiles = snapshotFiles === undefined ? contribution.files.map((file) => {
@@ -212,13 +320,16 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
         return { path: file.path, bytes: file.bytes };
       });
-      // Fail closed. Never delete or rewrite a directory that no longer is
-      // exactly the contribution Connect projected for this revision.
-      if (beforeDigest !== digestFiles(expectedFiles)) throw new Error("Codex native Skill projection is not the managed Package contribution");
+      // A byte-identical directory without Connect's marker is foreign. The
+      // marker is the ownership proof that makes removal safe.
+      const marker = markerIntent(targetRoot);
+      const nativeFiles = beforeFiles.filter((file) => file.path !== ownershipMarkerName);
+      if (marker === undefined || marker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId || marker.desiredDigest !== digestFiles(expectedFiles) || digestFiles(nativeFiles) !== digestFiles(expectedFiles)) throw new Error("Codex native Skill projection is not the managed Package contribution");
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles([]), rollbackDigest: beforeDigest };
-      return { operation: "remove", receipt, files: [], beforeFiles, targetRoot };
+      return { operation: "remove", receipt, files: [], beforeFiles, targetRoot, canonicalTarget, intent: marker };
     },
     apply: async (prepared) => {
+      if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       if (prepared.operation === "remove") {
         if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed during removal");
         const backup = `${prepared.targetRoot}.remove-${process.pid}-${Date.now()}`;
@@ -235,6 +346,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       }
       const parent = dirname(prepared.targetRoot);
       mkdirSync(parent, { recursive: true, mode: 0o700 });
+      if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
       const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
       const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
       try {

@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { PackageDesiredStateV1, PackageManifestV1, PackageSummaryV1 } from "../../contracts/types.js";
-import type { PackageProjectionReceiptV1 } from "../agents/package-projection.js";
+import type { CanonicalProjectionTargetV1, PackageProjectionReceiptV1 } from "../agents/package-projection.js";
 
 export type PackageInstallationStateV1 = PackageSummaryV1["lifecycleState"];
 
@@ -39,6 +39,13 @@ export interface PackageProjectionIntentV1 {
   readonly desiredState: "present" | "absent";
   readonly expectedDigest: string;
   readonly inspectionState: PackageProjectionInspectionStateV1;
+  readonly canonicalTarget: CanonicalProjectionTargetV1;
+  readonly effectIdentity: string;
+  readonly preimageDigest: string;
+  readonly preimageState: "absent" | "present";
+  readonly desiredDigest: string;
+  readonly rollbackReference: string;
+  readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
 }
 
 interface RawRevision { package_id: string; revision: number; manifest_json: string; root_sha256: string; source_locator: string; license: string }
@@ -154,7 +161,7 @@ export const settlePackageProjectionReceipt = (db: DatabaseSync, receipt: Pick<P
   if (changes !== 1) throw new Error("Package projection receipt was not in the staged state");
 };
 export const upsertPackageProjectionIntent = (db: DatabaseSync, intent: PackageProjectionIntentV1, at: string): void => {
-  db.prepare("INSERT INTO package_projection_intents (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, target_id, contribution_id) DO UPDATE SET package_id = excluded.package_id, package_revision = excluded.package_revision, installation_generation = excluded.installation_generation, ownership_marker = excluded.ownership_marker, desired_state = excluded.desired_state, expected_digest = excluded.expected_digest, inspection_state = excluded.inspection_state, updated_at = excluded.updated_at").run(intent.installationId, intent.packageId, intent.packageRevision, intent.installationGeneration, intent.targetId, intent.contributionId, intent.ownershipMarker, intent.desiredState, intent.expectedDigest, intent.inspectionState, at);
+  db.prepare("INSERT INTO package_projection_intents (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state, canonical_target_json, effect_identity, preimage_digest, preimage_state, desired_digest, rollback_reference, consumer_generations_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, target_id, contribution_id) DO UPDATE SET package_id = excluded.package_id, package_revision = excluded.package_revision, installation_generation = excluded.installation_generation, ownership_marker = excluded.ownership_marker, desired_state = excluded.desired_state, expected_digest = excluded.expected_digest, inspection_state = excluded.inspection_state, canonical_target_json = excluded.canonical_target_json, effect_identity = excluded.effect_identity, preimage_digest = excluded.preimage_digest, preimage_state = excluded.preimage_state, desired_digest = excluded.desired_digest, rollback_reference = excluded.rollback_reference, consumer_generations_json = excluded.consumer_generations_json, updated_at = excluded.updated_at").run(intent.installationId, intent.packageId, intent.packageRevision, intent.installationGeneration, intent.targetId, intent.contributionId, intent.ownershipMarker, intent.desiredState, intent.expectedDigest, intent.inspectionState, JSON.stringify(intent.canonicalTarget), intent.effectIdentity, intent.preimageDigest, intent.preimageState, intent.desiredDigest, intent.rollbackReference, JSON.stringify(intent.consumerAttachmentGenerations), at);
 };
 export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: Pick<PackageProjectionIntentV1, "installationId" | "targetId" | "contributionId">, state: PackageProjectionInspectionStateV1, at: string): void => {
   const changes = db.prepare("UPDATE package_projection_intents SET inspection_state = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ?").run(state, at, key.installationId, key.targetId, key.contributionId).changes;
@@ -162,14 +169,18 @@ export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: P
 };
 export const listPackageProjectionIntents = (db: DatabaseSync, installationId: string): readonly PackageProjectionIntentV1[] => {
   // SAFETY: SQLite returns only named columns from the STRICT intent table.
-  const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state FROM package_projection_intents WHERE installation_id = ? ORDER BY target_id, contribution_id").all(installationId) as Array<Record<string, SQLOutputValue>>;
+  const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state, canonical_target_json, effect_identity, preimage_digest, preimage_state, desired_digest, rollback_reference, consumer_generations_json FROM package_projection_intents WHERE installation_id = ? ORDER BY target_id, contribution_id").all(installationId) as Array<Record<string, SQLOutputValue>>;
   return rows.map((row) => {
     const state = String(row.inspection_state);
     const desired = String(row.desired_state);
     if (desired !== "present" && desired !== "absent") throw new Error("Stored Package desired projection state is invalid");
     if (state !== "not_applied" && state !== "settled_exact" && state !== "conflict") throw new Error("Stored Package inspection state is invalid");
     // SAFETY: the closed membership checks immediately above prove both unions.
-    return { installationId: requiredText(row.installation_id), packageId: requiredText(row.package_id), packageRevision: requiredPositiveInteger(row.package_revision), installationGeneration: requiredPositiveInteger(row.installation_generation), targetId: requiredText(row.target_id), contributionId: requiredText(row.contribution_id), ownershipMarker: requiredText(row.ownership_marker), desiredState: desired as "present" | "absent", expectedDigest: requiredText(row.expected_digest), inspectionState: state as PackageProjectionInspectionStateV1 };
+    const canonicalTarget = JSON.parse(requiredText(row.canonical_target_json)) as CanonicalProjectionTargetV1;
+    const preimageState = String(row.preimage_state);
+    if (preimageState !== "absent" && preimageState !== "present") throw new Error("Stored Package preimage state is invalid");
+    const consumers = JSON.parse(requiredText(row.consumer_generations_json)) as readonly { readonly attachmentId: string; readonly generation: number }[];
+    return { installationId: requiredText(row.installation_id), packageId: requiredText(row.package_id), packageRevision: requiredPositiveInteger(row.package_revision), installationGeneration: requiredPositiveInteger(row.installation_generation), targetId: requiredText(row.target_id), contributionId: requiredText(row.contribution_id), ownershipMarker: requiredText(row.ownership_marker), desiredState: desired as "present" | "absent", expectedDigest: requiredText(row.expected_digest), inspectionState: state as PackageProjectionInspectionStateV1, canonicalTarget, effectIdentity: requiredText(row.effect_identity), preimageDigest: requiredText(row.preimage_digest), preimageState: preimageState as "absent" | "present", desiredDigest: requiredText(row.desired_digest), rollbackReference: requiredText(row.rollback_reference), consumerAttachmentGenerations: consumers };
   });
 };
 export const listPackageProjectionReceipts = (db: DatabaseSync, installationId: string): readonly PackageProjectionReceiptV1[] => {

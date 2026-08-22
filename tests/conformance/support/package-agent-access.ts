@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { AgentAccess } from "../../../packages/connect/src/agent-access/index.js";
-import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, packageReceiptDigest, sealPackageProjectionPlan, type PackageProjectionEffectV1, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1 } from "../../../packages/connect/src/internal/agents/package-projection.js";
+import { canonicalProjectionTarget, isSealedPackageAuthorization, isSealedPackageProjectionCommand, packageReceiptDigest, sealPackageProjectionPlan, type PackageProjectionEffectV1, type PackageProjectionReceiptV1, type ProjectionIntentV1, type SealedPackageProjectionCommandV1 } from "../../../packages/connect/src/internal/agents/package-projection.js";
 import type { AgentSnapshotV1, AgentQueryV1, OwnerConfirmationV1 } from "../../../packages/connect/src/contracts/types.js";
 import type { SealedPackageAuthorizationV1 } from "../../../packages/connect/src/internal/agents/package-projection.js";
 
@@ -17,9 +17,10 @@ export const createProjectionOnlyAgentAccess = (effect: PackageProjectionEffectV
     }
     const prepared = command.desiredState === "disabled" ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles) : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles);
     if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
-    const planDigest = createHash("sha256").update(JSON.stringify({ planId, command, receipt: prepared.receipt })).digest("hex");
+    const intent: ProjectionIntentV1 | undefined = prepared.intent ?? { schema: "ProjectionIntentV1", effectIdentity: createHash("sha256").update(JSON.stringify(prepared.receipt)).digest("hex"), canonicalTarget: prepared.canonicalTarget ?? canonicalProjectionTarget(prepared.targetRoot), preimageDigest: prepared.receipt.beforeDigest, preimageState: "present", desiredDigest: prepared.receipt.afterDigest, rollbackReference: prepared.receipt.rollbackDigest, consumerAttachmentGenerations: [{ attachmentId: prepared.receipt.attachmentId, generation: prepared.receipt.attachmentGeneration }] };
+    const planDigest = createHash("sha256").update(JSON.stringify({ planId, command, receipt: prepared.receipt, intent })).digest("hex");
     plans.set(planId, { command, prepared, digest: planDigest });
-    return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt: prepared.receipt });
+    return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt: prepared.receipt, intent });
   };
   const apply = async (planId: string, authorization: import("../../../packages/connect/src/internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1> => {
     if (!isSealedPackageAuthorization(authorization)) throw new Error("invalid authorization");

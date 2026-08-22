@@ -69,6 +69,20 @@ describe("C2 Package and native projection foundation", () => {
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.146.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
   });
 
+  it("refuses foreign byte-identical content and parent symlink targets", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-integrity-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "source"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Same bytes\n");
+    const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///integrity", packageId: "integrity.example", license: "MIT" });
+    const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
+    const effect = createCodexPackageProjectionEffect({ installation, home: join(root, "codex"), attachmentGeneration: 1 });
+    const target = join(root, "codex", "skills", "skill-source"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "SKILL.md"), "# Same bytes\n");
+    await expect(effect.prepare(manifest, "foreign", 1)).rejects.toThrow(/foreign content/);
+    rmSync(join(root, "codex"), { recursive: true, force: true });
+    const realSkills = join(root, "real-skills"); mkdirSync(realSkills, { recursive: true }); mkdirSync(join(root, "codex")); symlinkSync(realSkills, join(root, "codex", "skills"));
+    const symlinkPrepared = await effect.prepare(manifest, "symlink", 1);
+    await expect(effect.apply(symlinkPrepared)).rejects.toThrow(/symlink/);
+  });
+
   it("claims Claude Code's documented personal Skills leaf only in its proved version range", () => {
     const installation = { agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json", supported: true };
     const leaf = createClaudeNativeSkillsLeaf(installation, "/tmp/claude");

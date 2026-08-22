@@ -479,8 +479,8 @@ export const createLocalAgentAccess = ({
       if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
       const receipt = prepared.receipt;
       if (command.intentDigest !== undefined && command.intentDigest !== digest(JSON.stringify({ packageId: receipt.packageId, packageRevision: receipt.packageRevision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, beforeDigest: receipt.beforeDigest, afterDigest: receipt.afterDigest, rollbackDigest: receipt.rollbackDigest }))) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });
-      const planDigest = digest(JSON.stringify({ planId, command, receipt }));
-      const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt });
+      const planDigest = digest(JSON.stringify({ planId, command, receipt, intent: prepared.intent }));
+      const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt, intent: prepared.intent });
       pendingPackageProjections.set(planId, { command, effect, prepared, plan });
       return plan;
     } catch {
