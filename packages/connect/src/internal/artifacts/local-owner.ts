@@ -85,7 +85,7 @@ export const createArtifactStore = (database: DatabaseSync, root: string): Artif
     remove: (artifactId, at) => {
       const requested = byId(artifactId);
       const current = requested === undefined ? undefined : latest(requested.lineage_id);
-      if (!current || current.lifecycle_state !== "available") return false;
+      if (!current || current.artifact_id !== artifactId || current.lifecycle_state !== "available") return false;
       // Deletion is a new immutable lineage version. The prior content row is
       // deliberately retained for invocation replay and explicit history; all
       // current readers resolve the new content-free version first.

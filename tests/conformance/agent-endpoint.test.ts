@@ -255,6 +255,11 @@ describe("the endpoint an agent talks to", () => {
     expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
     expect(await (await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).text()).toBe("second version");
 
+    // Only the current lineage version has authority to mutate its current
+    // state; a historical replay reference must not delete its replacement.
+    expect(connect.artifacts.remove(first.artifactId, new Date().toISOString())).toBe(false);
+    expect(connect.artifacts.readCurrent(first.artifactId)?.artifactId).toBe(second.artifactId);
+
     const deleted = await askMcp(4, "artifact_delete", { artifactId: second.artifactId });
     expect(deleted.result.structuredContent).toEqual({ artifactId: second.artifactId, tombstoned: true });
     expect((await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
