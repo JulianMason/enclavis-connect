@@ -28,10 +28,11 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 // C3 foundation probe only. It deliberately reuses the same packaged Desktop
 // lifecycle as C2, but does not turn its output into a C3-LIVE claim.
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
+const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
-const exerciseAgents = exerciseOpenCode || exercisePi || exerciseHermes;
+const exerciseAgents = exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
@@ -107,7 +108,7 @@ if (!providerAddress || typeof providerAddress === "string") throw new Error("OA
 const origin = `http://127.0.0.1:${providerAddress.port}`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -211,6 +212,23 @@ const hermesHumanCommand = async () => {
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("Hermes would not start its human-style model session")));
     child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  });
+};
+const openClawHumanCommand = async () => {
+  const grant = JSON.parse((await control("/v1/control/grants?agent=openclaw", "POST")).body);
+  return new Promise((resolve, reject) => {
+    let output = ""; let errors = ""; let settled = false;
+    const child = spawn("openclaw", ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-human-proof", "--message", "A user asks: what is 17 plus 25? Reply with only the number.", "--model", `enclavis-connect/${localModelName}`], {
+      cwd: staging,
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_TOKEN: grant.token },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
+    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("OpenClaw did not finish its human-style model session within three minutes")); }, 180_000);
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
+    child.once("error", () => finish(reject, new Error("OpenClaw would not start its human-style model session")));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -351,6 +369,11 @@ try {
     const humanSession = await hermesHumanCommand();
     if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
   }
+  if (exerciseOpenClaw) {
+    await attach("openclaw", "OpenClaw");
+    const humanSession = await openClawHumanCommand();
+    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
+  }
   if (exercisePiCatalogue) {
     if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
     const target = catalogueTargetFor(directSource.label);
@@ -423,7 +446,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {

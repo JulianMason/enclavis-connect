@@ -123,7 +123,11 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
       ? `Use the attached Enclavis Connect MCP tool to invoke this exact JSON now: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.`
       : "Reply with the single word ok.";
-    const child = spawn(request.installation.binaryPath, ["agent", "--local", "--json", "--message", prompt, "--model", `${ownName}/${request.surface.modelKey}`], { cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: dirname(request.installation.configPath), OPENCLAW_CONFIG_PATH: request.installation.configPath, [connectTokenEnvName]: request.grantToken } });
+    // OpenClaw intentionally requires a session target even for `--local`.
+    // This named, bounded canary session lives in the disposable state dir and
+    // lets the adapter prove the actual provider route without touching a
+    // user's ordinary conversation history.
+    const child = spawn(request.installation.binaryPath, ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-canary", "--message", prompt, "--model", `${ownName}/${request.surface.modelKey}`], { cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: dirname(request.installation.configPath), OPENCLAW_CONFIG_PATH: request.installation.configPath, [connectTokenEnvName]: request.grantToken } });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
