@@ -13,18 +13,24 @@ describe("Claude-style plugin decomposition", () => {
     expect(result.status).toBe("ready");
     if (result.status !== "ready") throw new Error("expected decomposed Package");
     expect(result.manifest.contributions.map((entry) => entry.kind)).toEqual(["skill", "connection_recipe"]);
+    expect(result.unsupported).toEqual([]);
     expect(result.manifest.contributions[1]).toMatchObject({ source: "https://mcp.example.test/mcp", protocol: "mcp" });
     expect(JSON.stringify(result.manifest)).not.toContain("token");
   });
 
-  it("rejects hooks, daemons, and UI visibly without importing or running them", () => {
+  it("keeps portable contributions while reporting hooks, daemons, and UI visibly", () => {
     const result = normalizeClaudePlugin(plugin({ extensions: [], unsupported: [{ kind: "hook", id: "postinstall" }, { kind: "daemon", id: "watcher" }, { kind: "ui", id: "panel" }] }));
-    expect(result).toEqual({ status: "rejected", unsupported: [{ kind: "hook", id: "postinstall" }, { kind: "daemon", id: "watcher" }, { kind: "ui", id: "panel" }] });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") throw new Error("expected supported contributions");
+    expect(result.unsupported).toEqual([{ kind: "hook", id: "postinstall" }, { kind: "daemon", id: "watcher" }, { kind: "ui", id: "panel" }]);
+    expect(result.manifest.contributions.map((entry) => entry.kind)).toEqual(["skill", "connection_recipe"]);
   });
 
   it("rejects an extension outside the certified Claude leaf", () => {
     const result = normalizeClaudePlugin(plugin({ extensions: [{ id: "commands", agentId: "claude-code", agentVersion: "3.0.0", files: [] }] }));
-    expect(result).toEqual({ status: "rejected", unsupported: [{ kind: "extension", id: "commands" }] });
+    expect(result.status).toBe("ready");
+    if (result.status !== "ready") throw new Error("expected supported contributions");
+    expect(result.unsupported).toEqual([{ kind: "extension", id: "commands" }]);
   });
 
   it("reads a bounded local plugin directory without executing unsupported surfaces", () => {
@@ -34,10 +40,35 @@ describe("Claude-style plugin decomposition", () => {
       writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", description: "Example", license: "MIT" }));
       writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n"); writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } }));
       const imported = readClaudePluginDirectory(root);
-      expect(imported.skill.files[0]?.path).toBe(join(root, "skills", "example", "SKILL.md"));
+      expect(imported.skill.files[0]?.path).toBe("SKILL.md");
       expect(imported.mcpServers).toEqual([{ id: "docs", source: "https://mcp.example.test/mcp" }]);
       expect(imported.unsupported).toEqual([{ kind: "hook", id: "hooks" }]);
-      expect(normalizeClaudePlugin(imported).status).toBe("rejected");
+      const normalized = normalizeClaudePlugin(imported);
+      expect(normalized.status).toBe("ready");
+      if (normalized.status !== "ready") throw new Error("expected supported contributions");
+      expect(normalized.unsupported).toEqual([{ kind: "hook", id: "hooks" }]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("rejects a plugin with multiple Skills instead of selecting one", () => {
+    const root = mkdtempSync(join(tmpdir(), "claude-plugin-multi-"));
+    try {
+      mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "one"), { recursive: true }); mkdirSync(join(root, "skills", "two"), { recursive: true });
+      writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" }));
+      writeFileSync(join(root, "skills", "one", "SKILL.md"), "# One\n"); writeFileSync(join(root, "skills", "two", "SKILL.md"), "# Two\n");
+      expect(() => readClaudePluginDirectory(root)).toThrow("multiple Skills");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("reports invalid or non-HTTPS MCP entries without importing them", () => {
+    const root = mkdtempSync(join(tmpdir(), "claude-plugin-mcp-"));
+    try {
+      mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "example"), { recursive: true });
+      writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" })); writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n");
+      writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: "run-local" }, remote: { url: "http://example.test" } } }));
+      const imported = readClaudePluginDirectory(root);
+      expect(imported.mcpServers).toEqual([]);
+      expect(imported.unsupported).toEqual([{ kind: "daemon", id: "mcp:local" }, { kind: "daemon", id: "mcp:remote" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
