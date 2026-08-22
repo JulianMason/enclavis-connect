@@ -9,7 +9,8 @@ import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/conne
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "droid-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
-const fixture = (): { root: string; settings: string; mcp: string; installation: AgentInstallationV1 } => {
+interface DroidFixture { readonly root: string; readonly settings: string; readonly mcp: string; readonly installation: AgentInstallationV1 }
+const fixture = (): DroidFixture => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-droid-adapter-")); roots.push(root);
   const settings = join(root, "settings.json"); const mcp = join(root, "mcp.json");
   return { root, settings, mcp, installation: { agentId: "droid", displayName: "Droid", binaryPath: "/usr/local/bin/droid", binaryVersion: "0.36.0", configPath: settings, supported: true } };

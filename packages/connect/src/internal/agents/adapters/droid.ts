@@ -26,31 +26,38 @@ interface DroidSettings extends JsonRecord { customModels?: JsonValue[]; model?:
 interface DroidMcp extends JsonRecord { mcpServers?: JsonRecord }
 interface DroidSource { readonly settings?: string; readonly mcp?: string }
 
-const isRecord = (value: unknown): value is JsonRecord => Object.prototype.toString.call(value) === "[object Object]";
-const isJson = (value: unknown): value is JsonValue => value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean" || (Array.isArray(value) ? value.every(isJson) : isRecord(value) && Object.values(value).every((entry) => entry === undefined || isJson(entry)));
-const parse = (source: string | undefined): JsonValue | undefined => { try { return source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as JsonValue; } catch { return undefined; } };
+const isString = (value: JsonValue | undefined): value is string => Object.prototype.toString.call(value) === "[object String]";
+const isRecord = (value: JsonValue | undefined): value is JsonRecord => Object.prototype.toString.call(value) === "[object Object]";
+const parse = (source: string | undefined): JsonValue | undefined => {
+  try {
+    if (source === undefined || source.trim().length === 0) return {};
+    // SAFETY: JSON.parse returns only JSON primitives, arrays, and records; the
+    // recursive JsonValue domain is exactly that closed representation.
+    return JSON.parse(source) as JsonValue;
+  } catch { return undefined; }
+};
 const parseSource = (source: string | undefined): DroidSource => {
   const value = parse(source);
   if (!isRecord(value)) return {};
-  return { settings: typeof value.settings === "string" ? value.settings : undefined, mcp: typeof value.mcp === "string" ? value.mcp : undefined };
+  return { settings: isString(value.settings) ? value.settings : undefined, mcp: isString(value.mcp) ? value.mcp : undefined };
 };
 const sourceBytes = (value: DroidSource): string => `${JSON.stringify({ settings: value.settings ?? null, mcp: value.mcp ?? null }, null, 2)}\n`;
 const pretty = (value: JsonRecord, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
-const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-const asModels = (value: JsonValue | undefined): JsonValue[] | undefined => value === undefined ? [] : Array.isArray(value) && value.every(isJson) ? value : undefined;
-const modelShape = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): value is DroidModel => {
-  if (!isRecord(value) || value.displayName !== ownName || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || typeof value.model !== "string" || typeof value.baseUrl !== "string") return false;
+const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return isString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+const asModels = (value: JsonValue | undefined): JsonValue[] | undefined => value === undefined ? [] : Array.isArray(value) ? value : undefined;
+const modelContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): value is DroidModel => {
+  if (!isRecord(value) || value.displayName !== ownName || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || !isString(value.model) || !isString(value.baseUrl)) return false;
   return surface === undefined || (value.model === surface.modelKey && value.baseUrl === `${surface.modelOrigin}/v1`);
 };
 const ownedModel = (value: JsonValue | undefined): DroidModel | undefined => {
-  if (!modelShape(value) || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl)) return undefined;
+  if (!modelContract(value) || !isString(value.baseUrl) || !addressOnThisMachine(value.baseUrl)) return undefined;
   return value;
 };
-const mcpShape = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): boolean => {
-  if (!isRecord(value) || value.type !== "http" || value.disabled !== false || value.headers === undefined || !isRecord(value.headers) || value.headers.Authorization !== bearer || typeof value.url !== "string") return false;
+const mcpContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): boolean => {
+  if (!isRecord(value) || value.type !== "http" || value.disabled !== false || value.headers === undefined || !isRecord(value.headers) || value.headers.Authorization !== bearer || !isString(value.url)) return false;
   return surface === undefined || value.url === surface.toolUrl;
 };
-const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && mcpShape(value) && typeof value.url === "string" && addressOnThisMachine(value.url);
+const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && mcpContract(value) && isString(value.url) && addressOnThisMachine(value.url);
 
 /**
  * Droid's documented user-level surfaces are intentionally separate files:
@@ -83,9 +90,9 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     const models = asModels(settings.customModels); const servers = mcp.mcpServers === undefined ? {} : (isRecord(mcp.mcpServers) ? mcp.mcpServers : undefined);
     if (models === undefined || servers === undefined) return undefined;
     const existingModel = models.find((entry) => isRecord(entry) && entry.displayName === ownName);
-    if (existingModel !== undefined && !modelShape(existingModel, surface)) return undefined;
+    if (existingModel !== undefined && !modelContract(existingModel, surface)) return undefined;
     const existingServer = servers[ownServer];
-    if (existingServer !== undefined && (surface.toolUrl === undefined || !mcpShape(existingServer, surface))) return undefined;
+    if (existingServer !== undefined && (surface.toolUrl === undefined || !mcpContract(existingServer, surface))) return undefined;
     const model: DroidModel = { model: surface.modelKey, displayName: ownName, baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, provider: "generic-chat-completion-api" };
     const nextModels = existingModel === undefined ? [...models, model] : models.map((entry) => entry === existingModel ? model : entry);
     const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
