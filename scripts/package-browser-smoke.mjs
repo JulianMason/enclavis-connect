@@ -50,7 +50,7 @@ modelServer.on("request", (request) => {
   request.on("end", () => {
     try {
       const value = JSON.parse(body);
-      modelRequestMetadata.push({ path: request.url, top_level_keys: Object.keys(value).sort(), content_blocks: Array.isArray(value.messages) ? value.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((block) => Object.prototype.toString.call(block) === "[object Object]" && Object.prototype.toString.call(block.type) === "[object String]" ? String(block.type) : "unknown") : []) : [] });
+      modelRequestMetadata.push({ path: request.url, top_level_keys: Object.keys(value).sort(), tool_names: Array.isArray(value.tools) ? value.tools.map((tool) => tool?.function?.name ?? tool?.name ?? "unknown") : [], content_blocks: Array.isArray(value.messages) ? value.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((block) => Object.prototype.toString.call(block) === "[object Object]" && Object.prototype.toString.call(block.type) === "[object String]" ? String(block.type) : "unknown") : []) : [] });
     } catch { modelRequestMetadata.push({ path: request.url, top_level_keys: [], content_blocks: ["invalid_json"] }); }
   });
 });
@@ -78,17 +78,29 @@ try {
   const port = modelServer.address().port;
   await postModel(port);
   const attachAgent = async (agentId) => {
+    const requestStart = modelRequestMetadata.length;
     await waitForUi(evaluate, `document.querySelector('button[data-agent-id=${agentId}][data-agent-action=attach_model]') !== null`, `${agentId} agent list`);
     await evaluate(`document.querySelector('button[data-agent-id=${agentId}][data-agent-action=attach_model]').click()`);
     await waitForUi(evaluate, "document.getElementById('agent-plan').hidden === false", `${agentId} agent plan`);
     await evaluate("document.getElementById('agent-approve').click()");
     await waitForUi(evaluate, "document.getElementById('agent-plan').hidden && document.getElementById('agent-message').innerText.includes('connected to your model')", `${agentId} agent approval`, agentId === "claude-code" ? 120 : 60);
-    return JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('agent-message').innerText, hidden: document.getElementById('agent-plan').hidden})"));
+    return { ...JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('agent-message').innerText, hidden: document.getElementById('agent-plan').hidden})")), modelRequests: modelRequestMetadata.slice(requestStart) };
   };
   const codexAgentResult = await attachAgent("codex");
   if (!codexAgentResult.text.includes("connected to your model")) throw new Error(`Codex attachment failed: ${codexAgentResult.text}`);
   const claudeAgentResult = await attachAgent("claude-code");
   if (!claudeAgentResult.text.includes("connected to your model")) throw new Error(`Claude attachment failed: ${claudeAgentResult.text}`);
+  const ownerConfigPaths = [join(home, ".codex", "config.toml"), join(home, ".claude", "settings.json")];
+  const ownerConfigSnapshot = ownerConfigPaths.map((path) => ({ path, exists: existsSync(path), bytes: existsSync(path) ? readFileSync(path) : undefined }));
+  const piAgentResult = await attachAgent("pi");
+  if (!piAgentResult.text.includes("connected to your model")) throw new Error(`Pi attachment failed: ${piAgentResult.text}`);
+  const openCodeAgentResult = await attachAgent("opencode");
+  if (!openCodeAgentResult.text.includes("connected to your model")) throw new Error(`OpenCode attachment failed: ${openCodeAgentResult.text}`);
+  for (const before of ownerConfigSnapshot) {
+    const afterExists = existsSync(before.path);
+    const afterBytes = afterExists ? readFileSync(before.path) : undefined;
+    if (before.exists !== afterExists || (before.bytes !== undefined && !before.bytes.equals(afterBytes))) throw new Error(`Codex/Claude config changed while attaching Pi/OpenCode: ${before.path}`);
+  }
   const setClaudePackage = `(() => { const set = (id, value) => { const element = document.getElementById(id); element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); }; document.getElementById('package-source-kind').value = 'claude_plugin_directory'; document.getElementById('package-source-kind').dispatchEvent(new Event('change', { bubbles: true })); set('package-root', ${JSON.stringify(claudePlugin)}); set('package-label', 'Browser Claude Plugin'); set('package-license', 'MIT'); set('package-state', 'enabled'); document.getElementById('package-review').click(); })()`;
   await evaluate(setClaudePackage);
   await waitForUi(evaluate, "document.getElementById('package-plan').hidden === false", "Claude Package review");
@@ -123,7 +135,7 @@ try {
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
   if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
-  proof.journey = { browser_ticket_redeemed: true, agents: { codex: codexAgentResult.text, claude: claudeAgentResult.text }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
+  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {
