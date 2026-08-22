@@ -4,17 +4,13 @@ import { normalizeSseEvents } from "./model-contract.js";
 /**
  * Whether this approved provider needs the explicit Responses-to-chat seam.
  *
- * OpenCode exposes OpenAI-compatible chat completions here. Codex, when it is
- * attached to an Ollama model, sends its MCP catalogue in the Responses
- * dialect (including `additional_tools`); that one envelope must be converted
- * too. Other Ollama Responses clients, including Pi, use the native endpoint
- * and must retain their original wire form.
+ * OpenCode exposes OpenAI-compatible chat completions here. Ollama exposes a
+ * native Responses endpoint, so every Ollama caller must retain that dialect.
  */
 export const needsOpenCodeResponsesChat = (provider: string, path: string, request: Record<string, unknown>): boolean => {
+  void request;
   if (path !== "/v1/responses") return false;
-  if (provider === "opencode") return true;
-  if (provider !== "ollama" || !Array.isArray(request.input)) return false;
-  return request.input.some((item) => typeof item === "object" && item !== null && (item as { type?: unknown }).type === "additional_tools");
+  return provider === "opencode";
 };
 
 const responseContent = (value: unknown): string => {
@@ -84,6 +80,44 @@ const responseToolDeclarations = (asked: Record<string, unknown>): readonly Chat
     else add(candidate);
   }
   return declarations;
+};
+
+export const hasAdditionalTools = (asked: Record<string, unknown>): boolean =>
+  Array.isArray(asked.input) && asked.input.some((item) => typeof item === "object" && item !== null && (item as { type?: unknown }).type === "additional_tools");
+
+/**
+ * Ollama's native Responses route accepts ordinary top-level function tools,
+ * but not Codex's `additional_tools` namespace envelope. Keep the native
+ * Responses turn and only lower that envelope into its equivalent flat tool
+ * declarations. This is intentionally distinct from the OpenCode chat seam.
+ */
+export const lowerOllamaAdditionalTools = (asked: Record<string, unknown>): Record<string, unknown> => {
+  if (!hasAdditionalTools(asked) || !Array.isArray(asked.input)) return asked;
+  const input = asked.input.filter((item) => typeof item !== "object" || item === null || (item as { type?: unknown }).type !== "additional_tools");
+  const tools = responseToolDeclarations(asked).map((tool) => ({ type: "function", name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }), parameters: tool.parameters }));
+  return { ...asked, input, tools };
+};
+
+/** Restore Codex's namespace shape after Ollama emitted a flat native tool call. */
+export const restoreOllamaAdditionalToolNamespaces = (value: Record<string, unknown>, asked: Record<string, unknown>): Record<string, unknown> => {
+  const declarations = new Map(responseToolDeclarations(asked).map((tool) => [tool.name, tool]));
+  const item = (candidate: unknown): unknown => {
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) return candidate;
+    const row = candidate as Record<string, unknown>;
+    if (row.type !== "function_call" || typeof row.name !== "string") return row;
+    const declaration = declarations.get(row.name);
+    return declaration?.namespace === undefined ? row : { ...row, name: declaration.localName, namespace: declaration.namespace };
+  };
+  const response = (candidate: unknown): unknown => {
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) return candidate;
+    const row = candidate as Record<string, unknown>;
+    return Array.isArray(row.output) ? { ...row, output: row.output.map(item) } : row;
+  };
+  return {
+    ...value,
+    ...(value.item === undefined ? {} : { item: item(value.item) }),
+    ...(value.response === undefined ? {} : { response: response(value.response) }),
+  };
 };
 
 /** Convert the bounded C1 Responses conversation into OpenAI chat-completions. */

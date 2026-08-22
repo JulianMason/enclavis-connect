@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -82,6 +82,14 @@ if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAg
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+// The live journey takes an optional path rather than a secret environment
+// value.  This keeps the credential out of process listings, evidence and
+// command transcripts; Desktop carries it once into Connect's credential
+// store, then clears its password field.
+const localModelKeyPath = process.env.C2_LIVE_MODEL_KEY_FILE;
+if (localModelKeyPath !== undefined && !existsSync(localModelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
+const localModelKey = localModelKeyPath === undefined ? undefined : readFileSync(localModelKeyPath, "utf8").trim();
+if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" });
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
@@ -296,6 +304,7 @@ try {
     await observer.cdp.evaluate(`(() => {
       const set = (id, value) => { document.getElementById(id).value = value; };
       set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
+      ${localModelKey === undefined ? "" : `set("model-key", ${JSON.stringify(localModelKey)});`}
       document.getElementById("model-review").click();
     })()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "browser did not render the model review");

@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
@@ -14,6 +14,10 @@ const socket = join(data, "connectd.sock");
 const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const modelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const modelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+const modelKeyPath = process.env.C2_LIVE_MODEL_KEY_FILE;
+if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
+const modelKey = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
+if (modelKey !== undefined && modelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "revision-outage-browser-smoke" });
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
@@ -118,6 +122,7 @@ try {
   await observer.cdp.evaluate(`(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)});
+    ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`}
     document.getElementById("model-review").click();
   })()`);
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");

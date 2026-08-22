@@ -53,7 +53,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -209,6 +209,33 @@ describe("the connections panel", () => {
   });
 
   const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-2", planDigest: "b".repeat(64), changeSummary: { redactedChanges: ["disconnect Ollama", "remove its API key from the macOS credential store"] } };
+
+  it("carries the optional model API key through the one reviewed change", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#model-provider")!.value = "opencode-zen";
+    nodes.get("#model-endpoint")!.value = "https://opencode.ai/zen/v1";
+    nodes.get("#model-name")!.value = "x-preview-f-free";
+    nodes.get("#model-key")!.value = "owner-key";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    nodes.get("#add-model")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({
+      command: {
+        kind: "add_model", provider: "opencode-zen", endpoint: "https://opencode.ai/zen/v1", label: "x-preview-f-free", credential: { kind: "api_key", value: "owner-key" },
+      },
+    });
+    expect(nodes.get("#model-key")!.value).toBe("");
+  });
 
   const opened = async (apply: () => Promise<unknown>) => {
     const { nodes, document } = page();

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
@@ -14,7 +15,7 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToResponses, needsOpenCodeResponsesChat, responsesToChat } from "./opencode-responses-compat.js";
+import { chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, needsOpenCodeResponsesChat, responsesToChat, restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 /**
@@ -111,6 +112,50 @@ const createRefusalWatch = () => {
       tail = text.slice(-64);
     },
     refused: (): boolean => refused,
+  };
+};
+
+/**
+ * Reframe complete native Responses SSE records without buffering a turn.
+ * Ollama emits a flat function name after Connect lowers Codex's namespace
+ * envelope. Codex must receive the namespace it declared, or it cannot route
+ * the returned call to its MCP client. Only JSON `data:` records are changed;
+ * malformed records and terminal markers remain the upstream's own bytes.
+ */
+const createOllamaNamespaceRewriter = (asked: Record<string, unknown>) => {
+  const decoder = new StringDecoder("utf8");
+  let pending = "";
+  const rewrite = (record: string): string => {
+    const lines = record.split("\n");
+    const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, ""));
+    if (data.length === 0) return record;
+    try {
+      const parsed = JSON.parse(data.join("\n")) as unknown;
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return record;
+      const mapped = JSON.stringify(restoreOllamaAdditionalToolNamespaces(parsed as Record<string, unknown>, asked));
+      const next: string[] = [];
+      let replaced = false;
+      for (const line of lines) {
+        if (!line.startsWith("data:")) next.push(line);
+        else if (!replaced) { next.push(`data: ${mapped}`); replaced = true; }
+      }
+      return next.join("\n");
+    } catch { return record; }
+  };
+  const drain = (final: boolean): Buffer => {
+    const chunks: string[] = [];
+    for (;;) {
+      const boundary = pending.indexOf("\n\n");
+      if (boundary < 0) break;
+      chunks.push(`${rewrite(pending.slice(0, boundary))}\n\n`);
+      pending = pending.slice(boundary + 2);
+    }
+    if (final && pending.length > 0) { chunks.push(rewrite(pending)); pending = ""; }
+    return Buffer.from(chunks.join(""), "utf8");
+  };
+  return {
+    push: (bytes: Buffer): Buffer => { pending += decoder.write(bytes); return drain(false); },
+    finish: (): Buffer => { pending += decoder.end(); return drain(true); },
   };
 };
 
@@ -566,7 +611,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createRefusalWatch>): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createRefusalWatch>, rewrite?: ReturnType<typeof createOllamaNamespaceRewriter>): Promise<number | undefined> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -578,9 +623,23 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           given = status;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
-        chunk: (bytes) => { watch.read(bytes); return response.write(bytes); },
+        chunk: (bytes) => {
+          const outgoing = rewrite === undefined ? bytes : rewrite.push(bytes);
+          // A partial SSE record is intentionally held until its delimiter
+          // arrives. That consumes no downstream capacity, so it must not
+          // tell the upstream to pause waiting for a drain event that cannot
+          // happen before this very record is completed.
+          if (outgoing.byteLength === 0) return true;
+          watch.read(outgoing);
+          return response.write(outgoing);
+        },
         drain: () => waitForRoom(response),
       });
+      const final = rewrite?.finish();
+      if (final !== undefined && final.byteLength > 0) {
+        watch.read(final);
+        if (!response.write(final)) await waitForRoom(response);
+      }
       response.end();
       return given;
     } catch (error) {
@@ -712,11 +771,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
         const compatibility = needsOpenCodeResponsesChat(connection.provider, path, asked);
+        const upstreamRequest = connection.provider === "ollama" ? lowerOllamaAdditionalTools(asked) : asked;
         const call: UpstreamCallV1 = {
           connection,
           path: compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
-          body: JSON.stringify(compatibility ? responsesToChat(asked) : asked),
+          body: JSON.stringify(compatibility ? responsesToChat(asked) : upstreamRequest),
           carried: carriedFrom(request),
           anthropic: anthropicDialect(path),
         };
@@ -735,7 +795,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           }
           if (asked.stream === true) {
             const watch = createRefusalWatch();
-            const relayed = await relayAnswer(response, call, token, stop, watch);
+            const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaNamespaceRewriter(asked) : undefined;
+            const relayed = await relayAnswer(response, call, token, stop, watch, rewrite);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
             if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) witness?.saw(token, "model", model);

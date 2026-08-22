@@ -339,10 +339,13 @@ describe("the endpoint an agent talks to", () => {
     expect(completed).toContain('"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}');
   });
 
-  it("carries Codex additional_tools through the Ollama Responses seam", async () => {
+  it("lowers Codex additional_tools into Ollama's native Responses tools", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end('data: {"id":"chatcmpl-additional-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-additional-tool","type":"function","function":{"name":"mcp__enclavis_connect__probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+      // The first JSON-RPC record is split across network writes. The relay
+      // must buffer it without applying downstream backpressure to the model.
+      response.write('event: response.output_item.added\ndata: {"type":"response.output_item.added","item":{"type":"function_call","call_id":"call-additional-tool","name":"mcp__enclavis_');
+      setTimeout(() => response.end('connect__probe","arguments":"{}"}}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","call_id":"call-additional-tool","name":"mcp__enclavis_connect__probe","arguments":"{}"}]}}\n\ndata: [DONE]\n\n'), 5);
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin, Date.now, undefined, "ollama");
@@ -364,7 +367,7 @@ describe("the endpoint an agent talks to", () => {
     const body = await response.text();
     const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
 
-    expect(forwarded.tools).toEqual([{ type: "function", function: { name: "mcp__enclavis_connect__probe", parameters: { type: "object", properties: {} } } }]);
+    expect(forwarded.tools).toEqual([{ type: "function", name: "mcp__enclavis_connect__probe", parameters: { type: "object", properties: {} } }]);
     expect(body).toContain('"name":"probe"');
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
