@@ -17,35 +17,53 @@ const provedFrom = [1, 0, 0] as const;
 const provedBelow = [2, 0, 0] as const;
 
 export interface KiloAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
-type JsonObject = Record<string, unknown>;
-const record = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-const parse = (source: string | undefined): JsonObject | undefined => {
-  try { const value = source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as unknown; return record(value) ? value : undefined; }
-  catch { return undefined; }
+type KiloJsonValue = string | number | boolean | null | KiloJsonValue[] | KiloJsonRecord;
+interface KiloJsonRecord { readonly [key: string]: KiloJsonValue | undefined }
+interface KiloConfig extends KiloJsonRecord { model?: string; provider?: KiloJsonRecord; mcp?: KiloJsonRecord; $schema?: string }
+const isString = (value: KiloJsonValue | undefined): value is string => Object.prototype.toString.call(value) === "[object String]";
+const isNumber = (value: KiloJsonValue | undefined): value is number => Object.prototype.toString.call(value) === "[object Number]";
+const isBoolean = (value: KiloJsonValue | undefined): value is boolean => Object.prototype.toString.call(value) === "[object Boolean]";
+const isJsonRecord = (value: KiloJsonValue | undefined): value is KiloJsonRecord => Object.prototype.toString.call(value) === "[object Object]";
+const isJsonValue = (value: KiloJsonValue | undefined): value is KiloJsonValue => {
+  if (value === undefined || value === null || isString(value) || isNumber(value) || isBoolean(value)) return true;
+  if (Array.isArray(value)) return value.every((entry) => isJsonValue(entry));
+  return isJsonRecord(value) && Object.values(value).every((entry) => isJsonValue(entry));
 };
-const pretty = (value: JsonObject, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
-const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-const objectAt = (value: unknown, key: string): JsonObject | undefined => {
-  if (!record(value)) return undefined;
+const isKiloConfig = (value: KiloJsonValue): value is KiloConfig => isJsonRecord(value)
+  && (value.model === undefined || isString(value.model))
+  && (value.provider === undefined || isJsonRecord(value.provider))
+  && (value.mcp === undefined || isJsonRecord(value.mcp));
+const parse = (source: string | undefined): KiloConfig | undefined => {
+  try {
+    if (source === undefined || source.trim().length === 0) return {};
+    // SAFETY: JSON.parse is immediately validated against the recursive Kilo JSON/config contract.
+    const value = JSON.parse(source) as KiloJsonValue;
+    return isJsonValue(value) && isKiloConfig(value) ? value : undefined;
+  } catch { return undefined; }
+};
+const pretty = (value: KiloConfig, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const originAt = (value: string | undefined, origin: string): boolean => { try { return value !== undefined && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+const objectAt = (value: KiloJsonValue | undefined, key: string): KiloJsonRecord | undefined => {
+  if (!isJsonRecord(value)) return undefined;
   const found = value[key];
-  return found === undefined ? {} : record(found) ? found : undefined;
+  return found === undefined ? {} : isJsonRecord(found) ? found : undefined;
 };
-const modelName = (value: unknown): string | undefined => record(value) && typeof value.model === "string" ? value.model : undefined;
+const modelName = (value: KiloConfig | undefined): string | undefined => value?.model;
 
-const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
-  if (!record(value) || value.name !== "Enclavis Connect" || !record(value.options) || value.options.apiKey !== apiKey || value.options.baseURL !== `${surface.modelOrigin}/v1` || !record(value.models)) return false;
+const matchesAttachedProvider = (value: KiloJsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
+  if (!isJsonRecord(value) || value.name !== "Enclavis Connect" || !isJsonRecord(value.options) || value.options.apiKey !== apiKey || value.options.baseURL !== `${surface.modelOrigin}/v1` || !isJsonRecord(value.models)) return false;
   const model = value.models[surface.modelKey];
-  return Object.keys(value.models).length === 1 && record(model) && model.name === surface.modelKey;
+  return Object.keys(value.models).length === 1 && isJsonRecord(model) && model.name === surface.modelKey;
 };
-const ownedProviderShape = (value: unknown): string | undefined => {
-  if (!record(value) || value.name !== "Enclavis Connect" || !record(value.options) || typeof value.options.baseURL !== "string" || !addressOnThisMachine(value.options.baseURL) || !value.options.baseURL.endsWith("/v1") || value.options.apiKey !== apiKey || !record(value.models)) return undefined;
+const ownedProviderModel = (value: KiloJsonValue | undefined): string | undefined => {
+  if (!isJsonRecord(value) || value.name !== "Enclavis Connect" || !isJsonRecord(value.options) || !isString(value.options.baseURL) || !addressOnThisMachine(value.options.baseURL) || !value.options.baseURL.endsWith("/v1") || value.options.apiKey !== apiKey || !isJsonRecord(value.models)) return undefined;
   const names = Object.keys(value.models);
   if (names.length !== 1) return undefined;
   const model = value.models[names[0]];
-  return record(model) && model.name === names[0] ? names[0] : undefined;
+  return isJsonRecord(model) && model.name === names[0] ? names[0] : undefined;
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && value.type === "remote" && value.url === surface.toolUrl && value.oauth === false && value.enabled === true && record(value.headers) && value.headers.Authorization === bearer;
-const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.oauth === false && value.enabled === true && record(value.headers) && value.headers.Authorization === bearer;
+const matchesAttachedMcp = (value: KiloJsonValue | undefined, surface: ConnectSurfaceV1): boolean => isJsonRecord(value) && value.type === "remote" && value.url === surface.toolUrl && value.oauth === false && value.enabled === true && isJsonRecord(value.headers) && value.headers.Authorization === bearer;
+const ownedMcpServer = (value: KiloJsonValue | undefined): boolean => isJsonRecord(value) && value.type === "remote" && isString(value.url) && addressOnThisMachine(value.url) && value.oauth === false && value.enabled === true && isJsonRecord(value.headers) && value.headers.Authorization === bearer;
 
 /**
  * Kilo's documented CLI accepts a JSON config through KILO_CONFIG_CONTENT.
@@ -69,37 +87,49 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
     if (!installation.supported) return undefined;
     const held = parse(source); if (!held) return undefined;
-    const providers = objectAt(held, "provider"); const mcp = objectAt(held, "mcp");
-    if (!providers || !mcp || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface)) || (surface.toolUrl !== undefined && mcp[ownName] !== undefined && !mcpShape(mcp[ownName], surface))) return undefined;
+    const providers = held.provider ?? {}; const mcp = held.mcp ?? {};
+    if (providers[ownName] !== undefined && !matchesAttachedProvider(providers[ownName], surface)) return undefined;
+    if (surface.toolUrl !== undefined && mcp[ownName] !== undefined && !matchesAttachedMcp(mcp[ownName], surface)) return undefined;
     const provider = { name: "Enclavis Connect", options: { apiKey, baseURL: `${surface.modelOrigin}/v1` }, models: { [surface.modelKey]: { name: surface.modelKey, tool_call: true } } };
-    const next: JsonObject = { ...held, $schema: typeof held.$schema === "string" ? held.$schema : schema, model: `${ownName}/${surface.modelKey}`, provider: { ...providers, [ownName]: provider }, ...(surface.toolUrl === undefined ? {} : { mcp: { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, enabled: true, oauth: false, headers: { Authorization: bearer } } } }) };
+    const next: KiloConfig = { ...held, $schema: isString(held.$schema) ? held.$schema : schema, model: `${ownName}/${surface.modelKey}`, provider: { ...providers, [ownName]: provider } };
+    if (surface.toolUrl !== undefined) next.mcp = { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, enabled: true, oauth: false, headers: { Authorization: bearer } } };
     return { bytes: pretty(next, source), redactedChanges: ["Adds Kilo's Enclavis Connect OpenAI-compatible model provider.", ...(surface.toolUrl === undefined ? ["Leaves Kilo MCP tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; Kilo receives the short-lived Connect pass through KILO_CONFIG_CONTENT and the child environment."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;
-    const providers = objectAt(held, "provider"); const mcp = objectAt(held, "mcp");
-    if (!providers || !mcp || ownedProviderShape(providers[ownName]) === undefined || (mcp[ownName] !== undefined && !ownedMcpShape(mcp[ownName]))) return undefined;
+    const providers = held.provider ?? {}; const mcp = held.mcp ?? {};
+    if (ownedProviderModel(providers[ownName]) === undefined || (mcp[ownName] !== undefined && !ownedMcpServer(mcp[ownName]))) return undefined;
     if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Kilo configuration from before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextMcp = { ...mcp }; delete nextMcp[ownName];
-    const next: JsonObject = { ...held, provider: nextProviders, ...(mcp[ownName] === undefined ? {} : { mcp: nextMcp }) };
+    const next: KiloConfig = { ...held, provider: nextProviders };
+    if (mcp[ownName] !== undefined) next.mcp = nextMcp;
     delete next.model;
     const bytes = pretty(next, source);
     return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kilo's Connect model provider and MCP server."] };
   };
-  const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && objectAt(held, "provider") !== undefined && ownedProviderShape(objectAt(held, "provider")?.[ownName]) !== undefined; };
-  const holdsOwnBody = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && (ownedProviderShape(objectAt(held, "provider")?.[ownName]) !== undefined || ownedMcpShape(objectAt(held, "mcp")?.[ownName])); };
+  const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && ownedProviderModel(held.provider?.[ownName]) !== undefined; };
+  const holdsOwnBody = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && (ownedProviderModel(held.provider?.[ownName]) !== undefined || ownedMcpServer(held.mcp?.[ownName])); };
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
-    const held = parse(source); const provider = held === undefined ? undefined : objectAt(held, "provider")?.[ownName];
-    if (ownedProviderShape(provider) === undefined || !record(provider) || !record(provider.options) || !originAt(provider.options.baseURL, modelOrigin)) return false;
-    const server = held === undefined ? undefined : objectAt(held, "mcp")?.[ownName];
-    return server === undefined || (ownedMcpShape(server) && record(server) && originAt(server.url, modelOrigin));
+    const held = parse(source); const provider = held?.provider?.[ownName];
+    if (ownedProviderModel(provider) === undefined || !isJsonRecord(provider) || !isJsonRecord(provider.options) || !originAt(isString(provider.options.baseURL) ? provider.options.baseURL : undefined, modelOrigin)) return false;
+    const server = held?.mcp?.[ownName];
+    return server === undefined || (ownedMcpServer(server) && isJsonRecord(server) && originAt(isString(server.url) ? server.url : undefined, modelOrigin));
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
     const model = modelName(parse(source)); return model === undefined ? undefined : ["run", "--format", "json", "--model", model, ...supplied];
   };
   const launchEnvironment = ({ source }: { readonly source: string | undefined; readonly modelOrigin: string; readonly grantToken: string }): Record<string, string> | undefined => source === undefined || parse(source) === undefined ? undefined : { KILO_CONFIG_CONTENT: source };
+  const hasCanaryReply = (line: string): boolean => {
+    try {
+      // SAFETY: JSON.parse is checked as a Kilo JSON value before inspecting the event fields.
+      const event = JSON.parse(line) as KiloJsonValue;
+      if (!isJsonRecord(event) || event.type !== "text") return false;
+      const part = event.part;
+      return isString(part) ? part.trim().length > 0 : isJsonRecord(part) && isString(part.text) && part.text.trim().length > 0;
+    } catch { return false; }
+  };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-"));
     try {
@@ -118,7 +148,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
         child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some((line) => { try { const event = JSON.parse(line) as { type?: unknown; part?: { type?: unknown; text?: unknown } }; return (event.type === "text" && typeof event.part?.text === "string" && event.part.text.trim().length > 0) || (event.type === "text" && typeof event.part === "string"); } catch { return false; } }) ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
       });
       return held;
     } finally { rmSync(directory, { recursive: true, force: true }); }

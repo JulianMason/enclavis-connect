@@ -8,10 +8,11 @@ import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/conne
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43129", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "model-for-test", toolUrl: "http://127.0.0.1:43129/mcp", toolKey: "invoke" };
 const roots: string[] = [];
-const fixture = (): { readonly root: string; readonly installation: AgentInstallationV1 } => {
+const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-test-")); roots.push(root);
   const binary = join(root, "kilo"); writeFileSync(binary, "#!/bin/sh\nprintf '1.0.0\\n'\n"); chmodSync(binary, 0o755);
-  return { root, installation: { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "1.0.0", configPath: join(root, "kilo.json"), supported: true } };
+  const installation = { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "1.0.0", configPath: join(root, "kilo.json"), supported: true } satisfies AgentInstallationV1;
+  return { root, installation };
 };
 afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
 
