@@ -288,36 +288,6 @@ const readMcpAppResource = async (client: Client, uri: string): Promise<NonNulla
   return isMcpAppDocument(bytes, mediaType) ? { uri, mediaType, bytes } : undefined;
 };
 
-/**
- * Opens one conversation: the greeting, the agreement and the acknowledgement.
- *
- * Both readers below start here, because a server may refuse work until it has
- * heard all three, and because a server that does not agree a protocol version
- * this client speaks is not a source Connect can use.
- */
-const openConversation = async (talk: Conversation): Promise<{ readonly serverLabel: string; readonly negotiated: string } | undefined> => {
-  const opening = await ask(talk, 1, "initialize", {
-    protocolVersion: clientProtocolVersion,
-    capabilities: {},
-    clientInfo: { name: "Enclavis Connect", version: "0.1.0" },
-  });
-  if (opening === undefined) return undefined;
-  const negotiated = text(opening.protocolVersion);
-  if (negotiated === undefined || !supportedProtocolVersions.has(negotiated)) return undefined;
-  // A tool source says it serves tools. Without that, and without a server
-  // naming itself, the address has not proved it is one.
-  const capabilities = asRecord(opening.capabilities);
-  if (capabilities === undefined || asRecord(capabilities.tools) === undefined) return undefined;
-  const serverLabel = text(asRecord(opening.serverInfo)?.name);
-  if (serverLabel === undefined) return undefined;
-  talk.negotiatedVersion = negotiated;
-  // The server is told the opening is complete before it is asked anything
-  // else. A server is within its rights to refuse work until it hears this.
-  const acknowledged = await post(talk, { jsonrpc: "2.0", method: "notifications/initialized" });
-  if (acknowledged.status < 200 || acknowledged.status > 299) return undefined;
-  return { serverLabel, negotiated };
-};
-
 export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
   discoverTools: async (source, secret) => {
     // A key only travels where nothing in between can read it or answer in the

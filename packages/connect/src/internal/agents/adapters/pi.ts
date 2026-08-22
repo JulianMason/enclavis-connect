@@ -32,24 +32,6 @@ const parse = (source: string | undefined): Record<string, unknown> | undefined 
 const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ")}${source?.endsWith("\n") === false ? "" : "\n"}`;
 const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
 
-const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
-  if (!record(value) || value.name !== "Enclavis Connect" || value.baseUrl !== `${surface.modelOrigin}/v1` || value.api !== "openai-responses" || value.apiKey !== `$${connectTokenEnvName}` || value.authHeader !== true || !Array.isArray(value.models) || value.models.length !== 1) return false;
-  const model = value.models[0];
-  return record(model)
-    && model.id === surface.modelKey
-    && model.name === surface.modelKey
-    && model.reasoning === false
-    && Array.isArray(model.input)
-    && model.input.length === 1
-    && model.input[0] === "text"
-    && record(model.cost)
-    && model.cost.input === 0
-    && model.cost.output === 0
-    && model.cost.cacheRead === 0
-    && model.cost.cacheWrite === 0
-    && model.contextWindow === 128000
-    && model.maxTokens === 16384;
-};
 const ownedProviderShape = (value: unknown): string | undefined => {
   // Pi normalizes optional provider defaults after it has used a model. Those
   // cosmetic edits must not turn Connect's already-local, explicitly named

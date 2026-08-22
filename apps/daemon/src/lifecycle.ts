@@ -5,7 +5,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { homedir } from "node:os";
 import { isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
-import { ownerLockIsHeld, ownerLockPath } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
+import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
@@ -27,7 +27,6 @@ const sidecarPath = (): string => {
   throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
 };
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const lockPath = () => ownerLockPath(dataDirectory());
 const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c0.0";
 // GUI services do not inherit an interactive shell's PATH. These are the
 // ordinary user, Homebrew, and system locations in which the supported native
