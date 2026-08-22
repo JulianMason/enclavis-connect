@@ -40,7 +40,7 @@ describe("Grok Build adapter", () => {
     expect(result?.bytes).toContain('Bearer ${ENCLAVIS_CONNECT_TOKEN}');
     expect(result?.bytes).not.toContain("xai-");
     expect(adapter.holdsConnect(result?.bytes, surface.modelOrigin)).toBe(true);
-    expect(adapter.launchArguments?.(installation(join(root, "config.toml")), result?.bytes, ["--no-alt-screen"])).toStrictEqual(["--no-alt-screen", "--model", "enclavis-connect"]);
+    expect(adapter.launchArguments?.(installation(join(root, "config.toml")), result?.bytes, ["--no-alt-screen"])).toStrictEqual(["--no-alt-screen", "-m", "enclavis-connect"]);
   });
 
   it("restores the exact owner source and refuses an unmanaged collision", () => {
@@ -59,6 +59,6 @@ describe("Grok Build adapter", () => {
     const binary = join(root, "grok");
     writeFileSync(binary, "#!/bin/sh\nprintf 'Grok Build 0.1.0\\n'\n"); chmodSync(binary, 0o755);
     const adapter = createGrokAdapter({ searchPath: root, home: root });
-    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "grok-build", binaryPath: binary, binaryVersion: "0.1.0", supported: true, configPath: join(root, "config.toml") });
+    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "grok-build", binaryPath: binary, binaryVersion: "0.1.0", supported: false, configPath: join(root, "config.toml") });
   });
 });

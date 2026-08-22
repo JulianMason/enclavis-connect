@@ -11,10 +11,10 @@ import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, toml
 const agentId = "grok-build";
 const displayName = "Grok Build";
 const ownName = "enclavis-connect";
-// Grok Build 0.1 is the first documented release of this CLI. The adapter is
-// deliberately bounded until a later shipped config contract is exercised.
-const provedFrom = [0, 1, 0] as const;
-const provedBelow = [1, 0, 0] as const;
+// The currently documented CLI line is 0.2.x. The 0.1 early-access line is
+// deliberately left unsupported until its shipped binary is exercised.
+const provedFrom = [0, 2, 0] as const;
+const provedBelow = [0, 3, 0] as const;
 const modelTable = `model.${ownName}`;
 const mcpTable = `mcp_servers.${ownName}`;
 
@@ -108,7 +108,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
     const model = source === undefined ? undefined : tomlValueAt(source, `${modelTable}.model`);
-    return model === undefined ? undefined : [...supplied, "--model", ownName];
+    return model === undefined ? undefined : [...supplied, "-m", ownName];
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
@@ -120,7 +120,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Grok MCP tool named ${ownName}__invoke with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
-        const child = spawn(request.installation.binaryPath, ["--no-auto-update", "-p", prompt, "--output-format", "json", "--model", ownName, ...(kind === "tool" ? ["--always-approve"] : [])], {
+        const child = spawn(request.installation.binaryPath, ["--no-auto-update", "-p", prompt, "--output-format", "json", "-m", ownName, ...(kind === "tool" ? ["--always-approve"] : [])], {
           cwd: workDir,
           stdio: ["ignore", "ignore", "ignore"],
           env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), GROK_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
