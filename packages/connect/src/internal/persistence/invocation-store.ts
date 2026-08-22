@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { InvocationFailedV1, InvocationOutcomeV1, InvocationRequestV1, InvocationResultV1 } from "../../contracts/types.js";
+import type { InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1 } from "../../contracts/types.js";
 
 type LifecycleState = "accepted" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 
@@ -10,6 +10,8 @@ interface InvocationRow {
   readonly resource_address: string;
   readonly catalogue_revision: number;
   readonly input_digest: string;
+  readonly parent_invocation_id: string | null;
+  readonly child_ordinal: number | null;
   readonly lifecycle_state: LifecycleState;
   readonly result_inline: string | null;
   readonly result_artifact_id: string | null;
@@ -24,9 +26,13 @@ interface InvocationRow {
 
 export interface InvocationIdentity {
   readonly invocationId: string;
-  readonly request: InvocationRequestV1;
+  readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
   readonly resourceAddress: string;
   readonly inputDigest: string;
+  /** Present only for a child call reached from one bounded program. */
+  readonly parentInvocationId?: string;
+  /** Stable position of that child in its parent program's callback sequence. */
+  readonly childOrdinal?: number;
 }
 
 export type BeginInvocation =
@@ -35,7 +41,7 @@ export type BeginInvocation =
   | { readonly status: "conflict"; readonly invocationId: string };
 
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(
-  "SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason FROM invocations WHERE invocation_id = ?",
+  "SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason FROM invocations WHERE invocation_id = ?",
 ).get(invocationId) as InvocationRow | undefined;
 
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean =>
@@ -43,7 +49,9 @@ const same = (value: InvocationRow, identity: InvocationIdentity): boolean =>
   && value.client_request_id === identity.request.clientRequestId
   && value.resource_address === identity.resourceAddress
   && value.catalogue_revision === identity.request.catalogueRevision
-  && value.input_digest === identity.inputDigest;
+  && value.input_digest === identity.inputDigest
+  && value.parent_invocation_id === (identity.parentInvocationId ?? null)
+  && value.child_ordinal === (identity.childOrdinal ?? null);
 
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
   if (value.lifecycle_state === "succeeded" && value.result_sha256 !== null && value.result_media_type !== null && value.result_size !== null) {
@@ -63,8 +71,8 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
   const existing = row(db, identity.invocationId);
   if (existing !== undefined) return same(existing, identity) ? (existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) }) : { status: "conflict", invocationId: identity.invocationId };
   db.prepare(
-    "INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'accepted', ?, ?)",
-  ).run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, at, at);
+    "INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)",
+  ).run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
   return { status: "accepted", invocationId: identity.invocationId };
 };
 

@@ -123,6 +123,37 @@ describe("calling one connected tool", () => {
     } finally { await server.close(); }
   });
 
+  it("runs bounded code through the same durable ledger and replays its child call", async () => {
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: "from bounded code" }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    cleanup.push(() => server.close());
+    const { catalogue, owner: database } = owner(server.origin);
+    const program = `
+      const page = await catalogue.search({ resourceKind: "tool" });
+      const description = await catalogue.describe({ address: page.items[0].address, catalogueRevision: page.authorityRevision });
+      const invoked = await catalogue.invoke({ address: description.address, catalogueRevision: page.authorityRevision, input: { text: "code" } });
+      return { childInvocationId: invoked.invocationId, childStatus: invoked.status };
+    `;
+    const request = { schema: "CodeExecutionRequestV1" as const, clientRequestId: "program-1", attachmentId: "attachment-1", code: program };
+    const completed = await catalogue.execute(request);
+    expect(completed.status).toBe("completed");
+    expect(await catalogue.execute(request)).toEqual(completed);
+    // One program parent and three ordinary callback children, in the exact
+    // program order. Only the final invoke reaches the upstream source.
+    const lineage = database.database.prepare("SELECT invocation_id, parent_invocation_id, child_ordinal FROM invocations ORDER BY parent_invocation_id, child_ordinal").all() as Array<{ invocation_id: string; parent_invocation_id: string | null; child_ordinal: number | null }>;
+    expect(lineage).toHaveLength(4);
+    const parent = lineage.find((row) => row.parent_invocation_id === null);
+    const child = lineage.find((row) => row.parent_invocation_id !== null);
+    expect(parent?.invocation_id).toBe(completed.invocationId);
+    expect(lineage.filter((row) => row.parent_invocation_id === completed.invocationId).map((row) => row.child_ordinal)).toEqual([1, 2, 3]);
+    expect(child).toMatchObject({ parent_invocation_id: completed.invocationId, child_ordinal: 1 });
+    expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+  });
+
   it("replays a settled call after the SQLite owner restarts without reaching the source twice", async () => {
     const server = await source((message, response) => {
       if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }

@@ -254,7 +254,6 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
   confirmationContext: "test",
   confirmedAt: new Date().toISOString(),
 });
-
 describe("the one attachment transition", () => {
   it("migrates a C1 attachment with an existing invocation without losing either durable identity", () => {
     const database = new DatabaseSync(":memory:");
@@ -266,7 +265,14 @@ describe("the one attachment transition", () => {
           tool_canary TEXT NOT NULL, plan_id TEXT NOT NULL, plan_digest TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
           CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
         ) STRICT;
-        CREATE TABLE invocations (invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL) STRICT;
+        CREATE TABLE invocations (
+          invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL, client_request_id TEXT NOT NULL,
+          resource_address TEXT NOT NULL, catalogue_revision INTEGER NOT NULL, input_digest TEXT NOT NULL,
+          lifecycle_state TEXT NOT NULL, result_inline TEXT, result_artifact_id TEXT, result_sha256 TEXT,
+          result_media_type TEXT, result_size INTEGER, failure_reason TEXT, failure_message TEXT,
+          reconciliation_id TEXT, effect_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+        ) STRICT;
+        CREATE TABLE artifacts (artifact_id TEXT NOT NULL PRIMARY KEY) STRICT;
         -- A version-13 owner database already has these source-owned tables.
         CREATE TABLE tool_connections (connection_id TEXT NOT NULL PRIMARY KEY) STRICT;
         CREATE TABLE tool_catalogue (
@@ -281,13 +287,13 @@ describe("the one attachment transition", () => {
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL
         ) STRICT;`);
       database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-1", "test-agent", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "a".repeat(64), "b".repeat(64), "a".repeat(64), null, "pass", "pass", "plan-1", "c".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
-      database.prepare("INSERT INTO invocations VALUES (?, ?)").run("invocation-1", "attachment-1");
+      const invocationId = "f".repeat(64);
+      database.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(invocationId, "attachment-1", "request-1", "{\"schema\":\"ResourceAddressV1\"}", 1, "a".repeat(64), "dispatching", "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
       database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
-
-      expect(migrateOwnerDatabase(database, 13)).toBe(17);
+      expect(migrateOwnerDatabase(database, 13)).toBe(18);
       expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
-      expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get("invocation-1")).toEqual({ attachment_id: "attachment-1" });
+      expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get(invocationId)).toEqual({ attachment_id: "attachment-1" });
       expect(database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}' });
       expect(() => database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-2", "model-only", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "d".repeat(64), "e".repeat(64), "d".repeat(64), null, "pass", "skipped", "plan-2", "f".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z")).not.toThrow();
     } finally { database.close(); }

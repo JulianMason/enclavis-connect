@@ -137,6 +137,7 @@ const catalogueTools = [
   { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
+  { name: "execute", description: "Run one bounded JavaScript program. It can call only catalogue.search, catalogue.describe and authority-qualified catalogue.invoke; its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact.", inputSchema: { type: "object", anyOf: [{ required: ["content"] }, { required: ["contentBase64"] }], properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_update", description: "Create the next immutable version of an artifact.", inputSchema: { type: "object", required: ["artifactId"], anyOf: [{ required: ["content"] }, { required: ["contentBase64"] }], properties: { artifactId: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
@@ -219,6 +220,26 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const cursor = arguments_.cursor;
       if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
       return content(id, await catalogue.search({ ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" ? { cursor } : {}) }));
+    }
+    if (asked === "execute") {
+      const clientRequestId = arguments_.clientRequestId;
+      const code = arguments_.code;
+      if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
+      const outcome = await catalogue.execute({ schema: "CodeExecutionRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, code }, budgetMs);
+      if (outcome.status !== "completed") return content(id, outcome, true);
+      onCompletedInvocation?.();
+      if (outcome.output.kind !== "inline_json") {
+        if (artifactUri === undefined) return toolTrouble(id, "The program returned an artifact but this Connect endpoint cannot deliver it.");
+        const output = outcome.output;
+        return result(id, {
+          content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `Program result ${output.artifactId}`, mimeType: output.mediaType }],
+          structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output },
+          isError: false,
+        });
+      }
+      const output = parsedOutput(outcome.output.canonicalJson);
+      if (output === undefined) return toolTrouble(id, "The program returned a result Connect cannot safely represent.");
+      return content(id, { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output });
     }
     const address = asAddress(arguments_.address);
     const catalogueRevision = asRevision(arguments_.catalogueRevision);

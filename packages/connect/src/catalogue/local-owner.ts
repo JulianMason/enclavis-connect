@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { C0BoundaryError } from "../contracts/errors.js";
 import type { Catalogue } from "./index.js";
 import type {
+  CodeExecutionRequestV1,
   InvocationFailedV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
@@ -25,6 +26,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
+import { runCodeMode } from "../internal/catalogue/code-mode.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -63,11 +65,17 @@ const addressText = (address: ResourceAddressV1): string =>
  *
  * The same request asked twice is the same invocation, so the same name comes
  * back. This build holds no invocation table yet, so the name is an identity
- * and not yet a record: a repeat still reaches the source. The durable spine
- * that makes a repeat return the first answer arrives with that table.
+ * and a durable row: a repeat returns its first settled answer rather than
+ * reaching the source twice.
  */
 const invocationName = (request: InvocationRequestV1, inputDigest: string): string =>
   digest([request.attachmentId, request.clientRequestId, addressText(request.address), String(request.catalogueRevision), inputDigest].join(" "));
+
+const codeModeAddress = canonicalJson({ schema: "CodeModeAddressV1", authorityId: "local", operationKey: "execute" });
+const codeInvocationName = (request: CodeExecutionRequestV1, codeDigest: string): string =>
+  digest([request.attachmentId, request.clientRequestId, "code-mode", codeDigest].join(" "));
+const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
 
 const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
@@ -128,7 +136,10 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
     ...(kind === "model" ? [] : listCatalogueTools(database).map(catalogueToolSummary)),
   ];
 
-  return {
+  /** Private lineage cannot be forged by a request arriving through MCP. */
+  const codeInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
+
+  const owner: Catalogue = {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
       const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const supplied = query.cursor === undefined ? undefined : parseCursor(query.cursor, cursorKey);
@@ -219,7 +230,9 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (address.resourceKind !== "tool") return failed(invocationId, "invalid_request", "a model is used through the model endpoint, not through a tool call");
       const resourceAddress = canonicalJson(address);
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
-      const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest }, new Date().toISOString());
+      const lineage = codeInvocationLineage.get(request);
+      const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
+      codeInvocationLineage.delete(request);
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
@@ -278,8 +291,98 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
         output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size },
       });
     },
+    execute: async (request: CodeExecutionRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+      const code = request.code;
+      const codeDigest = typeof code === "string" ? digest(code) : "";
+      const invocationId = codeInvocationName(request, codeDigest);
+      if (request.schema !== "CodeExecutionRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0 || typeof code !== "string" || codeModeAddress === undefined) {
+        return failed(invocationId, "invalid_request", "the program did not name who is asking or contain code");
+      }
+      const catalogueRevision = currentAuthorityRevision(database);
+      const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
+      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: codeModeAddress, inputDigest: codeDigest }, new Date().toISOString());
+      if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
+      if (started.status === "replay") return started.outcome;
+      if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
+      const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => outcome.status === "continuation" ? outcome : settleInvocation(database, outcome, new Date().toISOString());
+      const allowedBudgetMs = Math.max(100, Math.min(budgetMs ?? 10_000, 30_000));
+      const deadline = Date.now() + allowedBudgetMs;
+      let ordinal = 0;
+      const nextOrdinal = (): number => { ordinal += 1; return ordinal; };
+      /** Read callbacks also have a durable identity, so a resumed program sees
+       * the exact same callback sequence before it reaches an effectful invoke. */
+      const replayCallback = (outcome: InvocationOutcomeV1): unknown => {
+        if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return outcome;
+        try { return JSON.parse(outcome.output.canonicalJson) as unknown; } catch { return outcome; }
+      };
+      const readCallback = async (operation: "search" | "describe", input: unknown, callback: () => Promise<unknown>): Promise<unknown> => {
+        const childOrdinal = nextOrdinal();
+        const canonicalInput = canonicalJson(input);
+        if (canonicalInput === undefined) throw new Error(`${operation} input cannot be represented as JSON`);
+        const inputDigest = digest(canonicalInput);
+        const callbackAddress = canonicalJson({ schema: "CodeModeCallbackAddressV1", authorityId: "local", operationKey: operation });
+        if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
+        const childInvocationId = digest([invocationId, String(childOrdinal), operation, inputDigest].join(" "));
+        const childRequest = { attachmentId: request.attachmentId, clientRequestId: `code-${invocationId}-${childOrdinal}`, catalogueRevision };
+        const startedChild = beginInvocation(database, { invocationId: childInvocationId, request: childRequest, resourceAddress: callbackAddress, inputDigest, parentInvocationId: invocationId, childOrdinal }, new Date().toISOString());
+        if (startedChild.status === "conflict") throw new Error(`${operation} callback identity conflicts with prior work`);
+        if (startedChild.status === "replay") return replayCallback(startedChild.outcome);
+        if (!claimInvocation(database, childInvocationId, new Date().toISOString())) return replayCallback(replayInvocation(database, childInvocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: childInvocationId, reconciliationId: childInvocationId, reason: "process_crash" });
+        try {
+          const value = await callback();
+          const canonical = canonicalJson(value);
+          if (canonical === undefined || Buffer.byteLength(canonical) > maximumInlineBytes) throw new Error(`${operation} result cannot be represented inline`);
+          return replayCallback(settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId: childInvocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size: Buffer.byteLength(canonical) } }, new Date().toISOString()));
+        } catch (error) {
+          const message = `${operation} callback failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2_048);
+          return replayCallback(settleInvocation(database, failed(childInvocationId, "dispatch_failed", message), new Date().toISOString()));
+        }
+      };
+      const result = await runCodeMode({ code, budgetMs: allowedBudgetMs }, {
+        search: async (input) => {
+          const query = asRecord(input);
+          if (query === undefined) throw new Error("search input must be an object");
+          return readCallback("search", query, () => owner.search(query as SearchQueryV1));
+        },
+        describe: async (input) => {
+          const described = asRecord(input);
+          const address = described?.address;
+          const revision = described?.catalogueRevision;
+          if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
+          return readCallback("describe", described, () => owner.describe(address as ResourceAddressV1, revision as number));
+        },
+        invoke: async (input) => {
+          const childOrdinal = nextOrdinal();
+          const called = asRecord(input);
+          const address = called?.address;
+          const revision = called?.catalogueRevision;
+          const childInput = called?.input === undefined ? {} : asRecord(called.input);
+          if (address === undefined || !Number.isSafeInteger(revision) || childInput === undefined) throw new Error("invoke needs an address, catalogueRevision and object input");
+          const child: InvocationRequestV1 = {
+            schema: "InvocationRequestV1",
+            clientRequestId: `code-${invocationId}-${childOrdinal}`,
+            attachmentId: request.attachmentId,
+            address: address as ResourceAddressV1,
+            catalogueRevision: revision as number,
+            input: childInput,
+          };
+          codeInvocationLineage.set(child, { parentInvocationId: invocationId, childOrdinal });
+          return owner.invoke(child, Math.max(1, deadline - Date.now()));
+        },
+      });
+      if (result.status === "failed") return finish(failed(invocationId, "dispatch_failed", `code execution failed: ${result.message}`));
+      const canonical = canonicalJson(result.value);
+      if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON"));
+      const size = Buffer.byteLength(canonical);
+      if (size > maximumInlineBytes) {
+        if (artifacts === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned more than this build can return whole; the artifact owner is unavailable"));
+        return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) });
+      }
+      return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } });
+    },
     resume: async (_request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       throw new C0BoundaryError("Catalogue.resume");
     },
   };
+  return owner;
 };

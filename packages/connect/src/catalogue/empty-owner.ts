@@ -1,6 +1,7 @@
 import { C0BoundaryError } from "../contracts/errors.js";
 import type { Catalogue } from "./index.js";
 import type {
+  CodeExecutionRequestV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
   ResourceAddressV1,
@@ -24,6 +25,9 @@ export const createEmptyCatalogue = (): Catalogue => ({
   },
   invoke: async (_request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.invoke");
+  },
+  execute: async (_request: CodeExecutionRequestV1): Promise<InvocationOutcomeV1> => {
+    throw new C0BoundaryError("Catalogue.execute");
   },
   resume: async (_request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.resume");

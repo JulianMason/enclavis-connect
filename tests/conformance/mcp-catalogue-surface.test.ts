@@ -12,6 +12,7 @@ const catalogue = (): Catalogue => ({
   search: vi.fn(async () => ({ schema: "SearchPageV1", status: "ready", authorityRevision: 9, nextCursor: null, total: 1, items: [{ address, label: "Echo", description: "Returns the supplied text" }] })),
   describe: vi.fn(async () => ({ schema: "ResourceDescriptionV1", status: "available", address, label: "Echo", description: "Returns the supplied text", inputSchema: { type: "object" }, outputSchema: {} })),
   invoke: vi.fn(async () => ({ schema: "InvocationResultV1", status: "completed", invocationId: "invoke-1", output: { kind: "inline_json", canonicalJson: '{"content":[{"type":"text","text":"ok"}]}', sha256: "a".repeat(64), mediaType: "application/json", size: 42 } })),
+  execute: vi.fn(async () => ({ schema: "InvocationResultV1", status: "completed", invocationId: "execute-1", output: { kind: "inline_json", canonicalJson: '{"answer":42}', sha256: "b".repeat(64), mediaType: "application/json", size: 13 } })),
   resume: vi.fn(),
 });
 
@@ -30,7 +31,7 @@ describe("the fixed Connect MCP catalogue surface", () => {
 
     const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
-    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "execute", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
     expect(owner.search).not.toHaveBeenCalled();
     expect(owner.describe).not.toHaveBeenCalled();
 
@@ -46,6 +47,11 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
     expect(invoked.structuredContent).toMatchObject({ status: "completed", invocationId: "invoke-1", output: { content: [{ text: "ok" }] } });
     expect(completed).toHaveBeenCalledTimes(1);
+
+    const executed = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(5, "execute", { clientRequestId: "program-7", code: "return { answer: 42 };" }), undefined, undefined, undefined, completed));
+    expect(owner.execute).toHaveBeenCalledWith({ schema: "CodeExecutionRequestV1", attachmentId: "attachment-1", clientRequestId: "program-7", code: "return { answer: 42 };" }, undefined);
+    expect(executed.structuredContent).toMatchObject({ status: "completed", invocationId: "execute-1", output: { answer: 42 } });
+    expect(completed).toHaveBeenCalledTimes(2);
   });
 
   it("returns an authenticated local resource link for a durable artifact", async () => {

@@ -1,0 +1,60 @@
+/**
+ * Invocation tables are kept apart from the connection/OAuth migration data:
+ * they form one durable effect ledger, including code-mode children, rather
+ * than a second program-run store.
+ */
+export const initialInvocationsTable = (maximumSafeInteger: string): string => `
+CREATE TABLE invocations (
+  invocation_id      TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
+  attachment_id      TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),
+  client_request_id  TEXT    NOT NULL CHECK (length(client_request_id) BETWEEN 1 AND 128),
+  resource_address   TEXT    NOT NULL CHECK (length(resource_address) BETWEEN 1 AND 4096),
+  catalogue_revision INTEGER NOT NULL CHECK (catalogue_revision BETWEEN 0 AND ${maximumSafeInteger}),
+  input_digest       TEXT    NOT NULL CHECK (length(input_digest) = 64),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('accepted', 'dispatching', 'succeeded', 'failed', 'effect_unknown')),
+  result_inline      TEXT             CHECK (result_inline IS NULL OR length(result_inline) <= 262144),
+  result_sha256      TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+  result_media_type  TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
+  result_size        INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 262144),
+  failure_reason     TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'unsupported_in_c0')),
+  failure_message    TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
+  reconciliation_id  TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
+  effect_reason      TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  UNIQUE (attachment_id, client_request_id),
+  CHECK ((lifecycle_state = 'succeeded') = (result_inline IS NOT NULL AND result_sha256 IS NOT NULL AND result_media_type IS NOT NULL AND result_size IS NOT NULL)),
+  CHECK ((lifecycle_state = 'failed') = (failure_reason IS NOT NULL AND failure_message IS NOT NULL)),
+  CHECK ((lifecycle_state = 'effect_unknown') = (reconciliation_id IS NOT NULL AND effect_reason IS NOT NULL))
+) STRICT
+`.trim();
+
+export const invocationsWithCodeChildrenTable = (maximumSafeInteger: string): string => `
+CREATE TABLE invocations_v18 (
+  invocation_id        TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
+  attachment_id        TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),
+  client_request_id    TEXT    NOT NULL CHECK (length(client_request_id) BETWEEN 1 AND 128),
+  resource_address     TEXT    NOT NULL CHECK (length(resource_address) BETWEEN 1 AND 4096),
+  catalogue_revision   INTEGER NOT NULL CHECK (catalogue_revision BETWEEN 0 AND ${maximumSafeInteger}),
+  input_digest         TEXT    NOT NULL CHECK (length(input_digest) = 64),
+  parent_invocation_id TEXT            REFERENCES invocations_v18 (invocation_id),
+  child_ordinal        INTEGER         CHECK (child_ordinal BETWEEN 0 AND 100000),
+  lifecycle_state      TEXT    NOT NULL CHECK (lifecycle_state IN ('accepted', 'dispatching', 'succeeded', 'failed', 'effect_unknown')),
+  result_inline        TEXT             CHECK (result_inline IS NULL OR length(result_inline) <= 262144),
+  result_artifact_id   TEXT             REFERENCES artifacts (artifact_id),
+  result_sha256        TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+  result_media_type    TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
+  result_size          INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 1073741824),
+  failure_reason       TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'unsupported_in_c0')),
+  failure_message      TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
+  reconciliation_id    TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
+  effect_reason        TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
+  created_at           TEXT    NOT NULL,
+  updated_at           TEXT    NOT NULL,
+  UNIQUE (attachment_id, client_request_id),
+  CHECK ((parent_invocation_id IS NULL) = (child_ordinal IS NULL)),
+  CHECK ((lifecycle_state = 'succeeded') = ((result_sha256 IS NOT NULL AND result_media_type IS NOT NULL AND result_size IS NOT NULL) AND ((result_inline IS NOT NULL AND result_artifact_id IS NULL) OR (result_inline IS NULL AND result_artifact_id IS NOT NULL)))),
+  CHECK ((lifecycle_state = 'failed') = (failure_reason IS NOT NULL AND failure_message IS NOT NULL)),
+  CHECK ((lifecycle_state = 'effect_unknown') = (reconciliation_id IS NOT NULL AND effect_reason IS NOT NULL))
+) STRICT
+`.trim();

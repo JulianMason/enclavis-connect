@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { initialInvocationsTable, invocationsWithCodeChildrenTable as codeChildrenTable } from "./invocation-migration-tables.js";
 /**
  * The one local migration chain.
  * A database only moves forward. Each step runs inside its own transaction and
@@ -15,6 +16,8 @@ export interface MigrationStep {
 }
 /** The largest integer JavaScript can read back without loss. */
 const maximumSafeInteger = "9007199254740991";
+const invocationsTable = initialInvocationsTable(maximumSafeInteger);
+const invocationsWithCodeChildrenTable = codeChildrenTable(maximumSafeInteger);
 /**
  * `model_connections` holds model endpoint and provider lifecycle plus safe
  * metadata only. Secret bytes never enter this table: the row carries the
@@ -187,41 +190,6 @@ CREATE TABLE attachments (
 `.trim();
 
 const attachmentsModelFirstTable = attachmentsTable.replace("CREATE TABLE attachments (", "CREATE TABLE attachments_v14 ("); // `skipped`: model-first, no tool configured/checked.
-/**
- * `invocations` is the only durable lifecycle for a local operation.  The
- * caller's request id is unique per attachment: reusing it for different
- * address, revision or input cannot silently become a different effect.
- *
- * A process stamps `dispatching` before it reaches upstream.  Recovery can
- * safely claim `accepted`; it must report a found `dispatching` row as effect
- * unknown rather than make a second call whose first outcome is unknowable.
- */
-const invocationsTable = `
-CREATE TABLE invocations (
-  invocation_id      TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
-  attachment_id      TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),
-  client_request_id  TEXT    NOT NULL CHECK (length(client_request_id) BETWEEN 1 AND 128),
-  resource_address   TEXT    NOT NULL CHECK (length(resource_address) BETWEEN 1 AND 4096),
-  catalogue_revision INTEGER NOT NULL CHECK (catalogue_revision BETWEEN 0 AND ${maximumSafeInteger}),
-  input_digest       TEXT    NOT NULL CHECK (length(input_digest) = 64),
-  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('accepted', 'dispatching', 'succeeded', 'failed', 'effect_unknown')),
-  result_inline      TEXT             CHECK (result_inline IS NULL OR length(result_inline) <= 262144),
-  result_sha256      TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
-  result_media_type  TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
-  result_size        INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 262144),
-  failure_reason     TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'unsupported_in_c0')),
-  failure_message    TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
-  reconciliation_id  TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
-  effect_reason      TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
-  created_at         TEXT    NOT NULL,
-  updated_at         TEXT    NOT NULL,
-  UNIQUE (attachment_id, client_request_id),
-  CHECK ((lifecycle_state = 'succeeded') = (result_inline IS NOT NULL AND result_sha256 IS NOT NULL AND result_media_type IS NOT NULL AND result_size IS NOT NULL)),
-  CHECK ((lifecycle_state = 'failed') = (failure_reason IS NOT NULL AND failure_message IS NOT NULL)),
-  CHECK ((lifecycle_state = 'effect_unknown') = (reconciliation_id IS NOT NULL AND effect_reason IS NOT NULL))
-) STRICT
-`.trim();
-
 /**
  * Immutable artifact metadata is the durable counterpart to bytes in the
  * content-addressed store.  Bytes are never placed in SQLite, while a blob
@@ -424,6 +392,19 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 16, statements: ["DROP INDEX IF EXISTS oauth_operations_grant_locator", "CREATE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL"] },
   // Correct the mutually exclusive effect-unknown constraints from version 12.
   { version: 17, statements: [oauthOperationsTable.replace("oauth_operations", "oauth_operations_v17"), "INSERT INTO oauth_operations_v17 (operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at) SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code, created_at, updated_at FROM oauth_operations", "DROP TABLE oauth_operations", "ALTER TABLE oauth_operations_v17 RENAME TO oauth_operations", "CREATE UNIQUE INDEX oauth_operations_operation_locator ON oauth_operations (operation_locator) WHERE operation_locator IS NOT NULL", "CREATE INDEX oauth_operations_grant_locator ON oauth_operations (grant_locator) WHERE grant_locator IS NOT NULL", "CREATE UNIQUE INDEX oauth_operations_live_connection ON oauth_operations (connection_id, operation_kind) WHERE connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')", "CREATE UNIQUE INDEX oauth_operations_state ON oauth_operations (state_sha256) WHERE state_sha256 IS NOT NULL"] },
+  {
+    // There is no second program-runs table: each code callback is one normal
+    // invocation linked to its program parent and stable callback ordinal.
+    version: 18,
+    statements: [
+      invocationsWithCodeChildrenTable,
+      "INSERT INTO invocations_v18 (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at) SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at FROM invocations",
+      "DROP TABLE invocations",
+      "ALTER TABLE invocations_v18 RENAME TO invocations",
+      "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
+      "CREATE UNIQUE INDEX invocations_parent_ordinal ON invocations (parent_invocation_id, child_ordinal) WHERE parent_invocation_id IS NOT NULL",
+    ],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -502,9 +483,21 @@ const invocationArtifactColumns: readonly string[] = [
   "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
   "created_at", "updated_at",
 ];
+const invocationCodeColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "parent_invocation_id", "child_ordinal", "lifecycle_state",
+  "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
+];
 const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
 const oauthOperationColumns: readonly string[] = ["operation_id", "connection_id", "operation_kind", "provider", "lifecycle_state", "operation_locator", "grant_locator", "state_sha256", "request_digest", "expires_at", "failure_code", "created_at", "updated_at"];
 const currentTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationCodeColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
+];
+/** Schema versions 12–17 predate code-mode invocation lineage. */
+const preCodeTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
   { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationArtifactColumns },
@@ -516,7 +509,7 @@ const currentIndexes: readonly IndexExpectation[] = [
   { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: false, where: undefined }, { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
   { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" }, { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
   { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined }, { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined }, { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
-  { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+  { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "invocations_parent_ordinal", table: "invocations", columns: ["parent_invocation_id", "child_ordinal"], unique: true, where: "parent_invocation_id IS NOT NULL" }, { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
   { name: "oauth_operations_operation_locator", table: "oauth_operations", columns: ["operation_locator"], unique: true, where: "operation_locator IS NOT NULL" }, { name: "oauth_operations_grant_locator", table: "oauth_operations", columns: ["grant_locator"], unique: true, where: "grant_locator IS NOT NULL" },
   { name: "oauth_operations_live_connection", table: "oauth_operations", columns: ["connection_id", "operation_kind"], unique: true, where: "connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')" },
 ];
@@ -729,12 +722,13 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
     ],
   },
-  { version: 12, tables: currentTables, indexes: currentIndexes },
-  { version: 13, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 14, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 15, tables: currentTables, indexes: [...currentIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 16, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 17, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 12, tables: preCodeTables, indexes: currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal") },
+  { version: 13, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 14, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 15, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 16, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 17, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 18, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
