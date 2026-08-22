@@ -90,7 +90,15 @@ const refuses = (value: unknown): boolean =>
  * agent received, so a refusal dressed as success counts as nothing.
  */
 const bodyRefuses = (body: string): boolean => {
-  try { return refuses(JSON.parse(body) as unknown); } catch { return false; }
+  try { return refuses(JSON.parse(body) as unknown); } catch {
+    // The OpenCode compatibility seam intentionally buffers chat-completions
+    // SSE so it can translate it to the caller's dialect. A 200 error event
+    // is still a refusal, just like one observed while relaying a native
+    // stream; do not let it satisfy an attachment canary.
+    const watch = createModelStreamRefusalWatch();
+    watch.read(Buffer.from(body));
+    return watch.refused();
+  }
 };
 
 /** The one tool address. An agent's configuration names this and nothing else. */

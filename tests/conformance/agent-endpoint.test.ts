@@ -342,6 +342,28 @@ describe("the endpoint an agent talks to", () => {
     expect(body.body).toContain("event: response.completed");
   });
 
+  it("does not count an in-band refusal from a buffered OpenCode compatibility stream", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('event: error\ndata: {"type":"error","error":{"message":"refused"}}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+    connect.witness.watch(grant.token);
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, input: "say hello" }),
+    });
+    const body = await response.text();
+
+    expect(response.status).toBe(200);
+    expect(body).toContain("event: response.failed");
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
+  });
+
   it("adapts a Claude Messages tool turn to an OpenAI-compatible OpenCode model", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
