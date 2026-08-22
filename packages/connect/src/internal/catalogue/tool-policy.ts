@@ -37,6 +37,18 @@ const isDeclaredMcpRead = (recipe: string | undefined): boolean => {
   } catch { return false; }
 };
 
-/** Unknown and MCP operations are conservative: only declared safe reads bypass approval. */
+/** A governed website exposes exactly one credential-free same-origin GET capability. */
+const isGovernedWebsiteRead = (recipe: string | undefined): boolean => {
+  if (recipe === undefined || recipe.length > 65_536) return false;
+  try {
+    const value: unknown = JSON.parse(recipe);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      && (value as { schema?: unknown }).schema === "GovernedWebsiteDeliveryRecipeV1"
+      && (value as { operationKey?: unknown }).operationKey === "website.read"
+      && typeof (value as { origin?: unknown }).origin === "string";
+  } catch { return false; }
+};
+
+/** Unknown operations are conservative: only durable, typed read recipes bypass approval. */
 export const policyForToolRecipe = (recipe: string | undefined): ToolPolicy =>
-  isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";
+  isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || isGovernedWebsiteRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";

@@ -50,7 +50,11 @@ const sources = [
   { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", count: 1221 },
   { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", count: 6 },
   { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification", count: 6 },
-  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/books/v1/rest", label: "Google Books Discovery", count: 51 },
+  // Google API Discovery is itself a real, public Discovery document and its
+  // bounded `apis.list` operation is available without a quota-bearing key.
+  // It is a more honest live canary than Google Books, whose anonymous quota
+  // is routinely exhausted by shared CI/NAT addresses.
+  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest", label: "Google API Discovery", count: 2 },
   { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest", label: "Google Compute Discovery", count: 1007 },
   { protocol: "website", source: "https://example.com", label: "Example governed website", count: 1 },
   { protocol: "custom", source: `${customOrigin}/manifest.json`, label: "C2 portable custom manifest", count: 1 },
@@ -139,10 +143,7 @@ try {
     { protocol: "openapi", source: sources[1], operationKey: "rate-limit/get", input: {} },
     { protocol: "graphql", source: sources[2], operationKey: "query.continents", input: {} },
     { protocol: "mcp", source: sources[3], operationKey: "get_categories", input: {} },
-    // Bound the returned collection as well as the request. This verifies the
-    // real Discovery adapter without making an agent's continuation context
-    // depend on a changing multi-megabyte public search response.
-    { protocol: "discovery", source: sources[4], operationKey: "volumes.list", input: { q: "Enclavis Connect", maxResults: 1 } },
+    { protocol: "discovery", source: sources[4], operationKey: "apis.list", input: { name: "books", preferred: true } },
     { protocol: "website", source: sources[6], operationKey: "website.read", input: {} },
     { protocol: "custom", source: sources[7], operationKey: "c2.readiness", input: {} },
   ];

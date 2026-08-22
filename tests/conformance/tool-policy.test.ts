@@ -10,6 +10,7 @@ describe("tool approval policy", () => {
     expect(policyForToolRecipe('{"schema":"GraphqlDeliveryRecipeV1","kind":"mutation"}')).toBe("require_approval");
     expect(policyForToolRecipe('{"schema":"McpDeliveryRecipeV1","operationKey":"declared-read","readOnly":true}')).toBe("allow");
     expect(policyForToolRecipe('{"schema":"McpDeliveryRecipeV1","operationKey":"unclassified","readOnly":false}')).toBe("require_approval");
+    expect(policyForToolRecipe('{"schema":"GovernedWebsiteDeliveryRecipeV1","operationKey":"website.read","origin":"https://example.com"}')).toBe("allow");
     expect(policyForToolRecipe('{"schema":"McpDeliveryV1"}')).toBe("require_approval");
     expect(policyForToolRecipe(undefined)).toBe("require_approval");
   });
