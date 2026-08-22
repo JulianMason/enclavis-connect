@@ -41,7 +41,8 @@ import { listCatalogueTools } from "../internal/persistence/tool-connection-stor
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
-import { createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
+import { createNativeSkillsPackageProjectionEffect, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf } from "../internal/agents/native-skills.js";
 
 /**
  * The one attachment transition.
@@ -422,21 +423,26 @@ export const createLocalAgentAccess = ({
     // A discovered executable is not an eligible target by itself. Packages
     // may project only into an attachment that AgentAccess has already proved.
     await initialDiscovery;
-    const adapter = byId.get("codex");
-    if (adapter === undefined) return undefined;
-    let installation: AgentInstallationV1 | undefined;
-    try { installation = await adapter.detect(); } catch { return undefined; }
-    if (installation === undefined || !installation.supported) return undefined;
-    const live = findLiveAttachment(database, "codex");
-    if (live === undefined || live.lifecycleState !== "attached") return undefined;
-    if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) return undefined;
-    try {
-      return createCodexPackageProjectionEffect({
-        installation,
-        home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"),
-        attachmentGeneration: live.generation,
-      });
-    } catch { return undefined; }
+    // Keep one durable Package/intents store. Select the first attached native
+    // Skills leaf whose exact installation still matches its attachment. Codex
+    // remains first for compatibility; Claude is the grounded fallback.
+    for (const candidate of [
+      { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
+      { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
+    ] as const) {
+      const adapter = byId.get(candidate.agentId);
+      if (adapter === undefined) continue;
+      let installation: AgentInstallationV1 | undefined;
+      try { installation = await adapter.detect(); } catch { continue; }
+      if (installation === undefined || !installation.supported) continue;
+      const live = findLiveAttachment(database, candidate.agentId);
+      if (live === undefined || live.lifecycleState !== "attached") continue;
+      if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
+      const leaf = candidate.leaf(installation, candidate.home);
+      if (leaf === undefined) continue;
+      try { return createNativeSkillsPackageProjectionEffect({ installation, home: candidate.home, attachmentGeneration: live.generation, leaf }); } catch { continue; }
+    }
+    return undefined;
   };
 
   /**

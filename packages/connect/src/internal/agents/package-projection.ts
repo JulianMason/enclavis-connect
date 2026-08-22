@@ -121,18 +121,17 @@ const readTree = (root: string): readonly { readonly path: string; readonly byte
 };
 
 /**
- * The first real native projection effect. It writes only the Codex Skills
- * root, verifies the exact bytes at Codex's documented discovery path, and
- * leaves reload/invocation to the new Codex process. No MCP or prompt fallback
- * is involved.
+ * Native projection effect shared by each independently grounded Skills leaf.
+ * It verifies exact bytes at that agent's documented discovery path and leaves
+ * reload/invocation to the agent. No MCP or prompt fallback is involved.
  */
-export const createCodexPackageProjectionEffect = (options: {
+export const createNativeSkillsPackageProjectionEffect = (options: {
   readonly installation: AgentInstallationV1;
   readonly home: string;
   readonly attachmentGeneration: number;
+  readonly leaf: NativeSkillsLeafV1;
 }): PackageProjectionEffectV1 => {
-  const leaf: NativeSkillsLeafV1 | undefined = createCodexNativeSkillsLeaf(options.installation, options.home);
-  if (leaf === undefined) throw new Error("Codex native Skills projection is unsupported for this exact installation");
+  const leaf = options.leaf;
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles) => {
       const contribution = skillContribution(manifest);
@@ -236,4 +235,15 @@ export const createCodexPackageProjectionEffect = (options: {
       }
     },
   };
+};
+
+/** Backward-compatible named constructor for the first proved native leaf. */
+export const createCodexPackageProjectionEffect = (options: {
+  readonly installation: AgentInstallationV1;
+  readonly home: string;
+  readonly attachmentGeneration: number;
+}): PackageProjectionEffectV1 => {
+  const leaf = createCodexNativeSkillsLeaf(options.installation, options.home);
+  if (leaf === undefined) throw new Error("Codex native Skills projection is unsupported for this exact installation");
+  return createNativeSkillsPackageProjectionEffect({ ...options, leaf });
 };

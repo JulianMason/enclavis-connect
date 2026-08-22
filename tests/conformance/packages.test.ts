@@ -8,8 +8,8 @@ import { createLocalPackages } from "../../packages/connect/src/packages/local-o
 import { normalizeSkillDirectory } from "../../packages/connect/src/packages/skill-normalizer.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
-import { createCodexNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
-import { createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
+import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import { findPackageInstallation, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../../packages/connect/src/internal/persistence/package-store.js";
 
 const cleanup: Array<() => void> = [];
@@ -66,6 +66,34 @@ describe("C2 Package and native projection foundation", () => {
     expect(leaf?.invocation).toBe("agent_prompt");
     expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/skill-portable/SKILL.md");
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.146.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
+  });
+
+  it("claims Claude Code's documented personal Skills leaf only in its proved version range", () => {
+    const installation = { agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json", supported: true };
+    const leaf = createClaudeNativeSkillsLeaf(installation, "/tmp/claude");
+    expect(leaf?.discoveryRoot).toBe("/tmp/claude/skills");
+    expect(leaf?.reload).toBe("live");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/claude/skills/skill-portable/SKILL.md");
+    expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "2.1.234" }, "/tmp/claude")).toBeUndefined();
+    expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "3.0.0" }, "/tmp/claude")).toBeUndefined();
+    expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
+  });
+
+  it("uses the same durable projection effect for Claude Skills", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-claude-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "---\ndescription: portable\n---\n# Portable\n");
+    const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///claude", packageId: "portable.claude", license: "MIT" });
+    const installation = { agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json", supported: true };
+    const leaf = createClaudeNativeSkillsLeaf(installation, join(root, "claude"));
+    if (leaf === undefined) throw new Error("expected Claude native Skills leaf");
+    const effect = createNativeSkillsPackageProjectionEffect({ installation, home: join(root, "claude"), attachmentGeneration: 2, leaf });
+    const prepared = await effect.prepare(manifest, "install-claude", 1);
+    const applied = await effect.apply(prepared);
+    expect(applied.status).toBe("applied");
+    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable");
+    expect(await effect.inspect?.(manifest, applied)).toEqual({ state: "settled_exact", observedDigest: applied.afterDigest });
+    rmSync(join(root, "claude", "skills", "skill-portable"), { recursive: true, force: true });
+    expect(await effect.inspect?.(manifest, applied)).toMatchObject({ state: "not_applied" });
   });
 
   it("reprojects from the durable snapshot after the source directory is gone", async () => {

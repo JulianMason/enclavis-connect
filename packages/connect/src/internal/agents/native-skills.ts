@@ -4,10 +4,11 @@ import type { AgentInstallationV1 } from "./agent-adapter.js";
 /** An exact, independently proved native Skills compatibility leaf. */
 export interface NativeSkillsLeafV1 {
   readonly schema: "NativeSkillsLeafV1";
-  readonly agentId: "codex";
-  readonly binaryVersion: "0.145.0";
+  readonly agentId: string;
+  /** The version/range contract this leaf was built and tested against. */
+  readonly binaryVersion: string;
   readonly discoveryRoot: string;
-  readonly reload: "new_process";
+  readonly reload: "new_process" | "live";
   readonly invocation: "agent_prompt";
   readonly supportsManagedDirectory: true;
   projectionPath(packageId: string, contributionId: string): string;
@@ -29,11 +30,41 @@ export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, h
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "codex" as const,
-    binaryVersion: "0.145.0" as const,
+    binaryVersion: "0.145.0",
     discoveryRoot,
     reload: "new_process" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
+  });
+};
+
+/**
+ * Claude Code's personal Skills directory is `~/.claude/skills/<name>/SKILL.md`.
+ * Claude Code 2.1.235 through (but excluding) 3.0.0 is the same version
+ * contract already used by the Claude adapter; unknown and unsupported
+ * installations remain ineligible. Claude watches this directory, so a
+ * projection is visible to the current session after its documented live
+ * reload (a newly-created top-level directory may require a new process).
+ */
+export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
+  if (installation.agentId !== "claude-code" || !installation.supported) return undefined;
+  const version = installation.binaryVersion.split(".").map(Number);
+  if (version.length !== 3 || version.some((part) => !Number.isInteger(part) || part < 0)) return undefined;
+  const [major, minor, patch] = version;
+  if (major !== 2 || minor < 1 || (minor === 1 && patch < 235)) return undefined;
+  const safe = (value: string): string => {
+    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
+    return value;
+  };
+  return Object.freeze({
+    schema: "NativeSkillsLeafV1" as const,
+    agentId: "claude-code",
+    binaryVersion: installation.binaryVersion,
+    discoveryRoot: join(home, "skills"),
+    reload: "live" as const,
+    invocation: "agent_prompt" as const,
+    supportsManagedDirectory: true as const,
+    projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safe(contributionId), "SKILL.md"),
   });
 };
