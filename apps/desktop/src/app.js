@@ -239,6 +239,21 @@ const packagePanel = () => {
   let pending;
   let working = false;
   const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
+  const prepare = (command) => {
+    if (working) return;
+    message.textContent = "Preparing this Package change…";
+    void host.preparePackage(command).then((plan) => {
+      if (plan.status !== "ready") { message.textContent = "Packages refused that change."; return; }
+      pending = { planId: plan.planId, planDigest: plan.planDigest };
+      const desired = plan.command.desiredState === "enabled" ? "enabled" : "disabled";
+      changes.replaceChildren(
+        Object.assign(document.createElement("li"), { textContent: `Stages ${plan.manifest.label} revision ${plan.manifest.revision}.` }),
+        Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
+        Object.assign(document.createElement("li"), { textContent: plan.manifest.contributions[0]?.kind === "connection_recipe" ? "Stores one inert connection recipe; a separate Connection approval is required." : "Projects the approved Skill through the Packages owner." }),
+      );
+      planBox.hidden = false; message.textContent = "Review the Package change, then approve it below."; planBox.scrollIntoView({ behavior: "smooth", block: "center" });
+    }).catch((error) => { message.textContent = `Packages could not prepare that change: ${failureText(error)}`; });
+  };
   const decide = async (decision) => {
     if (!pending || working) return;
     working = true; approve.disabled = true; cancel.disabled = true;
@@ -254,19 +269,9 @@ const packagePanel = () => {
     event.preventDefault();
     if (working) return;
     const command = { kind: "install", source: { kind: "local_directory", rootPath: value("#package-root"), locator: value("#package-locator") }, label: value("#package-label"), license: value("#package-license"), desiredState: value("#package-state") };
-    message.textContent = "Preparing this Package change…";
-    void host.preparePackage(command).then((plan) => {
-      if (plan.status !== "ready") { message.textContent = "Packages refused that change."; return; }
-      pending = { planId: plan.planId, planDigest: plan.planDigest };
-      const desired = plan.command.desiredState === "enabled" ? "enabled" : "disabled";
-      changes.replaceChildren(
-        Object.assign(document.createElement("li"), { textContent: `Stages ${plan.manifest.label} revision ${plan.manifest.revision}.` }),
-        Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
-        Object.assign(document.createElement("li"), { textContent: "Projects the approved Skill through the Packages owner." }),
-      );
-      planBox.hidden = false; message.textContent = "";
-    }).catch((error) => { message.textContent = `Packages could not prepare that change: ${failureText(error)}`; });
+    prepare(command);
   });
+  window.addEventListener("enclavis-generated-package", (event) => prepare(event.detail));
   approve.addEventListener("click", () => void decide("approve")); cancel.addEventListener("click", () => void decide("deny"));
   return () => undefined;
 };
@@ -457,7 +462,6 @@ connectPanel({
 const presetPicker = () => {
   const select = document.querySelector("#tool-preset");
   const summary = document.querySelector("#tool-preset-summary");
-  const packagePanelMessage = document.querySelector("#package-message");
   if (!select || !summary) return;
   const categoryLabels = {
     openapi: "OpenAPI",
@@ -492,18 +496,7 @@ const presetPicker = () => {
     const packageInstall = document.createElement("button");
     packageInstall.type = "button";
     packageInstall.textContent = "Review as Package";
-    packageInstall.addEventListener("click", async () => {
-      packageInstall.disabled = true;
-      try {
-        const plan = await host.preparePackage({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" });
-        if (plan.status !== "ready") { if (packagePanelMessage) packagePanelMessage.textContent = "Packages refused this generated descriptor."; return; }
-        const approved = window.confirm(`Package review: install ${plan.manifest.label} as an inert ${plan.manifest.contributions[0]?.kind ?? "contribution"}?`);
-        if (!approved) return;
-        const result = await host.applyPackage(plan.planId, plan.planDigest, "approve");
-        if (packagePanelMessage) packagePanelMessage.textContent = result.status === "applied" ? "Package installed. Its connection recipe remains inert until you approve a separate Connection." : "Package was not installed.";
-      } catch (error) { if (packagePanelMessage) packagePanelMessage.textContent = `Package review failed: ${failureText(error)}`; }
-      finally { packageInstall.disabled = false; }
-    });
+    packageInstall.addEventListener("click", () => window.dispatchEvent(new CustomEvent("enclavis-generated-package", { detail: { kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" } })));
     summary.replaceChildren(document.createTextNode(`${record.summary} Source-pinned Executor record. `), packageInstall);
   });
 };
