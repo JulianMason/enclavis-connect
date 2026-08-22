@@ -21,6 +21,9 @@ const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
 // C3 foundation probe: a real Pi session must enter bounded code mode through
 // its shipped extension, then compose three ordinary catalogue reads.
 const exercisePiCodeMode = process.env.C3_LIVE_PI_CODE_MODE === "1";
+// C3 foundation probe: Pi starts a real write, then the visible Desktop
+// approval resumes that exact durable invocation once.
+const exercisePiApproval = process.env.C3_LIVE_PI_APPROVAL === "1";
 const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
@@ -33,13 +36,14 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
 const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
-const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest].filter(Boolean).length;
+const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
 const exerciseAgents = exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiCodeMode && !exercisePi) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires C2_LIVE_PI=1");
+if (exercisePiApproval && !exercisePi) throw new Error("C3_LIVE_PI_APPROVAL=1 requires C2_LIVE_PI=1");
 if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
@@ -60,6 +64,10 @@ const directSource = exerciseOpenApi30
           ? { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest", label: "Google Discovery Directory", expectedToolCount: 2, schema: "GoogleDiscoveryBrowserSmokeV1", agentOperationKey: "apis.list" }
           : exerciseCustomManifest
             ? { protocol: "custom", source: customManifestSource, label: "Enclavis Connect public custom manifest", expectedToolCount: 1, schema: "CustomManifestBrowserSmokeV1" }
+            : exercisePiApproval
+              // The local server binds after this selection; its placeholder
+              // source is replaced before the Desktop sees the form.
+              ? { protocol: "openapi", evidenceProtocol: "openapi", source: "http://127.0.0.1:1/openapi.json", label: "Desktop approval fixture", expectedToolCount: 2, schema: "PiApprovalBrowserSmokeV1", agentOperationKey: "write" }
           : undefined;
 if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
@@ -76,6 +84,7 @@ let authorizationSeen = false;
 let tokenSeen = false;
 let refreshSeen = false;
 let protectedSourceCalls = 0;
+let approvedWriteCalls = 0;
 const provider = createServer((request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
   if (url.pathname === "/authorize") {
@@ -105,15 +114,27 @@ const provider = createServer((request, response) => {
   }
   if (url.pathname === "/openapi.json") {
     response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ openapi: "3.0.3", info: { title: "Browser OAuth smoke", version: "1" }, servers: [{ url: origin }], paths: { "/whoami": { get: { operationId: "whoami", responses: { "200": { description: "ok" } } } } } })); return;
+    response.end(JSON.stringify({ openapi: "3.0.3", info: { title: "Browser OAuth smoke", version: "1" }, servers: [{ url: origin }], paths: { "/whoami": { get: { operationId: "whoami", responses: { "200": { description: "ok" } } } }, "/write": { post: { operationId: "write", requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["message"], properties: { message: { type: "string" } } } } } }, responses: { "200": { description: "accepted" } } } } } })); return;
   }
-  if (url.pathname === "/whoami") { const authorized = request.headers.authorization === `Bearer ${accessToken}`; if (authorized) protectedSourceCalls += 1; response.writeHead(authorized ? 200 : 401, { "content-type": "application/json" }); response.end(JSON.stringify({ ok: authorized })); return; }
+  if (url.pathname === "/whoami") { const authorized = exercisePiApproval || request.headers.authorization === `Bearer ${accessToken}`; if (authorized) protectedSourceCalls += 1; response.writeHead(authorized ? 200 : 401, { "content-type": "application/json" }); response.end(JSON.stringify({ ok: authorized })); return; }
+  if (url.pathname === "/write" && request.method === "POST") {
+    const authorized = request.headers.authorization === `Bearer ${accessToken}`;
+    const chunks = []; request.on("data", (chunk) => chunks.push(chunk)); request.on("end", () => {
+      const input = Buffer.concat(chunks).toString("utf8");
+      const valid = input.includes("approval-visible-write");
+      const permitted = exercisePiApproval || authorized;
+      if (permitted && valid) approvedWriteCalls += 1;
+      response.writeHead(permitted && valid ? 200 : 400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ accepted: permitted && valid, deliveryCount: approvedWriteCalls }));
+    }); return;
+  }
   response.writeHead(404); response.end();
 });
 await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: 0 }, resolve); });
 const providerAddress = provider.address();
 if (!providerAddress || typeof providerAddress === "string") throw new Error("OAuth smoke provider did not bind");
 const origin = `http://127.0.0.1:${providerAddress.port}`;
+if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 let daemonError = "";
 const startDaemon = () => {
   const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
@@ -345,7 +366,7 @@ try {
   // invocation must refresh the durable grant rather than rely on an in-memory
   // authorization response.
   const afterRestart = await restartDaemon("OAuth source did not survive the packaged daemon restart");
-  const expectedToolCount = directSource?.expectedToolCount ?? 1;
+  const expectedToolCount = directSource?.expectedToolCount ?? 2;
   if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== expectedToolCount) throw new Error(`${directSource?.label ?? "OAuth source"} was not available after restart`);
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
@@ -414,6 +435,22 @@ try {
     if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${transcript.slice(-8_192)}; daemon=${daemonError.slice(-4_096)}`);
     evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript } });
   }
+  if (exercisePiApproval) {
+    const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
+    const beforeWrite = approvedWriteCalls;
+    const transcript = await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: { body: { message: "approval-visible-write" } } })}. Do not use another tool. After it returns, reply only with ok.`);
+    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${transcript.slice(-8_192)}; daemon=${daemonError.slice(-4_096)}`);
+    if (approvedWriteCalls !== beforeWrite) throw new Error("the protected write reached its source before the Desktop owner approved it");
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-list')?.textContent?.includes('Allow write from Desktop approval fixture?')") === true, "Desktop did not render Pi's pending write approval");
+    await observer.cdp.evaluate("document.querySelector('#approval-list button.primary')?.click()");
+    await eventually(async () => approvedWriteCalls === beforeWrite + 1, "Desktop approval did not resume the exact Pi write");
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-message')?.textContent?.includes('The approved request completed.')") === true, "Desktop did not report the resumed invocation as completed");
+    await wait(500);
+    if (approvedWriteCalls !== beforeWrite + 1) throw new Error("Desktop approval repeated the external write");
+    const pending = JSON.parse((await control("/v1/control/status")).body).pendingApprovals;
+    if (!Array.isArray(pending) || pending.length !== 0) throw new Error("the approved Pi write remained pending after Desktop resume");
+    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript, external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
+  }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
     // A record in SQLite or bytes at the HTTP route are only accepted after a
@@ -472,7 +509,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
