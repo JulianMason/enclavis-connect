@@ -339,13 +339,13 @@ describe("the endpoint an agent talks to", () => {
     expect(completed).toContain('"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}');
   });
 
-  it("carries Codex additional_tools through the OpenCode Responses seam", async () => {
+  it("carries Codex additional_tools through the Ollama Responses seam", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.end('data: {"id":"chatcmpl-additional-tool","object":"chat.completion.chunk","created":1,"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-additional-tool","type":"function","function":{"name":"mcp__enclavis_connect__probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
     });
     cleanup.push(() => server.close());
-    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const connect = await daemon(server.origin, Date.now, undefined, "ollama");
     const grant = connect.grants.issue();
 
     const response = await fetch(`${connect.origin}/v1/responses`, {

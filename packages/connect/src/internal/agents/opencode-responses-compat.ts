@@ -1,9 +1,16 @@
 import { randomBytes } from "node:crypto";
 import { normalizeSseEvents } from "./model-contract.js";
 
-/** Whether this approved provider needs the explicit Responses-to-chat seam. */
+/**
+ * Whether this approved provider needs the explicit Responses-to-chat seam.
+ *
+ * OpenCode and Ollama both expose OpenAI-compatible chat completions here.
+ * Codex, however, sends its MCP catalogue in the Responses dialect (including
+ * `additional_tools`).  Passing that body straight through makes a plain
+ * response look healthy while a real MCP turn cannot complete.
+ */
 export const needsOpenCodeResponsesChat = (provider: string, path: string): boolean =>
-  provider === "opencode" && path === "/v1/responses";
+  (provider === "opencode" || provider === "ollama") && path === "/v1/responses";
 
 const responseContent = (value: unknown): string => {
   if (typeof value === "string") return value;
