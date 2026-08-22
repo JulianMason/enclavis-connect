@@ -182,19 +182,22 @@ export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, t
 };
 
 /**
- * Puts back a model-only attachment after its explicit tools upgrade failed.
+ * Puts back the exact attachment a failed replacement superseded.
  *
- * The staged row's pre-image is the former managed model-only file, so a
- * successful rollback has restored an already-proved attachment—not an
- * unrelated owner file.  The exact managed digest guards this narrow recovery
- * and makes repair failures ineligible.
+ * `supersedeAttachment` releases the prior row and stages its replacement in
+ * one transaction with one timestamp. When rollback restored the staged row's
+ * own pre-image, that timestamp identifies this one replacement transition;
+ * it cannot select an older detached generation from a previous owner action.
+ * This covers a full repair as well as a model-only-to-tools upgrade: a repair
+ * deliberately restores owner drift, so the prior row's old managed digest is
+ * not expected to equal the restored file bytes.
  */
 export const reinstateSupersededAttachment = (db: DatabaseSync, staged: AttachmentRow, at: string): boolean => {
   const changes = db.prepare(
     "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ("
-      + "SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'detached' AND model_canary = 'pass' AND tool_canary = 'skipped' AND managed_digest = ? ORDER BY generation DESC LIMIT 1"
+      + "SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'detached' AND updated_at = ? AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped') ORDER BY generation DESC LIMIT 1"
       + ")",
-  ).run(at, staged.agentId, staged.sourceDigest).changes;
+  ).run(at, staged.agentId, at).changes;
   return Number(changes) === 1;
 };
 

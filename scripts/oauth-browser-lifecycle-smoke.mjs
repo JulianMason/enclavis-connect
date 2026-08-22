@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -43,6 +43,12 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 // lifecycle as C2, but does not turn its output into a C3-LIVE claim.
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
 const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
+// This is deliberately separate from the successful C3 journeys. It proves
+// the destructive branch with a real Pi binary: the model remains the owner's
+// direct endpoint, while the disposable tool source is unavailable only after
+// the owner reviewed Pi's repair. The result must restore the exact drifted
+// file, then a second owner-approved repair and detach must work normally.
+const exerciseC3RepairRollback = process.env.C3_LIVE_REPAIR_ROLLBACK === "1";
 const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined ? {} : JSON.parse(process.env.C2_LIVE_DIRECT_TOOL_INPUT);
 if (typeof directToolInput !== "object" || directToolInput === null || Array.isArray(directToolInput)) throw new Error("C2_LIVE_DIRECT_TOOL_INPUT must be a JSON object");
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
@@ -81,6 +87,7 @@ const directSource = exerciseOpenApi30
               ? { protocol: "openapi", evidenceProtocol: "openapi", source: "http://127.0.0.1:1/openapi.json", label: "Desktop approval fixture", expectedToolCount: 2, schema: "PiApprovalBrowserSmokeV1", agentOperationKey: "write" }
           : undefined;
 if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
+if (exerciseC3RepairRollback && (!exercisePi || directSource !== undefined)) throw new Error("C3_LIVE_REPAIR_ROLLBACK=1 requires C2_LIVE_PI=1 and the disposable OAuth source journey");
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
@@ -165,6 +172,17 @@ await new Promise((resolve, reject) => { provider.once("error", reject); provide
 const providerAddress = provider.address();
 if (!providerAddress || typeof providerAddress === "string") throw new Error("OAuth smoke provider did not bind");
 const origin = `http://127.0.0.1:${providerAddress.port}`;
+let providerRunning = true;
+const stopProvider = async () => {
+  if (!providerRunning) return;
+  await new Promise((resolve, reject) => provider.close((error) => error === undefined ? resolve() : reject(error)));
+  providerRunning = false;
+};
+const resumeProvider = async () => {
+  if (providerRunning) return;
+  await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: providerAddress.port }, resolve); });
+  providerRunning = true;
+};
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 let daemonError = "";
 const startDaemon = () => {
@@ -443,6 +461,60 @@ try {
     const humanSession = await openClawHumanCommand();
     if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
   }
+  let c3RepairRollback;
+  if (exerciseC3RepairRollback) {
+    // This is a real owner-side change to Pi's structured configuration, not a
+    // database edit or a fabricated snapshot. The unrelated field must survive
+    // both rollback and the eventual normal detach.
+    const piConfigPath = join(staging, "pi", "models.json");
+    const attachedBytes = readFileSync(piConfigPath, "utf8");
+    let owned;
+    try { owned = JSON.parse(attachedBytes); } catch { throw new Error("Pi's attached configuration was not valid JSON"); }
+    if (typeof owned !== "object" || owned === null || Array.isArray(owned)) throw new Error("Pi's attached configuration was not an object");
+    const ownerDrift = `c3-live-owner-drift-${randomBytes(12).toString("hex")}`;
+    const driftedBytes = `${JSON.stringify({ ...owned, c3LiveOwnerDrift: ownerDrift }, null, 2)}\n`;
+    writeFileSync(piConfigPath, driftedBytes, { mode: 0o600 });
+
+    const repairPi = async (expectation) => {
+      await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]') !== null") === true, "Desktop did not offer Pi repair");
+      await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]')?.click()");
+      await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not show the Pi repair review");
+      if (expectation === "fail") await stopProvider();
+      await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
+      if (expectation === "fail") {
+        await eventually(async () => {
+          const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
+          if (typeof message === "string" && message.includes("passed the model check but did not complete the tool check")) return true;
+          if (typeof message === "string" && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+          return false;
+        }, "Pi's unavailable-tool repair did not roll back", 420_000);
+        if (readFileSync(piConfigPath, "utf8") !== driftedBytes) throw new Error("failed Pi repair did not restore the exact drifted owner configuration");
+        const snapshot = JSON.parse((await control("/v1/control/status")).body);
+        const pi = snapshot.product?.agentAccess?.agents?.find((agent) => agent.agentId === "pi");
+        if (pi?.attached !== true || pi?.toolsAttached !== true) throw new Error("failed Pi repair did not reinstate the prior attached generation");
+        return;
+      }
+      await eventually(async () => {
+        const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
+        if (typeof message === "string" && message.includes("Pi is connected.")) return true;
+        if (typeof message === "string" && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+        return false;
+      }, "Pi's owner-approved repair did not complete", 420_000);
+    };
+
+    await repairPi("fail");
+    await resumeProvider();
+    await repairPi("pass");
+    await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
+    await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]')?.click()");
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not show the Pi disconnect review");
+    await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
+    await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent?.includes('Pi is disconnected.')") === true, "Desktop did not complete the repaired Pi disconnect");
+    const detached = JSON.parse(readFileSync(piConfigPath, "utf8"));
+    if (detached?.c3LiveOwnerDrift !== ownerDrift || detached?.providers?.["enclavis-connect"] !== undefined) throw new Error("Pi detach did not preserve the owner drift while removing only Connect's provider");
+    c3RepairRollback = { agent: "Pi", real_owner_drift: true, failed_canary: "tool_source_unavailable", model_canary: "passed", exact_rollback: true, owner_approved_repair: true, detached: true };
+    evidence?.record({ leg: "c3_repair_rollback", source: "desktop", command: "Pi owner drift -> Desktop reviewed repair -> unavailable tool canary rollback -> reviewed repair -> detach", stdout: c3RepairRollback });
+  }
   if (exercisePiCatalogue) {
     if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
     const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
@@ -576,7 +648,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}), ...(exerciseMcpApp ? { mcp_app: "Pi-created immutable document completed an interaction in Desktop sandbox" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}), ...(exerciseMcpApp ? { mcp_app: "Pi-created immutable document completed an interaction in Desktop sandbox" } : {}), ...(c3RepairRollback === undefined ? {} : { c3_repair_rollback: c3RepairRollback }) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
@@ -588,6 +660,6 @@ try {
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
   provider.closeAllConnections();
-  await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]);
+  if (providerRunning) await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]);
   rmSync(staging, { recursive: true, force: true });
 }

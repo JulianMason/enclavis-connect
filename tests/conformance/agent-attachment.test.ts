@@ -670,6 +670,25 @@ describe("the one attachment transition", () => {
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 2, lastGeneration: 2 }]);
   });
 
+  it("reinstates the proven tools attachment when a drift repair's tool canary fails", async () => {
+    const stage = await world();
+    const attached = stage.access();
+    const initial = ready(await attached.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(attached.apply(initial.planId, approval(initial))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+
+    // The owner removes Connect's old fragment while resolving a conflict.
+    // The failed replacement must restore those exact owner bytes and bring
+    // back the already-proven full-tools generation, not leave the agent
+    // detached merely because the replacement did not prove its tool route.
+    const ownerDrift = `${stage.ownSettings}someone_else = "edited this"\n`;
+    writeFileSync(stage.configPath, ownerDrift, { mode: 0o600 });
+    const repairing = stage.access(stage.agent("wrong-tool"));
+    const repair = ready(await repairing.prepare({ kind: "repair", agentId: "test-agent" }));
+    await expect(repairing.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(ownerDrift);
+    await expect(repairing.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: true, generation: 1, lastGeneration: 2 }] });
+  });
+
   it("gives up on an agent that never comes back, and puts the file back", async () => {
     const stage = await world();
     const connect = stage.access(stage.agent("hang"), 200);
