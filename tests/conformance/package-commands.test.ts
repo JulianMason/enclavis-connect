@@ -6,11 +6,13 @@ import { join } from "node:path";
 import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
 import { handlePackagePrepare, parsePackageCommand } from "../../packages/connect/src/internal/control/package-commands.js";
 import type { Packages } from "../../packages/connect/src/packages/index.js";
-import type { PackagePlanV1, PackageResultV1 } from "../../packages/connect/src/contracts/types.js";
+import type { PackageCommandV1, PackagePlanV1, PackageResultV1 } from "../../packages/connect/src/contracts/types.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
-const body = (value: unknown): string => JSON.stringify(value);
+interface PackageApplyPayload { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }
+type PackagePayload = PackageCommandV1 | PackageApplyPayload;
+const body = (value: PackagePayload): string => JSON.stringify(value);
 
 describe("the public local Package control boundary", () => {
   it("parses only owner-shaped Package commands", () => {
@@ -25,10 +27,12 @@ describe("the public local Package control boundary", () => {
     const plan: PackagePlanV1 = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "a".repeat(64), command: { kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" }, manifest: { schema: "PackageManifestV1", packageId: "skill.example", revision: 1, label: "Skill", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, license: "MIT", rootSha256: "b".repeat(64), contributions: [] }, expiresAt: "2099-01-01T00:00:00.000Z" };
     const result: PackageResultV1 = { schema: "PackageResultV1", status: "applied", planId: "package-plan", packageId: "skill.example", revision: 1, installationId: "installation-1", lifecycleState: "enabled" };
     const packages: Packages = { snapshot: async () => ({ schema: "PackageSnapshotV1", packages: [] }), prepare: async () => plan, apply: async () => result };
+    // SAFETY: the control-server conformance only exercises Package routing;
+    // these unrelated owner ports are never reached by the two requests.
     const empty = {} as never;
     const server = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: empty, grants: empty, packages, agentIds: [], socketPath });
     cleanup.push(async () => { await server.close(); rmSync(root, { recursive: true, force: true }); });
-    const call = (path: string, payload: unknown): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+    const call = (path: string, payload: PackagePayload): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
       const raw = body(payload);
       const request = httpRequest({ socketPath, path, method: "POST", headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk: string) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value })); });
       request.on("error", reject); request.end(raw);
@@ -38,8 +42,8 @@ describe("the public local Package control boundary", () => {
   });
 
   it("uses the same parser at the direct handler seam", async () => {
-    const asked: unknown[] = [];
-    const packages = { prepare: async (command: unknown) => { asked.push(command); return { schema: "PackagePlanV1", planId: "p", status: "rejected", reason: "invalid_command" } as const; } } as unknown as Packages;
+    const asked: PackageCommandV1[] = [];
+    const packages: Packages = { snapshot: async () => ({ schema: "PackageSnapshotV1", packages: [] }), prepare: async (command) => { asked.push(command); return { schema: "PackagePlanV1", planId: "p", status: "rejected", reason: "invalid_command" }; }, apply: async () => ({ schema: "PackageResultV1", status: "rejected", planId: "unused", reason: "owner_denied" }) };
     expect(await handlePackagePrepare(packages, "not-json")).toMatchObject({ status: 400 });
     expect(await handlePackagePrepare(packages, body({ kind: "enable", packageId: "skill.example", revision: 1 }))).toMatchObject({ status: 200 });
     expect(asked).toEqual([{ kind: "enable", packageId: "skill.example", revision: 1 }]);
