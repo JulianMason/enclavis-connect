@@ -178,11 +178,69 @@ export const verifyCanonicalProjectionTarget = (targetPath: string, target: Cano
 const ownershipMarkerName = ".enclavis-connect-ownership.json";
 const ownershipMarkerPath = (root: string): string => join(root, ownershipMarkerName);
 const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify(intent)}\n`, "utf8");
+interface ProjectionIntentMarkerCandidate {
+  readonly schema?: string;
+  readonly effectIdentity?: string;
+  readonly canonicalTarget?: CanonicalProjectionTargetMarkerCandidate;
+  readonly preimageDigest?: string;
+  readonly preimageState?: string;
+  readonly desiredDigest?: string;
+  readonly rollbackReference?: string;
+  readonly consumerAttachmentGenerations?: readonly ProjectionConsumerMarkerCandidate[];
+}
+interface CanonicalProjectionTargetMarkerCandidate {
+  readonly schema?: string;
+  readonly canonicalParentIdentity?: string;
+  readonly normalizedRelativePath?: string;
+  readonly filesystemCaseMode?: string;
+  readonly materializationMode?: string;
+  readonly managedObjectKind?: string;
+  readonly canonicalTargetId?: string;
+}
+interface ProjectionConsumerMarkerCandidate { readonly attachmentId?: string; readonly generation?: number }
+
+const markerText = (value: string | undefined): string | undefined => {
+  const text = String(value);
+  return Object.prototype.toString.call(value) === "[object String]" && text.length > 0 ? text : undefined;
+};
+const markerGeneration = (value: number | undefined): number | undefined => {
+  const generation = Number(value);
+  return Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(generation) && generation >= 0 ? generation : undefined;
+};
+const markerCanonicalTarget = (candidate: CanonicalProjectionTargetMarkerCandidate | undefined): CanonicalProjectionTargetV1 | undefined => {
+  const schema = markerText(candidate?.schema);
+  const canonicalParentIdentity = markerText(candidate?.canonicalParentIdentity);
+  const normalizedRelativePath = markerText(candidate?.normalizedRelativePath);
+  const filesystemCaseMode = markerText(candidate?.filesystemCaseMode);
+  const materializationMode = markerText(candidate?.materializationMode);
+  const managedObjectKind = markerText(candidate?.managedObjectKind);
+  const canonicalTargetId = markerText(candidate?.canonicalTargetId);
+  if (schema !== "CanonicalProjectionTargetV1" || canonicalParentIdentity === undefined || normalizedRelativePath === undefined || (filesystemCaseMode !== "sensitive" && filesystemCaseMode !== "insensitive") || (materializationMode !== "atomic_directory" && materializationMode !== "atomic_file") || managedObjectKind !== "native_skill_directory" || canonicalTargetId === undefined) return undefined;
+  return { schema, canonicalParentIdentity, normalizedRelativePath, filesystemCaseMode, materializationMode, managedObjectKind, canonicalTargetId };
+};
+const markerConsumers = (candidate: readonly ProjectionConsumerMarkerCandidate[] | undefined): readonly { readonly attachmentId: string; readonly generation: number }[] | undefined => {
+  if (!Array.isArray(candidate)) return undefined;
+  const consumers = candidate.map((entry) => {
+    const attachmentId = markerText(entry?.attachmentId);
+    const generation = markerGeneration(entry?.generation);
+    return attachmentId === undefined || generation === undefined ? undefined : { attachmentId, generation };
+  });
+  if (consumers.some((entry) => entry === undefined)) return undefined;
+  return consumers.filter((entry): entry is { readonly attachmentId: string; readonly generation: number } => entry !== undefined);
+};
 const markerIntent = (root: string): ProjectionIntentV1 | undefined => {
   try {
-    const parsed = JSON.parse(readFileSync(ownershipMarkerPath(root), "utf8")) as ProjectionIntentV1;
-    if (parsed?.schema !== "ProjectionIntentV1" || typeof parsed.effectIdentity !== "string" || parsed.canonicalTarget?.schema !== "CanonicalProjectionTargetV1") return undefined;
-    return parsed;
+    // SAFETY: marker JSON is decoded field-by-field before it becomes a ProjectionIntentV1.
+    const parsed = JSON.parse(readFileSync(ownershipMarkerPath(root), "utf8")) as ProjectionIntentMarkerCandidate;
+    const effectIdentity = markerText(parsed?.effectIdentity);
+    const canonicalTarget = markerCanonicalTarget(parsed?.canonicalTarget);
+    const preimageDigest = markerText(parsed?.preimageDigest);
+    const preimageState = markerText(parsed?.preimageState);
+    const desiredDigest = markerText(parsed?.desiredDigest);
+    const rollbackReference = markerText(parsed?.rollbackReference);
+    const consumerAttachmentGenerations = markerConsumers(parsed?.consumerAttachmentGenerations);
+    if (parsed?.schema !== "ProjectionIntentV1" || effectIdentity === undefined || canonicalTarget === undefined || preimageDigest === undefined || (preimageState !== "absent" && preimageState !== "present") || desiredDigest === undefined || rollbackReference === undefined || consumerAttachmentGenerations === undefined) return undefined;
+    return { schema: parsed.schema, effectIdentity, canonicalTarget, preimageDigest, preimageState, desiredDigest, rollbackReference, consumerAttachmentGenerations };
   } catch { return undefined; }
 };
 
@@ -257,6 +315,8 @@ const readTree = (root: string): readonly { readonly path: string; readonly byte
   if (!existsSync(root)) return [];
   const files: { path: string; bytes: Buffer }[] = [];
   const visit = (current: string): void => {
+    const entry = lstatSync(current);
+    if (entry.isSymbolicLink()) throw new Error("Package projection contains a symbolic link");
     const stat = statSync(current);
     if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current) }); return; }
     for (const child of readdirSync(current)) visit(join(current, child));
@@ -277,6 +337,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   readonly leaf: NativeSkillsLeafV1;
 }): PackageProjectionEffectV1 => {
   const leaf = options.leaf;
+  const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles) => {
       const contribution = skillContribution(manifest);
@@ -290,6 +351,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
         return { path: file.path, bytes: file.bytes };
       });
+      // The stable native discovery parent is not Package content. Establish it
+      // before identity capture so first use and later recovery name one target.
+      ensureDiscoveryRoot();
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot);
       const before = readTree(targetRoot);
@@ -346,6 +410,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       }
       const parent = dirname(prepared.targetRoot);
       mkdirSync(parent, { recursive: true, mode: 0o700 });
+      if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
       const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
       const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
@@ -371,8 +436,20 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     inspect: async (manifest, receipt) => {
       const contribution = skillContribution(manifest);
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
-      const observedDigest = digestFiles(readTree(targetRoot));
-      return { observedDigest, state: observedDigest === receipt.afterDigest ? "settled_exact" : observedDigest === receipt.beforeDigest ? "not_applied" : "conflict" };
+      const observed = readTree(targetRoot);
+      const observedDigest = digestFiles(observed);
+      const canonicalTarget = canonicalProjectionTarget(targetRoot);
+      const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
+      const marker = markerIntent(targetRoot);
+      const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
+      const settledExactly = marker !== undefined
+        && marker.effectIdentity === expectedEffectIdentity
+        && marker.canonicalTarget.canonicalTargetId === canonicalTarget.canonicalTargetId
+        && marker.preimageDigest === receipt.beforeDigest
+        && marker.desiredDigest === digestFiles(nativeFiles)
+        && marker.rollbackReference === receipt.rollbackDigest
+        && observedDigest === receipt.afterDigest;
+      return { observedDigest, state: settledExactly ? "settled_exact" : observedDigest === receipt.beforeDigest ? "not_applied" : "conflict" };
     },
     rollback: async (prepared) => {
       try {

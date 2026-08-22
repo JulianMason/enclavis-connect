@@ -51,6 +51,56 @@ export interface PackageProjectionIntentV1 {
 interface RawRevision { package_id: string; revision: number; manifest_json: string; root_sha256: string; source_locator: string; license: string }
 interface RawInstallation { installation_id: string; package_id: string; revision: number; generation: number; desired_state: PackageDesiredStateV1; lifecycle_state: PackageInstallationStateV1; current_revision: number | null }
 interface RawReceipt { installation_id: string; package_id: string; package_revision: number; installation_generation: number; target_id: string; contribution_id: string; attachment_generation: number; status: PackageProjectionReceiptV1["status"]; before_digest: string; after_digest: string; rollback_digest: string; receipt_digest: string }
+type StoredJsonValue = string | number | boolean | null | readonly StoredJsonValue[] | StoredJsonRecord;
+interface StoredJsonRecord { readonly [key: string]: StoredJsonValue | undefined }
+
+const storedText = (value: StoredJsonValue | undefined): string | undefined => {
+  const text = String(value);
+  return Object.prototype.toString.call(value) === "[object String]" && text.length > 0 ? text : undefined;
+};
+const storedInteger = (value: StoredJsonValue | undefined): number | undefined => {
+  const number = Number(value);
+  return Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(number) && number >= 0 ? number : undefined;
+};
+const storedRecord = (value: StoredJsonValue | undefined): value is StoredJsonRecord => Object.prototype.toString.call(value) === "[object Object]";
+const storedJsonValue = (value: StoredJsonValue | undefined): value is StoredJsonValue => {
+  if (value === undefined || value === null || storedText(value) !== undefined || Object.prototype.toString.call(value) === "[object Number]" || Object.prototype.toString.call(value) === "[object Boolean]") return true;
+  if (Array.isArray(value)) return value.every(storedJsonValue);
+  const record = storedRecord(value) ? value : undefined;
+  return record !== undefined && Object.values(record).every(storedJsonValue);
+};
+const parseStoredJson = (value: string): StoredJsonValue | undefined => {
+  try {
+    // SAFETY: JSON.parse output is immediately checked against the closed StoredJsonValue grammar.
+    const parsed = JSON.parse(value) as StoredJsonValue;
+    return storedJsonValue(parsed) ? parsed : undefined;
+  } catch { return undefined; }
+};
+const canonicalTargetFromStoredJson = (value: string): CanonicalProjectionTargetV1 | undefined => {
+  const raw = parseStoredJson(value);
+  const record = storedRecord(raw) ? raw : undefined;
+  const schema = storedText(record?.schema);
+  const canonicalParentIdentity = storedText(record?.canonicalParentIdentity);
+  const normalizedRelativePath = storedText(record?.normalizedRelativePath);
+  const filesystemCaseMode = storedText(record?.filesystemCaseMode);
+  const materializationMode = storedText(record?.materializationMode);
+  const managedObjectKind = storedText(record?.managedObjectKind);
+  const canonicalTargetId = storedText(record?.canonicalTargetId);
+  if (schema !== "CanonicalProjectionTargetV1" || canonicalParentIdentity === undefined || normalizedRelativePath === undefined || (filesystemCaseMode !== "sensitive" && filesystemCaseMode !== "insensitive") || (materializationMode !== "atomic_directory" && materializationMode !== "atomic_file") || managedObjectKind !== "native_skill_directory" || canonicalTargetId === undefined) return undefined;
+  return { schema, canonicalParentIdentity, normalizedRelativePath, filesystemCaseMode, materializationMode, managedObjectKind, canonicalTargetId };
+};
+const consumersFromStoredJson = (value: string): readonly { readonly attachmentId: string; readonly generation: number }[] | undefined => {
+  const raw = parseStoredJson(value);
+  if (!Array.isArray(raw)) return undefined;
+  const consumers = raw.map((entry) => {
+    const record = storedRecord(entry) ? entry : undefined;
+    const attachmentId = storedText(record?.attachmentId);
+    const generation = storedInteger(record?.generation);
+    return attachmentId === undefined || generation === undefined ? undefined : { attachmentId, generation };
+  });
+  if (consumers.some((entry) => entry === undefined)) return undefined;
+  return consumers.filter((entry): entry is { readonly attachmentId: string; readonly generation: number } => entry !== undefined);
+};
 
 const requiredText = (value: SQLOutputValue): string => String(value);
 const requiredPositiveInteger = (value: SQLOutputValue): number => {
@@ -175,12 +225,16 @@ export const listPackageProjectionIntents = (db: DatabaseSync, installationId: s
     const desired = String(row.desired_state);
     if (desired !== "present" && desired !== "absent") throw new Error("Stored Package desired projection state is invalid");
     if (state !== "not_applied" && state !== "settled_exact" && state !== "conflict") throw new Error("Stored Package inspection state is invalid");
-    // SAFETY: the closed membership checks immediately above prove both unions.
-    const canonicalTarget = JSON.parse(requiredText(row.canonical_target_json)) as CanonicalProjectionTargetV1;
+    const canonicalTarget = canonicalTargetFromStoredJson(requiredText(row.canonical_target_json));
+    if (canonicalTarget === undefined) throw new Error("Stored Package canonical projection target is invalid");
     const preimageState = String(row.preimage_state);
     if (preimageState !== "absent" && preimageState !== "present") throw new Error("Stored Package preimage state is invalid");
-    const consumers = JSON.parse(requiredText(row.consumer_generations_json)) as readonly { readonly attachmentId: string; readonly generation: number }[];
-    return { installationId: requiredText(row.installation_id), packageId: requiredText(row.package_id), packageRevision: requiredPositiveInteger(row.package_revision), installationGeneration: requiredPositiveInteger(row.installation_generation), targetId: requiredText(row.target_id), contributionId: requiredText(row.contribution_id), ownershipMarker: requiredText(row.ownership_marker), desiredState: desired as "present" | "absent", expectedDigest: requiredText(row.expected_digest), inspectionState: state as PackageProjectionInspectionStateV1, canonicalTarget, effectIdentity: requiredText(row.effect_identity), preimageDigest: requiredText(row.preimage_digest), preimageState: preimageState as "absent" | "present", desiredDigest: requiredText(row.desired_digest), rollbackReference: requiredText(row.rollback_reference), consumerAttachmentGenerations: consumers };
+    const consumers = consumersFromStoredJson(requiredText(row.consumer_generations_json));
+    if (consumers === undefined) throw new Error("Stored Package projection consumers are invalid");
+    const desiredState: "present" | "absent" = desired === "present" ? "present" : "absent";
+    const inspectionState: PackageProjectionInspectionStateV1 = state === "not_applied" ? "not_applied" : state === "settled_exact" ? "settled_exact" : "conflict";
+    const decodedPreimageState: "absent" | "present" = preimageState === "absent" ? "absent" : "present";
+    return { installationId: requiredText(row.installation_id), packageId: requiredText(row.package_id), packageRevision: requiredPositiveInteger(row.package_revision), installationGeneration: requiredPositiveInteger(row.installation_generation), targetId: requiredText(row.target_id), contributionId: requiredText(row.contribution_id), ownershipMarker: requiredText(row.ownership_marker), desiredState, expectedDigest: requiredText(row.expected_digest), inspectionState, canonicalTarget, effectIdentity: requiredText(row.effect_identity), preimageDigest: requiredText(row.preimage_digest), preimageState: decodedPreimageState, desiredDigest: requiredText(row.desired_digest), rollbackReference: requiredText(row.rollback_reference), consumerAttachmentGenerations: consumers };
   });
 };
 export const listPackageProjectionReceipts = (db: DatabaseSync, installationId: string): readonly PackageProjectionReceiptV1[] => {

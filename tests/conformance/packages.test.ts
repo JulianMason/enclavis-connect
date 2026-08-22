@@ -135,6 +135,8 @@ describe("C2 Package and native projection foundation", () => {
     expect(applied.status).toBe("applied");
     expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable");
     expect(await effect.inspect?.(manifest, applied)).toEqual({ state: "settled_exact", observedDigest: applied.afterDigest });
+    rmSync(join(root, "claude", "skills", "skill-portable", ".enclavis-connect-ownership.json"));
+    expect(await effect.inspect?.(manifest, applied)).toMatchObject({ state: "conflict" });
     rmSync(join(root, "claude", "skills", "skill-portable"), { recursive: true, force: true });
     expect(await effect.inspect?.(manifest, applied)).toMatchObject({ state: "not_applied" });
   });
