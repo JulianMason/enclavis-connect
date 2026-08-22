@@ -461,7 +461,7 @@ pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -501,6 +501,19 @@ fn connect_agent_apply(plan_id: String, plan_digest: String, decision: String) -
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
     let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
     control_request_within(&control_post_request("/v1/control/agents/apply", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_package_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Package command".to_string())?;
+    control_request_within(&control_post_request("/v1/control/packages/prepare", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_package_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
+    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
+    control_request_within(&control_post_request("/v1/control/packages/apply", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
@@ -646,7 +659,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

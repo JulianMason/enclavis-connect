@@ -12,6 +12,10 @@ article { min-height: 9rem; padding: 1.2rem; border: 1px solid #34443a; backgrou
 article span { color: #88d5a7; font-size: .75rem; } h2 { margin: 2rem 0 .5rem; font-size: 1.1rem; } article p, .note { color: #8f9f94; line-height: 1.45; }
 .note { margin-top: 2rem; font-size: .85rem; }
 .lifecycle-actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1.5rem; }
+.home-actions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .6rem; margin: 2.5rem 0 1rem; }
+.home-action { display: flex; align-items: center; min-height: 2.8rem; justify-content: center; border: 1px solid #52685a; border-radius: .35rem; padding: .5rem .65rem; color: #eef3ee; background: #1d2921; text-align: center; text-decoration: none; font-size: .85rem; font-weight: 600; }
+.home-action:hover, .home-action:focus-visible { background: #2a3d30; outline: none; }
+.home-action.primary { border-color: #88d5a7; color: #101312; background: #88d5a7; }
 button { border: 1px solid #52685a; border-radius: .35rem; padding: .65rem .8rem; color: #eef3ee; background: #1d2921; cursor: pointer; }
 button:hover { background: #2a3d30; }
 @media (max-width: 700px) { .cards { grid-template-columns: 1fr; } .status { align-items: flex-start; flex-direction: column; } }
@@ -37,3 +41,4 @@ button:disabled { opacity: .55; cursor: default; }
 .plan-actions { display: flex; gap: .75rem; margin-top: 1rem; }
 .mcp-app-frame { width: 100%; min-height: 360px; border: 1px solid #52685a; border-radius: .35rem; background: #fff; }
 @media (max-width: 700px) { form { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .home-actions { grid-template-columns: 1fr; } }

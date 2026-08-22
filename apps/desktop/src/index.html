@@ -9,6 +9,13 @@
       <p class="eyebrow">ENCLAVIS CONNECT</p>
       <h1>One local connection point.</h1>
       <p class="lede">Connect models and tools once, then make them available to the agents you choose.</p>
+      <nav class="home-actions" aria-label="Home actions">
+        <a class="home-action primary" href="#add-model">Add models</a>
+        <a class="home-action" href="#agents-panel">Attach agents</a>
+        <a class="home-action" href="#packages-panel" data-package-state="enabled">Enable Skills</a>
+        <a class="home-action" href="#add-tool">Connect apps &amp; data</a>
+        <a class="home-action" href="#packages-panel" data-package-state="enabled">Install Packages</a>
+      </nav>
       <section class="status" aria-live="polite">
         <div><span class="dot" data-indicator-state="unavailable"></span><strong id="daemon-status">Checking connectd…</strong></div>
         <span id="transport">Local owner status</span>
@@ -58,6 +65,24 @@
           </div>
         </div>
         <p id="model-message" class="hint" role="status"></p>
+      </section>
+      <section class="connections packages-panel" id="packages-panel" aria-label="Packages">
+        <h2>Enable Skills or install a Package</h2>
+        <p class="hint">Packages are owned by Connect's Packages module. Connect stages one immutable revision and shows the exact native projection before you approve it.</p>
+        <form id="package-install" autocomplete="off">
+          <label>Local package directory<input id="package-root" type="text" required="" placeholder="/path/to/package"></label>
+          <label>Source locator<input id="package-locator" type="text" required="" placeholder="file:///path/to/package"></label>
+          <label>Name<input id="package-label" type="text" required="" maxlength="128"></label>
+          <label>License<input id="package-license" type="text" required="" maxlength="128" placeholder="MIT"></label>
+          <label>Desired state<select id="package-state"><option value="enabled">Install &amp; enable</option><option value="disabled">Install disabled</option></select></label>
+          <button id="package-review" type="submit" class="primary">Review Package</button>
+        </form>
+        <div id="package-plan" class="plan" hidden="">
+          <p class="plan-title">Packages will make this change.</p>
+          <ul id="package-plan-changes"></ul>
+          <div class="plan-actions"><button id="package-approve" type="button" class="primary">Approve</button><button id="package-cancel" type="button">Cancel</button></div>
+        </div>
+        <p id="package-message" class="hint" role="status"></p>
       </section>
       <section class="connect-tools" aria-label="Connect a tool source">
         <h2>Connect a tool source</h2>
@@ -124,7 +149,7 @@
         <p id="mcp-app-message" class="hint" role="status"></p>
         <div id="mcp-app-host" hidden=""></div>
       </section>
-      <section class="agents" aria-label="Your agents">
+      <section class="agents" id="agents-panel" aria-label="Your agents">
         <h2>Your agents</h2>
         <p class="hint">Connect changes the agent's own settings so it uses the models and tools above. You see the exact change first. Connect keeps it only if the agent then answers on it, and puts the settings back if it does not.</p>
         <ul id="agent-list" class="row-list"><li>Loading owner snapshot…</li></ul>

@@ -82,6 +82,8 @@ const browserHost = async () => {
     },
     prepareAgent: (command) => post("/v1/ui/agents/prepare", command),
     applyAgent: (planId, planDigest, decision) => post("/v1/ui/agents/apply", { planId, planDigest, decision }),
+    preparePackage: (command) => post("/v1/ui/packages/prepare", command),
+    applyPackage: (planId, planDigest, decision) => post("/v1/ui/packages/apply", { planId, planDigest, decision }),
   };
 };
 
@@ -97,6 +99,8 @@ const host = invoke
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
+      preparePackage: (command) => invoke("connect_package_prepare", { command }),
+      applyPackage: (planId, planDigest, decision) => invoke("connect_package_apply", { planId, planDigest, decision }),
     }
   : await browserHost();
 const status = document.querySelector("#daemon-status");
@@ -223,6 +227,50 @@ const agentRejectionText = {
   verification_failed: "That agent did not answer on your models and tools. Nothing was kept.",
   apply_failed: "Connect could not finish that change. Check that agent's settings before trying again.",
 };
+/** The Home Package actions enter the Packages owner through one reviewed plan. */
+const packagePanel = () => {
+  const form = document.querySelector("#package-install");
+  const planBox = document.querySelector("#package-plan");
+  const changes = document.querySelector("#package-plan-changes");
+  const message = document.querySelector("#package-message");
+  const approve = document.querySelector("#package-approve");
+  const cancel = document.querySelector("#package-cancel");
+  if (!form || !planBox || !changes || !message || !approve || !cancel || host.preparePackage === undefined) return () => undefined;
+  let pending;
+  let working = false;
+  const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
+  const decide = async (decision) => {
+    if (!pending || working) return;
+    working = true; approve.disabled = true; cancel.disabled = true;
+    message.textContent = decision === "approve" ? "Applying the Package…" : "Cancelling…";
+    try {
+      const result = await host.applyPackage(pending.planId, pending.planDigest, decision);
+      clear();
+      message.textContent = result.status === "applied" ? "Package installed through the Packages owner." : result.status === "rejected" ? "Packages refused that change." : "Package change was not applied.";
+    } catch (error) { message.textContent = `Packages could not settle that change: ${failureText(error)}`; }
+    finally { working = false; approve.disabled = false; cancel.disabled = false; }
+  };
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (working) return;
+    const command = { kind: "install", source: { kind: "local_directory", rootPath: value("#package-root"), locator: value("#package-locator") }, label: value("#package-label"), license: value("#package-license"), desiredState: value("#package-state") };
+    message.textContent = "Preparing this Package change…";
+    void host.preparePackage(command).then((plan) => {
+      if (plan.status !== "ready") { message.textContent = "Packages refused that change."; return; }
+      pending = { planId: plan.planId, planDigest: plan.planDigest };
+      const desired = plan.command.desiredState === "enabled" ? "enabled" : "disabled";
+      changes.replaceChildren(
+        Object.assign(document.createElement("li"), { textContent: `Stages ${plan.manifest.label} revision ${plan.manifest.revision}.` }),
+        Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
+        Object.assign(document.createElement("li"), { textContent: "Projects the approved Skill through the Packages owner." }),
+      );
+      planBox.hidden = false; message.textContent = "";
+    }).catch((error) => { message.textContent = `Packages could not prepare that change: ${failureText(error)}`; });
+  });
+  approve.addEventListener("click", () => void decide("approve")); cancel.addEventListener("click", () => void decide("deny"));
+  return () => undefined;
+};
+
 const rejectionText = {
   invalid_command: "Check what you typed. The address must be a plain web address such as http://127.0.0.1:11434/v1, with no question mark, no hash and no sign in details. An address outside this machine must use https. A key must have no spaces around it, and must not appear in any other field.",
   conflict: "You are already connected to that address.",
@@ -726,8 +774,15 @@ const connectionPanel = () => {
 
 const reflectConnectionWork = connectionPanel();
 const reflectAgentWork = agentPanel();
+const reflectPackageWork = packagePanel();
 // Every refresh rebuilds the rows, so both panels put back what they were
 // showing about work that is still going on.
-const reflectPanels = () => { reflectConnectionWork(); reflectAgentWork(); };
+const reflectPanels = () => { reflectConnectionWork(); reflectAgentWork(); reflectPackageWork(); };
+
+for (const actionLink of document.querySelectorAll?.(".home-action[data-package-state]") ?? []) actionLink.addEventListener("click", () => {
+  const state = actionLink.dataset.packageState;
+  const picker = document.querySelector("#package-state");
+  if (picker && (state === "enabled" || state === "disabled")) picker.value = state;
+});
 
 refreshController.start();
