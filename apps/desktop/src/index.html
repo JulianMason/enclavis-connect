@@ -70,8 +70,9 @@
         <h2>Enable Skills or install a Package</h2>
         <p class="hint">Packages are owned by Connect's Packages module. Connect stages one immutable revision and shows the exact native projection before you approve it.</p>
         <form id="package-install" autocomplete="off">
+          <label>Package source<select id="package-source-kind"><option value="local_directory">Loose local Skill directory</option><option value="claude_plugin_directory">Claude plugin directory</option></select></label>
           <label>Local package directory<input id="package-root" type="text" required="" placeholder="/path/to/package"></label>
-          <label>Source locator<input id="package-locator" type="text" required="" placeholder="file:///path/to/package"></label>
+          <label id="package-locator-field">Source locator<input id="package-locator" type="text" required="" placeholder="file:///path/to/package"></label>
           <label>Name<input id="package-label" type="text" required="" maxlength="128"></label>
           <label>License<input id="package-license" type="text" required="" maxlength="128" placeholder="MIT"></label>
           <label>Desired state<select id="package-state"><option value="enabled">Install &amp; enable</option><option value="disabled">Install disabled</option></select></label>

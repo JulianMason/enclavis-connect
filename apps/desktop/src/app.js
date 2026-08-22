@@ -235,7 +235,9 @@ const packagePanel = () => {
   const message = document.querySelector("#package-message");
   const approve = document.querySelector("#package-approve");
   const cancel = document.querySelector("#package-cancel");
-  if (!form || !planBox || !changes || !message || !approve || !cancel || host.preparePackage === undefined) return () => undefined;
+  const sourceKind = document.querySelector("#package-source-kind");
+  const locatorField = document.querySelector("#package-locator-field");
+  if (!form || !planBox || !changes || !message || !approve || !cancel || !sourceKind || !locatorField || host.preparePackage === undefined) return () => undefined;
   let pending;
   let working = false;
   const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
@@ -270,8 +272,18 @@ const packagePanel = () => {
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     if (working) return;
-    const command = { kind: "install", source: { kind: "local_directory", rootPath: value("#package-root"), locator: value("#package-locator") }, label: value("#package-label"), license: value("#package-license"), desiredState: value("#package-state") };
+    const rootPath = value("#package-root");
+    const selectedKind = value("#package-source-kind");
+    if (selectedKind === "claude_plugin_directory" && (!rootPath.startsWith("/") || rootPath.length < 2)) { message.textContent = "Claude plugin directories must be an absolute local path."; return; }
+    const source = selectedKind === "claude_plugin_directory" ? { kind: "claude_plugin_directory", rootPath, locator: `file://${rootPath}` } : { kind: "local_directory", rootPath, locator: value("#package-locator") };
+    const command = { kind: "install", source, label: value("#package-label"), license: value("#package-license"), desiredState: value("#package-state") };
     prepare(command);
+  });
+  sourceKind.addEventListener("change", () => {
+    const plugin = value("#package-source-kind") === "claude_plugin_directory";
+    locatorField.hidden = plugin;
+    const locator = document.querySelector("#package-locator");
+    if (locator) locator.required = !plugin;
   });
   window.addEventListener("enclavis-generated-package", (event) => prepare(event.detail));
   approve.addEventListener("click", () => void decide("approve")); cancel.addEventListener("click", () => void decide("deny"));

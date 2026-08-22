@@ -53,7 +53,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -387,5 +387,47 @@ describe("the connections panel", () => {
     nodes.get("#tool-authorization-complete")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(2);
+  });
+});
+
+describe("the Package panel", () => {
+  afterEach(() => {
+    vi.resetModules();
+    delete (globalThis as { window?: unknown }).window;
+    delete (globalThis as { document?: unknown }).document;
+  });
+
+  it("submits a Claude plugin as an absolute file source through Packages only", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill" }], unsupported: [{ kind: "hook", id: "hooks" }] } };
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-source-kind")!.value = "claude_plugin_directory";
+    nodes.get("#package-root")!.value = "/tmp/claude-plugin";
+    nodes.get("#package-label")!.value = "Claude";
+    nodes.get("#package-license")!.value = "MIT";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "claude_plugin_directory", rootPath: "/tmp/claude-plugin", locator: "file:///tmp/claude-plugin" } } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
+    expect(nodes.get("#package-plan")!.hidden).toBe(false);
+  });
+
+  it("does not call Packages for a relative Claude plugin path", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-source-kind")!.value = "claude_plugin_directory";
+    nodes.get("#package-root")!.value = "relative/plugin";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
+    expect(nodes.get("#package-message")!.textContent).toContain("absolute local path");
   });
 });
