@@ -319,6 +319,33 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
 
+  it("adapts a Claude Messages tool turn to an OpenAI-compatible OpenCode model", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-claude","choices":[{"index":0,"delta":{"tool_calls":[{"index":7,"id":"call-claude","type":"function","function":{"name":"probe","arguments":"{"}}]}}]}\n\ndata: {"id":"chatcmpl-claude","choices":[{"index":0,"delta":{"tool_calls":[{"index":7,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: "small", stream: true, max_tokens: 100, system: [{ type: "text", text: "be helpful" }], messages: [{ role: "user", content: [{ type: "text", text: "call probe" }] }], tools: [{ name: "probe", input_schema: { type: "object", properties: {} } }], tool_choice: { type: "any" } }),
+    });
+    const body = await response.text();
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(response.status).toBe(200);
+    expect(server.seen[0]?.path).toBe("/v1/chat/completions");
+    expect(forwarded).toMatchObject({ model: "small", stream: true, max_tokens: 100, messages: [{ role: "system", content: "be helpful" }, { role: "user", content: "call probe" }], tool_choice: "required" });
+    expect(body).toContain("event: content_block_start");
+    expect(body).toContain('"index":0,"content_block":{"type":"tool_use"');
+    expect(body).toContain('"type":"tool_use"');
+    expect(body).toContain('"name":"probe"');
+    expect(body).toContain("event: message_stop");
+  });
+
   it("keeps late chat-completions usage in the final OpenCode Responses event", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

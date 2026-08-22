@@ -15,7 +15,7 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, needsOpenCodeResponsesChat, responsesToChat, restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
+import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsOpenCodeResponsesChat, responsesToChat, restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 /**
@@ -776,9 +776,9 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           connection,
           path: compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
-          body: JSON.stringify(compatibility ? responsesToChat(asked) : upstreamRequest),
+          body: JSON.stringify(compatibility ? path === "/v1/messages" ? messagesToChat(asked) : responsesToChat(asked) : upstreamRequest),
           carried: carriedFrom(request),
-          anthropic: anthropicDialect(path),
+          anthropic: !compatibility && anthropicDialect(path),
         };
         // A price is not an answer, so asking one proves nothing about whether
         // this agent can reach a model.
@@ -788,7 +788,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           if (compatibility) {
             const answer = await forward(call, token, stop);
             if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
-            const body = chatToResponses(answer.body, asked);
+            const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
             response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
             response.end(body);
             return;
