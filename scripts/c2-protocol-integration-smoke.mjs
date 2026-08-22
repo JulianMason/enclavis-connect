@@ -184,7 +184,7 @@ try {
       if (tool === "enclavis_connect_search" && !transcript.includes("\\\"resourceKind\\\":\\\"tool\\\"")) throw new Error(`Pi did not search the tool catalogue for ${journey.protocol}`);
       if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) {
         evidence?.record({ leg: "agent_protocol_diagnostic", source: "agent", command: `Pi ${tool} incomplete result against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, transcript } });
-        throw new Error(`Pi did not complete the harmless ${journey.protocol} operation`);
+        throw new Error(`Pi did not complete the harmless ${journey.protocol} operation: ${transcript.slice(-4_096)}`);
       }
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, attempts: attempts + 1, transcript } });
     }
