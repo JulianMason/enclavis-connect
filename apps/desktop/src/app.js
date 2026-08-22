@@ -255,7 +255,7 @@ const packagePanel = () => {
         Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
         Object.assign(document.createElement("li"), { textContent: `Licence: ${plan.manifest.license}. Immutable Package digest: ${plan.manifest.rootSha256}.` }),
         ...(plan.manifest.unsupported ?? []).map((item) => Object.assign(document.createElement("li"), { textContent: `Unsupported and not executed: ${item.kind} ${item.id}.` })),
-        Object.assign(document.createElement("li"), { textContent: plan.manifest.contributions[0]?.kind === "connection_recipe" ? "No native files or projections: stores one inert connection recipe; a separate Connection approval is required." : "Projects the approved Skill through the Packages owner." }),
+        ...plan.manifest.contributions.map((contribution) => Object.assign(document.createElement("li"), { textContent: contribution.kind === "connection_recipe" ? `Required connection: ${contribution.label} (${contribution.protocol}); inert until separate Connections approval.` : contribution.kind === "skill" ? `Portable Skill: ${contribution.name} (${contribution.files.length} file${contribution.files.length === 1 ? "" : "s"}); projects through the Packages owner.` : `Engine extension: ${contribution.agentId} ${contribution.agentVersion} (${contribution.files.length} file${contribution.files.length === 1 ? "" : "s"}).` })),
       );
       planBox.hidden = false; message.textContent = "Review the Package change, then approve it below."; planBox.scrollIntoView({ behavior: "smooth", block: "center" });
     }).catch((error) => { message.textContent = `Packages could not prepare that change: ${failureText(error)}`; });

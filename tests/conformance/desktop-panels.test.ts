@@ -399,7 +399,7 @@ describe("the Package panel", () => {
 
   it("submits a Claude plugin as an absolute file source through Packages only", async () => {
     const { nodes, document } = page();
-    const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill" }], unsupported: [{ kind: "hook", id: "hooks" }] } };
+    const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill", name: "Example", files: [{ path: "SKILL.md" }] }, { kind: "connection_recipe", label: "Docs", protocol: "mcp" }], unsupported: [{ kind: "hook", id: "hooks" }] } };
     const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
@@ -414,6 +414,7 @@ describe("the Package panel", () => {
     expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "claude_plugin_directory", rootPath: "/tmp/claude-plugin", locator: "file:///tmp/claude-plugin" } } });
     expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
     expect(nodes.get("#package-plan")!.hidden).toBe(false);
+    expect(nodes.get("#package-plan-changes")!.children.map((child) => child.textContent)).toEqual(expect.arrayContaining(["Portable Skill: Example (1 file); projects through the Packages owner.", "Required connection: Docs (mcp); inert until separate Connections approval."]));
   });
 
   it("does not call Packages for a relative Claude plugin path", async () => {
