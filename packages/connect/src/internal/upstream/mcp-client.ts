@@ -1,4 +1,5 @@
 import { carriesSecret } from "../agents/egress-guard.js";
+import { isMcpAppDocument } from "../artifacts/mcp-app.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -24,6 +25,15 @@ export interface McpToolDescriptor {
   readonly inputSchema: string;
   /** A secret-free, normalized recipe captured with this published operation. */
   readonly deliveryRecipe?: string;
+  /**
+   * An MCP Apps resource advertised by this operation. It is source data only:
+   * Connections turns it into a local immutable artifact before publication.
+   */
+  readonly appResource?: {
+    readonly uri: string;
+    readonly mediaType: string;
+    readonly bytes: Buffer;
+  };
 }
 
 export interface ToolSourceDiscovery {
@@ -64,6 +74,7 @@ const maximumLabelLength = 128;
 const maximumDescriptionLength = 2048;
 const maximumSchemaLength = 65536;
 const maximumPages = 128;
+const maximumMcpAppResourceUriLength = 2048;
 
 /**
  * Adapts the official MCP SDK to Connect's one outbound HTTP boundary.
@@ -246,6 +257,31 @@ const readTool = (value: unknown): McpToolDescriptor | undefined => {
   };
 };
 
+/** The MCP Apps convention binds a tool to a resource; it is not a URL to load. */
+const mcpAppResourceUri = (value: unknown): string | undefined => {
+  const meta = asRecord(asRecord(value)?._meta);
+  const ui = asRecord(meta?.ui);
+  const uri = text(ui?.resourceUri);
+  return uri === undefined || uri.length > maximumMcpAppResourceUriLength ? undefined : uri;
+};
+
+/**
+ * Reads exactly the resource the tool declared. A source cannot redirect a
+ * declared app to another URI, return a bundle of surprise resources, or make
+ * a non-HTML/blob document look like a browser-capable app.
+ */
+const readMcpAppResource = async (client: Client, uri: string): Promise<NonNullable<McpToolDescriptor["appResource"]> | undefined> => {
+  const result = await client.readResource({ uri });
+  if (!Array.isArray(result.contents) || result.contents.length !== 1) return undefined;
+  const content = asRecord(result.contents[0]);
+  const returnedUri = text(content?.uri);
+  const mediaType = text(content?.mimeType);
+  const html = typeof content?.text === "string" ? content.text : undefined;
+  if (returnedUri !== uri || mediaType === undefined || html === undefined || content?.blob !== undefined) return undefined;
+  const bytes = Buffer.from(html, "utf8");
+  return isMcpAppDocument(bytes, mediaType) ? { uri, mediaType, bytes } : undefined;
+};
+
 /**
  * Opens one conversation: the greeting, the agreement and the acknowledgement.
  *
@@ -290,6 +326,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
       if (server?.name === undefined || server.name.length === 0) return undefined;
 
       const tools: McpToolDescriptor[] = [];
+      const appResources = new Map<string, NonNullable<McpToolDescriptor["appResource"]>>();
       let cursor: string | undefined;
       for (let page = 0; page < maximumPages; page += 1) {
         const listing = await client.listTools(cursor === undefined ? {} : { cursor });
@@ -300,7 +337,23 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
           // A tool the product cannot describe is not silently dropped: half a
           // catalogue would read as the whole one.
           if (tool === undefined) return undefined;
-          tools.push(tool);
+          const appUri = mcpAppResourceUri(entry);
+          // The presence of a malformed UI declaration is not the same as no
+          // app. Publishing its tool without the UI would silently change the
+          // source's capability, so the complete source is refused.
+          const declaredUi = asRecord(asRecord(entry)?._meta)?.ui;
+          if (asRecord(declaredUi)?.resourceUri !== undefined && appUri === undefined) return undefined;
+          if (appUri === undefined) {
+            tools.push(tool);
+            continue;
+          }
+          let appResource = appResources.get(appUri);
+          if (appResource === undefined) {
+            appResource = await readMcpAppResource(client, appUri);
+            if (appResource === undefined) return undefined;
+            appResources.set(appUri, appResource);
+          }
+          tools.push({ ...tool, appResource });
         }
         // Refusing is honest where truncating is not. A source larger than this
         // would be saved as a catalogue that claims to be complete.

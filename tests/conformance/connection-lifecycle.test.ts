@@ -9,7 +9,10 @@ import { listCatalogueModels } from "../../packages/connect/src/internal/persist
 import { listCatalogueTools, listToolConnections } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { createProtocolRegistry } from "../../packages/connect/src/internal/protocols/registry.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createToolSourceMaintenance } from "../../packages/connect/src/connections/tool-source-maintenance.js";
 import { currentAuthorityRevision } from "../../packages/connect/src/internal/persistence/authority-revision.js";
+import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
+import { readMcpAppArtifact } from "../../packages/connect/src/internal/artifacts/mcp-app.js";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { readConnectionSecret } from "../../packages/connect/src/internal/credentials/connection-secret.js";
@@ -495,6 +498,50 @@ describe("an OAuth connection", () => {
 });
 
 describe("the injected protocol registry", () => {
+  it("binds an MCP-advertised app resource to an immutable catalogue bundle and refreshes it as a source revision", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    const artifacts = createArtifactStore(database.database, join(directory, "artifacts"));
+    let html = "<!doctype html><button>first</button>";
+    const protocols = createProtocolRegistry({ mcp: {
+      discoverTools: async () => ({
+        serverLabel: "App source",
+        protocolVersion: "2025-06-18",
+        tools: [{
+          operationKey: "show_dashboard",
+          label: "Show dashboard",
+          description: "Shows a dashboard",
+          inputSchema: "{}",
+          appResource: { uri: "ui://source/dashboard.html", mediaType: "text/html; charset=utf-8", bytes: Buffer.from(html, "utf8") },
+        }],
+      }),
+    } });
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream, protocolRegistry: protocols, artifacts });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "none" } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
+
+      const first = listCatalogueTools(database.database)[0];
+      expect(first?.appArtifactId).toMatch(/^[0-9a-f-]{36}$/);
+      const firstApp = first?.appArtifactId === undefined ? undefined : readMcpAppArtifact(artifacts, first.appArtifactId);
+      expect(firstApp).toMatchObject({ html, declaredArtifactIds: expect.any(Array) });
+      expect(firstApp?.declaredArtifactIds).toHaveLength(1);
+      expect(Number((database.database.prepare("SELECT COUNT(*) AS total FROM artifacts").get() as { total: number }).total)).toBe(2);
+
+      const initialRevision = currentAuthorityRevision(database.database);
+      html = "<!doctype html><button>second</button>";
+      await createToolSourceMaintenance({ database: database.database, credentials: store, protocols, artifacts }).run();
+
+      const refreshed = listCatalogueTools(database.database)[0];
+      expect(currentAuthorityRevision(database.database)).toBeGreaterThan(initialRevision);
+      expect(refreshed?.appArtifactId).not.toBe(first?.appArtifactId);
+      expect(refreshed?.appArtifactId === undefined ? undefined : readMcpAppArtifact(artifacts, refreshed.appArtifactId)?.html).toBe(html);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("revalidates a persisted source immediately when the owner restarts", async () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();

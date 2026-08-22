@@ -131,6 +131,36 @@ describe("the outbound tool source reader", () => {
     } finally { await server.close(); }
   });
 
+  it("reads each declared MCP App resource exactly once and refuses an incomplete app declaration", async () => {
+    const appUri = "ui://dashboards/overview.html";
+    const appHtml = "<!doctype html><button>Overview</button>";
+    const appTool = { ...echoTool, _meta: { ui: { resourceUri: appUri } } };
+    const server = await upstream((message, response) => {
+      if (message.method === "initialize") { sendJson(response, { jsonrpc: "2.0", id: message.id, result: opening }); return; }
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      if (message.method === "resources/read") {
+        sendJson(response, { jsonrpc: "2.0", id: message.id, result: { contents: [{ uri: appUri, mimeType: "text/html; charset=utf-8", text: appHtml }] } });
+        return;
+      }
+      sendJson(response, { jsonrpc: "2.0", id: message.id, result: { tools: [appTool, { ...appTool, name: "second" }] } });
+    });
+    try {
+      const found = await createHttpToolSourceProbe().discoverTools(server.origin, undefined);
+      expect(found?.tools.map((tool) => tool.operationKey)).toEqual(["echo", "second"]);
+      expect(found?.tools.every((tool) => tool.appResource?.uri === appUri && tool.appResource.mediaType === "text/html; charset=utf-8" && tool.appResource.bytes.equals(Buffer.from(appHtml)))).toBe(true);
+      expect(server.seen.map((call) => call.method)).toEqual(["initialize", "notifications/initialized", "tools/list", "resources/read"]);
+    } finally { await server.close(); }
+
+    const malformed = await upstream((message, response) => {
+      if (message.method === "initialize") { sendJson(response, { jsonrpc: "2.0", id: message.id, result: opening }); return; }
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      sendJson(response, { jsonrpc: "2.0", id: message.id, result: { tools: [{ ...echoTool, _meta: { ui: { resourceUri: 17 } } }] } });
+    });
+    try {
+      await expect(createHttpToolSourceProbe().discoverTools(malformed.origin, undefined)).resolves.toBeUndefined();
+    } finally { await malformed.close(); }
+  });
+
   it("accepts a complete source with more than 3,300 operations rather than truncating its catalogue", async () => {
     const perPage = 50;
     const count = 3_301;

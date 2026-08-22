@@ -25,6 +25,8 @@ import {
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import type { ToolSourceDiscovery } from "../internal/upstream/mcp-client.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
+import { isMcpAppDocument, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
+import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 
 /**
  * The two-store write, once, for each kind of connection.
@@ -122,6 +124,8 @@ export interface ConnectionWriteOptions {
   readonly credentialLocator: string | undefined;
   /** Safe marker for the owner of a non-key credential at this opaque locator. */
   readonly accountLabel?: string;
+  /** The one immutable owner for source-provided MCP App resources. */
+  readonly artifacts?: ArtifactStore;
 }
 
 const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, options: ConnectionWriteOptions): ConnectionWrite => {
@@ -203,7 +207,12 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
       if (answer === undefined) return false;
       // A source that offers nothing is not a connection the owner can use.
       if (answer.tools.length === 0) return false;
-      if (echoesCredential(JSON.stringify(answer.tools), secret)) return false;
+      if (echoesCredential(JSON.stringify(answer.tools), secret)
+        || answer.tools.some((tool) => tool.appResource !== undefined && (
+          options.artifacts === undefined
+          || !isMcpAppDocument(tool.appResource.bytes, tool.appResource.mediaType)
+          || secret !== undefined && secret.length >= 8 && tool.appResource.bytes.includes(Buffer.from(secret, "utf8"))
+        ))) return false;
       discovered = answer;
       return true;
     },
@@ -222,6 +231,9 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
           description: tool.description,
           inputSchema: tool.inputSchema,
           deliveryRecipe: tool.deliveryRecipe,
+          appArtifactId: tool.appResource === undefined
+            ? undefined
+            : storeMcpAppBundle(options.artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${draft.label}: ${tool.label}`, at),
         })),
         at,
       );

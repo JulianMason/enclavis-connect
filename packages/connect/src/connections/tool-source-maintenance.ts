@@ -5,6 +5,8 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { listCatalogueTools, listToolConnections, markToolSourceUnavailable, publishRefreshedToolSource, restoreToolSource } from "../internal/persistence/tool-connection-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
+import { isMcpAppDocument, readMcpAppArtifact, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
+import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 
 /**
  * Private Connections maintenance for a source that has already been accepted.
@@ -16,10 +18,18 @@ export interface ToolSourceMaintenance {
 }
 
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const toolDigest = (tools: readonly { readonly operationKey: string; readonly label: string; readonly description: string; readonly inputSchema: string; readonly deliveryRecipe?: string }[]): string =>
-  digest([...tools].map((tool) => [tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? ""]).sort((left, right) => left[0].localeCompare(right[0])));
+const appDigest = (tool: { readonly appResource?: { readonly bytes: Buffer }; readonly appArtifactId?: string }, artifacts: ArtifactStore | undefined): string => {
+  if (tool.appResource !== undefined) return createHash("sha256").update(tool.appResource.bytes).digest("hex");
+  if (tool.appArtifactId === undefined) return "";
+  // The app reader resolves a bundle to its immutable HTML entry, whose digest
+  // is exactly what source discovery will hash on the next pass.
+  return readMcpAppArtifact(artifacts, tool.appArtifactId)?.sha256 ?? "corrupt-app-artifact";
+};
 
-export const createToolSourceMaintenance = ({ database, credentials, protocols, now = () => new Date() }: { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly protocols: ProtocolRegistry; readonly now?: () => Date }): ToolSourceMaintenance => {
+const toolDigest = (tools: readonly { readonly operationKey: string; readonly label: string; readonly description: string; readonly inputSchema: string; readonly deliveryRecipe?: string; readonly appResource?: { readonly bytes: Buffer }; readonly appArtifactId?: string }[], artifacts: ArtifactStore | undefined): string =>
+  digest([...tools].map((tool) => [tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? "", appDigest(tool, artifacts)]).sort((left, right) => left[0].localeCompare(right[0])));
+
+export const createToolSourceMaintenance = ({ database, credentials, protocols, artifacts, now = () => new Date() }: { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly protocols: ProtocolRegistry; readonly artifacts?: ArtifactStore; readonly now?: () => Date }): ToolSourceMaintenance => {
   let running = false;
   return {
     run: async () => {
@@ -35,13 +45,22 @@ export const createToolSourceMaintenance = ({ database, credentials, protocols, 
             discovered = !needsConnectionSecret(source) || secret !== undefined ? await protocols.discover(source.protocol, source.source, secret) : undefined;
           } catch { discovered = undefined; }
           const stamp = now().toISOString();
-          if (discovered === undefined || discovered.tools.length === 0 || secret !== undefined && secret.length >= 8 && JSON.stringify(discovered.tools).includes(secret)) {
+          if (discovered === undefined || discovered.tools.length === 0
+            || secret !== undefined && secret.length >= 8 && (JSON.stringify(discovered.tools).includes(secret) || discovered.tools.some((tool) => tool.appResource?.bytes.includes(Buffer.from(secret, "utf8"))))
+            || discovered.tools.some((tool) => tool.appResource !== undefined && (artifacts === undefined || !isMcpAppDocument(tool.appResource.bytes, tool.appResource.mediaType)))) {
             markToolSourceUnavailable(database, source, stamp);
             continue;
           }
           const current = listCatalogueTools(database).filter((tool) => tool.connectionId === source.connectionId && tool.connectionGeneration === source.generation);
-          if (toolDigest(current) === toolDigest(discovered.tools)) restoreToolSource(database, source, stamp);
-          else publishRefreshedToolSource(database, source, discovered.tools, nextAuthorityRevision(database), stamp);
+          if (toolDigest(current, artifacts) === toolDigest(discovered.tools, artifacts)) restoreToolSource(database, source, stamp);
+          else publishRefreshedToolSource(database, source, discovered.tools.map((tool) => ({
+            operationKey: tool.operationKey,
+            label: tool.label,
+            description: tool.description,
+            inputSchema: tool.inputSchema,
+            deliveryRecipe: tool.deliveryRecipe,
+            appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
+          })), nextAuthorityRevision(database), stamp);
         }
       } finally { running = false; }
     },

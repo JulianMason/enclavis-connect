@@ -24,13 +24,45 @@ interface McpAppBundleV1 {
 
 const mediaType = (value: string): string => value.toLowerCase().split(";", 1)[0]!;
 
+/**
+ * The source-side admission check used before a remote MCP resource can become
+ * an immutable local artifact. Keeping it beside the browser reader prevents
+ * discovery and rendering from disagreeing about what an MCP App is.
+ */
+export const isMcpAppDocument = (bytes: Buffer, declaredMediaType: string): boolean => {
+  if (mediaType(declaredMediaType) !== "text/html" || bytes.byteLength === 0 || bytes.byteLength > maximumMcpAppBytes) return false;
+  const html = bytes.toString("utf8");
+  return Buffer.from(html, "utf8").equals(bytes)
+    && !declaredExternal.test(html)
+    && !/<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh/i.test(html)
+    && !/<base\b/i.test(html);
+};
+
+/**
+ * Materializes a source-provided app as the smallest valid immutable bundle.
+ * The catalogue points to the bundle, never at mutable upstream bytes. Future
+ * source formats can add declared siblings without changing that capability.
+ */
+export const storeMcpAppBundle = (artifacts: ArtifactStore, bytes: Buffer, declaredMediaType: string, label: string, at: string): string => {
+  if (!isMcpAppDocument(bytes, declaredMediaType)) throw new Error("Connect refused an invalid MCP App resource");
+  // The artifact owner admits labels up to 256 characters. Reserve the suffix
+  // before storing so a legal connection and tool label cannot turn into a
+  // late staging failure merely because this helper names its sibling bundle.
+  const bundleLabel = `${label.slice(0, 249)} bundle`;
+  const entry = artifacts.put(bytes, declaredMediaType, label.slice(0, 256), at);
+  const bundle = artifacts.put(
+    Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId] })),
+    mcpAppBundleMediaType,
+    bundleLabel,
+    at,
+  );
+  return bundle.artifactId;
+};
+
 const readHtml = (artifacts: ArtifactStore, artifactId: string): Omit<McpAppArtifactV1, "declaredArtifactIds"> | undefined => {
   const stored = artifacts.read(artifactId);
-  if (!stored || mediaType(stored.mediaType) !== "text/html" || stored.bytes.byteLength === 0 || stored.bytes.byteLength > maximumMcpAppBytes) return undefined;
+  if (!stored || !isMcpAppDocument(stored.bytes, stored.mediaType)) return undefined;
   const html = stored.bytes.toString("utf8");
-  // Invalid UTF-8 is not a stable UI document. Re-encoding also makes a
-  // malformed byte sequence fail before it can acquire browser semantics.
-  if (!Buffer.from(html, "utf8").equals(stored.bytes) || declaredExternal.test(html) || /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh/i.test(html) || /<base\b/i.test(html)) return undefined;
   return { schema: "McpAppArtifactV1", artifactId, sha256: stored.sha256, html };
 };
 

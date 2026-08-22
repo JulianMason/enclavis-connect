@@ -45,6 +45,7 @@ import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/goog
 import { createCustomManifestProtocolAdapter } from "../internal/protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
 import { startToolSourceMaintenance } from "./tool-source-maintenance.js";
+import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import {
   authorityDigest,
   authorityRevision,
@@ -147,6 +148,8 @@ export interface LocalConnectionsOptions {
   readonly verifyDatabaseIdentity?: () => void;
   /** Private cadence for full source revalidation; production uses five minutes. */
   readonly sourceRefreshMs?: number;
+  /** Immutable local owner for MCP App resources discovered from a source. */
+  readonly artifacts?: ArtifactStore;
   readonly now?: () => Date;
   readonly newId?: () => string;
 }
@@ -217,11 +220,12 @@ export const createLocalConnections = ({
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
   verifyDatabaseIdentity = () => undefined,
   sourceRefreshMs,
+  artifacts,
   now = () => new Date(),
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections => {
   const pending = new Map<string, PendingPlan>();
-  if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, now }, sourceRefreshMs);
+  if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
   // A refusal has no durable effect, so it is remembered only for this run. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, ConnectionResultV1>();
@@ -543,7 +547,7 @@ export const createLocalConnections = ({
       const draft: ConnectionDraft = "provider" in staged
         ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label }
         : { kind: "add_tool_source", protocol: staged.protocol, source: staged.source, label: staged.label };
-      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel });
+      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel });
       const secret = await readConnectionSecret(credentials, staged);
       if (secret === undefined || !await write.verify(secret)) return rejectedResult(planId, "verification_failed");
       write.settle(at.toISOString());
@@ -569,6 +573,7 @@ export const createLocalConnections = ({
       database,
       models: probe,
       protocols: protocolRegistry,
+      artifacts,
       planId,
       planDigest: plan.planDigest,
       connectionId,
