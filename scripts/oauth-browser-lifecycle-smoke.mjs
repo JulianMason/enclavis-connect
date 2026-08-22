@@ -43,6 +43,8 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 // lifecycle as C2, but does not turn its output into a C3-LIVE claim.
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
 const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
+const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined ? {} : JSON.parse(process.env.C2_LIVE_DIRECT_TOOL_INPUT);
+if (typeof directToolInput !== "object" || directToolInput === null || Array.isArray(directToolInput)) throw new Error("C2_LIVE_DIRECT_TOOL_INPUT must be a JSON object");
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
@@ -447,7 +449,7 @@ try {
     const sessions = [
       ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(directSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
       ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
-      ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: {} })}. Do not use another tool. After it returns, reply only with ok.`],
+      ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: directToolInput })}. Do not use another tool. After it returns, reply only with ok.`],
     ];
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
@@ -464,9 +466,9 @@ try {
       const chosen = found.items.find((item) => item.address.operationKey === ${JSON.stringify(target.address.operationKey)});
       if (!chosen) throw new Error("the public source operation disappeared from search");
       const described = await catalogue.describe({ address: chosen.address, catalogueRevision: found.authorityRevision });
-      const first = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
-      const second = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
-      const third = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
+      const first = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: ${JSON.stringify(directToolInput)} });
+      const second = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: ${JSON.stringify(directToolInput)} });
+      const third = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: ${JSON.stringify(directToolInput)} });
       return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
