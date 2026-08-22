@@ -1,10 +1,11 @@
 import type { PackageCommandV1, PackagePlanV1, PackageResultV1 } from "../../contracts/types.js";
+import { isAbsolute } from "node:path";
 import type { Packages } from "../../packages/index.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-interface PackageSourceWire { readonly kind?: string; readonly rootPath?: string; readonly locator?: string; readonly capabilityId?: string; readonly descriptor?: object; readonly descriptorDigest?: string }
-interface PackageWireObject { readonly kind?: string; readonly source?: PackageSourceWire; readonly label?: string; readonly license?: string; readonly desiredState?: string; readonly packageId?: string; readonly revision?: number; readonly targetAttachmentId?: string; readonly targetAttachmentGeneration?: number; readonly planId?: string; readonly planDigest?: string; readonly decision?: "approve" | "deny"; readonly recoveryChoice?: "complete_original_generation" | "rollback_original_generation" }
+interface PackageSourceWire { readonly kind?: string; readonly rootPath?: string; readonly locator?: string; readonly capabilityId?: string; readonly descriptor?: object; readonly descriptorDigest?: string; readonly manifest?: unknown; readonly unsupported?: unknown }
+interface PackageWireObject { readonly kind?: string; readonly source?: PackageSourceWire; readonly label?: string; readonly license?: string; readonly desiredState?: string; readonly packageId?: string; readonly revision?: number; readonly targetAttachmentId?: string; readonly targetAttachmentGeneration?: number; readonly planId?: string; readonly planDigest?: string; readonly decision?: "approve" | "deny"; readonly recoveryChoice?: "complete_original_generation" | "rollback_original_generation"; readonly manifest?: unknown; readonly unsupported?: unknown }
 
 type PackageCommandResponse = PackagePlanV1 | PackageResultV1 | { readonly error: string };
 const json = (status: number, value: PackageCommandResponse): CommandResponse => ({ status, body: `${JSON.stringify(value)}\n` });
@@ -21,15 +22,17 @@ const parsed = (raw: string): PackageWireObject | undefined => {
 };
 
 export const parsePackageCommand = (value: PackageWireObject | undefined): PackageCommandV1 | undefined => {
-  if (value === undefined || !text(value.kind)) return undefined;
+  if (value === undefined || !text(value.kind) || value.manifest !== undefined || value.unsupported !== undefined) return undefined;
   if (value.kind === "install") {
     if (value.source === undefined || !text(value.label) || !text(value.license) || (value.desiredState !== "enabled" && value.desiredState !== "disabled")) return undefined;
     if (value.source.kind === "generated_descriptor" && text(value.source.capabilityId) && value.source.locator === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined) return { kind: "install", source: { kind: "generated_descriptor", capabilityId: value.source.capabilityId }, label: value.label, license: value.license, desiredState: value.desiredState };
+    if (value.source.kind === "claude_plugin_directory" && text(value.source.rootPath) && isAbsolute(value.source.rootPath) && text(value.source.locator) && value.source.locator.startsWith("file://") && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined) return { kind: "install", source: { kind: "claude_plugin_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license, desiredState: value.desiredState };
     if (value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator)) return undefined;
     return { kind: "install", source: { kind: "local_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license, desiredState: value.desiredState };
   }
   if (value.kind === "update") {
     if (value.source?.kind === "generated_descriptor" && text(value.source.capabilityId) && value.source.locator === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "generated_descriptor", capabilityId: value.source.capabilityId }, label: value.label, license: value.license };
+    if (value.source?.kind === "claude_plugin_directory" && text(value.source.rootPath) && isAbsolute(value.source.rootPath) && text(value.source.locator) && value.source.locator.startsWith("file://") && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "claude_plugin_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license };
     if (value.source === undefined || value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator) || !text(value.packageId) || value.revision === undefined || !Number.isSafeInteger(value.revision) || value.revision < 1 || !text(value.label) || !text(value.license)) return undefined;
     return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "local_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license };
   }

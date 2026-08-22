@@ -4,11 +4,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
 import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
+import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
 import { resolveExecutorDescriptor } from "./executor-directory.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
@@ -17,6 +18,15 @@ import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePack
 const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
+interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string }
+const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): ResolvedPackageSourceV1 => {
+  if (source.kind === "generated_descriptor") return { manifest: normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(source.capabilityId)) };
+  if (source.kind === "claude_plugin_directory") {
+    const resolved = normalizeClaudePluginDirectory(source);
+    return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
+  }
+  return { manifest: normalizeSkillDirectory({ rootPath: source.rootPath, locator: source.locator, packageId: metadata.packageId, label: metadata.label, license: metadata.license }), snapshotRootPath: source.rootPath };
+};
 
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
 export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly now?: () => string }): Packages => {
@@ -35,7 +45,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {
-        manifest = command.source.kind === "generated_descriptor" ? normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(command.source.capabilityId)) : normalizeSkillDirectory({ rootPath: command.source.rootPath, locator: command.source.locator, label: command.label, license: command.license });
+        manifest = resolveSource(command.source, { label: command.label, license: command.license }).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -43,7 +53,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
       if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
       try {
-        manifest = command.source.kind === "generated_descriptor" ? normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(command.source.capabilityId)) : normalizeSkillDirectory({ rootPath: command.source.rootPath, locator: command.source.locator, packageId: command.packageId, label: command.label, license: command.license });
+        manifest = resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license }).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -78,13 +88,14 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
     pending.set(planId, plan);
-    if ((command.kind === "install" || command.kind === "update") && command.source.kind === "local_directory") {
+    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory")) {
       try {
-        const source = command.source;
         const contribution = manifest.contributions.find((entry) => entry.kind === "skill");
         if (contribution === undefined || contribution.kind !== "skill") throw new Error("missing skill contribution");
+        if (manifest.source.kind !== "local_directory") throw new Error("missing local Package source");
+        const sourceRootPath = manifest.source.rootPath;
         pendingSnapshots.set(planId, contribution.files.map((file) => {
-          const bytes = readFileSync(join(source.rootPath, file.path));
+          const bytes = readFileSync(join(sourceRootPath, file.path));
           if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("source changed");
           return { path: file.path, bytes, sha256: file.sha256, size: file.size };
         }));
@@ -160,7 +171,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     if (plan.command.kind === "install" || plan.command.kind === "update") {
       try {
-        const current = plan.command.source.kind === "generated_descriptor" ? normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(plan.command.source.capabilityId)) : normalizeSkillDirectory({ rootPath: plan.command.source.rootPath, locator: plan.command.source.locator, packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license });
+        const current = resolveSource(plan.command.source, { packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license }).manifest;
         if (current.rootSha256 !== plan.manifest.rootSha256) return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
       } catch {
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };

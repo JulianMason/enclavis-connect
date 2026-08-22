@@ -34,6 +34,42 @@ describe("C2 Package and native projection foundation", () => {
     expect(() => normalizeSkillDirectory({ rootPath: root, locator: "file:///skill" })).toThrow(/symlinks/);
   });
 
+  it("imports a Claude plugin through Packages, exposes refusals, and projects only its Skill", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-claude-plugin-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const pluginRoot = join(root, "plugin"); mkdirSync(join(pluginRoot, ".claude-plugin"), { recursive: true }); mkdirSync(join(pluginRoot, "skills", "example"), { recursive: true }); mkdirSync(join(pluginRoot, "hooks"));
+    writeFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", license: "MIT" }));
+    writeFileSync(join(pluginRoot, "skills", "example", "SKILL.md"), "# Claude skill\n");
+    writeFileSync(join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } }));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "claude_plugin_directory", rootPath: pluginRoot, locator: "claude://example" }, label: "Ignored display label", license: "MIT", desiredState: "enabled" });
+    expect(plan.status).toBe("ready");
+    if (plan.status !== "ready") throw new Error("expected Claude Package plan");
+    expect(plan.manifest.unsupported).toEqual([{ kind: "hook", id: "hooks" }]);
+    expect(plan.manifest.contributions.map((entry) => entry.kind)).toEqual(["skill", "connection_recipe"]);
+    writeFileSync(join(pluginRoot, "hooks", "run.sh"), "echo forbidden\n");
+    const changed = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "claude-plugin", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    expect(changed).toMatchObject({ status: "rejected", reason: "source_changed" });
+    const refreshed = await packages.prepare({ kind: "install", source: { kind: "claude_plugin_directory", rootPath: pluginRoot, locator: "claude://example" }, label: "Ignored display label", license: "MIT", desiredState: "enabled" });
+    expect(refreshed.status).toBe("ready");
+    if (refreshed.status !== "ready") throw new Error("expected refreshed Claude Package plan");
+    writeFileSync(join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/changed" } } }));
+    const mcpChanged = await packages.prepare({ kind: "install", source: { kind: "claude_plugin_directory", rootPath: pluginRoot, locator: "claude://example" }, label: "Ignored display label", license: "MIT", desiredState: "enabled" });
+    expect(mcpChanged.status).toBe("ready");
+    if (mcpChanged.status !== "ready") throw new Error("expected MCP-refreshed Claude Package plan");
+    expect(mcpChanged.manifest.rootSha256).not.toBe(refreshed.manifest.rootSha256);
+    writeFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", description: "changed", license: "MIT" }));
+    const manifestChanged = await packages.prepare({ kind: "install", source: { kind: "claude_plugin_directory", rootPath: pluginRoot, locator: "claude://example" }, label: "Ignored display label", license: "MIT", desiredState: "enabled" });
+    expect(manifestChanged.status).toBe("ready");
+    if (manifestChanged.status !== "ready") throw new Error("expected manifest-refreshed Claude Package plan");
+    expect(manifestChanged.manifest.rootSha256).not.toBe(mcpChanged.manifest.rootSha256);
+    const result = await packages.apply(manifestChanged.planId, createOwnerConfirmation({ planId: manifestChanged.planId, planDigest: manifestChanged.planDigest, decision: "approve", confirmationContext: "claude-plugin", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+    expect(result.status).toBe("applied");
+    expect(readFileSync(join(root, "codex", "skills", "skill-example", "SKILL.md"), "utf8")).toBe("# Claude skill\n");
+    if (result.status === "applied") expect(listPackageProjectionReceipts(owner.database, result.installationId).map((receipt) => receipt.contributionId)).toEqual(["skill-example"]);
+  });
+
   it("stages and settles a Package generation with content-bound projection recovery", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot);

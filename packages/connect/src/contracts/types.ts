@@ -88,6 +88,11 @@ export interface LocalPackageSourceV1 {
   readonly rootPath: string;
   readonly locator: string;
 }
+export interface ClaudePluginDirectorySourceV1 {
+  readonly kind: "claude_plugin_directory";
+  readonly rootPath: string;
+  readonly locator: string;
+}
 export interface GeneratedPackageDescriptorRequestV1 {
   readonly kind: "generated_descriptor";
   readonly capabilityId: string;
@@ -100,7 +105,7 @@ export interface GeneratedPackageDescriptorSourceV1 {
   readonly descriptorDigest: string;
   readonly descriptor: ExecutorPackageDescriptorV1;
 }
-export type PackageSourceInputV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorRequestV1;
+export type PackageSourceInputV1 = LocalPackageSourceV1 | ClaudePluginDirectorySourceV1 | GeneratedPackageDescriptorRequestV1;
 export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1;
 export interface ExecutorPresetRecordV1 { readonly capability_id: string; readonly category: string; readonly preset_id: string; readonly protocol: string; readonly name: string; readonly summary: string; readonly source?: string; readonly disposition: "ported_with_attribution" | "already_equivalent" | "unsupported_with_gap"; readonly source_locator: string; readonly attribution: { readonly repository: string; readonly commit: string; readonly license_path: string; readonly evidence_ref: string } }
 export interface ExecutorPackageDescriptorV1 { readonly schema: "ExecutorPackageDescriptorV1"; readonly source_repository: string; readonly source_commit: string; readonly source_license_digest: string; readonly license: string; readonly record: ExecutorPresetRecordV1 }
@@ -113,6 +118,12 @@ export interface PackageManifestV1 {
   readonly license: string;
   readonly rootSha256: string;
   readonly contributions: readonly PackageContributionV1[];
+  readonly unsupported?: readonly PackageUnsupportedDeclarationV1[];
+  readonly sourceDigest?: string;
+}
+export interface PackageUnsupportedDeclarationV1 {
+  readonly kind: "hook" | "daemon" | "ui" | "extension" | "unknown_file" | "install_script";
+  readonly id: string;
 }
 export interface PackageSummaryV1 {
   readonly packageId: string;

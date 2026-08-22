@@ -250,6 +250,7 @@ const packagePanel = () => {
         Object.assign(document.createElement("li"), { textContent: `Stages ${plan.manifest.label} revision ${plan.manifest.revision}.` }),
         Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
         Object.assign(document.createElement("li"), { textContent: `Licence: ${plan.manifest.license}. Immutable Package digest: ${plan.manifest.rootSha256}.` }),
+        ...(plan.manifest.unsupported ?? []).map((item) => Object.assign(document.createElement("li"), { textContent: `Unsupported and not executed: ${item.kind} ${item.id}.` })),
         Object.assign(document.createElement("li"), { textContent: plan.manifest.contributions[0]?.kind === "connection_recipe" ? "No native files or projections: stores one inert connection recipe; a separate Connection approval is required." : "Projects the approved Skill through the Packages owner." }),
       );
       planBox.hidden = false; message.textContent = "Review the Package change, then approve it below."; planBox.scrollIntoView({ behavior: "smooth", block: "center" });
