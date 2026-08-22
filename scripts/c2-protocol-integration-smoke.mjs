@@ -16,8 +16,17 @@ const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11
 const modelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const modelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
 const modelKeyPath = process.env.C2_LIVE_MODEL_KEY_FILE;
+const modelAuthPath = process.env.C2_LIVE_OPENCODE_AUTH_FILE;
 if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
-const modelKey = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
+if (modelAuthPath !== undefined && !existsSync(modelAuthPath)) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE is unavailable");
+if (modelKeyPath !== undefined && modelAuthPath !== undefined) throw new Error("choose only one live model credential source");
+const modelKey = modelKeyPath === undefined
+  ? modelAuthPath === undefined ? undefined : (() => {
+    const key = JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key;
+    if (typeof key !== "string" || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
+    return key.trim();
+  })()
+  : readFileSync(modelKeyPath, "utf8").trim();
 if (modelKey !== undefined && modelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const requestedAgents = (process.env.C2_LIVE_AGENT_IDS ?? "pi,opencode").split(",").map((agent) => agent.trim()).filter(Boolean);
 if (requestedAgents.length === 0 || requestedAgents.some((agent) => agent !== "pi" && agent !== "opencode")) throw new Error("C2_LIVE_AGENT_IDS must name Pi and/or OpenCode");
