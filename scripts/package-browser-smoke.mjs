@@ -1,0 +1,72 @@
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, chmodSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { requestText, terminateOwnedChild } from "./bounded-io.mjs";
+import { launchChromeObserver, navigateAndObserve, wait } from "./observe-public-ui.mjs";
+
+const root = new URL("..", import.meta.url).pathname;
+const evidenceRoot = process.env.C2_LIVE_EVIDENCE_DIR;
+const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-c2-browser-"));
+const home = join(staging, "home");
+const data = join(staging, "data");
+const socket = join(staging, "connectd.sock");
+const skill = join(staging, "skill-enabled");
+mkdirSync(home, { recursive: true }); mkdirSync(data, { recursive: true }); mkdirSync(skill, { recursive: true });
+writeFileSync(join(skill, "SKILL.md"), "# Browser package proof\n");
+writeFileSync(join(skill, "helper.sh"), "#!/bin/sh\necho SHOULD_NOT_RUN > \\\"$ENCLAVIS_TEST_HELPER_MARKER\\\"\n");
+chmodSync(join(skill, "helper.sh"), 0o755);
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+const daemon = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+const requestUnix = async (path, method, value) => {
+  const body = value === undefined ? undefined : JSON.stringify(value);
+  const response = await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
+  if (response.status < 200 || response.status >= 300) throw new Error(`${path} returned HTTP ${response.status}`);
+  return JSON.parse(response.body);
+};
+const waitForSocket = async () => { for (let attempt = 0; attempt < 100; attempt += 1) { try { await requestUnix("/v1/control/status", "GET"); return; } catch { await wait(100); } } throw new Error("connectd did not become ready"); };
+const waitForUi = async (evaluate, predicate, label) => { for (let attempt = 0; attempt < 60; attempt += 1) { const value = JSON.parse(await evaluate(`JSON.stringify(${predicate})`)); if (value) return value; await wait(500); } throw new Error(`${label} timed out`); };
+const modelServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { response.setHeader("content-type", "application/json"); if (request.url?.endsWith("/models")) response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] })); else if (request.url?.endsWith("/responses")) response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], output_text: "ok" })); else if (request.url?.endsWith("/chat/completions")) response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], model: "browser-test-model" })); else { response.statusCode = 404; response.end(JSON.stringify({ error: { message: "not found" } })); } }); });
+const postModel = async (port) => { const plan = await requestUnix("/v1/control/connections/prepare", "POST", { kind: "add_model", provider: "browser-proof", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" }); return requestUnix("/v1/control/connections/apply", "POST", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }); };
+const proof = { schema: "C2BrowserPackageImplementationProofV1", status: "pass", c2_live_claim: false, journey: {} };
+let observer;
+try {
+  await waitForSocket();
+  const ticket = await requestUnix("/v1/control/browser-ticket", "POST");
+  observer = await launchChromeObserver();
+  const evaluate = (expression) => observer.cdp.evaluate(expression);
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Enable Skills or install a Package"]);
+  await new Promise((resolve, reject) => modelServer.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve()));
+  const port = modelServer.address().port;
+  await postModel(port);
+  await waitForUi(evaluate, "document.querySelector('button[data-agent-id=codex][data-agent-action=attach_model]') !== null", "agent list");
+  await evaluate("document.querySelector('button[data-agent-id=codex][data-agent-action=attach_model]').click()");
+  await waitForUi(evaluate, "document.getElementById('agent-plan').hidden === false", "agent plan");
+  await evaluate("document.getElementById('agent-approve').click()");
+  await waitForUi(evaluate, "document.getElementById('agent-plan').hidden && document.getElementById('agent-message').innerText.includes('connected to your model')", "agent approval");
+  const agentResult = JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('agent-message').innerText, hidden: document.getElementById('agent-plan').hidden})"));
+  if (!agentResult.text.includes("connected to your model")) throw new Error(`Codex attachment failed: ${agentResult.text}`);
+  const setPackage = `(() => { const set = (id, value) => { const element = document.getElementById(id); element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); }; set('package-root', ${JSON.stringify(skill)}); set('package-locator', 'file://${skill}'); set('package-label', 'Browser Enabled Skill'); set('package-license', 'MIT'); set('package-state', 'enabled'); document.getElementById('package-review').click(); })()`;
+  await evaluate(setPackage);
+  await waitForUi(evaluate, "document.getElementById('package-plan').hidden === false", "Package review");
+  const reviewText = await evaluate("document.getElementById('package-plan-changes').innerText");
+  if (!reviewText.includes("Immutable Package digest") || !reviewText.includes("helper.sh") || !reviewText.includes("executable")) throw new Error("Package review omitted digest or executable helper status");
+  await evaluate("document.getElementById('package-approve').click()");
+  await waitForUi(evaluate, "document.getElementById('package-plan').hidden && document.getElementById('package-message').innerText.includes('Package installed')", "Package approval");
+  const packageResult = JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('package-message').innerText, hidden: document.getElementById('package-plan').hidden})"));
+  if (!packageResult.text.includes("Package installed")) throw new Error(`Package approval failed: ${packageResult.text}`);
+  const projected = join(home, ".codex", "skills", "skill-skill-enabled");
+  const helper = join(projected, "helper.sh");
+  if (!existsSync(helper) || (statSync(helper).mode & 0o777) !== 0o700) throw new Error("native executable helper projection was not 0700");
+  const status = await requestUnix("/v1/control/status", "GET");
+  proof.journey = { browser_ticket_redeemed: true, agent: agentResult.text, review: reviewText, package: packageResult.text, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages };
+  if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
+  process.stdout.write(`${JSON.stringify(proof)}\n`);
+} finally {
+  if (observer) await observer.close().catch(() => undefined);
+  modelServer.close();
+  await terminateOwnedChild(daemon, { label: "C2 browser daemon", gracefulMs: 1_000, hardMs: 1_000 }).catch(() => undefined);
+  rmSync(staging, { recursive: true, force: true });
+}
