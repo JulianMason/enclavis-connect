@@ -20,7 +20,7 @@ type CanaryTool = { readonly inputSchema: string; readonly deliveryRecipe?: stri
 export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Readonly<Record<string, unknown>>; readonly retrySafe: boolean }
 
 /**
- * A fixed public Books query is the only non-empty probe declared today.
+ * Fixed public reads are the only source-specific probes declared today.
  *
  * The declaration is carried inside the adapter's own normalized recipe, not
  * by a source-controlled label or description.  Keeping this allow-list here
@@ -30,7 +30,8 @@ export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Reado
 const declaredSafeInput = (tool: CanaryTool): Readonly<Record<string, unknown>> | undefined => {
   if (tool.deliveryRecipe === undefined) return undefined;
   try {
-    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly canaryInput?: unknown };
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly canaryInput?: unknown; readonly method?: unknown; readonly path?: unknown; readonly server?: unknown };
+    if (recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === "rate-limit/get" && recipe.method === "GET" && recipe.path === "/rate_limit" && recipe.server === "https://api.github.com") return {};
     const input = recipe.canaryInput;
     if (recipe.schema !== "GoogleDiscoveryDeliveryRecipeV1" || recipe.operationKey !== "volumes.list" || typeof input !== "object" || input === null || Array.isArray(input)) return undefined;
     const keys = Object.keys(input);

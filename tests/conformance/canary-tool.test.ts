@@ -17,4 +17,12 @@ describe("agent tool canary selection", () => {
       { operationKey: "safe.get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", method: "GET" }) },
     ])).toMatchObject({ tool: { operationKey: "safe.get" }, input: {}, retrySafe: true });
   });
+
+  it("prefers the pinned public GitHub rate-limit read over an anonymous endpoint that requires authorization", () => {
+    const selected = selectCanaryTool([
+      { operationKey: "activity/get-feeds", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey: "activity/get-feeds", method: "GET", path: "/feeds", server: "https://api.github.com" }) },
+      { operationKey: "rate-limit/get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey: "rate-limit/get", method: "GET", path: "/rate_limit", server: "https://api.github.com" }) },
+    ]);
+    expect(selected).toMatchObject({ tool: { operationKey: "rate-limit/get" }, input: {}, retrySafe: true });
+  });
 });
