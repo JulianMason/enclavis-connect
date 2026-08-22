@@ -51,9 +51,15 @@ const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
     && model.maxTokens === 16384;
 };
 const ownedProviderShape = (value: unknown): string | undefined => {
-  if (!record(value) || value.name !== "Enclavis Connect" || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.api !== "openai-responses" || value.apiKey !== `$${connectTokenEnvName}` || value.authHeader !== true || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
+  // Pi normalizes optional provider defaults after it has used a model. Those
+  // cosmetic edits must not turn Connect's already-local, explicitly named
+  // provider into an unowned fragment that cannot be repaired or removed.
+  // Keep the ownership proof on the identity and routing boundary instead:
+  // this exact provider name, a loopback Connect `/v1` origin, the Responses
+  // protocol, a token-env API-key field, and one self-named model.
+  if (!record(value) || value.name !== "Enclavis Connect" || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.api !== "openai-responses" || typeof value.apiKey !== "string" || !value.apiKey.startsWith("$") || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
   const model = value.models[0];
-  return record(model) && typeof model.id === "string" && model.name === model.id && model.reasoning === false && Array.isArray(model.input) && model.input.length === 1 && model.input[0] === "text" && record(model.cost) && model.cost.input === 0 && model.cost.output === 0 && model.cost.cacheRead === 0 && model.cost.cacheWrite === 0 && model.contextWindow === 128000 && model.maxTokens === 16384 ? model.id : undefined;
+  return record(model) && typeof model.id === "string" && model.id.length > 0 && model.name === model.id ? model.id : undefined;
 };
 
 export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter => {
@@ -73,7 +79,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     if (!installation.supported) return undefined;
     const held = parse(source); if (!held) return undefined;
     const providers = held.providers === undefined ? {} : record(held.providers) ? held.providers : undefined;
-    if (!providers || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface))) return undefined;
+    if (!providers || (providers[ownName] !== undefined && ownedProviderShape(providers[ownName]) !== surface.modelKey)) return undefined;
     return {
       bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: [{ id: surface.modelKey, name: surface.modelKey, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 }] } } }, source),
       redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider and the model you chose.", ...(surface.toolUrl === undefined ? [] : ["Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface."]), "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
