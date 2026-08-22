@@ -16,6 +16,11 @@ const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
+// C3 expands the C1 pair into the same disposable, packaged real-binary
+// journey as the later four agents.  These flags are deliberately opt-in so
+// existing C2 evidence remains the exact scope it originally recorded.
+const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
+const exerciseClaude = process.env.C3_LIVE_CLAUDE === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
 // C3 foundation probe: a real Pi session must enter bounded code mode through
@@ -38,7 +43,7 @@ const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
-const exerciseAgents = exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw;
+const exerciseAgents = exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
@@ -137,7 +142,7 @@ const origin = `http://127.0.0.1:${providerAddress.port}`;
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -377,6 +382,8 @@ try {
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
+  if (exerciseCodex) await attach("codex", "Codex");
+  if (exerciseClaude) await attach("claude-code", "Claude Code");
   if (exerciseOpenCode) {
     const before = protectedSourceCalls;
     await attach("opencode", "OpenCode");
@@ -515,7 +522,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
