@@ -48,6 +48,7 @@ describe("MCP App artifact admission", () => {
     const stored = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html; charset=utf-8", "Interactive result", new Date().toISOString());
     expect(readMcpAppArtifact(artifacts, stored.artifactId)).toMatchObject({ schema: "McpAppArtifactV1", artifactId: stored.artifactId, sha256: stored.sha256 });
     expect(mcpAppCsp).toContain("connect-src 'none'");
+    expect(mcpAppCsp).toContain("frame-ancestors 'self'");
     expect(mcpAppCsp).toContain("sandbox allow-scripts");
   });
 

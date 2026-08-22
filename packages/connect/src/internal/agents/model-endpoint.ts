@@ -711,7 +711,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
-        const compatibility = needsOpenCodeResponsesChat(connection.provider, path);
+        const compatibility = needsOpenCodeResponsesChat(connection.provider, path, asked);
         const call: UpstreamCallV1 = {
           connection,
           path: compatibility ? "/chat/completions" : upstreamPath,

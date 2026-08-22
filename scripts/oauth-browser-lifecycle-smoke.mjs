@@ -29,6 +29,9 @@ const exercisePiCodeMode = process.env.C3_LIVE_PI_CODE_MODE === "1";
 // C3 foundation probe: Pi starts a real write, then the visible Desktop
 // approval resumes that exact durable invocation once.
 const exercisePiApproval = process.env.C3_LIVE_PI_APPROVAL === "1";
+// C3 foundation probe: a real agent creates an immutable MCP App bundle, then
+// the packaged Desktop renders its declared-data interaction in the sandbox.
+const exerciseMcpApp = process.env.C3_LIVE_MCP_APP === "1";
 const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
@@ -49,6 +52,7 @@ if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiCodeMode && !exercisePi) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires C2_LIVE_PI=1");
 if (exercisePiApproval && !exercisePi) throw new Error("C3_LIVE_PI_APPROVAL=1 requires C2_LIVE_PI=1");
+if (exerciseMcpApp && !exercisePi) throw new Error("C3_LIVE_MCP_APP=1 requires C2_LIVE_PI=1");
 if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
@@ -504,6 +508,33 @@ try {
     const rows = rowsForLabel(label);
     if (rows[0]?.sha256 !== digest(first) || rows[1]?.lifecycle_state !== "tombstoned" || rows[1]?.sha256 !== null || rows[1]?.size !== null) throw new Error("Pi artifact tombstone did not revoke exactly the binary version Pi deleted");
   }
+  if (exerciseMcpApp) {
+    // Create the data, document and bundle through Pi's ordinary MCP tools;
+    // this is not a direct artifact-store test seam.
+    const label = `Pi MCP App ${randomBytes(12).toString("hex")}`;
+    const entryLabel = `${label} entry`;
+    const digest = (value) => createHash("sha256").update(value).digest("hex");
+    const html = `<!doctype html><button id="load">Load app</button><output id="result"></output><script>const proof="EnclavisMcpAppProofV1";addEventListener("message",async event=>{const value=event.data;if(value?.schema!==proof||value?.operation!=="exercise")return;const network=await fetch("https://example.com",{signal:AbortSignal.timeout(1000)}).then(()=>"allowed",()=>"blocked");let storage;try{localStorage.setItem("x","y");storage="allowed"}catch{storage="blocked"}document.getElementById("result").textContent="app interaction completed";parent.postMessage({schema:proof,event:"sandbox",network,storage},"*");parent.postMessage({schema:proof,event:"completed",message:"app interaction completed"},"*")});parent.postMessage({schema:proof,event:"ready"},"*");</script>`;
+    await piArtifactCommand("enclavis_connect_artifact_create", `Use exactly one tool now: enclavis_connect_artifact_create with contentBase64 ${JSON.stringify(Buffer.from(html).toString("base64"))}, mediaType text/html, and label ${JSON.stringify(entryLabel)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
+    const entryArtifact = await eventually(() => {
+      const rows = rowsForLabel(entryLabel);
+      return rows.length === 1 && rows[0].lifecycle_state === "available" && rows[0].media_type === "text/html" && rows[0].sha256 === digest(html) && typeof rows[0].artifact_id === "string" ? rows[0] : undefined;
+    }, "Pi did not create the MCP App document");
+    const bundleArtifact = entryArtifact;
+    await observer.cdp.evaluate(`(() => { window.__enclavisMcpAppProof = {}; window.addEventListener("message", event => { const value = event.data; if (value?.schema === "EnclavisMcpAppProofV1" && typeof value.event === "string") window.__enclavisMcpAppProof[value.event] = value; }); document.getElementById("mcp-app-artifact-id").value = ${JSON.stringify(bundleArtifact.artifact_id)}; document.getElementById("open-mcp-app").requestSubmit(); })()`);
+    await eventually(async () => {
+      const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ src: document.querySelector('.mcp-app-frame')?.src, message: document.getElementById('mcp-app-message')?.textContent })"));
+      if (typeof state.message === "string" && state.message.startsWith("Connect could not open")) throw new Error(state.message);
+      return typeof state.src === "string" && state.message?.startsWith("Opened immutable artifact") ? state.src : undefined;
+    }, "Desktop did not open the MCP App");
+    await eventually(() => observer.cdp.evaluate("window.__enclavisMcpAppProof?.ready?.event === 'ready'"), "MCP App did not start inside Desktop's sandbox");
+    await observer.cdp.evaluate("document.querySelector('.mcp-app-frame')?.contentWindow?.postMessage({schema:'EnclavisMcpAppProofV1',operation:'exercise'}, '*')");
+    const proof = await eventually(async () => {
+      const value = JSON.parse(await observer.cdp.evaluate("JSON.stringify(window.__enclavisMcpAppProof)"));
+      return value?.sandbox?.network === "blocked" && value?.sandbox?.storage === "blocked" && value?.completed?.message === "app interaction completed" ? value : undefined;
+    }, "MCP App did not complete its intended sandbox interaction");
+    evidence?.record({ leg: "mcp_app", source: "desktop", command: "Pi created immutable MCP App document; packaged Desktop rendered its sandbox interaction", stdout: { entry_artifact_id: entryArtifact.artifact_id, interaction: proof.completed.message, ambient_network: proof.sandbox.network, ambient_storage: proof.sandbox.storage } });
+  }
   if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(directSource?.label ?? "Browser OAuth source")}]`;
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
@@ -522,7 +553,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}), ...(exerciseMcpApp ? { mcp_app: "Pi-created immutable document completed an interaction in Desktop sandbox" } : {}) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {

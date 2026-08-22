@@ -103,4 +103,8 @@ export const readMcpAppArtifact = (artifacts: ArtifactStore | undefined, artifac
 };
 
 /** Headers on the distinct app document, in addition to the iframe sandbox. */
-export const mcpAppCsp = "default-src 'none'; base-uri 'none'; connect-src 'none'; font-src 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; img-src data:; media-src 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src 'none'; sandbox allow-scripts";
+// The dedicated Desktop shell serves the document from this same loopback
+// origin and embeds it in a sandboxed iframe. `frame-ancestors 'none'` would
+// reject that intended renderer before its iframe sandbox can remove origin,
+// storage and host bridges; `self` admits only this shell, never a website.
+export const mcpAppCsp = "default-src 'none'; base-uri 'none'; connect-src 'none'; font-src 'none'; form-action 'none'; frame-ancestors 'self'; frame-src 'none'; img-src data:; media-src 'none'; object-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; worker-src 'none'; sandbox allow-scripts";
