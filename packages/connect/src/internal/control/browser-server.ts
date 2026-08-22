@@ -10,7 +10,9 @@ import { createControlStatus, type AgentOrigin } from "./control-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
+import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
+import type { Packages } from "../../packages/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { handleInvocationResume } from "./invocation-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
@@ -101,7 +103,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
@@ -166,6 +168,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
         const outcome = await answering(request, async () => path.endsWith("/apply")
           ? handleAgentApply(agents, raw, "desktop-browser")
           : handleAgentPrepare(agents, raw));
+        send(response, outcome.status, outcome.body); return;
+      }
+      if ((path === "/v1/ui/packages/prepare" || path === "/v1/ui/packages/apply") && request.method === "POST") {
+        if (packages === undefined) { send(response, 503, JSON.stringify({ error: "packages_unavailable" })); return; }
+        const outcome = await answering(request, async () => path.endsWith("/apply")
+          ? handlePackageApply(packages, await body(request), "desktop-browser")
+          : handlePackagePrepare(packages, await body(request)));
         send(response, outcome.status, outcome.body); return;
       }
       if (path === "/v1/ui/invocations/resume" && request.method === "POST") {

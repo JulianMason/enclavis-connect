@@ -56,9 +56,13 @@ const digest = (value: Uint8Array | string): string => createHash("sha256").upda
 
 /** Internal constructor used by Packages only; it never crosses a public decoder. */
 export const sealPackageProjectionCommand = (input: Omit<SealedPackageProjectionCommandV1, typeof projectionBrand>): SealedPackageProjectionCommandV1 =>
+  // SAFETY: this constructor is the only writer of the private brand; callers
+  // cannot manufacture the symbol and the input omits it by type.
   Object.freeze({ ...input, [projectionBrand]: true } as SealedPackageProjectionCommandV1);
 
 export const sealPackageAuthorization = (input: Omit<SealedPackageAuthorizationV1, typeof authorizationBrand>): SealedPackageAuthorizationV1 =>
+  // SAFETY: this constructor is the only writer of the private brand; callers
+  // cannot manufacture the symbol and the input omits it by type.
   Object.freeze({ ...input, [authorizationBrand]: true } as SealedPackageAuthorizationV1);
 
 export const packageReceiptDigest = (receipt: Omit<PackageProjectionReceiptV1, "receiptDigest">): string =>

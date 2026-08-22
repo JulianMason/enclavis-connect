@@ -28,11 +28,14 @@ import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discov
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
+import type { Packages } from "../../packages/index.js";
+import { createLocalPackages } from "../../packages/local-owner.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
   readonly catalogue: Catalogue;
   readonly agentAccess: AgentAccess;
+  readonly packages: Packages;
   readonly projection: ProductProjection;
   readonly database: OwnerDatabase;
   readonly control: ControlServer;
@@ -90,6 +93,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     modelOrigin: () => agent?.origin ?? "",
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
+  const packages: Packages = createLocalPackages({ database: database.database, projectionEffectFactory: (manifest, installationId, installationGeneration) => agentAccess.packageProjectionEffect(manifest, installationId, installationGeneration) });
   const projection = createProductProjection(connections, catalogue, agentAccess);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
@@ -103,8 +107,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
-    browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, agentIds: adapters.map((adapter) => adapter.agentId) });
+    browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts, packages);
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, agentIds: adapters.map((adapter) => adapter.agentId) });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
@@ -118,6 +122,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     connections,
     catalogue,
     agentAccess,
+    packages,
     projection,
     database,
     control,

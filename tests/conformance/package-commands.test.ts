@@ -1,0 +1,47 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { request as httpRequest } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
+import { handlePackagePrepare, parsePackageCommand } from "../../packages/connect/src/internal/control/package-commands.js";
+import type { Packages } from "../../packages/connect/src/packages/index.js";
+import type { PackagePlanV1, PackageResultV1 } from "../../packages/connect/src/contracts/types.js";
+
+const cleanup: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
+const body = (value: unknown): string => JSON.stringify(value);
+
+describe("the public local Package control boundary", () => {
+  it("parses only owner-shaped Package commands", () => {
+    expect(parsePackageCommand({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" })).toEqual({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" });
+    expect(parsePackageCommand({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "bad" })).toBeUndefined();
+    expect(parsePackageCommand({ kind: "enable", packageId: "skill.example", revision: 1 })).toEqual({ kind: "enable", packageId: "skill.example", revision: 1 });
+  });
+
+  it("routes prepare and apply through the Unix local-control interface", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-control-"));
+    const socketPath = join(root, "control.sock");
+    const plan: PackagePlanV1 = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "a".repeat(64), command: { kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" }, manifest: { schema: "PackageManifestV1", packageId: "skill.example", revision: 1, label: "Skill", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, license: "MIT", rootSha256: "b".repeat(64), contributions: [] }, expiresAt: "2099-01-01T00:00:00.000Z" };
+    const result: PackageResultV1 = { schema: "PackageResultV1", status: "applied", planId: "package-plan", packageId: "skill.example", revision: 1, installationId: "installation-1", lifecycleState: "enabled" };
+    const packages: Packages = { snapshot: async () => ({ schema: "PackageSnapshotV1", packages: [] }), prepare: async () => plan, apply: async () => result };
+    const empty = {} as never;
+    const server = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents: empty, agent: empty, grants: empty, packages, agentIds: [], socketPath });
+    cleanup.push(async () => { await server.close(); rmSync(root, { recursive: true, force: true }); });
+    const call = (path: string, payload: unknown): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+      const raw = body(payload);
+      const request = httpRequest({ socketPath, path, method: "POST", headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk: string) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value })); });
+      request.on("error", reject); request.end(raw);
+    });
+    expect(await call("/v1/control/packages/prepare", plan.command)).toEqual({ status: 200, body: `${JSON.stringify(plan)}\n` });
+    expect(await call("/v1/control/packages/apply", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" })).toEqual({ status: 200, body: `${JSON.stringify(result)}\n` });
+  });
+
+  it("uses the same parser at the direct handler seam", async () => {
+    const asked: unknown[] = [];
+    const packages = { prepare: async (command: unknown) => { asked.push(command); return { schema: "PackagePlanV1", planId: "p", status: "rejected", reason: "invalid_command" } as const; } } as unknown as Packages;
+    expect(await handlePackagePrepare(packages, "not-json")).toMatchObject({ status: 400 });
+    expect(await handlePackagePrepare(packages, body({ kind: "enable", packageId: "skill.example", revision: 1 }))).toMatchObject({ status: 200 });
+    expect(asked).toEqual([{ kind: "enable", packageId: "skill.example", revision: 1 }]);
+  });
+});

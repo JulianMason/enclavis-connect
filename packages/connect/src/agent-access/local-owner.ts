@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
@@ -10,6 +12,7 @@ import type {
   AgentResultV1,
   AgentSnapshotV1,
   AgentSummaryV1,
+  PackageManifestV1,
   OwnerConfirmationV1,
   PlanRejectReasonV1,
   ResultRejectReasonV1,
@@ -38,6 +41,7 @@ import { listCatalogueTools } from "../internal/persistence/tool-connection-stor
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
+import { createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
 
 /**
  * The one attachment transition.
@@ -160,6 +164,8 @@ interface PendingPlan extends PreparedPlan {
 export interface LocalAgentAccess extends AgentAccess {
   /** Undoes any change the last run of this daemon did not finish. */
   recover(): Promise<void>;
+  /** Select the exact currently attached Codex target for a native projection. */
+  packageProjectionEffect(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined>;
 }
 
 export interface LocalAgentAccessOptions {
@@ -412,6 +418,27 @@ export const createLocalAgentAccess = ({
     }
   };
 
+  const packageProjectionEffect = async (_manifest: PackageManifestV1, _installationId: string, _installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined> => {
+    // A discovered executable is not an eligible target by itself. Packages
+    // may project only into an attachment that AgentAccess has already proved.
+    await initialDiscovery;
+    const adapter = byId.get("codex");
+    if (adapter === undefined) return undefined;
+    let installation: AgentInstallationV1 | undefined;
+    try { installation = await adapter.detect(); } catch { return undefined; }
+    if (installation === undefined || !installation.supported) return undefined;
+    const live = findLiveAttachment(database, "codex");
+    if (live === undefined || live.lifecycleState !== "attached") return undefined;
+    if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) return undefined;
+    try {
+      return createCodexPackageProjectionEffect({
+        installation,
+        home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"),
+        attachmentGeneration: live.generation,
+      });
+    } catch { return undefined; }
+  };
+
   /**
    * Whether one canary proved what it was meant to prove.
    *
@@ -559,6 +586,7 @@ export const createLocalAgentAccess = ({
   };
 
   return {
+    packageProjectionEffect,
     recover: () => serialize(recover),
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {

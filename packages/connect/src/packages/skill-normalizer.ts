@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
-import type { PackageFileV1, PackageManifestV1, PackageSkillContributionV1, PackageSourceV1 } from "../contracts/types.js";
+import type { PackageFileV1, PackageManifestV1, PackageSkillContributionV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 
 const maximumFiles = 256;
@@ -59,6 +59,9 @@ export const normalizeSkillDirectory = (input: {
     files: entries,
   };
   const packageId = input.packageId ?? `skill.${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
+  // SAFETY: `contribution` is constructed immediately above from the bounded,
+  // validated file list, and the literal discriminants are fixed by this
+  // normalizer; the assertion cannot introduce an external value.
   const unsigned = { schema: "PackageManifestV1" as const, packageId, revision: 1, label: input.label ?? name, source: { kind: "local_directory" as const, rootPath: root, locator: input.locator }, license: input.license ?? "unknown", rootSha256: "", contributions: [contribution] as readonly PackageSkillContributionV1[] };
   const rootSha256 = sha256(canonicalJson({ ...unsigned, rootSha256: undefined }) ?? "");
   return Object.freeze({ ...unsigned, rootSha256 });

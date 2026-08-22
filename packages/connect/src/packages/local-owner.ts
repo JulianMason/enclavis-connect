@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackagePlanV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
 import { findPackageRevision, insertPackageRevision, listPackageInstallations, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, setPackageInstallationState } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
@@ -14,9 +14,10 @@ const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
 
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
-export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly now?: () => string; readonly projectionEffect?: PackageProjectionEffectV1 }): Packages => {
+export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly now?: () => string; readonly projectionEffect?: PackageProjectionEffectV1; readonly projectionEffectFactory?: (manifest: PackageManifestV1, installationId: string, installationGeneration: number) => Promise<PackageProjectionEffectV1 | undefined> }): Packages => {
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
+  const pendingEffects = new Map<string, PackageProjectionEffectV1 | undefined>();
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -38,13 +39,21 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const frozenManifest = Object.freeze({ ...manifest, revision });
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
+    let effect = options.projectionEffect;
+    if (effect === undefined && options.projectionEffectFactory !== undefined && command.desiredState === "enabled") {
+      effect = await options.projectionEffectFactory(frozenManifest, planId, 0);
+      if (effect === undefined) return rejected(planId, "conflict");
+    }
     pending.set(planId, plan);
+    pendingEffects.set(planId, effect);
     return plan;
   };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     pending.delete(planId);
+    const pendingEffect = pendingEffects.get(planId);
+    pendingEffects.delete(planId);
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     if (Date.parse(plan.expiresAt) <= Date.parse(clock())) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
@@ -61,22 +70,27 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const desiredState = plan.command.kind === "install" ? plan.command.desiredState : "enabled";
     const installationId = randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
+    let projectionEffect = pendingEffect;
+    if (desiredState === "enabled" && options.projectionEffect === undefined && options.projectionEffectFactory !== undefined) {
+      projectionEffect = await options.projectionEffectFactory(manifest, installationId, generation);
+      if (projectionEffect === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    }
     options.database.exec("BEGIN IMMEDIATE");
     try {
       insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
       stagePackageInstallation(options.database, { installationId, packageId: manifest.packageId, revision, generation, desiredState }, clock());
       setPackageInstallationState(options.database, installationId, desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
       options.database.exec("COMMIT");
-    } catch (error) {
+    } catch {
       options.database.exec("ROLLBACK");
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
     }
-    if (desiredState === "disabled" || options.projectionEffect === undefined) {
+    if (desiredState === "disabled" || projectionEffect === undefined) {
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: desiredState === "disabled" ? "disabled" : "staged" };
     }
     let prepared;
     try {
-      const installation = await options.projectionEffect.prepare(manifest, installationId, generation);
+      const installation = await projectionEffect.prepare(manifest, installationId, generation);
       prepared = installation;
       options.database.exec("BEGIN IMMEDIATE");
       try {
@@ -87,7 +101,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         options.database.exec("ROLLBACK");
         throw error;
       }
-      const settled = await options.projectionEffect.apply(installation);
+      const settled = await projectionEffect.apply(installation);
       options.database.exec("BEGIN IMMEDIATE");
       try {
         settlePackageProjectionReceipt(options.database, { installationId, attachmentId: installation.receipt.attachmentId, contributionId: installation.receipt.contributionId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
@@ -99,7 +113,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: desiredState };
     } catch {
-      const recovery = prepared === undefined ? "rolled_back" : await options.projectionEffect.rollback(prepared);
+      const recovery = prepared === undefined ? "rolled_back" : await projectionEffect.rollback(prepared);
       if (prepared !== undefined) {
         const terminalReceipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
         options.database.exec("BEGIN IMMEDIATE");

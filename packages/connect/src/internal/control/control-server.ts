@@ -16,6 +16,8 @@ import { listPendingInvocationApprovals } from "../persistence/invocation-store.
 import type { Catalogue } from "../../catalogue/index.js";
 import { handleInvocationResume } from "./invocation-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
+import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
+import type { Packages } from "../../packages/index.js";
 
 /**
  * Answers one command on this socket.
@@ -88,6 +90,8 @@ export interface ControlServerParts {
   readonly grants: GrantRegister;
   /** Optional for narrow control-server fixtures; production always supplies it. */
   readonly catalogue?: Catalogue;
+  /** Optional for narrow control-server fixtures; production always supplies it. */
+  readonly packages?: Packages;
   /**
    * The agents this daemon knows how to attach.
    *
@@ -110,6 +114,7 @@ export const startControlServer = async ({
   agent,
   grants,
   catalogue,
+  packages,
   agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
@@ -247,6 +252,12 @@ export const startControlServer = async ({
     if (req.method === "POST" && (req.url === "/v1/control/agents/prepare" || req.url === "/v1/control/agents/apply")) {
       const apply = req.url.endsWith("/apply");
       void answerCommand(req, res, (raw) => apply ? handleAgentApply(agents, raw, "desktop-window") : handleAgentPrepare(agents, raw), "invalid_agent_request");
+      return;
+    }
+    if (req.method === "POST" && (req.url === "/v1/control/packages/prepare" || req.url === "/v1/control/packages/apply")) {
+      if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
+      const apply = req.url.endsWith("/apply");
+      void answerCommand(req, res, (raw) => apply ? handlePackageApply(packages, raw, "desktop-window") : handlePackagePrepare(packages, raw), "invalid_package_request");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });
