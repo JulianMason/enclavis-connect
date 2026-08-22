@@ -1,4 +1,5 @@
 import { getQuickJS } from "quickjs-emscripten";
+import type { InvocationContinuationV1 } from "../../contracts/types.js";
 
 /** The only host capabilities a code-mode program can ask the catalogue for. */
 export interface CodeModeHost {
@@ -14,6 +15,7 @@ export interface CodeModeRun {
 
 export type CodeModeResult =
   | { readonly status: "completed"; readonly value: unknown }
+  | { readonly status: "continuation"; readonly continuation: InvocationContinuationV1 }
   | { readonly status: "failed"; readonly message: string };
 
 const maximumCodeBytes = 64 * 1024;
@@ -25,6 +27,7 @@ const errorMessage = (value: unknown): string => {
   if (value !== null && typeof value === "object" && "message" in value && typeof value.message === "string") return value.message.slice(0, 1_024);
   return String(value).slice(0, 1_024);
 };
+const continuation = (value: unknown): value is InvocationContinuationV1 => typeof value === "object" && value !== null && (value as { schema?: unknown }).schema === "InvocationContinuationV1" && (value as { status?: unknown }).status === "continuation" && typeof (value as { invocationId?: unknown }).invocationId === "string" && typeof (value as { continuationId?: unknown }).continuationId === "string" && (value as { continuationKind?: unknown }).continuationKind === "approval" && typeof (value as { decisionDigest?: unknown }).decisionDigest === "string" && typeof (value as { prompt?: unknown }).prompt === "string";
 
 /**
  * Runs one program in a fresh QuickJS runtime.  The interpreter receives no
@@ -43,6 +46,7 @@ export const runCodeMode = async (run: CodeModeRun, host: CodeModeHost): Promise
   runtime.setInterruptHandler(() => Date.now() >= deadline);
   const context = runtime.newContext();
   const deferreds = new Set<ReturnType<typeof context.newPromise>>();
+  let paused: InvocationContinuationV1 | undefined;
   try {
     const bridge = context.newFunction("__enclavis_catalogue_call", (operationHandle, inputHandle) => {
       const operation = context.getString(operationHandle);
@@ -58,6 +62,7 @@ export const runCodeMode = async (run: CodeModeRun, host: CodeModeHost): Promise
       try { input = JSON.parse(rawInput); } catch { deferred.reject(context.newString("catalogue input must be JSON")); return deferred.handle; }
       void invoke(input).then(
         (value) => {
+          if (continuation(value)) { paused = value; deferred.reject(context.newString("catalogue invocation is awaiting owner approval")); return; }
           try { deferred.resolve(context.newString(JSON.stringify(value))); }
           catch { deferred.reject(context.newString("catalogue result cannot be represented as JSON")); }
         },
@@ -89,6 +94,7 @@ export const runCodeMode = async (run: CodeModeRun, host: CodeModeHost): Promise
       const raw = context.getString(inspected.value); inspected.value.dispose();
       let state: { settled?: unknown; value?: unknown; error?: unknown };
       try { state = JSON.parse(raw) as { settled?: unknown; value?: unknown; error?: unknown }; } catch { return { status: "failed", message: "code result could not be represented as JSON" }; }
+      if (paused !== undefined) return { status: "continuation", continuation: paused };
       if (state.settled === true) return state.error === undefined ? { status: "completed", value: state.value } : { status: "failed", message: errorMessage(state.error) };
       if (Date.now() >= deadline) return { status: "failed", message: `code exceeded its ${budgetMs}ms budget` };
       runtime.executePendingJobs();

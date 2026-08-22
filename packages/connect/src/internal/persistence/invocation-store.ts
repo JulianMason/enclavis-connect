@@ -62,12 +62,27 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };
 
+/** A code parent has no upstream effect of its own, so it may yield its lease while one child waits. */
+export const pauseCodeInvocationForApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
+  const existing = row(db, invocationId); if (existing === undefined || existing.lifecycle_state !== "dispatching") return { status: "invalid" };
+  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
+  const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
+  return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
+};
+
 /** A denial is terminal. Approval only reopens work that has never dispatched. */
 export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string; readonly decision: OwnerDecisionV1 }, at: string): ApprovalState => {
   const existing = row(db, input.invocationId); if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
   if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = 'the owner denied this invocation', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
+};
+
+/** A paused program has one next callback. Its child decision is never supplied by an agent. */
+export const resolvePendingCodeChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
+  const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
+  if (children.length !== 1 || children[0]?.continuation_id === undefined) return { status: "invalid" };
+  return resolveInvocationApproval(db, { invocationId: children[0].invocation_id, continuationId: children[0].continuation_id, decision }, at);
 };
 
 export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };

@@ -16,7 +16,7 @@ import type {
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, claimInvocation, frozenInvocation, replayInvocation, requestInvocationApproval, resolveInvocationApproval, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, replayInvocation, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -385,6 +385,14 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
           return owner.invoke(child, Math.max(1, deadline - Date.now()));
         },
       });
+      if (result.status === "continuation") {
+        const paused = pauseCodeInvocationForApproval(database, invocationId, {
+          continuationId: digest(canonicalJson({ schema: "CodeModeApprovalV1", invocationId, childInvocationId: result.continuation.invocationId, childContinuationId: result.continuation.continuationId }) ?? invocationId),
+          continuationDigest: digest(canonicalJson({ schema: "CodeModeApprovalDigestV1", invocationId, childDecisionDigest: result.continuation.decisionDigest }) ?? invocationId),
+          prompt: result.continuation.prompt,
+        }, new Date().toISOString());
+        return paused.status === "pending" ? paused.continuation : finish(failed(invocationId, "dispatch_failed", "Connect could not pause this program for owner approval"));
+      }
       if (result.status === "failed") return finish(failed(invocationId, "dispatch_failed", `code execution failed: ${result.message}`));
       const canonical = canonicalJson(result.value);
       if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON"));
@@ -400,14 +408,21 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");
       }
       const resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision: request.completion.decision }, new Date().toISOString());
-      if (resolved.status === "settled") return resolved.outcome;
-      if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       const frozen = frozenInvocation(database, request.invocationId);
+      const parentIsCode = frozen !== undefined && (() => { try { return asRecord(JSON.parse(frozen.resource_address) as unknown)?.schema === "CodeModeAddressV1"; } catch { return false; } })();
+      if (resolved.status === "settled") {
+        if (parentIsCode) resolvePendingCodeChild(database, request.invocationId, "deny", new Date().toISOString());
+        return resolved.outcome;
+      }
+      if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       if (frozen?.request_inline === null || frozen === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
       let address: unknown;
       try { address = JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
       const record = asRecord(address);
-      if (record?.schema === "CodeModeAddressV1") return owner.execute({ schema: "CodeExecutionRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
+      if (record?.schema === "CodeModeAddressV1") {
+        if (resolvePendingCodeChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
+        return owner.execute({ schema: "CodeExecutionRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
+      }
       const input = asRecord((() => { try { return JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })());
       if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");
       return owner.invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });

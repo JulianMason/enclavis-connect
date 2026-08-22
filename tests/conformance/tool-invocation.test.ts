@@ -155,6 +155,35 @@ describe("calling one connected tool", () => {
     expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
   });
 
+  it("pauses a bounded program at its write child, then reruns it without repeating prior reads", async () => {
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: "program-approved" }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    try {
+      const first = owner(server.origin, true, false);
+      const request = { schema: "CodeExecutionRequestV1" as const, clientRequestId: "program-approval", attachmentId: "attachment-1", code: `
+        const page = await catalogue.search({ resourceKind: "tool" });
+        const description = await catalogue.describe({ address: page.items[0].address, catalogueRevision: page.authorityRevision });
+        const invoked = await catalogue.invoke({ address: description.address, catalogueRevision: page.authorityRevision, input: { text: "approve code" } });
+        return { invoked: invoked.status };
+      ` };
+      const pending = await first.catalogue.execute(request);
+      expect(pending).toMatchObject({ schema: "InvocationContinuationV1", status: "continuation", invocationId: expect.any(String) });
+      if (pending.status !== "continuation") throw new Error("the program did not pause");
+      expect(server.seen).toEqual([]);
+      first.owner.close();
+      const reopened = openOwnerDatabase(first.path);
+      cleanup.push(() => { try { reopened.close(); } catch {} });
+      const catalogue = createLocalCatalogue({ database: reopened.database, credentials: first.credentials, tools: createHttpToolCallChannel() });
+      const outcome = await catalogue.resume({ schema: "ResumeRequestV1", invocationId: pending.invocationId, continuationId: pending.continuationId, completion: createApprovalResume({ invocationId: pending.invocationId, continuationId: pending.continuationId, decision: "approve" }) });
+      expect(outcome).toMatchObject({ status: "completed", invocationId: pending.invocationId });
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+      expect(reopened.database.prepare("SELECT parent_invocation_id, child_ordinal, lifecycle_state FROM invocations WHERE parent_invocation_id = ? ORDER BY child_ordinal").all(pending.invocationId)).toMatchObject([{ child_ordinal: 1, lifecycle_state: "succeeded" }, { child_ordinal: 2, lifecycle_state: "succeeded" }, { child_ordinal: 3, lifecycle_state: "succeeded" }]);
+    } finally { await server.close(); }
+  });
+
   it("replays a settled call after the SQLite owner restarts without reaching the source twice", async () => {
     const server = await source((message, response) => {
       if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
