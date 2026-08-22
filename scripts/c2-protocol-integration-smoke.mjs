@@ -104,12 +104,12 @@ const piCatalogueCommand = async (tool, prompt) => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timer); action(value); } };
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} custom-manifest session within three minutes`)); }, 180_000);
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} session within three minutes`)); }, 180_000);
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} custom-manifest session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} custom-manifest session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} session`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -170,7 +170,27 @@ try {
       let transcript = "";
       let attempts = 0;
       for (; attempts < 3; attempts += 1) {
-        transcript = await piCatalogueCommand(tool, prompt);
+        try {
+          transcript = await piCatalogueCommand(tool, prompt);
+        } catch (error) {
+          // The failed process has no sealed raw transcript. Record the
+          // bounded, non-sensitive context needed to distinguish a provider
+          // stall from a protocol assertion failure. Do not retry here: the
+          // requested call may already have reached its upstream operation.
+          evidence?.record({
+            leg: "agent_protocol_failure",
+            source: "agent",
+            command: `Pi ${tool} against ${journey.protocol}`,
+            stdout: {
+              protocol: journey.protocol,
+              source: journey.source.source,
+              tool,
+              attempt: attempts + 1,
+              failure: error instanceof Error ? error.message.slice(0, 512) : "Pi command failed",
+            },
+          });
+          throw error;
+        }
         if (transcript.includes(tool)) break;
       }
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} for ${journey.protocol}`);
