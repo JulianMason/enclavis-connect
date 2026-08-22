@@ -50,7 +50,7 @@ modelServer.on("request", (request) => {
   request.on("end", () => {
     try {
       const value = JSON.parse(body);
-      modelRequestMetadata.push({ path: request.url, top_level_keys: Object.keys(value).sort(), content_blocks: Array.isArray(value.messages) ? value.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((block) => typeof block === "object" && block !== null && typeof block.type === "string" ? block.type : "unknown") : []) : [] });
+      modelRequestMetadata.push({ path: request.url, top_level_keys: Object.keys(value).sort(), content_blocks: Array.isArray(value.messages) ? value.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((block) => Object.prototype.toString.call(block) === "[object Object]" && Object.prototype.toString.call(block.type) === "[object String]" ? String(block.type) : "unknown") : []) : [] });
     } catch { modelRequestMetadata.push({ path: request.url, top_level_keys: [], content_blocks: ["invalid_json"] }); }
   });
 });
