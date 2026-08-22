@@ -67,13 +67,14 @@ try {
   const helper = join(projected, "helper.sh");
   if (!existsSync(helper) || (statSync(helper).mode & 0o777) !== 0o700) throw new Error("native executable helper projection was not 0700");
   const beforeConnection = await requestUnix("/v1/control/status", "GET");
-  if (beforeConnection.product.catalogue.tools.length !== 0) throw new Error("inert Package recipe published tools before Connections approval");
+  if (beforeConnection.product.catalogue.tools.length !== 0 || mcpCalls.length !== 0) throw new Error("inert Package recipe reached the MCP source before Connections approval");
   await waitForUi(evaluate, "document.querySelectorAll('#package-recipe option').length > 1", "installed recipe");
   await evaluate(`(() => { const select = document.getElementById('package-recipe'); select.value = ${JSON.stringify(JSON.stringify({ packageId: "browser.external", revision: 1, contributionId: "browser-mcp" }))}; document.getElementById('package-recipe-review').click(); })()`);
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden === false", "recipe connection review");
   await evaluate("document.getElementById('package-recipe-approve').click()");
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
+  if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
   proof.journey = { browser_ticket_redeemed: true, agent: agentResult.text, review: reviewText, package: packageResult.text, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
