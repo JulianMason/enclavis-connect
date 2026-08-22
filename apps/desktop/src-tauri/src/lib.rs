@@ -779,8 +779,23 @@ mod tests {
             let source = std::fs::read(source_root.join(name)).expect("UI source asset must be readable");
             let embedded = context.assets().get(&AssetKey::from(name)).expect("UI asset must be embedded");
             let embedded = embedded.as_ref();
+            // Tauri's required CSP pass relocates only whitespace at the end
+            // of index.html, just before the closing document tag. That is not
+            // product content; compare the exact bytes for every other asset
+            // and the HTML body after removing that generator-only trailer.
+            let canonical = |bytes: &[u8]| -> Vec<u8> {
+                if name != "index.html" { return bytes.to_vec(); }
+                let close = b"</body></html>";
+                let Some(position) = bytes.windows(close.len()).rposition(|window| window == close) else { return bytes.to_vec(); };
+                let mut output = bytes[..position].to_vec();
+                while output.last().is_some_and(u8::is_ascii_whitespace) { output.pop(); }
+                output.extend_from_slice(close);
+                output
+            };
+            let source = canonical(&source);
+            let embedded = canonical(embedded);
             let first_difference = source.iter().zip(embedded.iter()).position(|(left, right)| left != right).or_else(|| (source.len() != embedded.len()).then_some(source.len().min(embedded.len())));
-            assert!(first_difference.is_none(), "{name} differs: source length {}, embedded length {}, first differing offset {:?}", source.len(), embedded.len(), first_difference);
+            assert!(first_difference.is_none(), "{name} differs after Tauri's documented index trailer normalization: source length {}, embedded length {}, first differing offset {:?}", source.len(), embedded.len(), first_difference);
         }
     }
 }
