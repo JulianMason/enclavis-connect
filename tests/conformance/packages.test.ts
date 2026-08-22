@@ -189,7 +189,10 @@ describe("C2 Package and native projection foundation", () => {
     if (plan.status !== "ready") throw new Error("expected install plan");
     const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:01.000Z" }));
     if (result.status !== "applied") throw new Error("expected installed Package");
-    rmSync(join(root, "codex", "skills", "skill-recover"), { recursive: true, force: true });
+    // Model the precise response-loss boundary: AgentAccess wrote and verified
+    // the marker-bearing native object, but Package receipt settlement did not
+    // reach SQLite before the process crashed.
+    owner.database.prepare("UPDATE package_projection_receipts SET status = 'staged', receipt_digest = ? WHERE installation_id = ?").run("0".repeat(64), result.installationId);
     setPackageInstallationState(owner.database, result.installationId, "recovery_required", result.revision, "2026-08-22T12:00:02.000Z");
     const recovery = await packages.prepare({ kind: "recover", packageId: result.packageId, revision: result.revision });
     expect(recovery.status).toBe("ready");
@@ -198,6 +201,7 @@ describe("C2 Package and native projection foundation", () => {
     const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "recover", confirmedAt: "2026-08-22T12:00:03.000Z" }));
     expect(completed).toMatchObject({ status: "applied", lifecycleState: "enabled", installationId: result.installationId });
     expect(findPackageInstallation(owner.database, result.installationId)?.generation).toBe(1);
+    expect(listPackageProjectionReceipts(owner.database, result.installationId)[0]?.status).toBe("applied");
   });
 
   it("rolls back the same generation without deleting its durable receipt", async () => {
