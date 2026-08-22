@@ -457,10 +457,8 @@ connectPanel({
 const presetPicker = () => {
   const select = document.querySelector("#tool-preset");
   const summary = document.querySelector("#tool-preset-summary");
-  const protocol = document.querySelector("#tool-protocol");
-  const source = document.querySelector("#tool-source");
-  const name = document.querySelector("#tool-name");
-  if (!select || !summary || !protocol || !source || !name) return;
+  const packagePanelMessage = document.querySelector("#package-message");
+  if (!select || !summary) return;
   const categoryLabels = {
     openapi: "OpenAPI",
     graphql: "GraphQL",
@@ -487,14 +485,26 @@ const presetPicker = () => {
       summary.textContent = "Enter any supported source address, or choose a supported preset to fill this form.";
       return;
     }
-    if (record.disposition !== "ported_with_attribution" || typeof record.source !== "string") {
+    if (record.disposition !== "ported_with_attribution" || record.source === undefined) {
       summary.textContent = `${record.name} is listed with attribution, but Connect cannot install it yet: ${record.gap ?? "unsupported"}.`;
       return;
     }
-    protocol.value = record.protocol;
-    source.value = record.source;
-    name.value = record.name;
-    summary.textContent = `${record.summary} Source: Executor ${record.attribution.commit.slice(0, 12)} at ${record.source_locator}. You still review and approve the exact connection below.`;
+    const packageInstall = document.createElement("button");
+    packageInstall.type = "button";
+    packageInstall.textContent = "Review as Package";
+    packageInstall.addEventListener("click", async () => {
+      packageInstall.disabled = true;
+      try {
+        const plan = await host.preparePackage({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" });
+        if (plan.status !== "ready") { if (packagePanelMessage) packagePanelMessage.textContent = "Packages refused this generated descriptor."; return; }
+        const approved = window.confirm(`Package review: install ${plan.manifest.label} as an inert ${plan.manifest.contributions[0]?.kind ?? "contribution"}?`);
+        if (!approved) return;
+        const result = await host.applyPackage(plan.planId, plan.planDigest, "approve");
+        if (packagePanelMessage) packagePanelMessage.textContent = result.status === "applied" ? "Package installed. Its connection recipe remains inert until you approve a separate Connection." : "Package was not installed.";
+      } catch (error) { if (packagePanelMessage) packagePanelMessage.textContent = `Package review failed: ${failureText(error)}`; }
+      finally { packageInstall.disabled = false; }
+    });
+    summary.replaceChildren(document.createTextNode(`${record.summary} Source-pinned Executor record. `), packageInstall);
   });
 };
 

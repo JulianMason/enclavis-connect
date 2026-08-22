@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import directory from "../../fixtures/executor/ExecutorPresetDirectoryV1.json";
 import { normalizeExecutorPackageDescriptor } from "../../packages/connect/src/packages/executor-descriptor-normalizer.js";
-import { resolveExecutorDescriptor } from "../../packages/connect/src/packages/executor-directory.js";
-import { executorDescriptorDigest } from "../../packages/connect/src/packages/executor-descriptor-normalizer.js";
 import type { ExecutorPackageDescriptorV1 } from "../../packages/connect/src/contracts/types.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { createLocalPackages } from "../../packages/connect/src/packages/local-owner.js";
@@ -41,8 +39,7 @@ describe("the source-pinned Executor Package normalizer", () => {
     const owner = openOwnerDatabase(join(root, "connect.sqlite"));
     try {
       const packages = createLocalPackages({ database: owner.database, agentAccess: createUnavailableAgentAccess(), now: () => "2026-08-22T12:00:00.000Z" });
-      const trusted = resolveExecutorDescriptor(record.capability_id);
-      const plan = await packages.prepare({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id, rootPath: "", locator: `executor://${trusted.source_commit}/${record.capability_id}`, descriptorDigest: executorDescriptorDigest(trusted), descriptor: trusted }, label: "AniList", license: "MIT", desiredState: "enabled" });
+      const plan = await packages.prepare({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: "AniList", license: "MIT", desiredState: "enabled" });
       expect(plan.status).toBe("ready");
       if (plan.status !== "ready") throw new Error("expected generated Package plan");
       const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "executor-descriptor", confirmedAt: "2026-08-22T12:00:01.000Z" }));

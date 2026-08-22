@@ -73,7 +73,6 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
-    if ((command.kind === "install" || command.kind === "update") && command.source.kind === "generated_descriptor" && (manifest.source.kind !== "generated_descriptor" || manifest.source.descriptor.record.capability_id !== command.source.capabilityId)) return rejected(planId, "source_changed");
     const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
     const frozenManifest = Object.freeze({ ...manifest, revision });
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
@@ -81,10 +80,11 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     pending.set(planId, plan);
     if ((command.kind === "install" || command.kind === "update") && command.source.kind === "local_directory") {
       try {
+        const source = command.source;
         const contribution = manifest.contributions.find((entry) => entry.kind === "skill");
         if (contribution === undefined || contribution.kind !== "skill") throw new Error("missing skill contribution");
         pendingSnapshots.set(planId, contribution.files.map((file) => {
-          const bytes = readFileSync(join(command.source.rootPath, file.path));
+          const bytes = readFileSync(join(source.rootPath, file.path));
           if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("source changed");
           return { path: file.path, bytes, sha256: file.sha256, size: file.size };
         }));
