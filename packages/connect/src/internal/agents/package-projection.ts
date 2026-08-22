@@ -307,7 +307,7 @@ export interface PackageProjectionInspectionV1 {
 export interface PackageProjectionEffectV1 {
   prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
   prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
-  inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1): Promise<PackageProjectionInspectionV1>;
+  inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1, canonicalTarget?: CanonicalProjectionTargetV1): Promise<PackageProjectionInspectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
 }
@@ -468,12 +468,12 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         throw error;
       }
     },
-    inspect: async (manifest, receipt) => {
+    inspect: async (manifest, receipt, persistedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const observed = readTree(targetRoot);
       const observedDigest = digestFiles(observed);
-      const canonicalTarget = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
+      const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);

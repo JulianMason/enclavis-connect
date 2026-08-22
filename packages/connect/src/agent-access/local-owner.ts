@@ -508,7 +508,7 @@ export const createLocalAgentAccess = ({
     try {
       if (command.kind === "inspect_package_fragment") {
         if (command.receipt === undefined || effect.inspect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "invalid_command" });
-        const inspection = await effect.inspect(command.manifest, command.receipt);
+        const inspection = await effect.inspect(command.manifest, command.receipt, command.canonicalProjectionTarget);
         const planDigest = digest(JSON.stringify({ planId, command, inspection }));
         return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
       }
