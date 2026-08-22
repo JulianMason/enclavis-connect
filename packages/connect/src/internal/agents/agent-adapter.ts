@@ -110,6 +110,22 @@ export interface CanaryReportV1 {
 /** Runtime material that the local daemon, not an agent configuration, owns. */
 export interface AgentLaunchRuntimeV1 { readonly piExtensionPath?: string }
 
+/**
+ * The one-shot material an adapter may translate into its documented launch
+ * environment. It is deliberately not a credential/configuration object:
+ * the token is handed to the child only by the launcher and the adapter must
+ * derive any model/provider name from the source it already owns.
+ */
+export interface AgentLaunchEnvironmentRequestV1 {
+  readonly installation: AgentInstallationV1;
+  readonly source: string | undefined;
+  readonly modelOrigin: string;
+  readonly grantToken: string;
+}
+
+/** Environment additions returned by one adapter for one child launch. */
+export type AgentLaunchEnvironmentV1 = Readonly<Record<string, string>>;
+
 export interface AgentAdapter {
   readonly agentId: string;
   readonly displayName: string;
@@ -179,5 +195,12 @@ export interface AgentAdapter {
    * hand to the child.
    */
   launchArguments?(installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[], runtime?: AgentLaunchRuntimeV1): readonly string[] | undefined;
+  /**
+   * Translates this launch's short-lived grant into the agent's documented
+   * provider environment, when that agent has no shell-provider fallback.
+   * Returning undefined refuses the launch; an absent method keeps the
+   * existing Connect-token environment used by current adapters.
+   */
+  launchEnvironment?(request: AgentLaunchEnvironmentRequestV1): AgentLaunchEnvironmentV1 | undefined;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }

@@ -5,7 +5,7 @@ import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestGrant } from "./internal/control/control-client.js";
 import { createAgentAdapters } from "./internal/agents/adapters/index.js";
-import { connectTokenEnvName } from "./internal/agents/agent-adapter.js";
+import { prepareAgentLaunchEnvironment } from "./internal/agents/launch-environment.js";
 
 const command = process.argv[2] ?? "open";
 if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"].includes(command)) {
@@ -55,15 +55,21 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
               console.error(`${adapter.displayName} launch arguments would bypass its Enclavis Connect model selection.`);
               process.exitCode = 1;
             } else {
-              const child = spawn(installation.binaryPath, arguments_, {
-                stdio: "inherit",
-                // The owner's own environment, because this is the owner's own agent
-                // doing the owner's own work, plus the one thing Connect adds.
-                env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), [connectTokenEnvName]: held.token },
-              });
-              handedOver = true;
-              child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
-              child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+              const launchEnvironment = prepareAgentLaunchEnvironment({ adapter, request: { installation, source, modelOrigin: held.model_origin, grantToken: held.token }, inherited: process.env, piExtensionPath: held.pi_extension_path });
+              if (launchEnvironment === undefined) {
+                console.error(`${adapter.displayName} launch environment could not select its Enclavis Connect model.`);
+                process.exitCode = 1;
+              } else {
+                const child = spawn(installation.binaryPath, arguments_, {
+                  stdio: "inherit",
+                  // The owner's own environment, because this is the owner's own agent
+                  // doing the owner's own work, plus the one thing Connect adds.
+                  env: launchEnvironment,
+                });
+                handedOver = true;
+                child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
+                child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+              }
             }
           }
         } finally {
