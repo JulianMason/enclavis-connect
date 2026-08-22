@@ -461,7 +461,7 @@ pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/invocations/resume") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -501,6 +501,13 @@ fn connect_agent_apply(plan_id: String, plan_digest: String, decision: String) -
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
     let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
     control_request_within(&control_post_request("/v1/control/agents/apply", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_invocation_resume(invocation_id: String, continuation_id: String, decision: String) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
+    let body = serde_json::json!({ "invocationId": invocation_id, "continuationId": continuation_id, "decision": decision }).to_string();
+    control_request_within(&control_post_request("/v1/control/invocations/resume", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
@@ -630,7 +637,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_invocation_resume, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -682,12 +689,13 @@ mod tests {
     }
 
     #[test]
-    fn command_posts_are_confined_to_the_two_connection_paths() {
+    fn command_posts_are_confined_to_owned_command_paths() {
         let ok = super::control_post_request("/v1/control/connections/prepare", "{\"kind\":\"add_model\"}").expect("known path");
         let text = String::from_utf8(ok).expect("ascii request");
         assert!(text.starts_with("POST /v1/control/connections/prepare HTTP/1.1\r\n"));
         assert!(text.contains("content-length: 20\r\n"));
         assert!(text.ends_with("\r\n\r\n{\"kind\":\"add_model\"}"));
+        assert!(super::control_post_request("/v1/control/invocations/resume", "{}").is_ok());
         for path in ["/v1/control/status", "/v1/control/lifecycle", "/v1/control/connections/prepare/../status", ""] {
             assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
         }

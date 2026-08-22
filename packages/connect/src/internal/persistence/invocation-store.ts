@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1 } from "../../contracts/types.js";
+import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -71,6 +71,8 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
 };
 
 export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
+/** The owner projection exposes only redacted, content-bound pending approvals. */
+export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 
 const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string): void => {
   if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId); return; }

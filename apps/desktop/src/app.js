@@ -73,6 +73,7 @@ const browserHost = async () => {
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
+    resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
     openAuthorization: (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
@@ -88,6 +89,7 @@ const host = invoke
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
+      resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
@@ -95,6 +97,31 @@ const host = invoke
   : await browserHost();
 const status = document.querySelector("#daemon-status");
 const transport = document.querySelector("#transport");
+const approvalList = document.querySelector("#approval-list");
+const approvalMessage = document.querySelector("#approval-message");
+const renderApprovals = (items = []) => {
+  // The shared panel is absent from narrow DOM harnesses. A missing optional
+  // projection must not stop the normal status/connection panels from running.
+  if (!approvalList || !approvalMessage) return;
+  const signature = JSON.stringify(items.map((item) => [item.invocationId, item.continuationId, item.prompt]));
+  if (approvalList.dataset.signature === signature) return;
+  approvalList.dataset.signature = signature;
+  if (items.length === 0) { approvalList.replaceChildren(Object.assign(document.createElement("li"), { textContent: "No approvals are waiting." })); return; }
+  approvalList.replaceChildren(...items.map((item) => {
+    const row = document.createElement("li");
+    const prompt = document.createElement("span"); prompt.className = "row-name"; prompt.textContent = item.prompt;
+    const approve = document.createElement("button"); approve.type = "button"; approve.className = "primary"; approve.textContent = "Approve";
+    const deny = document.createElement("button"); deny.type = "button"; deny.textContent = "Deny";
+    const decide = async (decision) => {
+      approve.disabled = true; deny.disabled = true; approvalMessage.textContent = decision === "approve" ? "Continuing the approved request…" : "Denying this request…";
+      try { const result = await host.resumeInvocation(item.invocationId, item.continuationId, decision); approvalMessage.textContent = result.status === "completed" ? "The approved request completed." : result.status === "failed" && result.reason === "permission_denied" ? "The request was denied before it reached the source." : "Connect could not complete that request."; refreshController.reconcile(); }
+      catch (error) { approvalMessage.textContent = `Connect could not settle that approval: ${failureText(error)}`; refreshController.reconcile(); }
+      finally { approve.disabled = false; deny.disabled = false; }
+    };
+    approve.addEventListener("click", () => void decide("approve")); deny.addEventListener("click", () => void decide("deny"));
+    row.append(prompt, approve, deny); return row;
+  }));
+};
 let refreshCount = 0;
 const refresh = async () => {
   let frameStatus;
@@ -102,10 +129,12 @@ const refresh = async () => {
   try {
     const value = await host.status();
     projection = render(value);
+    renderApprovals(value.pendingApprovals);
     reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
+    renderApprovals([]);
     reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";

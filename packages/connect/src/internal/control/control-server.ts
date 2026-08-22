@@ -12,6 +12,9 @@ import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } 
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
+import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import { handleInvocationResume } from "./invocation-commands.js";
 
 /**
  * Answers one command on this socket.
@@ -57,7 +60,7 @@ export const removeStaleControlSocket = (socketPath: string): void => {
 export const createControlStatus = async (projection: ProductProjection, database: OwnerDatabase, browser: Pick<BrowserServer, "origin">, agent: AgentOrigin): Promise<ControlStatusV1> => {
   const product = await projection.snapshot();
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" }, agent: { modelOrigin: agent.origin, transport: "loopback-grant" } };
+  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" }, agent: { modelOrigin: agent.origin, transport: "loopback-grant" }, pendingApprovals: listPendingInvocationApprovals(database.database) };
 };
 
 const maxCommandBytes = 8 * 1024;
@@ -82,6 +85,8 @@ export interface ControlServerParts {
   readonly agents: AgentAccess;
   readonly agent: AgentOrigin;
   readonly grants: GrantRegister;
+  /** Optional for narrow control-server fixtures; production always supplies it. */
+  readonly catalogue?: Catalogue;
   /**
    * The agents this daemon knows how to attach.
    *
@@ -103,6 +108,7 @@ export const startControlServer = async ({
   agents,
   agent,
   grants,
+  catalogue,
   agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
@@ -217,6 +223,11 @@ export const startControlServer = async ({
     if (req.method === "POST" && (req.url === "/v1/control/connections/prepare" || req.url === "/v1/control/connections/apply")) {
       const apply = req.url.endsWith("/apply");
       void answerCommand(req, res, (raw) => apply ? handleConnectionApply(connections, raw, "desktop-window") : handleConnectionPrepare(connections, raw), "invalid_connection_request");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/invocations/resume") {
+      if (catalogue === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "catalogue_unavailable" })); return; }
+      void answerCommand(req, res, (raw) => handleInvocationResume(catalogue, raw), "invalid_invocation_approval");
       return;
     }
     // Attaching an agent runs that agent's own binary twice and waits for both

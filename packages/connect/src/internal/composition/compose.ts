@@ -102,8 +102,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
-    browser = await startBrowserServer(projection, database, connections, agentAccess, agent);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, agentIds: adapters.map((adapter) => adapter.agentId) });
+    browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue);
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, agentIds: adapters.map((adapter) => adapter.agentId) });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);

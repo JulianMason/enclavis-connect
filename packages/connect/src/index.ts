@@ -21,6 +21,7 @@ export type {
   ConnectionModelSummaryV1,
   ToolSourceSummaryV1,
   ControlStatusV1,
+  PendingInvocationApprovalV1,
   BrowserOpenReceiptV1,
   ExecutorCapabilityEntryV1,
   ExecutorCapabilityManifestV1,

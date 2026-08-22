@@ -11,6 +11,8 @@ import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import { handleInvocationResume } from "./invocation-commands.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -89,7 +91,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
@@ -141,6 +143,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
         const outcome = await answering(request, async () => path.endsWith("/apply")
           ? handleAgentApply(agents, raw, "desktop-browser")
           : handleAgentPrepare(agents, raw));
+        send(response, outcome.status, outcome.body); return;
+      }
+      if (path === "/v1/ui/invocations/resume" && request.method === "POST") {
+        if (catalogue === undefined) { send(response, 503, JSON.stringify({ error: "catalogue_unavailable" })); return; }
+        const outcome = await answering(request, async () => handleInvocationResume(catalogue, await body(request)));
         send(response, outcome.status, outcome.body); return;
       }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {

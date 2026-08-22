@@ -32,6 +32,12 @@
         </div>
         <p id="connection-message" class="hint" role="status"></p>
       </section>
+      <section class="connections" aria-label="Approvals waiting for you">
+        <h2>Approvals</h2>
+        <p class="hint">Connect pauses a non-read tool before it reaches the source. Approving continues the same request once; denying sends nothing.</p>
+        <ul id="approval-list" class="row-list"><li>No approvals are waiting.</li></ul>
+        <p id="approval-message" class="hint" role="status"></p>
+      </section>
       <section class="connect-model" aria-label="Connect a model">
         <h2>Connect a model</h2>
         <p class="hint">Point Connect at an OpenAI compatible endpoint. Your key is kept in the macOS keychain on this machine. Connect shows you the exact change before anything is saved.</p>
