@@ -69,6 +69,8 @@ export const packageReceiptDigest = (receipt: Omit<PackageProjectionReceiptV1, "
   digest(JSON.stringify(receipt));
 
 export interface PreparedPackageProjectionV1 {
+  /** Legacy effects omit this and therefore mean an install. */
+  readonly operation?: "install" | "remove";
   readonly receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
   readonly files: readonly { readonly path: string; readonly bytes: Buffer }[];
   readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer }[];
@@ -77,6 +79,7 @@ export interface PreparedPackageProjectionV1 {
 
 export interface PackageProjectionEffectV1 {
   prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PreparedPackageProjectionV1>;
+  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PreparedPackageProjectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
 }
@@ -133,7 +136,38 @@ export const createCodexPackageProjectionEffect = (options: {
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest, rollbackDigest: beforeDigest };
       return { receipt, files, beforeFiles: before, targetRoot };
     },
+    prepareRemoval: async (manifest, installationId, installationGeneration) => {
+      const contribution = skillContribution(manifest);
+      const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const beforeFiles = readTree(targetRoot);
+      const beforeDigest = digestFiles(beforeFiles);
+      const expectedFiles = contribution.files.map((file) => {
+        safePath(file.path);
+        const bytes = readFileSync(join(manifest.source.rootPath, file.path));
+        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
+        return { path: file.path, bytes };
+      });
+      // Fail closed. Never delete or rewrite a directory that no longer is
+      // exactly the contribution Connect projected for this revision.
+      if (beforeDigest !== digestFiles(expectedFiles)) throw new Error("Codex native Skill projection is not the managed Package contribution");
+      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles([]), rollbackDigest: beforeDigest };
+      return { operation: "remove", receipt, files: [], beforeFiles, targetRoot };
+    },
     apply: async (prepared) => {
+      if (prepared.operation === "remove") {
+        if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed during removal");
+        const backup = `${prepared.targetRoot}.remove-${process.pid}-${Date.now()}`;
+        try {
+          if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
+          if (existsSync(prepared.targetRoot)) throw new Error("Codex native Skill removal did not complete");
+          return { ...prepared.receipt, status: "removed", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "removed" }) };
+        } catch (error) {
+          if (existsSync(backup) && !existsSync(prepared.targetRoot)) renameSync(backup, prepared.targetRoot);
+          throw error;
+        } finally {
+          rmSync(backup, { recursive: true, force: true });
+        }
+      }
       const parent = dirname(prepared.targetRoot);
       mkdirSync(parent, { recursive: true, mode: 0o700 });
       const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));

@@ -103,4 +103,41 @@ describe("C2 Package and native projection foundation", () => {
     expect(installation?.lifecycleState).toBe("failed");
     expect(listPackageProjectionReceipts(owner.database, installation?.installationId ?? "")[0]?.status).toBe("rolled_back");
   });
+
+  it("disables and uninstalls through an owner-approved removal without touching a user skill", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-remove-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Removable\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, projectionEffect: effect, now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///remove" }, label: "Removable", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const applied = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (applied.status !== "applied") throw new Error("expected install result");
+    const target = join(root, "codex", "skills", "skill-portable");
+    expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("# Removable\n");
+
+    const denied = await packages.prepare({ kind: "disable", packageId: applied.packageId, revision: applied.revision });
+    if (denied.status !== "ready") throw new Error("expected disable plan");
+    expect(await packages.apply(denied.planId, createOwnerConfirmation({ planId: denied.planId, planDigest: denied.planDigest, decision: "deny", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:02.000Z" }))).toMatchObject({ status: "rejected", reason: "owner_denied" });
+    expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("# Removable\n");
+
+    const disable = await packages.prepare({ kind: "disable", packageId: applied.packageId, revision: applied.revision });
+    if (disable.status !== "ready") throw new Error("expected second disable plan");
+    expect((await packages.apply(disable.planId, createOwnerConfirmation({ planId: disable.planId, planDigest: disable.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:03.000Z" })))).toMatchObject({ status: "applied", lifecycleState: "disabled" });
+    expect(() => readFileSync(join(target, "SKILL.md"))).toThrow();
+    expect(listPackageProjectionReceipts(owner.database, applied.installationId)[0]?.status).toBe("removed");
+
+    const enable = await packages.prepare({ kind: "enable", packageId: applied.packageId, revision: applied.revision });
+    if (enable.status !== "ready") throw new Error("expected enable plan");
+    expect((await packages.apply(enable.planId, createOwnerConfirmation({ planId: enable.planId, planDigest: enable.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:04.000Z" })))).toMatchObject({ status: "applied", lifecycleState: "enabled" });
+    expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("# Removable\n");
+
+    writeFileSync(join(target, "user.md"), "owner content\n");
+    const uninstall = await packages.prepare({ kind: "uninstall", packageId: applied.packageId, revision: applied.revision });
+    if (uninstall.status !== "ready") throw new Error("expected uninstall plan");
+    expect(await packages.apply(uninstall.planId, createOwnerConfirmation({ planId: uninstall.planId, planDigest: uninstall.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:05.000Z" }))).toMatchObject({ status: "rejected", reason: "apply_failed" });
+    expect(readFileSync(join(target, "user.md"), "utf8")).toBe("owner content\n");
+    expect(listPackageInstallations(owner.database)[0]?.lifecycleState).not.toBe("uninstalled");
+  });
 });

@@ -58,9 +58,14 @@ export const setPackageInstallationState = (db: DatabaseSync, installationId: st
   db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, at, installationId);
 };
 
+/** Stage a state transition without creating a second visible installation row. */
+export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string): void => {
+  db.prepare("UPDATE package_installations SET generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, updated_at = ? WHERE installation_id = ?").run(generation, desiredState, at, installationId);
+};
+
 export const stagePackageProjectionReceipt = (db: DatabaseSync, receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">, at: string): void => {
   const digest = "0".repeat(64);
-  db.prepare("INSERT INTO package_projection_receipts (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?)").run(receipt.installationId, receipt.packageId, receipt.packageRevision, receipt.installationGeneration, receipt.attachmentId, receipt.contributionId, receipt.attachmentGeneration, receipt.beforeDigest, receipt.afterDigest, receipt.rollbackDigest, digest, at);
+  db.prepare("INSERT INTO package_projection_receipts (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?) ON CONFLICT (installation_id, target_id, contribution_id) DO UPDATE SET package_id = excluded.package_id, package_revision = excluded.package_revision, installation_generation = excluded.installation_generation, attachment_generation = excluded.attachment_generation, status = 'staged', before_digest = excluded.before_digest, after_digest = excluded.after_digest, rollback_digest = excluded.rollback_digest, receipt_digest = excluded.receipt_digest, updated_at = excluded.updated_at").run(receipt.installationId, receipt.packageId, receipt.packageRevision, receipt.installationGeneration, receipt.attachmentId, receipt.contributionId, receipt.attachmentGeneration, receipt.beforeDigest, receipt.afterDigest, receipt.rollbackDigest, digest, at);
 };
 export const settlePackageProjectionReceipt = (db: DatabaseSync, receipt: Pick<PackageProjectionReceiptV1, "installationId" | "attachmentId" | "contributionId" | "status" | "receiptDigest">, at: string): void => {
   if (receipt.status === "staged") throw new Error("a projection receipt must settle to a terminal state");
