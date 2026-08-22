@@ -134,6 +134,10 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
         const ends = /token_env = "[^"]*"\n/.exec((source ?? "").slice(start));
         return (source ?? "").slice(0, start) + (ends === null ? "" : (source ?? "").slice(start + ends.index + ends[0].length));
       };
+      // The real structured adapters use their exact pre-image only when the
+      // bytes still match their managed output. Keep this fixture honest so a
+      // repair/detach test cannot pass merely because its fake splices text.
+      if (marked && options.sourceMatchesManaged === true) return { bytes: options.restoreBytes, redactedChanges: ["take the Connect block out of this file"] };
       const kept = marked ? spliced() : source ?? "";
       return { bytes: kept.length === 0 && !options.fileExistedBefore ? undefined : kept, redactedChanges: ["take the Connect block out of this file"] };
     },
@@ -668,6 +672,11 @@ describe("the one attachment transition", () => {
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
     expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 2, lastGeneration: 2 }]);
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
+    // A successful repair now owns the owner's current drifted file as its
+    // pre-image. Detach must remove only Connect's replacement fragment.
+    expect(readFileSync(stage.configPath, "utf8")).toBe(meddled);
   });
 
   it("reinstates the proven tools attachment when a drift repair's tool canary fails", async () => {

@@ -750,9 +750,18 @@ export const createLocalAgentAccess = ({
             const after = await adapter.readSource(installation).catch(() => undefined);
             holds = sourceDigest(after) === row.managedDigest;
             if (holds) {
+              // A repair's source is the owner's current drifted file. Once
+              // its canaries pass, that is the exact pre-image a later detach
+              // owes the owner. Carrying an older attachment's pre-image here
+              // would make a successful repair silently erase their edits on
+              // detach. A model-only tools upgrade is different: it starts
+              // from the exact previous managed file and retains that earlier
+              // owner pre-image.
+              const restore = plan.command.kind === "repair"
+                ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
+                : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
               settleStagedAttachment(database, row.attachmentId, tool, {
-                restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest,
-                restoreBytes: live?.restoreBytes ?? plan.restoreBytes,
+                ...restore,
               }, at.toISOString());
               return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass" } };
             }
