@@ -1,0 +1,64 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createGrokAdapter } from "../../packages/connect/src/internal/agents/adapters/grok.js";
+import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
+
+const surface: ConnectSurfaceV1 = {
+  modelOrigin: "http://127.0.0.1:43123",
+  tokenEnvName: "ENCLAVIS_CONNECT_TOKEN",
+  modelKey: "grok-build-0.1",
+  toolUrl: "http://127.0.0.1:43123/v1/mcp",
+  toolKey: "invoke",
+};
+
+const installation = (configPath: string): AgentInstallationV1 => ({
+  agentId: "grok-build",
+  displayName: "Grok Build",
+  binaryPath: "/usr/local/bin/grok",
+  binaryVersion: "0.1.0",
+  configPath,
+  supported: true,
+});
+
+describe("Grok Build adapter", () => {
+  it("writes the official custom-model and MCP tables without storing a key", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
+    const adapter = createGrokAdapter({ home: root });
+    const result = adapter.compileManagedFragment(installation(join(root, "config.toml")), "# owner setting\n[ui]\ntheme = \"auto\"\n", surface);
+    expect(result).toBeDefined();
+    expect(result?.bytes).toContain("[model.enclavis-connect]");
+    expect(result?.bytes).toContain('model = "grok-build-0.1"');
+    expect(result?.bytes).toContain('base_url = "http://127.0.0.1:43123/v1"');
+    expect(result?.bytes).toContain('env_key = "ENCLAVIS_CONNECT_TOKEN"');
+    expect(result?.bytes).toContain('api_backend = "responses"');
+    expect(result?.bytes).toContain("[mcp_servers.enclavis-connect]");
+    expect(result?.bytes).toContain('Bearer ${ENCLAVIS_CONNECT_TOKEN}');
+    expect(result?.bytes).not.toContain("xai-");
+    expect(adapter.holdsConnect(result?.bytes, surface.modelOrigin)).toBe(true);
+    expect(adapter.launchArguments?.(installation(join(root, "config.toml")), result?.bytes, ["--no-alt-screen"])).toStrictEqual(["--no-alt-screen", "--model", "enclavis-connect"]);
+  });
+
+  it("restores the exact owner source and refuses an unmanaged collision", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
+    const adapter = createGrokAdapter({ home: root });
+    const path = join(root, "config.toml");
+    const owner = "[ui]\ntheme = \"auto\"\n";
+    const result = adapter.compileManagedFragment(installation(path), owner, surface);
+    expect(result).toBeDefined();
+    expect(adapter.removeManagedFragment(installation(path), result?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: owner })).toMatchObject({ bytes: owner });
+    expect(adapter.compileManagedFragment(installation(path), `[model.enclavis-connect]\nmodel = \"owner-model\"\n`, surface)).toBeUndefined();
+  });
+
+  it("detects only the pinned Grok Build version range", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
+    const binary = join(root, "grok");
+    writeFileSync(binary, "#!/bin/sh\nprintf 'Grok Build 0.1.0\\n'\n"); chmodSync(binary, 0o755);
+    const adapter = createGrokAdapter({ searchPath: root, home: root });
+    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "grok-build", binaryPath: binary, binaryVersion: "0.1.0", supported: true, configPath: join(root, "config.toml") });
+  });
+});
