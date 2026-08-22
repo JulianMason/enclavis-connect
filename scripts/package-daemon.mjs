@@ -24,7 +24,10 @@ const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--jitless"] }, null, 2));
+// QuickJS code mode is a WebAssembly runtime. Node disables WebAssembly under
+// `--jitless`, so that historical packaging workaround cannot coexist with the
+// C3 interpreter in one sealed daemon.
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
 execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);

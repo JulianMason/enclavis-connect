@@ -655,6 +655,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
           answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
+        } catch (mcpFailure) {
+          // A malformed source result or a local implementation fault must not
+          // tear down the HTTP request.  Agents receive one valid JSON-RPC
+          // internal error and can safely decide whether to retry.
+          const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
+          answer = { status: 200, value: { jsonrpc: "2.0", id: errorId, error: { code: -32603, message: "Connect could not complete this tool operation." } } };
         } finally {
           carrying -= 1;
         }

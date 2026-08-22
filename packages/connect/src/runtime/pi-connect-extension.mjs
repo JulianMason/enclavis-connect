@@ -95,6 +95,13 @@ export default function (pi) {
     execute: (_id, parameters, signal) => answer("invoke", invocationArguments(parameters), signal),
   });
   pi.registerTool({
+    name: "enclavis_connect_execute",
+    label: "Run Enclavis Connect code",
+    description: "Run bounded JavaScript that can search, describe, and invoke connected Enclavis Connect resources.",
+    parameters: Type.Object({ code: Type.String(), clientRequestId: Type.Optional(Type.String()) }),
+    execute: (_id, parameters, signal) => answer("execute", invocationArguments(parameters), signal),
+  });
+  pi.registerTool({
     name: "enclavis_connect_artifact_create",
     label: "Create Enclavis Connect artifact",
     description: "Create an immutable text, JSON, or base64 binary artifact owned by Enclavis Connect.",

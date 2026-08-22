@@ -18,6 +18,9 @@ const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
+// C3 foundation probe: a real Pi session must enter bounded code mode through
+// its shipped extension, then compose three ordinary catalogue reads.
+const exercisePiCodeMode = process.env.C3_LIVE_PI_CODE_MODE === "1";
 const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
@@ -36,6 +39,7 @@ const exerciseAgents = exerciseOpenCode || exercisePi || exerciseHermes || exerc
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
+if (exercisePiCodeMode && !exercisePi) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires C2_LIVE_PI=1");
 if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
@@ -393,6 +397,23 @@ try {
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
     }
   }
+  if (exercisePiCodeMode) {
+    if (directSource === undefined) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires a direct protocol source");
+    const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
+    const code = `
+      const found = await catalogue.search({ resourceKind: "tool" });
+      const chosen = found.items.find((item) => item.address.operationKey === ${JSON.stringify(target.address.operationKey)});
+      if (!chosen) throw new Error("the public source operation disappeared from search");
+      const described = await catalogue.describe({ address: chosen.address, catalogueRevision: found.authorityRevision });
+      const first = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
+      const second = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
+      const third = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: {} });
+      return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
+    `;
+    const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
+    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${transcript.slice(-8_192)}; daemon=${daemonError.slice(-4_096)}`);
+    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript } });
+  }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
     // A record in SQLite or bytes at the HTTP route are only accepted after a
@@ -451,7 +472,7 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}) };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {

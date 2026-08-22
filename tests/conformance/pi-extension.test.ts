@@ -32,6 +32,7 @@ describe("the Pi Connect extension", () => {
 
     expect(tools.map((tool) => tool.name)).toEqual([
       "enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke",
+      "enclavis_connect_execute",
       "enclavis_connect_artifact_create", "enclavis_connect_artifact_show",
       "enclavis_connect_artifact_update", "enclavis_connect_artifact_delete",
     ]);
@@ -42,6 +43,8 @@ describe("the Pi Connect extension", () => {
     expect(calls[1]).toMatchObject({ method: "tools/call", params: { name: "invoke" } });
     const arguments_ = (calls[1].params.arguments as Record<string, unknown>);
     expect(arguments_.clientRequestId).toMatch(/^pi-[0-9a-f-]{36}$/);
+    await tools.find((tool) => tool.name === "enclavis_connect_execute")?.execute("code-1", { code: "return { ok: true };" });
+    expect(calls.at(-1)).toMatchObject({ method: "tools/call", params: { name: "execute", arguments: { code: "return { ok: true };" } } });
     await tools.find((tool) => tool.name === "enclavis_connect_artifact_create")?.execute("artifact-1", { content: "first version", label: "Pi artifact" });
     expect(calls.at(-1)).toMatchObject({ method: "tools/call", params: { name: "artifact_create", arguments: { content: "first version", label: "Pi artifact" } } });
     rejectTool = true;
