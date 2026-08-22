@@ -1,0 +1,128 @@
+import { spawn } from "node:child_process";
+import { dirname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { addressOnThisMachine } from "./local-address.js";
+import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+
+const agentId = "droid";
+const displayName = "Droid";
+const ownName = "Enclavis Connect";
+const ownServer = "enclavis-connect";
+const apiKeyValue = `\${${connectTokenEnvName}}`;
+const bearer = `Bearer \${${connectTokenEnvName}}`;
+// The settings.json/customModels and user mcp.json contracts are bound to the
+// current Droid CLI line. A future major is refused until its files have been
+// exercised; this is deliberately not a claim that an unrun binary is safe.
+const provedFrom = [0, 36, 0] as const;
+const provedBelow = [1, 0, 0] as const;
+
+export interface DroidAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly settingsPath?: string; readonly mcpPath?: string }
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonRecord;
+interface JsonRecord { readonly [key: string]: JsonValue | undefined }
+interface DroidModel extends JsonRecord { model?: string; displayName?: string; baseUrl?: string; apiKey?: string; provider?: string }
+interface DroidSettings extends JsonRecord { customModels?: JsonValue[]; model?: string }
+interface DroidMcp extends JsonRecord { mcpServers?: JsonRecord }
+interface DroidSource { readonly settings?: string; readonly mcp?: string }
+
+const isRecord = (value: unknown): value is JsonRecord => Object.prototype.toString.call(value) === "[object Object]";
+const isJson = (value: unknown): value is JsonValue => value === null || typeof value === "string" || typeof value === "number" || typeof value === "boolean" || (Array.isArray(value) ? value.every(isJson) : isRecord(value) && Object.values(value).every((entry) => entry === undefined || isJson(entry)));
+const parse = (source: string | undefined): JsonValue | undefined => { try { return source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as JsonValue; } catch { return undefined; } };
+const parseSource = (source: string | undefined): DroidSource => {
+  const value = parse(source);
+  if (!isRecord(value)) return {};
+  return { settings: typeof value.settings === "string" ? value.settings : undefined, mcp: typeof value.mcp === "string" ? value.mcp : undefined };
+};
+const sourceBytes = (value: DroidSource): string => `${JSON.stringify({ settings: value.settings ?? null, mcp: value.mcp ?? null }, null, 2)}\n`;
+const pretty = (value: JsonRecord, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+const asModels = (value: JsonValue | undefined): JsonValue[] | undefined => value === undefined ? [] : Array.isArray(value) && value.every(isJson) ? value : undefined;
+const modelShape = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): value is DroidModel => {
+  if (!isRecord(value) || value.displayName !== ownName || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || typeof value.model !== "string" || typeof value.baseUrl !== "string") return false;
+  return surface === undefined || (value.model === surface.modelKey && value.baseUrl === `${surface.modelOrigin}/v1`);
+};
+const ownedModel = (value: JsonValue | undefined): DroidModel | undefined => {
+  if (!modelShape(value) || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl)) return undefined;
+  return value;
+};
+const mcpShape = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): boolean => {
+  if (!isRecord(value) || value.type !== "http" || value.disabled !== false || value.headers === undefined || !isRecord(value.headers) || value.headers.Authorization !== bearer || typeof value.url !== "string") return false;
+  return surface === undefined || value.url === surface.toolUrl;
+};
+const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && mcpShape(value) && typeof value.url === "string" && addressOnThisMachine(value.url);
+
+/**
+ * Droid's documented user-level surfaces are intentionally separate files:
+ * `~/.factory/settings.json` for customModels and `~/.factory/mcp.json` for
+ * user MCP servers. Connect composes those two documents into one fenced
+ * source for the common attachment transaction, then writes each file with
+ * the same expected-byte check and restores the first file if the second one
+ * cannot be written. Project `.factory` files are never selected or mutated.
+ */
+export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdapter => {
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const home = options.home ?? join(homedir(), ".factory");
+  const settingsPath = options.settingsPath ?? join(home, "settings.json");
+  const mcpPath = options.mcpPath ?? join(home, "mcp.json");
+  const detect = async (): Promise<AgentInstallationV1 | undefined> => {
+    const binaryPath = onPath("droid", searchPath); if (binaryPath === undefined) return undefined;
+    const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
+    const version = printed === undefined ? undefined : versionOf(printed);
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath: settingsPath, supported: false };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath: settingsPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow) };
+  };
+  const readSource = async (_installation: AgentInstallationV1): Promise<string | undefined> => {
+    const settings = readOwnedFile(settingsPath); const mcp = readOwnedFile(mcpPath);
+    return settings === undefined && mcp === undefined ? undefined : sourceBytes({ settings, mcp });
+  };
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+    if (!installation.supported) return undefined;
+    const heldSource = parseSource(source); const settings = parse(heldSource.settings); const mcp = parse(heldSource.mcp);
+    if (!isRecord(settings) || !isRecord(mcp)) return undefined;
+    const models = asModels(settings.customModels); const servers = mcp.mcpServers === undefined ? {} : (isRecord(mcp.mcpServers) ? mcp.mcpServers : undefined);
+    if (models === undefined || servers === undefined) return undefined;
+    const existingModel = models.find((entry) => isRecord(entry) && entry.displayName === ownName);
+    if (existingModel !== undefined && !modelShape(existingModel, surface)) return undefined;
+    const existingServer = servers[ownServer];
+    if (existingServer !== undefined && (surface.toolUrl === undefined || !mcpShape(existingServer, surface))) return undefined;
+    const model: DroidModel = { model: surface.modelKey, displayName: ownName, baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, provider: "generic-chat-completion-api" };
+    const nextModels = existingModel === undefined ? [...models, model] : models.map((entry) => entry === existingModel ? model : entry);
+    const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
+    const nextMcp: DroidMcp = surface.toolUrl === undefined ? { ...mcp } : { ...mcp, mcpServers: { ...servers, [ownServer]: { type: "http", url: surface.toolUrl, headers: { Authorization: bearer }, disabled: false } } };
+    return { bytes: sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: surface.toolUrl === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) }), redactedChanges: ["Adds Droid's documented user-level custom model, selected only by the Connect launcher.", ...(surface.toolUrl === undefined ? ["Leaves Droid MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server to Droid's user-level mcp.json."]), "Stores no upstream key; Droid expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
+  };
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const heldSource = parseSource(source); const settings = parse(heldSource.settings); const mcp = parse(heldSource.mcp);
+    if (!isRecord(settings) || !isRecord(mcp)) return undefined;
+    const models = asModels(settings.customModels); const servers = mcp.mcpServers === undefined ? {} : (isRecord(mcp.mcpServers) ? mcp.mcpServers : undefined);
+    if (models === undefined || servers === undefined) return undefined;
+    const model = models.find((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
+    if (model === undefined || (server !== undefined && !ownedMcp(server))) return undefined;
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Droid user configuration from before Connect attached it."] };
+    const nextModels = models.filter((entry) => entry !== model); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
+    const nextMcp: DroidMcp = { ...mcp }; if (server !== undefined) { const nextServers = { ...servers }; delete nextServers[ownServer]; nextMcp.mcpServers = nextServers; }
+    const next = sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: server === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) });
+    return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Droid's Connect custom model and user MCP server."] };
+  };
+  const current = (source: string | undefined): { settings: DroidSettings; mcp: DroidMcp } | undefined => { const held = parseSource(source); const settings = parse(held.settings); const mcp = parse(held.mcp); return isRecord(settings) && isRecord(mcp) ? { settings, mcp } : undefined; };
+  const holdsOwnFragment = (source: string | undefined): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; return models?.some((entry) => ownedModel(entry) !== undefined) === true || ownedMcp(servers[ownServer]); };
+  const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const model = models?.find((entry) => ownedModel(entry) !== undefined); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; const server = servers[ownServer]; return model !== undefined && isRecord(model) && originAt(model.baseUrl, modelOrigin) && (server === undefined || (ownedMcp(server) && isRecord(server) && originAt(server.url, modelOrigin))); };
+  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => { if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined; const held = current(source); const models = held === undefined ? undefined : asModels(held.settings.customModels); const index = models?.findIndex((entry) => ownedModel(entry) !== undefined) ?? -1; return index < 0 ? undefined : ["exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-${index}`, ...supplied]; };
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
+    let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Droid MCP tool named ${ownServer}__invoke with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.` : "Reply with the single word ok.";
+    const child = spawn(request.installation.binaryPath, ["exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd: tmpdir(), stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(request.installation.configPath), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
+    child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+    child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the agent ran and finished" } : { ran: false, detail: `the agent exited with code ${String(code ?? -1)}` }));
+  });
+  const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
+    const wanted = parseSource(bytes); const before = parseSource(expected); const currentSettings = readOwnedFile(settingsPath); const currentMcp = readOwnedFile(mcpPath);
+    const expectedSettings = before.settings; const expectedMcp = before.mcp;
+    if (currentSettings !== expectedSettings || currentMcp !== expectedMcp) throw new Error("the Droid configuration changed underneath this write");
+    try { replaceOwnedFile(settingsPath, wanted.settings, expectedSettings); replaceOwnedFile(mcpPath, wanted.mcp, expectedMcp); } catch (error) { try { replaceOwnedFile(settingsPath, expectedSettings, wanted.settings); } catch { /* leave the conflict for recovery */ } throw error; }
+  };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+};
