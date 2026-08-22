@@ -257,7 +257,13 @@ const openClawHumanCommand = async () => {
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("OpenClaw would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    // `openclaw agent --local` can leave a short-lived helper holding its
+    // inherited output descriptors after the CLI process has exited.  Waiting
+    // for Node's `close` event makes an otherwise terminal agent turn hold the
+    // packaged proof runner open until its outer timeout.  The CLI's `exit`
+    // status is the public contract here; stdout/stderr have already been
+    // captured up to that point, and the runner owns no OpenClaw child to reap.
+    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
   });
 };
 const restartDaemon = async (message) => {
