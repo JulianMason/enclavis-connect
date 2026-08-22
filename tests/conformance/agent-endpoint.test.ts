@@ -319,6 +319,29 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
   });
 
+  it("finishes a buffered OpenCode compatibility stream at [DONE] when the upstream keeps its socket open", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.write('data: {"id":"chatcmpl-open","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const body = await Promise.race([
+      fetch(`${connect.origin}/v1/responses`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+        body: JSON.stringify({ model: "small", stream: true, input: "say ok" }),
+      }).then(async (response) => ({ status: response.status, body: await response.text() })),
+      new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("the completed upstream stream was not released")), 1_000)),
+    ]);
+
+    expect(body.status).toBe(200);
+    expect(body.body).toContain('"text":"ok"');
+    expect(body.body).toContain("event: response.completed");
+  });
+
   it("adapts a Claude Messages tool turn to an OpenAI-compatible OpenCode model", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

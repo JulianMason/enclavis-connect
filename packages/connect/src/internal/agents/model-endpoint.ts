@@ -7,7 +7,7 @@ import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
-import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact } from "./artifact-delivery.js";
@@ -126,6 +126,14 @@ const maximumCallsAtOnce = 8;
 const maximumRequestsAtOnce = 32;
 /** A read from the credential store that takes longer than this is a read that has stalled. */
 const credentialReadMs = 10_000;
+
+/**
+ * A buffered chat-completions stream is complete only at its own terminal
+ * marker. OpenCode-compatible upstreams may keep that HTTP socket alive after
+ * `[DONE]`; waiting for close turns an already complete compatibility turn
+ * into a later timeout.
+ */
+const hasChatCompletionTerminal = (body: string): boolean => /(?:^|\n)data:\s*\[DONE\][ \t]*(?:\n|$)/.test(body.replace(/\r\n/g, "\n"));
 
 const headers = {
   "content-type": "application/json",
@@ -432,7 +440,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
   };
 
-  const forward = async (call: UpstreamCallV1, token: string | undefined, stop: AbortController, relay?: Relay): Promise<{ status: number; body: string }> => {
+  const forward = async (call: UpstreamCallV1, token: string | undefined, stop: AbortController, relay?: Relay, bufferedSse = false): Promise<{ status: number; body: string }> => {
     const connection = call.connection;
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
@@ -466,12 +474,12 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     const watch = setInterval(() => { if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
     watch.unref();
     try {
-      answer = await sendOutbound({
+      const outboundBase = {
         url: upstreamUrl(connection.endpoint, call.path, call.search),
         method: "POST",
         headers: {
           "content-type": "application/json",
-          accept: relay === undefined ? "application/json" : "text/event-stream",
+          accept: relay === undefined && !bufferedSse ? "application/json" : "text/event-stream",
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
@@ -519,7 +527,11 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // their terminal event is itself the complete wire marker.
           done: () => call.path === "/responses" ? false : guard.complete(),
         },
-      });
+      } satisfies Omit<OutboundRequest, "complete">;
+      const outbound: OutboundRequest = bufferedSse
+        ? { ...outboundBase, complete: hasChatCompletionTerminal }
+        : outboundBase;
+      answer = await sendOutbound(outbound);
     } catch (error) {
       if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant");
       if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
@@ -720,7 +732,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         carrying += 1;
         try {
           if (compatibility) {
-            const answer = await forward(call, token, stop);
+            const answer = await forward(call, token, stop, undefined, true);
             if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
             const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
             response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
