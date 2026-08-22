@@ -19,8 +19,8 @@ const digest = (value: string | Uint8Array): string => createHash("sha256").upda
 const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
 interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string }
-const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): ResolvedPackageSourceV1 => {
-  if (source.kind === "generated_descriptor") return { manifest: normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(source.capabilityId)) };
+const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }, executorDescriptorResolver: (capabilityId: string) => Parameters<typeof normalizeExecutorPackageDescriptor>[0]): ResolvedPackageSourceV1 => {
+  if (source.kind === "generated_descriptor") return { manifest: normalizeExecutorPackageDescriptor(executorDescriptorResolver(source.capabilityId)) };
   if (source.kind === "claude_plugin_directory") {
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
@@ -29,8 +29,9 @@ const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packag
 };
 
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
-export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly now?: () => string }): Packages => {
+export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly now?: () => string; readonly executorDescriptorResolver?: (capabilityId: string) => Parameters<typeof normalizeExecutorPackageDescriptor>[0] }): Packages => {
   const clock = options.now ?? now;
+  const executorDescriptorResolver = options.executorDescriptorResolver ?? resolveExecutorDescriptor;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
@@ -55,7 +56,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {
-        manifest = resolveSource(command.source, { label: command.label, license: command.license }).manifest;
+        manifest = resolveSource(command.source, { label: command.label, license: command.license }, executorDescriptorResolver).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -63,7 +64,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
       if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
       try {
-        manifest = resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license }).manifest;
+        manifest = resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license }, executorDescriptorResolver).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -181,7 +182,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     if (plan.command.kind === "install" || plan.command.kind === "update") {
       try {
-        const current = resolveSource(plan.command.source, { packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license }).manifest;
+        const current = resolveSource(plan.command.source, { packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license }, executorDescriptorResolver).manifest;
         if (current.rootSha256 !== plan.manifest.rootSha256) return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
       } catch {
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
