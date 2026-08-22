@@ -835,24 +835,29 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
   if (expectation === undefined) throw new Error(`connectd has no schema expectation for version ${version}`);
   for (const table of expectation.tables) {
+    // SAFETY: this query selects one named sqlite_master column for the table identity being verified.
     const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table.name) as { sql?: string } | undefined;
     if (definition?.sql == null) throw new Error(`connectd database declares schema version ${version} but has no ${table.name} table`);
     if (!/\)\s*STRICT\s*$/i.test(String(definition.sql).trim())) throw new Error(`connectd database table ${table.name} is not STRICT`);
+    // SAFETY: PRAGMA table_info returns rows with the named `name` field for this table.
     const columns = (db.prepare(`PRAGMA table_info(${table.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
     if (columns.join(",") !== table.columns.join(",")) throw new Error(`connectd database table ${table.name} has columns ${columns.join(",") || "none"}, expected ${table.columns.join(",")}`);
   }
   for (const index of expectation.indexes) {
+    // SAFETY: this query selects the named index metadata row, which is checked immediately below.
     const found = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(index.name) as { name?: string; sql?: string } | undefined;
     if (found?.name == null) throw new Error(`connectd database declares schema version ${version} but is missing index ${index.name}`);
     // A name proves nothing. An index that is not unique, or that covers other
     // columns, would let the writes this schema depends on succeed twice.
+    // SAFETY: PRAGMA index_list returns the documented name/unique fields for indexes on this table.
     const listed = (db.prepare(`PRAGMA index_list(${index.table})`).all() as Array<{ name: string; unique: number }>).find((entry) => String(entry.name) === index.name);
+    // SAFETY: PRAGMA index_info returns the documented name field for this verified index.
     const columns = (db.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
     if (listed === undefined || (Number(listed.unique) === 1) !== index.unique) throw new Error(`connectd database index ${index.name} is not ${index.unique ? "unique" : "non-unique"}`);
     // The condition is read from the index itself rather than from a flag that
     // says only whether there is one. A wrong condition is still a partial
     // index, and it changes which writes SQLite refuses.
-    const statement = String((found as { sql?: string }).sql ?? "").replace(/\s+/g, " ").trim();
+    const statement = String(found.sql ?? "").replace(/\s+/g, " ").trim();
     const marker = statement.indexOf(" WHERE ");
     const applies = marker === -1 ? undefined : statement.slice(marker + " WHERE ".length);
     if (applies !== index.where) throw new Error(`connectd database index ${index.name} applies where ${applies ?? "there is no condition"}, expected ${index.where ?? "no condition"}`);
@@ -861,9 +866,11 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   // A trigger or a view can turn any statement below into a different one. The
   // schema this build reasons about has neither, so anything of the sort means
   // the file was written by another hand.
+  // SAFETY: this query selects only the named sqlite_master `name` column.
   const programmable = (db.prepare("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name").all() as Array<{ name: string }>).map((entry) => String(entry.name));
   if (programmable.length !== 0) throw new Error(`connectd database carries triggers or views it did not create: ${programmable.join(", ")}`);
   const expectedIndexes = new Set(expectation.indexes.map((index) => index.name));
+  // SAFETY: this query selects only the named sqlite_master `name` column.
   const extra = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name").all() as Array<{ name: string }>)
     .map((entry) => String(entry.name))
     .filter((name) => !name.startsWith("sqlite_autoindex_") && !expectedIndexes.has(name));
