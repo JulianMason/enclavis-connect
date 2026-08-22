@@ -61,6 +61,8 @@ export interface PackageFileV1 {
   readonly path: string;
   readonly sha256: string;
   readonly size: number;
+  /** Source mode metadata; Connect preserves it but never executes the file. */
+  readonly executable: boolean;
 }
 export interface PackageSkillContributionV1 {
   readonly kind: "skill";

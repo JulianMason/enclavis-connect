@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
@@ -32,6 +32,28 @@ describe("C2 Package and native projection foundation", () => {
     expect(first.rootSha256).toMatch(/^[0-9a-f]{64}$/);
     symlinkSync(join(root, "SKILL.md"), join(root, "escape"));
     expect(() => normalizeSkillDirectory({ rootPath: root, locator: "file:///skill" })).toThrow(/symlinks/);
+  });
+
+  it("preserves reviewed executable helper mode through projection and refuses mode drift", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-executable-skill-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "exec"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Executable skill\n"); const helper = join(skillRoot, "helper.sh"); writeFileSync(helper, "#!/bin/sh\nprintf ok\n"); chmodSync(helper, 0o755);
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///exec" }, label: "Executable", license: "MIT", desiredState: "enabled" });
+    expect(plan.status).toBe("ready"); if (plan.status !== "ready") throw new Error("expected executable Package plan");
+    const files = plan.manifest.contributions[0]?.kind === "skill" ? plan.manifest.contributions[0].files : [];
+    expect(files.find((file) => file.path === "helper.sh")?.executable).toBe(true);
+    expect(files.find((file) => file.path === "SKILL.md")?.executable).toBe(false);
+    chmodSync(helper, 0o644);
+    await expect(packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "executable-mode", confirmedAt: "2026-08-22T12:00:01.000Z" }))).resolves.toMatchObject({ status: "rejected", reason: "source_changed" });
+    chmodSync(helper, 0o755);
+    const reapplied = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///exec" }, label: "Executable", license: "MIT", desiredState: "enabled" });
+    expect(reapplied.status).toBe("ready"); if (reapplied.status !== "ready") throw new Error("expected reapplied executable Package plan");
+    const applied = await packages.apply(reapplied.planId, createOwnerConfirmation({ planId: reapplied.planId, planDigest: reapplied.planDigest, decision: "approve", confirmationContext: "executable-mode", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+    expect(applied.status).toBe("applied");
+    expect(statSync(join(root, "codex", "skills", "skill-exec", "helper.sh")).mode & 0o111).not.toBe(0);
+    expect(statSync(join(root, "codex", "skills", "skill-exec", "SKILL.md")).mode & 0o111).toBe(0);
   });
 
   it("imports a Claude plugin through Packages, exposes refusals, and projects only its Skill", async () => {

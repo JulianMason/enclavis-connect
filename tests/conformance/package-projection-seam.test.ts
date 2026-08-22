@@ -33,7 +33,7 @@ describe("sealed Package projection seam", () => {
       const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///seam", packageId: "seam.proof", license: "MIT" });
       const effect = createCodexPackageProjectionEffect({ installation, home: root, attachmentGeneration: 7 });
       const access = createProjectionOnlyAgentAccess(effect);
-      const command = sealPackageProjectionCommand({ kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: manifest.revision, installationId: "install-1", installationGeneration: 1, attachmentId: "pending", attachmentGeneration: 0, contributionId: "skill:seam", manifest, snapshotFiles: [{ path: "SKILL.md", bytes: Buffer.from("# Seam proof\n"), sha256: manifest.contributions[0]?.kind === "skill" ? manifest.contributions[0].files[0]?.sha256 ?? "" : "", size: 13 }], desiredState: "enabled" });
+      const command = sealPackageProjectionCommand({ kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: manifest.revision, installationId: "install-1", installationGeneration: 1, attachmentId: "pending", attachmentGeneration: 1, contributionId: "skill:seam", manifest, snapshotFiles: [{ path: "SKILL.md", bytes: Buffer.from("# Seam proof\n"), sha256: manifest.contributions[0]?.kind === "skill" ? manifest.contributions[0].files[0]?.sha256 ?? "" : "", size: 13, executable: false }], desiredState: "enabled" });
       const forgedIntent = await access.prepare(sealPackageProjectionCommand({ ...command, projectionIntentId: "not-the-staged-effect" }));
       expect(forgedIntent).toMatchObject({ status: "rejected", reason: "generation_conflict" });
       const prepared = await access.prepare(command);

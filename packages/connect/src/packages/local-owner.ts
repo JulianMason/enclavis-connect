@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -111,9 +111,11 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         if (manifest.source.kind !== "local_directory" && manifest.source.kind !== "external_descriptor") throw new Error("missing filesystem Package source");
         const sourceRootPath = manifest.source.rootPath;
         pendingSnapshots.set(planId, contribution.files.map((file) => {
-          const bytes = readFileSync(join(sourceRootPath, file.path));
-          if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("source changed");
-          return { path: file.path, bytes, sha256: file.sha256, size: file.size };
+          const sourcePath = join(sourceRootPath, file.path);
+          const sourceStat = lstatSync(sourcePath);
+          const bytes = readFileSync(sourcePath);
+          if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("source changed");
+          return { path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable === true };
         }));
       } catch {
         pending.delete(planId);

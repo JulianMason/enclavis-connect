@@ -45,7 +45,8 @@ export const normalizeSkillDirectory = (input: {
     if (bytes.byteLength > maximumFileBytes) throw new Error(`package file is too large: ${safeRelativePath(root, file)}`);
     total += bytes.byteLength;
     if (total > maximumTotalBytes) throw new Error("package contents exceed the size limit");
-    entries.push({ path: safeRelativePath(root, file), sha256: sha256(bytes), size: bytes.byteLength });
+    const mode = lstatSync(file).mode;
+    entries.push({ path: safeRelativePath(root, file), sha256: sha256(bytes), size: bytes.byteLength, executable: (mode & 0o111) !== 0 });
   }
   const skill = entries.find((entry) => entry.path === "SKILL.md");
   if (skill === undefined) throw new Error("an Agent Skill Package requires a root SKILL.md");

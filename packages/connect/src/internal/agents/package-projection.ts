@@ -72,7 +72,7 @@ export interface ProjectionRollbackArtifactV1 {
   readonly schema: "ProjectionRollbackArtifactV1";
   readonly reference: string;
   readonly state: "absent" | "present";
-  readonly files: readonly { readonly path: string; readonly bytesBase64: string; readonly sha256: string; readonly size: number }[];
+  readonly files: readonly { readonly path: string; readonly bytesBase64: string; readonly sha256: string; readonly size: number; readonly executable?: boolean }[];
 }
 
 export interface ReadySealedPackageProjectionPlanV1 {
@@ -283,8 +283,8 @@ export interface PreparedPackageProjectionV1 {
   /** Legacy effects omit this and therefore mean an install. */
   readonly operation?: "install" | "remove" | "restore";
   readonly receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
-  readonly files: readonly { readonly path: string; readonly bytes: Buffer }[];
-  readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer }[];
+  readonly files: readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[];
+  readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[];
   readonly targetRoot: string;
   readonly canonicalTarget?: CanonicalProjectionTargetV1;
   readonly intent?: ProjectionIntentV1;
@@ -295,6 +295,7 @@ export interface PackageProjectionSnapshotFileV1 {
   readonly bytes: Buffer;
   readonly sha256: string;
   readonly size: number;
+  readonly executable: boolean;
 }
 export type PackageProjectionInspectionStateV1 = "not_applied" | "settled_exact" | "conflict";
 export interface PackageProjectionInspectionV1 {
@@ -310,43 +311,46 @@ export interface PackageProjectionEffectV1 {
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
 }
 
-const digestFiles = (files: readonly { readonly path: string; readonly bytes: Uint8Array }[]): string =>
-  digest(canonicalJson(files.map((file) => ({ path: file.path, sha256: digest(file.bytes) }))) ?? "");
+const digestFiles = (files: readonly { readonly path: string; readonly bytes: Uint8Array; readonly executable: boolean }[]): string =>
+  digest(canonicalJson(files.map((file) => ({ path: file.path, sha256: digest(file.bytes), executable: file.executable }))) ?? "");
 const skillContribution = (manifest: PackageManifestV1): PackageSkillContributionV1 => {
   const contribution = manifest.contributions.find((entry): entry is PackageSkillContributionV1 => entry.kind === "skill");
   if (contribution === undefined) throw new Error("Package has no portable Skill contribution");
   return contribution;
 };
-const rollbackArtifactFromFiles = (files: readonly { readonly path: string; readonly bytes: Buffer }[], state: "absent" | "present"): ProjectionRollbackArtifactV1 => {
-  const encoded = files.map((file) => ({ path: file.path, bytesBase64: file.bytes.toString("base64"), sha256: digest(file.bytes), size: file.bytes.byteLength }));
+const rollbackArtifactFromFiles = (files: readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[], state: "absent" | "present"): ProjectionRollbackArtifactV1 => {
+  const encoded = files.map((file) => ({ path: file.path, bytesBase64: file.bytes.toString("base64"), sha256: digest(file.bytes), size: file.bytes.byteLength, executable: file.executable }));
   const reference = digest(canonicalJson({ state, files: encoded }) ?? "");
   return Object.freeze({ schema: "ProjectionRollbackArtifactV1" as const, reference, state, files: encoded });
 };
-const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): readonly { readonly path: string; readonly bytes: Buffer }[] => {
+const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[] => {
   if (artifact.schema !== "ProjectionRollbackArtifactV1") throw new Error("Package rollback artifact schema is invalid");
   const files = artifact.files.map((file) => {
     const bytes = Buffer.from(file.bytesBase64, "base64");
     if (file.path.length === 0 || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("Package rollback artifact bytes are invalid");
     safePath(file.path);
-    return { path: file.path, bytes };
+    return { path: file.path, bytes, executable: file.executable === true };
   });
   if (artifact.state === "absent" && files.length !== 0) throw new Error("Absent Package rollback artifact contains bytes");
   if (new Set(files.map((file) => file.path)).size !== files.length) throw new Error("Package rollback artifact contains duplicate paths");
-  if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: artifact.files }) ?? "")) throw new Error("Package rollback artifact reference changed");
+  const hasExecutable = artifact.files.some((file) => file.executable !== undefined);
+  if (hasExecutable && artifact.files.some((file) => file.executable === undefined)) throw new Error("Package rollback artifact executable metadata is incomplete");
+  const canonicalFiles = hasExecutable ? artifact.files : artifact.files.map(({ path, bytesBase64, sha256, size }) => ({ path, bytesBase64, sha256, size }));
+  if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: canonicalFiles }) ?? "")) throw new Error("Package rollback artifact reference changed");
   return files;
 };
 const safePath = (value: string): string => {
   if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
   return value;
 };
-const readTree = (root: string): readonly { readonly path: string; readonly bytes: Buffer }[] => {
+const readTree = (root: string): readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[] => {
   if (!existsSync(root)) return [];
-  const files: { path: string; bytes: Buffer }[] = [];
+  const files: { path: string; bytes: Buffer; executable: boolean }[] = [];
   const visit = (current: string): void => {
     const entry = lstatSync(current);
     if (entry.isSymbolicLink()) throw new Error("Package projection contains a symbolic link");
     const stat = statSync(current);
-    if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current) }); return; }
+    if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current), executable: (stat.mode & 0o111) !== 0 }); return; }
     for (const child of readdirSync(current)) visit(join(current, child));
   };
   visit(root);
@@ -373,11 +377,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes };
+        return { path: file.path, bytes, executable: file.executable };
       }) : snapshotFiles.map((file) => {
         safePath(file.path);
         if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes };
+        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
       });
       // The stable native discovery parent is not Package content. Establish it
       // before identity capture so first use and later recovery name one target.
@@ -394,7 +398,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const preimageState = before.length === 0 ? "absent" : "present" as const;
       const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
       const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState, desiredDigest: afterDigest, rollbackReference: rollback.reference, rollbackArtifact: rollback, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
-      const projectedFiles = rollbackArtifact !== undefined ? [...files].sort((a, b) => a.path.localeCompare(b.path)) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent) }].sort((a, b) => a.path.localeCompare(b.path));
+      const projectedFiles = rollbackArtifact !== undefined ? [...files].sort((a, b) => a.path.localeCompare(b.path)) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent), executable: false }].sort((a, b) => a.path.localeCompare(b.path));
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
@@ -408,11 +412,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes };
+        return { path: file.path, bytes, executable: file.executable === true };
       }) : snapshotFiles.map((file) => {
         safePath(file.path);
         if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes };
+        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
       });
       // A byte-identical directory without Connect's marker is foreign. The
       // marker is the ownership proof that makes removal safe.
@@ -448,7 +452,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         for (const file of prepared.files) {
           const destination = join(temporary, safePath(file.path));
           mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-          writeFileSync(destination, file.bytes, { mode: 0o600 });
+          writeFileSync(destination, file.bytes, { mode: file.executable ? 0o700 : 0o600 });
         }
         if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
         renameSync(temporary, prepared.targetRoot);
@@ -489,7 +493,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
           for (const file of prepared.beforeFiles) {
             const destination = join(prepared.targetRoot, safePath(file.path));
             mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-            writeFileSync(destination, file.bytes, { mode: 0o600 });
+            writeFileSync(destination, file.bytes, { mode: file.executable ? 0o700 : 0o600 });
           }
           if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) return "recovery_required";
         }

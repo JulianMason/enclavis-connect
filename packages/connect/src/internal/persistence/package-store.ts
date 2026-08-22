@@ -26,6 +26,7 @@ export interface PackageRevisionFileV1 {
   readonly bytes: Buffer;
   readonly sha256: string;
   readonly size: number;
+  readonly executable: boolean;
 }
 export type PackageProjectionInspectionStateV1 = "not_applied" | "settled_exact" | "conflict";
 export interface PackageProjectionIntentV1 {
@@ -62,6 +63,11 @@ const storedText = (value: StoredJsonValue | undefined): string | undefined => {
 const storedInteger = (value: StoredJsonValue | undefined): number | undefined => {
   const number = Number(value);
   return Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(number) && number >= 0 ? number : undefined;
+};
+const storedBoolean = (value: SQLOutputValue): boolean => {
+  const number = Number(value);
+  if (number !== 0 && number !== 1) throw new Error("Stored Package executable flag is invalid");
+  return number === 1;
 };
 const storedRecord = (value: StoredJsonValue | undefined): value is StoredJsonRecord => Object.prototype.toString.call(value) === "[object Object]";
 const storedJsonValue = (value: StoredJsonValue | undefined): value is StoredJsonValue => {
@@ -112,8 +118,10 @@ const rollbackArtifactFromStoredJson = (value: string): ProjectionRollbackArtifa
   if (schema !== "ProjectionRollbackArtifactV1" || reference === undefined || (state !== "absent" && state !== "present") || filesRaw === undefined) return undefined;
   const files = filesRaw.map((entry) => {
     const file = storedRecord(entry) ? entry : undefined;
-    const path = storedText(file?.path); const bytesBase64 = storedText(file?.bytesBase64); const sha256 = storedText(file?.sha256); const size = storedInteger(file?.size);
-    return path === undefined || bytesBase64 === undefined || sha256 === undefined || size === undefined ? undefined : { path, bytesBase64, sha256, size };
+    const path = storedText(file?.path); const bytesBase64 = storedText(file?.bytesBase64); const sha256 = storedText(file?.sha256); const size = storedInteger(file?.size); const rawExecutable = file?.executable; const executable = rawExecutable === undefined ? undefined : Object.prototype.toString.call(rawExecutable) === "[object Boolean]" ? rawExecutable : null;
+    if (path === undefined || bytesBase64 === undefined || sha256 === undefined || size === undefined || executable === null) return undefined;
+    const parsed = { path, bytesBase64, sha256, size };
+    return executable === undefined ? parsed : { ...parsed, executable };
   });
   if (files.some((file) => file === undefined)) return undefined;
   return { schema, reference, state, files: files.filter((file): file is NonNullable<typeof file> => file !== undefined) };
@@ -175,14 +183,14 @@ export const insertPackageRevision = (db: DatabaseSync, row: PackageRevisionRowV
   db.prepare("INSERT INTO package_revisions (package_id, revision, manifest_json, root_sha256, source_locator, license, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(row.packageId, row.revision, JSON.stringify(row.manifest), row.rootSha256, row.sourceLocator, row.license, at);
 };
 export const insertPackageRevisionFiles = (db: DatabaseSync, packageId: string, revision: number, files: readonly PackageRevisionFileV1[], at: string): void => {
-  const statement = db.prepare("INSERT INTO package_revision_files (package_id, revision, path, bytes, sha256, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
-  for (const file of files) statement.run(packageId, revision, file.path, file.bytes, file.sha256, file.size, at);
+  const statement = db.prepare("INSERT INTO package_revision_files (package_id, revision, path, bytes, sha256, size, executable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const file of files) statement.run(packageId, revision, file.path, file.bytes, file.sha256, file.size, file.executable ? 1 : 0, at);
 };
 export const listPackageRevisionFiles = (db: DatabaseSync, packageId: string, revision: number): readonly PackageRevisionFileV1[] => {
   // SAFETY: SQLite returns named columns from this STRICT table; the assertion only describes that fixed row shape.
-  const rows = db.prepare("SELECT path, bytes, sha256, size FROM package_revision_files WHERE package_id = ? AND revision = ? ORDER BY path").all(packageId, revision) as Array<Record<string, SQLOutputValue>>;
+  const rows = db.prepare("SELECT path, bytes, sha256, size, executable FROM package_revision_files WHERE package_id = ? AND revision = ? ORDER BY path").all(packageId, revision) as Array<Record<string, SQLOutputValue>>;
   // SAFETY: the BLOB column is Uint8Array-compatible; hash and size are checked by the projection before use.
-  return rows.map((row) => ({ path: requiredText(row.path), bytes: Buffer.from(row.bytes as Uint8Array), sha256: requiredText(row.sha256), size: Number(row.size) }));
+  return rows.map((row) => ({ path: requiredText(row.path), bytes: Buffer.from(row.bytes as Uint8Array), sha256: requiredText(row.sha256), size: Number(row.size), executable: storedBoolean(row.executable) }));
 };
 export const findPackageRevision = (db: DatabaseSync, packageId: string, revision: number): PackageRevisionRowV1 | undefined => {
   // SAFETY: the selected columns are the named RawRevision domain row and the
