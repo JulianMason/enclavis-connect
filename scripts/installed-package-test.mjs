@@ -1,14 +1,16 @@
 import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
 const npm = execFileSync("find", [join(root, "artifacts"), "-maxdepth", "1", "-name", "enclavis-connect-*.tgz", "-print", "-quit"], { encoding: "utf8" }).trim();
 const sidecar = join(root, "artifacts/connectd-macos-arm64");
 if (!npm || !existsSync(sidecar)) throw new Error("installed package test requires the packaged npm tarball and exact daemon sidecar");
-const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-package-"));
+// macOS's per-user temporary directory can leave too few pathname bytes for
+// the Unix-domain control socket. `/tmp` keeps this install proof within the
+// platform socket bound while still using a unique disposable directory.
+const staging = mkdtempSync(join("/tmp", "enclavis-connect-package-"));
 const data = join(staging, "data"); mkdirSync(data, { recursive: true });
 const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock"), ENCLAVIS_CONNECT_SIDECAR: sidecar };
 const daemon = spawn(sidecar, [], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
@@ -29,6 +31,8 @@ try {
   execFileSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: staging, env, stdio: "pipe" });
   let output = ""; let lastError = ""; const cli = join(staging, "node_modules/.bin/enclavis-connect");
   for (let attempt = 0; attempt < 100; attempt++) { try { output = execFileSync(cli, ["status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); break; } catch (error) { lastError = error instanceof Error ? `${error.message}; ${String(error.stderr ?? "")}` : String(error); if (daemonExit !== undefined) break; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
-  if (!output.includes('"schema": "ControlStatusV1"')) throw new Error(`installed .bin/enclavis-connect did not reach the packaged daemon: ${lastError}; daemon=${daemonError.slice(-4_096)}; stdout=${daemonOutput.slice(-1_024)}; exit=${JSON.stringify(daemonExit)}`);
+  let status;
+  try { status = JSON.parse(output); } catch { /* the diagnostic below includes the raw answer */ }
+  if (status?.schema !== "ControlStatusV1") throw new Error(`installed .bin/enclavis-connect did not reach the packaged daemon: ${lastError}; output=${output.slice(-4_096)}; daemon=${daemonError.slice(-4_096)}; stdout=${daemonOutput.slice(-1_024)}; exit=${JSON.stringify(daemonExit)}`);
   console.log(JSON.stringify({ status: "installed-package-export-and-cli-pass", package: packageRoot, cli: output.trim() }));
 } finally { daemon.kill("SIGTERM"); rmSync(staging, { recursive: true, force: true }); }

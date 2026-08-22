@@ -24,10 +24,11 @@ const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-// QuickJS code mode is a WebAssembly runtime. `--jitless` disables WebAssembly,
-// while disabling V8 short builtin calls avoids the macOS SEA CodeRange
-// reservation without removing the interpreter's runtime capability.
-writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--no-short-builtin-calls"] }, null, 2));
+// QuickJS code mode needs WebAssembly, so `--jitless` is unavailable: Node
+// removes WebAssembly entirely under that flag.  Disable JavaScript and Wasm
+// compilers individually instead; this retains the WebAssembly interpreter and
+// avoids the macOS SEA V8 CodeRange reservation.
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false, execArgv: ["--no-opt", "--no-sparkplug", "--wasm-jitless"] }, null, 2));
 execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
