@@ -122,10 +122,10 @@ export const normalizeClaudePluginDirectory = (source: ClaudePluginDirectorySour
 
 /** Decompose a Claude-style plugin into existing closed Package contributions. */
 export const normalizeClaudePlugin = (input: ClaudePluginImportV1): ClaudePluginNormalizationV1 => {
-  const unsupported = [...input.unsupported];
+  const unsupported = [...input.unsupported, ...input.extensions.filter((extension) => extension.agentId !== "claude-code" || extension.agentVersion !== "2.1.238").map((extension) => ({ kind: "extension" as const, id: extension.id }))];
   if (input.skill.files.length === 0) return { status: "rejected", unsupported: [...unsupported, { kind: "extension", id: "no-portable-skill" }] };
   const contributions: PackageContributionV1[] = [{ kind: "skill", contributionId: `skill-${input.skill.name}`, name: input.skill.name, description: input.skill.description, files: input.skill.files } satisfies PackageSkillContributionV1];
-  for (const extension of input.extensions) contributions.push({ kind: "engine_extension", contributionId: `extension-${extension.id}`, agentId: extension.agentId, agentVersion: extension.agentVersion, files: extension.files } satisfies PackageEngineExtensionContributionV1);
+  for (const extension of input.extensions.filter((candidate) => candidate.agentId === "claude-code" && candidate.agentVersion === "2.1.238")) contributions.push({ kind: "engine_extension", contributionId: `extension-${extension.id}`, agentId: extension.agentId, agentVersion: extension.agentVersion, files: extension.files } satisfies PackageEngineExtensionContributionV1);
   for (const server of input.mcpServers) contributions.push({ kind: "connection_recipe", contributionId: `connection-recipe-${server.id}`, label: server.id, protocol: "mcp", source: server.source });
   const base = { schema: "PackageManifestV1" as const, packageId: input.packageId, revision: 1, label: input.label, source: { kind: "local_directory" as const, rootPath: input.sourceRoot, locator: input.sourceLocator }, license: input.license, rootSha256: "", contributions };
   const withSourceDigest = input.sourceDigest === undefined ? base : { ...base, sourceDigest: input.sourceDigest };

@@ -240,7 +240,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     let prepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1 | undefined;
     let preparedReceipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest"> | undefined;
-    const additionalPrepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1[] = [];
+    const additionalPrepared: Extract<import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1, { readonly status: "ready" }>[] = [];
     try {
       const priorReceipt = (plan.command.kind === "update" || plan.command.kind === "retarget") && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).find((receipt) => receipt.status === "applied") : undefined;
       const priorIntent = (plan.command.kind === "update" || plan.command.kind === "retarget") && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId).find((intent) => intent.targetId === priorReceipt?.attachmentId && intent.contributionId === priorReceipt?.contributionId) : undefined;
@@ -322,8 +322,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const extraAuthorization = sealPackageAuthorization({ planDigest: extra.planDigest, packageId: manifest.packageId, packageRevision: revision, installationGeneration: generation, installationId, targetId: extra.receipt.attachmentId, contributionId: extra.receipt.contributionId });
         const extraSettled = await options.agentAccess.apply(extra.planId, extraAuthorization);
         if (extraSettled.status !== "applied") throw new Error("Package extension projection did not settle");
-        settlePackageProjectionReceipt(options.database, { installationId, attachmentId: extra.receipt.attachmentId, contributionId: extra.receipt.contributionId, status: extraSettled.status, receiptDigest: extraSettled.receiptDigest }, clock());
-        updatePackageProjectionIntentInspection(options.database, { installationId, targetId: extra.receipt.attachmentId, contributionId: extra.receipt.contributionId }, "settled_exact", clock());
+        options.database.exec("BEGIN IMMEDIATE");
+        try {
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: extra.receipt.attachmentId, contributionId: extra.receipt.contributionId, status: extraSettled.status, receiptDigest: extraSettled.receiptDigest }, clock());
+          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: extra.receipt.attachmentId, contributionId: extra.receipt.contributionId }, "settled_exact", clock());
+          options.database.exec("COMMIT");
+        } catch (error) { options.database.exec("ROLLBACK"); throw error; }
       }
       if (plan.command.kind === "retarget" && priorReceipt !== undefined && priorIntent !== undefined) {
         if (oldRemovalPlan === undefined || oldRemovalPlan.status !== "ready" || oldRemovalPlan.receipt === undefined) throw new Error("Package old target removal plan disappeared");
@@ -347,6 +351,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
     } catch {
       const recovery = plan.command.kind === "update" || plan.command.kind === "retarget" ? "recovery_required" as const : "rolled_back" as const;
+      if (additionalPrepared.length > 0) {
+        try {
+          setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
+        } catch { /* preserve the staged ledger for startup reconciliation */ }
+        return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
+      }
       if (preparedReceipt !== undefined) {
         const terminalReceipt = { ...preparedReceipt, status: recovery, receiptDigest: digest(JSON.stringify({ ...preparedReceipt, status: recovery })) };
         options.database.exec("BEGIN IMMEDIATE");
