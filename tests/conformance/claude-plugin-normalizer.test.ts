@@ -60,15 +60,15 @@ describe("Claude-style plugin decomposition", () => {
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 
-  it("reports invalid or non-HTTPS MCP entries without importing them", () => {
+  it("allows only remote HTTPS or loopback HTTP MCP entries", () => {
     const root = mkdtempSync(join(tmpdir(), "claude-plugin-mcp-"));
     try {
       mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "example"), { recursive: true });
       writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" })); writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n");
-      writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: "run-local" }, remote: { url: "http://example.test" } } }));
+      writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: "run-local" }, ipv6: { url: "http://[::1]/mcp" }, remote: { url: "http://example.test" }, userinfo: { url: "https://user:pass@example.test/mcp" } } }));
       const imported = readClaudePluginDirectory(root);
-      expect(imported.mcpServers).toEqual([]);
-      expect(imported.unsupported).toEqual([{ kind: "daemon", id: "mcp:local" }, { kind: "daemon", id: "mcp:remote" }]);
+      expect(imported.mcpServers).toEqual([{ id: "ipv6", source: "http://[::1]/mcp" }]);
+      expect(imported.unsupported).toEqual([{ kind: "daemon", id: "mcp:local" }, { kind: "daemon", id: "mcp:remote" }, { kind: "daemon", id: "mcp:userinfo" }]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });

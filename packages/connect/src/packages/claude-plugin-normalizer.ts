@@ -26,10 +26,11 @@ const sha256 = (value: string | Uint8Array): string => createHash("sha256").upda
 const maximumEvidenceFileBytes = 2 * 1024 * 1024;
 const maximumEvidenceBytes = 16 * 1024 * 1024;
 const isSafeMcpSource = (value: string): boolean => {
-  if (value.startsWith("https://")) return true;
   try {
     const url = new URL(value);
-    return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1");
+    if (url.username.length !== 0 || url.password.length !== 0) return false;
+    if (url.protocol === "https:") return true;
+    return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "[::1]");
   } catch { return false; }
 };
 const unsupportedSourceDigest = (rootPath: string, entries: readonly string[]): string => {
