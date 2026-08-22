@@ -60,10 +60,10 @@ export const storeMcpAppBundle = (artifacts: ArtifactStore, bytes: Buffer, decla
 };
 
 const readHtml = (artifacts: ArtifactStore, artifactId: string): Omit<McpAppArtifactV1, "declaredArtifactIds"> | undefined => {
-  const stored = artifacts.read(artifactId);
+  const stored = artifacts.readCurrent(artifactId);
   if (!stored || !isMcpAppDocument(stored.bytes, stored.mediaType)) return undefined;
   const html = stored.bytes.toString("utf8");
-  return { schema: "McpAppArtifactV1", artifactId, sha256: stored.sha256, html };
+  return { schema: "McpAppArtifactV1", artifactId: stored.artifactId, sha256: stored.sha256, html };
 };
 
 const parseBundle = (bytes: Buffer): McpAppBundleV1 | undefined => {
@@ -94,10 +94,10 @@ export const readMcpAppArtifact = (artifacts: ArtifactStore | undefined, artifac
   if (!artifacts || !artifactIdPattern.test(artifactId)) return undefined;
   const direct = readHtml(artifacts, artifactId);
   if (direct) return { ...direct, declaredArtifactIds: [artifactId] };
-  const stored = artifacts.read(artifactId);
+  const stored = artifacts.readCurrent(artifactId);
   if (!stored || mediaType(stored.mediaType) !== mcpAppBundleMediaType) return undefined;
   const bundle = parseBundle(stored.bytes);
-  if (!bundle || !bundle.artifactIds.every((declaredArtifactId) => artifacts.read(declaredArtifactId) !== undefined)) return undefined;
+  if (!bundle || !bundle.artifactIds.every((declaredArtifactId) => artifacts.readCurrent(declaredArtifactId) !== undefined)) return undefined;
   const entry = readHtml(artifacts, bundle.entryArtifactId);
   return entry === undefined ? undefined : { ...entry, artifactId, declaredArtifactIds: bundle.artifactIds };
 };

@@ -86,9 +86,9 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
     await endpointServer.close();
     grants = createGrantRegister(now);
     endpointServer = await start();
-    return { origin: endpointServer.origin, grants };
+    return { origin: endpointServer.origin, grants, artifacts };
   };
-  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, restart };
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, database: owner.database, restart };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -195,6 +195,20 @@ describe("the endpoint an agent talks to", () => {
     expect(connect.artifacts.remove(stored.artifactId, new Date().toISOString())).toBe(true);
     const tombstoned = await fetch(`${connect.origin}/artifacts/${stored.artifactId}`, { headers: { authorization: `Bearer ${grant.token}` } });
     expect(tombstoned.status).toBe(404);
+    // Deletion appends a content-free lineage version. Current delivery is
+    // gone, while the immutable row remains available for replay/history.
+    expect(connect.artifacts.readCurrent(stored.artifactId)).toBeUndefined();
+    expect(connect.artifacts.read(stored.artifactId)?.sha256).toBe(stored.sha256);
+    // SAFETY: this query selects only the two columns asserted below from the
+    // owner-created artifacts table, whose schema is validated at open.
+    const rows = connect.database.prepare("SELECT lifecycle_state, sha256 FROM artifacts WHERE lineage_id = (SELECT lineage_id FROM artifacts WHERE artifact_id = ?) ORDER BY version").all(stored.artifactId) as Array<{ lifecycle_state: string; sha256: string | null }>;
+    expect(rows.map((row) => row.lifecycle_state)).toEqual(["available", "tombstoned"]);
+    expect(rows[1]?.sha256).toBeNull();
+    connect.artifacts.reconcile();
+    expect(connect.artifacts.read(stored.artifactId)?.sha256).toBe(stored.sha256);
+    const restarted = await connect.restart();
+    expect(restarted.artifacts.readCurrent(stored.artifactId)).toBeUndefined();
+    expect(restarted.artifacts.read(stored.artifactId)?.sha256).toBe(stored.sha256);
   });
 
   it("lets an attached MCP agent create, show, update and tombstone a durable artifact", async () => {
@@ -236,6 +250,8 @@ describe("the endpoint an agent talks to", () => {
     const secondUri = String(updated.result.structuredContent.uri);
     expect(second.artifactId).not.toBe(first.artifactId);
     expect(second.sha256).not.toBe(first.sha256);
+    expect(connect.artifacts.read(first.artifactId)?.sha256).toBe(first.sha256);
+    expect(connect.artifacts.readCurrent(first.artifactId)?.artifactId).toBe(second.artifactId);
     expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
     expect(await (await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).text()).toBe("second version");
 

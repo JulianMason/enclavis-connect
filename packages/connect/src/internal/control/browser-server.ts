@@ -230,9 +230,9 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const readAppArtifact = (bridgeToken: string, artifactId: string): McpAppArtifactReadV1 | undefined => {
     const capability = appTickets.get(bridgeToken);
     if (!capability || capability.expiresAt <= Date.now() || !capability.documentServed || !capability.declaredArtifactIds.includes(artifactId)) return undefined;
-    const artifact = artifacts?.read(artifactId);
+    const artifact = artifacts?.readCurrent(artifactId);
     if (!artifact || artifact.bytes.byteLength > 512 * 1024) return undefined;
-    return { schema: "McpAppArtifactReadV1", artifactId, sha256: artifact.sha256, mediaType: artifact.mediaType, contentBase64: artifact.bytes.toString("base64") };
+    return { schema: "McpAppArtifactReadV1", artifactId: artifact.artifactId, sha256: artifact.sha256, mediaType: artifact.mediaType, contentBase64: artifact.bytes.toString("base64") };
   };
   const openMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
     return mintMcpApp(artifactId);
