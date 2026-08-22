@@ -346,6 +346,27 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain("event: message_stop");
   });
 
+  it("preserves Pi's untyped OpenAI Responses messages through the OpenCode seam", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-pi","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, max_output_tokens: 17, input: [{ role: "system", content: "Pi system" }, { role: "user", content: [{ type: "input_text", text: "Reply with ok" }] }] }),
+    });
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(response.status).toBe(200);
+    expect(forwarded).toMatchObject({ model: "small", stream: true, max_tokens: 17, messages: [{ role: "system", content: "Pi system" }, { role: "user", content: "Reply with ok" }] });
+    expect(await response.text()).toContain('"text":"ok"');
+  });
+
   it("keeps late chat-completions usage in the final OpenCode Responses event", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

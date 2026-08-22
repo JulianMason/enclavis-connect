@@ -128,9 +128,13 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
   for (const item of input) {
     if (typeof item !== "object" || item === null) continue;
     const row = item as { type?: unknown; role?: unknown; content?: unknown; call_id?: unknown; name?: unknown; arguments?: unknown; output?: unknown };
-    if (row.type === "message") {
+    // Pi's Responses provider sends ordinary role/content messages without
+    // the optional `type: "message"` discriminator.  OpenAI accepts both
+    // shapes; silently ignoring the latter turns a real Pi request into an
+    // empty upstream conversation.
+    if (row.type === "message" || (row.type === undefined && (row.role === "assistant" || row.role === "developer" || row.role === "system" || row.role === "user"))) {
       const content = responseContent(row.content);
-      if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" ? "system" : "user", content });
+      if (content.length > 0) messages.push({ role: row.role === "assistant" ? "assistant" : row.role === "developer" || row.role === "system" ? "system" : "user", content });
     } else if (row.type === "function_call" && typeof row.call_id === "string" && typeof row.name === "string") {
       const namespace = typeof (row as { namespace?: unknown }).namespace === "string" ? (row as { namespace: string }).namespace : undefined;
       messages.push({ role: "assistant", content: null, tool_calls: [{ id: row.call_id, type: "function", function: { name: namespace === undefined ? row.name : `${namespace}__${row.name}`, arguments: typeof row.arguments === "string" ? row.arguments : "" } }] });
@@ -138,7 +142,7 @@ export const responsesToChat = (asked: Record<string, unknown>): Record<string, 
       messages.push({ role: "tool", tool_call_id: row.call_id, content: typeof row.output === "string" ? row.output : JSON.stringify(row.output ?? "") });
     }
   }
-  const converted: Record<string, unknown> = { model: asked.model, stream: true, messages };
+  const converted: Record<string, unknown> = { model: asked.model, stream: true, messages, ...(typeof asked.max_output_tokens === "number" ? { max_tokens: asked.max_output_tokens } : {}) };
   const tools = responseToolDeclarations(asked);
   if (tools.length > 0) converted.tools = tools.map((tool) => ({ type: "function", function: { name: tool.name, ...(tool.description === undefined ? {} : { description: tool.description }), parameters: tool.parameters } }));
   if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
