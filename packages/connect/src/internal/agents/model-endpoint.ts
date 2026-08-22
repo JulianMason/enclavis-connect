@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import { StringDecoder } from "node:string_decoder";
 import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
@@ -15,7 +14,9 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsOpenCodeResponsesChat, responsesToChat, restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
+import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsOpenCodeResponsesChat, responsesToChat } from "./opencode-responses-compat.js";
+import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
+import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 /**
@@ -90,73 +91,6 @@ const refuses = (value: unknown): boolean =>
  */
 const bodyRefuses = (body: string): boolean => {
   try { return refuses(JSON.parse(body) as unknown); } catch { return false; }
-};
-
-/**
- * Watches a streamed answer for the model saying it refused.
- *
- * A failure can arrive inside a tidy stream sent with a 200, so the status
- * alone does not say the agent was answered. This reads only the two words both
- * dialects use to name a failure, and it reads across the seam between one
- * piece of the stream and the next. It decides nothing the agent sees: every
- * byte is passed on either way. It decides only whether Connect will say it
- * watched a model answer this agent.
- */
-const createRefusalWatch = () => {
-  let tail = "";
-  let refused = false;
-  return {
-    read: (bytes: Buffer): void => {
-      const text = tail + bytes.toString("utf8");
-      if (/^event:[ \t]*error[ \t]*$/m.test(text) || /"type"[ \t]*:[ \t]*"error"/.test(text)) refused = true;
-      tail = text.slice(-64);
-    },
-    refused: (): boolean => refused,
-  };
-};
-
-/**
- * Reframe complete native Responses SSE records without buffering a turn.
- * Ollama emits a flat function name after Connect lowers Codex's namespace
- * envelope. Codex must receive the namespace it declared, or it cannot route
- * the returned call to its MCP client. Only JSON `data:` records are changed;
- * malformed records and terminal markers remain the upstream's own bytes.
- */
-const createOllamaNamespaceRewriter = (asked: Record<string, unknown>) => {
-  const decoder = new StringDecoder("utf8");
-  let pending = "";
-  const rewrite = (record: string): string => {
-    const lines = record.split("\n");
-    const data = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, ""));
-    if (data.length === 0) return record;
-    try {
-      const parsed = JSON.parse(data.join("\n")) as unknown;
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return record;
-      const mapped = JSON.stringify(restoreOllamaAdditionalToolNamespaces(parsed as Record<string, unknown>, asked));
-      const next: string[] = [];
-      let replaced = false;
-      for (const line of lines) {
-        if (!line.startsWith("data:")) next.push(line);
-        else if (!replaced) { next.push(`data: ${mapped}`); replaced = true; }
-      }
-      return next.join("\n");
-    } catch { return record; }
-  };
-  const drain = (final: boolean): Buffer => {
-    const chunks: string[] = [];
-    for (;;) {
-      const boundary = pending.indexOf("\n\n");
-      if (boundary < 0) break;
-      chunks.push(`${rewrite(pending.slice(0, boundary))}\n\n`);
-      pending = pending.slice(boundary + 2);
-    }
-    if (final && pending.length > 0) { chunks.push(rewrite(pending)); pending = ""; }
-    return Buffer.from(chunks.join(""), "utf8");
-  };
-  return {
-    push: (bytes: Buffer): Buffer => { pending += decoder.write(bytes); return drain(false); },
-    finish: (): Buffer => { pending += decoder.end(); return drain(true); },
-  };
 };
 
 /** The one tool address. An agent's configuration names this and nothing else. */
@@ -611,7 +545,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createRefusalWatch>, rewrite?: ReturnType<typeof createOllamaNamespaceRewriter>): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ReturnType<typeof createOllamaAdditionalToolsStreamRewriter>): Promise<number | undefined> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -715,7 +649,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
           answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
-        } catch (mcpFailure) {
+        } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
           // internal error and can safely decide whether to retry.
@@ -794,8 +728,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
             return;
           }
           if (asked.stream === true) {
-            const watch = createRefusalWatch();
-            const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaNamespaceRewriter(asked) : undefined;
+            const watch = createModelStreamRefusalWatch();
+            const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
             const relayed = await relayAnswer(response, call, token, stop, watch, rewrite);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
