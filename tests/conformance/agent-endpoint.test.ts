@@ -342,10 +342,10 @@ describe("the endpoint an agent talks to", () => {
     expect(body.body).toContain("event: response.completed");
   });
 
-  it("does not count an in-band refusal from a buffered OpenCode compatibility stream", async () => {
+  it("does not count a CRLF-framed refusal from a buffered OpenCode compatibility stream", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.end('event: error\ndata: {"type":"error","error":{"message":"refused"}}\n\ndata: [DONE]\n\n');
+      response.end('event: error\r\ndata: {"error":{"message":"refused"}}\r\n\r\ndata: [DONE]\r\n\r\n');
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin, Date.now, undefined, "opencode");
