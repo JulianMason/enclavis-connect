@@ -8,7 +8,7 @@ import { createLocalPackages } from "../../packages/connect/src/packages/local-o
 import { normalizeSkillDirectory } from "../../packages/connect/src/packages/skill-normalizer.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
-import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, isSealedPackageAuthorization, type PackageProjectionEffectV1, type SealedPackageAuthorizationV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
 import { findPackageInstallation, findPackageRevision, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageInstallation, stagePackageProjectionReceipt, upsertPackageProjectionIntent } from "../../packages/connect/src/internal/persistence/package-store.js";
@@ -184,6 +184,16 @@ describe("C2 Package and native projection foundation", () => {
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" })).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" })).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, supported: false })).toBeUndefined();
+  });
+
+  it("claims OpenCode 1.14.50's global Skills leaf under its config home", () => {
+    const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: "/tmp/opencode/opencode.jsonc", supported: true };
+    const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/opencode");
+    expect(leaf?.discoveryRoot).toBe("/tmp/opencode/skills");
+    expect(leaf?.reload).toBe("new_process");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/opencode/skills/skill-portable/SKILL.md");
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.49" }, "/tmp/opencode")).toBeUndefined();
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.51" }, "/tmp/opencode")).toBeUndefined();
   });
 
   it("projects a Pi Skill under the attached agent directory, without .agents fallback", async () => {

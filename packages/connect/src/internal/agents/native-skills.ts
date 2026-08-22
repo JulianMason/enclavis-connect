@@ -96,3 +96,28 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1): Nat
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };
+
+/**
+ * OpenCode 1.14.50's global loader scans `~/.config/opencode/skills/<name>/SKILL.md`.
+ * Config is loaded at process start, so a fresh OpenCode process is the reload
+ * boundary. The leaf is exact-version until another installed version gets its
+ * own discovery canary.
+ */
+export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
+  if (installation.agentId !== "opencode" || installation.binaryVersion !== "1.14.50" || !installation.supported) return undefined;
+  const discoveryRoot = join(home, "skills");
+  const safe = (value: string): string => {
+    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
+    return value;
+  };
+  return Object.freeze({
+    schema: "NativeSkillsLeafV1" as const,
+    agentId: "opencode" as const,
+    binaryVersion: "1.14.50",
+    discoveryRoot,
+    reload: "new_process" as const,
+    invocation: "agent_prompt" as const,
+    supportsManagedDirectory: true as const,
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
+  });
+};
