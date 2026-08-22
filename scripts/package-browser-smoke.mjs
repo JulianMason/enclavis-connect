@@ -130,6 +130,13 @@ try {
   for (const [agentId, rootPath] of Object.entries(nativeSkillRoots)) {
     if (!existsSync(join(rootPath, "SKILL.md")) || !existsSync(join(rootPath, ".enclavis-connect-ownership.json"))) throw new Error(`${agentId} did not receive the one immutable native Skill projection`);
   }
+  await terminateOwnedChild(daemon, { label: "C2 browser daemon", gracefulMs: 1_000, hardMs: 1_000 });
+  daemon = startDaemon();
+  await waitForSocket();
+  const restartedStatus = await requestUnix("/v1/control/status", "GET");
+  if (restartedStatus.product.packages.packages.some((entry) => entry.packageId === "browser.external" && entry.lifecycleState === "recovery_required")) {
+    throw new Error("Package activation became recovery_required after daemon restart");
+  }
   const claudePluginRoot = join(home, ".claude", "skills", "extension-agent-reviewer");
   const claudePluginManifest = join(claudePluginRoot, ".claude-plugin", "plugin.json");
   const claudeAgentFile = join(claudePluginRoot, "agents", "reviewer.md");

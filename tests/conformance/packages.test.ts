@@ -54,6 +54,10 @@ describe("C2 Package and native projection foundation", () => {
     expect(applied.status).toBe("applied");
     expect(statSync(join(root, "codex", "skills", "skill-exec", "helper.sh")).mode & 0o111).not.toBe(0);
     expect(statSync(join(root, "codex", "skills", "skill-exec", "SKILL.md")).mode & 0o111).toBe(0);
+    if (applied.status !== "applied" || effect.inspect === undefined) throw new Error("expected an inspectable applied projection");
+    const receipt = listPackageProjectionReceipts(owner.database, applied.installationId)[0];
+    if (receipt === undefined) throw new Error("expected a durable projection receipt");
+    expect(await effect.inspect(reapplied.manifest, receipt)).toMatchObject({ state: "settled_exact" });
   });
 
   it("imports a Claude plugin through Packages, exposes refusals, and projects only its Skill", async () => {

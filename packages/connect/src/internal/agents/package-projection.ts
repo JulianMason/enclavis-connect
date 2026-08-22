@@ -312,8 +312,11 @@ export interface PackageProjectionEffectV1 {
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
 }
 
+const comparePaths = (left: { readonly path: string }, right: { readonly path: string }): number => left.path < right.path ? -1 : left.path > right.path ? 1 : 0;
 const digestFiles = (files: readonly { readonly path: string; readonly bytes: Uint8Array; readonly executable: boolean }[]): string =>
-  digest(canonicalJson(files.map((file) => ({ path: file.path, sha256: digest(file.bytes), executable: file.executable }))) ?? "");
+  digest(canonicalJson([...files]
+    .sort(comparePaths)
+    .map((file) => ({ path: file.path, sha256: digest(file.bytes), executable: file.executable }))) ?? "");
 const contributionForLeaf = (manifest: PackageManifestV1, leaf: NativeSkillsLeafV1): PackageSkillContributionV1 | PackageEngineExtensionContributionV1 => {
   const contribution = manifest.contributions.find((entry) => entry.kind === leaf.contributionKind);
   if (contribution === undefined || contribution.kind !== leaf.contributionKind) throw new Error("Package contribution does not match native projection leaf");
@@ -355,7 +358,7 @@ const readTree = (root: string): readonly { readonly path: string; readonly byte
     for (const child of readdirSync(current)) visit(join(current, child));
   };
   visit(root);
-  return files.sort((a, b) => a.path.localeCompare(b.path));
+  return files.sort(comparePaths);
 };
 
 /**
@@ -399,7 +402,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const preimageState = before.length === 0 ? "absent" : "present" as const;
       const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
       const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState, desiredDigest: afterDigest, rollbackReference: rollback.reference, rollbackArtifact: rollback, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
-      const projectedFiles = rollbackArtifact !== undefined ? [...files].sort((a, b) => a.path.localeCompare(b.path)) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent), executable: false }].sort((a, b) => a.path.localeCompare(b.path));
+      const projectedFiles = rollbackArtifact !== undefined ? [...files].sort(comparePaths) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent), executable: false }].sort(comparePaths);
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
