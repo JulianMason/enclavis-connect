@@ -300,15 +300,28 @@ const packageRecipePanel = () => {
   const message = document.querySelector("#package-recipe-message");
   const approve = document.querySelector("#package-recipe-approve");
   const cancel = document.querySelector("#package-recipe-cancel");
-  if (!select || !review || !planBox || !changes || !message || !approve || !cancel || host.preparePackageRecipe === undefined) return;
+  const credentialKind = document.querySelector("#package-recipe-credential-kind");
+  const apiKeyField = document.querySelector("#package-recipe-api-key-field");
+  const oauthFields = document.querySelector("#package-recipe-oauth-fields");
+  if (!select || !review || !planBox || !changes || !message || !approve || !cancel || !credentialKind || !apiKeyField || !oauthFields || host.preparePackageRecipe === undefined) return;
   let pending;
   const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
+  const credential = () => {
+    const kind = value("#package-recipe-credential-kind");
+    if (kind === "api_key") {
+      const key = value("#package-recipe-key");
+      return key ? { kind: "api_key", value: key } : { kind: "none" };
+    }
+    if (kind !== "oauth") return { kind: "none" };
+    return { kind: "oauth", provider: value("#package-recipe-oauth-provider").trim(), authorizationEndpoint: value("#package-recipe-oauth-authorization-endpoint").trim(), tokenEndpoint: value("#package-recipe-oauth-token-endpoint").trim(), clientId: value("#package-recipe-oauth-client-id").trim(), scopes: value("#package-recipe-oauth-scopes").split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean), ...(() => { const audience = value("#package-recipe-oauth-delivery-audience").trim(); return audience ? { deliveryAudience: audience } : {}; })() };
+  };
+  credentialKind.addEventListener("change", () => { apiKeyField.hidden = value("#package-recipe-credential-kind") !== "api_key"; oauthFields.hidden = value("#package-recipe-credential-kind") !== "oauth"; });
   review.addEventListener("click", () => {
     if (!select.value) { message.textContent = "Choose an enabled Package recipe first."; return; }
     let reference;
     try { reference = JSON.parse(select.value); } catch { message.textContent = "That Package recipe selection is invalid."; return; }
     message.textContent = "Preparing the separate Connection change…";
-    void host.preparePackageRecipe({ ...reference, credential: { kind: "none" } }).then((plan) => {
+    void host.preparePackageRecipe({ ...reference, credential: credential() }).then((plan) => {
       if (plan.status !== "ready") { message.textContent = "Connections refused that Package recipe."; return; }
       pending = { planId: plan.planId, planDigest: plan.planDigest };
       changes.replaceChildren(...(plan.changeSummary?.redactedChanges ?? ["Connect the installed Package recipe"] ).map((text) => Object.assign(document.createElement("li"), { textContent: text })));

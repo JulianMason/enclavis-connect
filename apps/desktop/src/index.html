@@ -80,6 +80,9 @@
         </form>
         <div class="package-recipe-connection">
           <label>Installed MCP recipe<select id="package-recipe"><option value="">Choose an enabled Package recipe</option></select></label>
+          <label>Recipe credential<select id="package-recipe-credential-kind"><option value="none">No credential</option><option value="api_key">API key</option><option value="oauth">OAuth</option></select></label>
+          <label id="package-recipe-api-key-field">API key<input id="package-recipe-key" type="password" autocomplete="off"></label>
+          <fieldset id="package-recipe-oauth-fields" hidden=""><legend>OAuth details</legend><label>Provider<input id="package-recipe-oauth-provider" type="text"></label><label>Authorization endpoint<input id="package-recipe-oauth-authorization-endpoint" type="url"></label><label>Token endpoint<input id="package-recipe-oauth-token-endpoint" type="url"></label><label>Client ID<input id="package-recipe-oauth-client-id" type="text"></label><label>Scopes<input id="package-recipe-oauth-scopes" type="text"></label><label>Delivery audience<input id="package-recipe-oauth-delivery-audience" type="url"></label></fieldset>
           <button id="package-recipe-review" type="button">Review Connection</button>
           <div id="package-recipe-plan" class="plan" hidden=""><p class="plan-title">Connections will make this change.</p><ul id="package-recipe-plan-changes"></ul><div class="plan-actions"><button id="package-recipe-approve" type="button" class="primary">Approve</button><button id="package-recipe-cancel" type="button">Cancel</button></div></div>
           <p id="package-recipe-message" class="hint" role="status"></p>
