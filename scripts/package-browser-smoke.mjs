@@ -3,8 +3,8 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, chmodSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawn, execFileSync } from "node:child_process";
-import { requestText, terminateOwnedChild } from "./bounded-io.mjs";
+import { execFileSync } from "node:child_process";
+import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve, wait } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -29,7 +29,7 @@ writeFileSync(join(skill, "SKILL.md"), "# Browser package proof\n");
 writeFileSync(join(skill, "helper.sh"), "#!/bin/sh\necho SHOULD_NOT_RUN > \\\"$ENCLAVIS_TEST_HELPER_MARKER\\\"\n");
 chmodSync(join(skill, "helper.sh"), 0o755);
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
-const daemon = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+const daemon = spawnOwnedChild(process.execPath, [join(root, "apps/daemon/dist/main.js")], { label: "C2 browser daemon", cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 const requestUnix = async (path, method, value) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
   const response = await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
@@ -41,6 +41,9 @@ const waitForUi = async (evaluate, predicate, label, attempts = 60) => { for (le
 const modelServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const requestBody = body.length === 0 ? {} : JSON.parse(body); if (request.url?.endsWith("/models")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] })); } else if (request.url?.endsWith("/responses")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], output_text: "ok" })); } else if (request.url?.includes("/chat/completions")) { if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`data: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }], model: "browser-test-model" })}\n\ndata: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], model: "browser-test-model" })}\n\ndata: [DONE]\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], model: "browser-test-model" })); } } else if (request.url?.endsWith("/messages")) { const message = { id: "browser-proof-anthropic", type: "message", role: "assistant", model: "browser-test-model", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }; if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message })}\n\nevent: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\nevent: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\nevent: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\nevent: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify(message)); } } else { response.statusCode = 404; response.end(JSON.stringify({ error: { message: "not found" } })); } }); });
 const mcpCalls = [];
 const modelRequestMetadata = [];
+const modelSockets = new Set();
+const mcpSockets = new Set();
+modelServer.on("connection", (socket) => { modelSockets.add(socket); socket.once("close", () => modelSockets.delete(socket)); });
 modelServer.on("request", (request) => {
   let body = "";
   request.on("data", (chunk) => { body += chunk; });
@@ -52,8 +55,15 @@ modelServer.on("request", (request) => {
   });
 });
 const mcpServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const value = body.length === 0 ? {} : JSON.parse(body); if (value.method) mcpCalls.push(value.method); response.setHeader("content-type", "application/json"); response.setHeader("mcp-session-id", "browser-proof-session"); if (value.id === undefined) { response.statusCode = 202; response.end(); return; } const result = value.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Browser MCP", version: "1" } } : value.method === "tools/list" ? { tools: [{ name: "ping", title: "Ping", description: "Browser proof", inputSchema: { type: "object", properties: {} } }] } : { content: [{ type: "text", text: "pong" }], isError: false }; response.end(JSON.stringify({ jsonrpc: "2.0", id: value.id, result })); }); });
+ mcpServer.on("connection", (socket) => { mcpSockets.add(socket); socket.once("close", () => mcpSockets.delete(socket)); });
 const postModel = async (port) => { const plan = await requestUnix("/v1/control/connections/prepare", "POST", { kind: "add_model", provider: "opencode", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" }); return requestUnix("/v1/control/connections/apply", "POST", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }); };
 const proof = { schema: "C2BrowserPackageImplementationProofV1", status: "pass", c2_live_claim: false, journey: {} };
+const closeOwnedServer = async (server, sockets) => {
+  for (const socket of sockets) socket.destroy();
+  server.closeAllConnections?.();
+  server.closeIdleConnections?.();
+  if (server.listening) { server.unref(); await Promise.race([new Promise((resolve) => server.close(() => resolve())), wait(2_000)]); }
+};
 let observer;
 try {
   await waitForSocket();
@@ -118,8 +128,8 @@ try {
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {
   if (observer) await observer.close().catch(() => undefined);
-  modelServer.close();
-  mcpServer.close();
+  await closeOwnedServer(modelServer, modelSockets);
+  await closeOwnedServer(mcpServer, mcpSockets);
   await terminateOwnedChild(daemon, { label: "C2 browser daemon", gracefulMs: 1_000, hardMs: 1_000 }).catch(() => undefined);
   rmSync(staging, { recursive: true, force: true });
 }
