@@ -779,10 +779,7 @@ mod tests {
             let source = std::fs::read(source_root.join(name)).expect("UI source asset must be readable");
             let embedded = context.assets().get(&AssetKey::from(name)).expect("UI asset must be embedded");
             let embedded = embedded.as_ref();
-            // Tauri's required CSP pass relocates only whitespace at the end
-            // of index.html, just before the closing document tag. That is not
-            // product content; compare the exact bytes for every other asset
-            // and the HTML body after removing that generator-only trailer.
+            // Tauri's CSP pass relocates terminal index.html whitespace; all product bytes still compare exactly.
             let canonical = |bytes: &[u8]| -> Vec<u8> {
                 if name != "index.html" { return bytes.to_vec(); }
                 let close = b"</body></html>";

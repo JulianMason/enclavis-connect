@@ -12,6 +12,10 @@ const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-package-"));
 const data = join(staging, "data"); mkdirSync(data, { recursive: true });
 const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock"), ENCLAVIS_CONNECT_SIDECAR: sidecar };
 const daemon = spawn(sidecar, [], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+let daemonError = "";
+daemon.stderr.setEncoding("utf8"); daemon.stderr.on("data", (chunk) => { daemonError += chunk; });
+let daemonOutput = ""; let daemonExit;
+daemon.stdout.setEncoding("utf8"); daemon.stdout.on("data", (chunk) => { daemonOutput += chunk; }); daemon.once("exit", (code, signal) => { daemonExit = { code, signal }; });
 try {
   execFileSync("npm", ["install", "--ignore-scripts", "--prefix", staging, npm], { cwd: root, env, stdio: "pipe" });
   const entries = execFileSync("tar", ["-tzf", npm], { encoding: "utf8" }).split("\n").filter(Boolean);
@@ -23,8 +27,8 @@ try {
   const packageRoot = join(staging, "node_modules/enclavis-connect");
   const probe = `for (const spec of ['enclavis-connect','enclavis-connect/client','enclavis-connect/connections','enclavis-connect/catalogue','enclavis-connect/agent-access']) await import(spec); for (const spec of ['enclavis-connect/daemon','enclavis-connect/internal/composition/compose']) { let rejected=false; try { await import(spec); } catch { rejected=true; } if (!rejected) throw new Error(spec+' unexpectedly resolved'); }`;
   execFileSync(process.execPath, ["--input-type=module", "-e", probe], { cwd: staging, env, stdio: "pipe" });
-  let output = ""; const cli = join(staging, "node_modules/.bin/enclavis-connect");
-  for (let attempt = 0; attempt < 30; attempt++) { try { output = execFileSync(cli, ["status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
-  if (!output.includes('"schema": "ControlStatusV1"')) throw new Error("installed .bin/enclavis-connect did not reach the packaged daemon");
+  let output = ""; let lastError = ""; const cli = join(staging, "node_modules/.bin/enclavis-connect");
+  for (let attempt = 0; attempt < 100; attempt++) { try { output = execFileSync(cli, ["status"], { cwd: staging, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); break; } catch (error) { lastError = error instanceof Error ? `${error.message}; ${String(error.stderr ?? "")}` : String(error); if (daemonExit !== undefined) break; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); } }
+  if (!output.includes('"schema": "ControlStatusV1"')) throw new Error(`installed .bin/enclavis-connect did not reach the packaged daemon: ${lastError}; daemon=${daemonError.slice(-4_096)}; stdout=${daemonOutput.slice(-1_024)}; exit=${JSON.stringify(daemonExit)}`);
   console.log(JSON.stringify({ status: "installed-package-export-and-cli-pass", package: packageRoot, cli: output.trim() }));
 } finally { daemon.kill("SIGTERM"); rmSync(staging, { recursive: true, force: true }); }
