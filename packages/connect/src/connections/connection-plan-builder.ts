@@ -1,0 +1,83 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import { normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { findModelConnectionByEndpoint, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
+import { type ProtocolRegistry } from "../internal/protocols/registry.js";
+import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
+
+const maximumEndpointLength = 2048;
+const maximumProviderLength = 64;
+const maximumLabelLength = 128;
+
+export type PlannedChange =
+  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
+  | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
+
+type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "disconnect" }>;
+type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" };
+
+/** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
+const normalizedAddress = (endpoint: string): string | undefined => {
+  if (endpoint.length === 0 || endpoint.length > maximumEndpointLength) return undefined;
+  let parsed: URL;
+  try { parsed = new URL(endpoint); } catch { return undefined; }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
+  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1";
+  if (parsed.protocol === "http:" && !loopback) return undefined;
+  if (parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined;
+  const normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
+  return normalized.length === 0 || normalized.length > maximumEndpointLength ? undefined : normalized;
+};
+
+const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
+const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
+  secret !== undefined && secret.length > 0 && fields.some((field) => field.includes(secret) || decoded(field).includes(secret));
+const hostOf = (address: string): string | undefined => { try { return new URL(address).host; } catch { return undefined; } };
+const defaultModelLabel = (provider: string, endpoint: string): string => (hostOf(endpoint) === undefined ? provider : `${provider} at ${hostOf(endpoint)}`).slice(0, maximumLabelLength);
+const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
+
+/** Builds a redacted, authority-bound change; lifecycle ownership stays local-owner. */
+export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret }: {
+  readonly database: DatabaseSync;
+  readonly protocolRegistry: ProtocolRegistry;
+  readonly state: AuthorityState;
+  readonly command: PlannedCommand;
+  readonly secret: string | undefined;
+}): PlannedOutcome => {
+  if (command.kind === "disconnect") {
+    const model = state.models.find((row) => row.connectionId === command.connectionId);
+    const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
+    const draft: DisconnectDraft | undefined = model !== undefined ? { kind: "model", row: model } : source !== undefined ? { kind: "tool_source", row: source } : undefined;
+    if (draft === undefined) return { reason: "invalid_command" };
+    const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
+    return {
+      change: { kind: "disconnect", draft }, command: { kind: "disconnect", connectionId: command.connectionId },
+      changes: draft.kind === "model" ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your agents stop seeing the models it serves"] : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your agents stop seeing the tools it offers"],
+    };
+  }
+  if (command.kind === "add_model") {
+    const provider = command.provider.trim();
+    const endpoint = normalizedAddress(command.endpoint.trim());
+    if (provider.length === 0 || provider.length > maximumProviderLength || endpoint === undefined) return { reason: "invalid_command" };
+    const label = (command.label ?? defaultModelLabel(provider, endpoint)).trim();
+    if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [provider, endpoint, label, command.endpoint]) || command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined) return { reason: "invalid_command" };
+    if (findModelConnectionByEndpoint(database, endpoint) !== undefined || listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
+    return {
+      change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
+      command: { kind: "add_model", provider, endpoint, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
+      changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", "check the endpoint answers before saving anything"],
+    };
+  }
+  if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
+  const source = normalizedAddress(command.source.trim());
+  if (source === undefined) return { reason: "invalid_command" };
+  const label = (command.label ?? defaultSourceLabel(source)).trim();
+  if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
+  const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
+  if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined)) return { reason: "invalid_command" };
+  return {
+    change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
+    command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }) } : { kind: command.credential.kind } },
+    changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
+  };
+};

@@ -5,7 +5,6 @@ import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { Connections } from "./index.js";
 import type {
   ConnectionCommandV1,
-  ConnectionCredentialInputV1,
   ConnectionPlanV1,
   ConnectionQueryV1,
   ConnectionResultV1,
@@ -16,12 +15,11 @@ import type {
 } from "../contracts/types.js";
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
-import { isOAuthAccountLabel, normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import {
   clearModelConnectionCredential,
   deleteStagedModelConnection,
-  findModelConnectionByEndpoint,
   findModelConnectionByPlan,
   listStagedModelConnections,
   listUnpurgedModelConnections,
@@ -57,6 +55,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
+import { buildConnectionPlan, type PlannedChange } from "./connection-plan-builder.js";
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 /**
  * The credential material a row is entitled to remove.
@@ -79,9 +78,6 @@ const planTimeToLiveMs = 5 * 60 * 1000;
 const oauthPlanTimeToLiveMs = 10 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
-const maximumEndpointLength = 2048;
-const maximumProviderLength = 64;
-const maximumLabelLength = 128;
 /**
  * Elapsed time that no clock change can move.
  *
@@ -129,9 +125,6 @@ interface PendingPlan {
  * and the digest binding, and nothing else, so what each one carries is stated
  * apart rather than as optional fields on one record.
  */
-type PlannedChange =
-  | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
-  | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
 export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
@@ -154,56 +147,8 @@ export interface LocalConnectionsOptions {
   readonly newId?: () => string;
 }
 
-/** The commands this milestone answers. Every other one is a later artifact. */
-type PlannedCommandV1 = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "disconnect" }>;
-
 const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
-
-/**
- * What Connect will store, derived from what the owner typed.
- *
- * Only the origin and path survive. A query string or fragment is refused
- * rather than trimmed, because a provider key pasted into the URL would
- * otherwise land in the plan, in the change summary and in SQLite, where the
- * credential store is the only place credential material may live.
- */
-const normalizedAddress = (endpoint: string): string | undefined => {
-  if (endpoint.length === 0 || endpoint.length > maximumEndpointLength) return undefined;
-  let parsed: URL;
-  try { parsed = new URL(endpoint); } catch { return undefined; }
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return undefined;
-  // Plain HTTP is accepted only for a loopback endpoint, where the credential
-  // never leaves the machine. Anything else must be encrypted in transit.
-  const loopback = parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "[::1]" || parsed.hostname === "::1";
-  if (parsed.protocol === "http:" && !loopback) return undefined;
-  if (parsed.username !== "" || parsed.password !== "") return undefined;
-  if (parsed.search !== "" || parsed.hash !== "") return undefined;
-  const normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
-  return normalized.length === 0 || normalized.length > maximumEndpointLength ? undefined : normalized;
-};
-
-const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
-
-/**
- * Whether the owner typed their key into a field that is not the key field.
- *
- * A key pasted into the name, the provider or the path of an endpoint would be
- * written to SQLite and shown back on screen. The credential store is the only
- * place that material may live, so the whole change is refused rather than
- * quietly cleaned up.
- */
-const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
-  secret !== undefined && secret.length > 0 && fields.some((field) => field.includes(secret) || decoded(field).includes(secret));
-
-const hostOf = (address: string): string | undefined => { try { return new URL(address).host; } catch { return undefined; } };
-
-const defaultModelLabel = (provider: string, endpoint: string): string => {
-  const host = hostOf(endpoint);
-  return (host === undefined ? provider : `${provider} at ${host}`).slice(0, maximumLabelLength);
-};
-
-const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
 
 const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? EMPTY_CONNECTIONS : (() => {
   const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models: state.models.map(modelSummary), toolSources: state.toolSources.map(toolSourceSummary), generation: authorityRevision(state) };
@@ -458,77 +403,6 @@ export const createLocalConnections = ({
    * Nothing here writes. It either returns a draft, its redacted command and
    * the lines the owner is shown, or the one reason the change was refused.
    */
-  const planned = (command: PlannedCommandV1, secret: string | undefined): { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" } => {
-    if (command.kind === "disconnect") {
-      // Only a live connection can be ended. An identifier that names nothing,
-      // or names a connection the owner already ended, is not a change Connect
-      // can make, and saying so is more use than a plan that cannot be applied.
-      const state = currentState();
-      const model = state.models.find((row) => row.connectionId === command.connectionId);
-      const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
-      const draft: DisconnectDraft | undefined = model !== undefined
-        ? { kind: "model", row: model }
-        : source !== undefined ? { kind: "tool_source", row: source } : undefined;
-      if (draft === undefined) return { reason: "invalid_command" };
-      const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
-      return {
-        change: { kind: "disconnect", draft },
-        command: { kind: "disconnect", connectionId: command.connectionId },
-        changes: draft.kind === "model"
-          ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your agents stop seeing the models it serves"]
-          : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your agents stop seeing the tools it offers"],
-      };
-    }
-    if (command.kind === "add_model") {
-      const provider = command.provider.trim();
-      const endpoint = normalizedAddress(command.endpoint.trim());
-      if (provider.length === 0 || provider.length > maximumProviderLength) return { reason: "invalid_command" };
-      if (endpoint === undefined) return { reason: "invalid_command" };
-      const label = (command.label ?? defaultModelLabel(provider, endpoint)).trim();
-      if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
-      if (carriesSecret(secret, [provider, endpoint, label, command.endpoint]) || (command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined)) return { reason: "invalid_command" };
-      if (findModelConnectionByEndpoint(database, endpoint) !== undefined) return { reason: "conflict" };
-      // An unfinished write still holds the one endpoint. Saying so now is
-      // truthful; a ready plan that cannot be applied is not.
-      if (listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
-      return {
-        change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
-        command: { kind: "add_model", provider, endpoint, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
-        changes: [
-          `add model connection ${label}`,
-          `provider ${provider}`,
-          `endpoint ${endpoint}`,
-          command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored",
-          "check the endpoint answers before saving anything",
-        ],
-      };
-    }
-    // A protocol becomes eligible only when an injected adapter can normalize
-    // it completely. The connection owner—not the adapter—still owns the
-    // plan, OS credential lease, persistence and publication.
-    if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
-    const source = normalizedAddress(command.source.trim());
-    if (source === undefined) return { reason: "invalid_command" };
-    const label = (command.label ?? defaultSourceLabel(source)).trim();
-    if (label.length === 0 || label.length > maximumLabelLength) return { reason: "invalid_command" };
-    if (carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
-    const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
-    if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined)) return { reason: "invalid_command" };
-    // A source URL is configuration, not identity. Different owner grants may
-    // deliberately point at one source, so only a plan/connection id is unique.
-    return {
-      change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
-      command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }) } : { kind: command.credential.kind } },
-      changes: [
-        `add tool source ${label}`,
-        `address ${source}`,
-        command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored",
-        ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]),
-        "read the list of tools the source offers before saving anything",
-      ],
-    };
-  };
-
   /**
    * Creates a connection, in the owner's order.
    *
@@ -717,7 +591,7 @@ export const createLocalConnections = ({
       if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
       const secret = credential.kind === "api_key" ? credential.value : undefined;
 
-      const outcome = planned(command, secret);
+      const outcome = buildConnectionPlan({ database, protocolRegistry, state: currentState(), command, secret });
       if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
 
       const state = currentState();
