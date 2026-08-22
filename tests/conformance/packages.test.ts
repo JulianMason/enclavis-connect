@@ -10,7 +10,7 @@ import { createOwnerConfirmation } from "../../packages/connect/src/contracts/va
 import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
 import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, type PackageProjectionEffectV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
-import { findPackageInstallation, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../../packages/connect/src/internal/persistence/package-store.js";
+import { findPackageInstallation, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageInstallation, stagePackageProjectionReceipt, upsertPackageProjectionIntent } from "../../packages/connect/src/internal/persistence/package-store.js";
 import { createProjectionOnlyAgentAccess, createUnavailableAgentAccess } from "./support/package-agent-access.js";
 
 const cleanup: Array<() => void> = [];
@@ -222,6 +222,39 @@ describe("C2 Package and native projection foundation", () => {
     expect(findPackageInstallation(owner.database, result.installationId)?.generation).toBe(1);
     expect(listPackageProjectionReceipts(owner.database, result.installationId)[0]?.status).toBe("rolled_back");
     expect(() => readFileSync(join(root, "codex", "skills", "skill-recover-rollback", "SKILL.md"))).toThrow();
+  });
+
+  it("persists exact present preimage bytes and restores them after a restart", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-preimage-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const source = join(root, "source"); mkdirSync(source); writeFileSync(join(source, "SKILL.md"), "# Original\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); let ownerClosed = false; cleanup.push(() => { if (!ownerClosed) owner.close(); });
+    const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
+    const effect = createCodexPackageProjectionEffect({ installation, home: join(root, "codex"), attachmentGeneration: 1 });
+    const manifest = normalizeSkillDirectory({ rootPath: source, locator: "file:///preimage", packageId: "preimage.example", license: "MIT" });
+    const first = await effect.prepare(manifest, "install-preimage", 1);
+    await effect.apply(first);
+    const before = await effect.prepare(manifest, "install-preimage", 2);
+    if (before.intent === undefined) throw new Error("expected durable rollback intent");
+    const installationRow = findPackageInstallation(owner.database, "missing");
+    expect(installationRow).toBeUndefined();
+    // Store the exact artifact in the existing Package intent store, then
+    // reopen that store to model the crash/restart boundary.
+    const dbPath = join(root, "connect.sqlite");
+    stagePackageInstallation(owner.database, { installationId: "install-preimage", packageId: manifest.packageId, revision: manifest.revision, generation: 1, desiredState: "enabled" }, "2026-08-22T12:00:00.000Z");
+    const rollbackIntent = { installationId: "install-preimage", packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: 1, targetId: "codex", contributionId: manifest.contributions[0]?.contributionId ?? "skill:preimage", ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: "present" as const, expectedDigest: before.receipt.afterDigest, inspectionState: "settled_exact" as const, ...before.intent };
+    upsertPackageProjectionIntent(owner.database, rollbackIntent, "2026-08-22T12:00:00.000Z");
+    const storedReference = before.intent.rollbackArtifact.reference;
+    const storedBytes = before.intent.rollbackArtifact.files.map((file) => file.bytesBase64);
+    owner.close(); ownerClosed = true;
+    const restarted = openOwnerDatabase(dbPath);
+    const stored = listPackageProjectionIntents(restarted.database, "install-preimage")[0];
+    expect(stored?.rollbackArtifact.reference).toBe(storedReference);
+    expect(stored?.rollbackArtifact.files.map((file) => file.bytesBase64)).toEqual(storedBytes);
+    restarted.close();
+    const restoredPlan = await effect.prepare(manifest, "install-preimage", 1, undefined, stored?.rollbackArtifact);
+    const restored = await effect.apply(restoredPlan);
+    expect(restored.status).toBe("applied");
+    expect(readFileSync(join(before.targetRoot, "SKILL.md"), "utf8")).toBe("# Original\n");
   });
 
   it("refuses approval when the reviewed Skill source changes", async () => {

@@ -474,8 +474,8 @@ export const createLocalAgentAccess = ({
         return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
       }
       const prepared = command.desiredState === "disabled"
-        ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles)
-        : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles);
+        ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact)
+        : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact);
       if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
       const receipt = prepared.receipt;
       if (command.intentDigest !== undefined && command.intentDigest !== digest(JSON.stringify({ packageId: receipt.packageId, packageRevision: receipt.packageRevision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, beforeDigest: receipt.beforeDigest, afterDigest: receipt.afterDigest, rollbackDigest: receipt.rollbackDigest }))) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });

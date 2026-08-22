@@ -35,6 +35,8 @@ export interface SealedPackageProjectionCommandV1 {
   readonly bytes?: string;
   readonly expectedNativeSourceDigest?: string;
   readonly intentDigest?: string;
+  /** Durable preimage supplied only for same-generation rollback recovery. */
+  readonly rollbackArtifact?: ProjectionRollbackArtifactV1;
   readonly receipt?: PackageProjectionReceiptV1;
   readonly desiredState: PackageDesiredStateV1;
 }
@@ -62,7 +64,16 @@ export interface ProjectionIntentV1 {
   readonly preimageState: "absent" | "present";
   readonly desiredDigest: string;
   readonly rollbackReference: string;
+  readonly rollbackArtifact: ProjectionRollbackArtifactV1;
   readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
+}
+
+/** Immutable bytes captured before a native projection is changed. */
+export interface ProjectionRollbackArtifactV1 {
+  readonly schema: "ProjectionRollbackArtifactV1";
+  readonly reference: string;
+  readonly state: "absent" | "present";
+  readonly files: readonly { readonly path: string; readonly bytesBase64: string; readonly sha256: string; readonly size: number }[];
 }
 
 export interface ReadySealedPackageProjectionPlanV1 {
@@ -240,7 +251,7 @@ const markerIntent = (root: string): ProjectionIntentV1 | undefined => {
     const rollbackReference = markerText(parsed?.rollbackReference);
     const consumerAttachmentGenerations = markerConsumers(parsed?.consumerAttachmentGenerations);
     if (parsed?.schema !== "ProjectionIntentV1" || effectIdentity === undefined || canonicalTarget === undefined || preimageDigest === undefined || (preimageState !== "absent" && preimageState !== "present") || desiredDigest === undefined || rollbackReference === undefined || consumerAttachmentGenerations === undefined) return undefined;
-    return { schema: parsed.schema, effectIdentity, canonicalTarget, preimageDigest, preimageState, desiredDigest, rollbackReference, consumerAttachmentGenerations };
+    return { schema: parsed.schema, effectIdentity, canonicalTarget, preimageDigest, preimageState, desiredDigest, rollbackReference, rollbackArtifact: { schema: "ProjectionRollbackArtifactV1", reference: rollbackReference, state: preimageState, files: [] }, consumerAttachmentGenerations };
   } catch { return undefined; }
 };
 
@@ -271,7 +282,7 @@ export const packageReceiptDigest = (receipt: Omit<PackageProjectionReceiptV1, "
 
 export interface PreparedPackageProjectionV1 {
   /** Legacy effects omit this and therefore mean an install. */
-  readonly operation?: "install" | "remove";
+  readonly operation?: "install" | "remove" | "restore";
   readonly receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
   readonly files: readonly { readonly path: string; readonly bytes: Buffer }[];
   readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer }[];
@@ -293,8 +304,8 @@ export interface PackageProjectionInspectionV1 {
 }
 
 export interface PackageProjectionEffectV1 {
-  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): Promise<PreparedPackageProjectionV1>;
-  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): Promise<PreparedPackageProjectionV1>;
+  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
+  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
   inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1): Promise<PackageProjectionInspectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
@@ -306,6 +317,23 @@ const skillContribution = (manifest: PackageManifestV1): PackageSkillContributio
   const contribution = manifest.contributions.find((entry): entry is PackageSkillContributionV1 => entry.kind === "skill");
   if (contribution === undefined) throw new Error("Package has no portable Skill contribution");
   return contribution;
+};
+const rollbackArtifactFromFiles = (files: readonly { readonly path: string; readonly bytes: Buffer }[], state: "absent" | "present"): ProjectionRollbackArtifactV1 => {
+  const encoded = files.map((file) => ({ path: file.path, bytesBase64: file.bytes.toString("base64"), sha256: digest(file.bytes), size: file.bytes.byteLength }));
+  const reference = digest(canonicalJson({ state, files: encoded }) ?? "");
+  return Object.freeze({ schema: "ProjectionRollbackArtifactV1" as const, reference, state, files: encoded });
+};
+const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): readonly { readonly path: string; readonly bytes: Buffer }[] => {
+  if (artifact.schema !== "ProjectionRollbackArtifactV1") throw new Error("Package rollback artifact schema is invalid");
+  const files = artifact.files.map((file) => {
+    const bytes = Buffer.from(file.bytesBase64, "base64");
+    if (file.path.length === 0 || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error("Package rollback artifact bytes are invalid");
+    safePath(file.path);
+    return { path: file.path, bytes };
+  });
+  if (artifact.state === "absent" && files.length !== 0) throw new Error("Absent Package rollback artifact contains bytes");
+  if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: artifact.files }) ?? "")) throw new Error("Package rollback artifact reference changed");
+  return files;
 };
 const safePath = (value: string): string => {
   if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
@@ -339,9 +367,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const leaf = options.leaf;
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
   return {
-    prepare: async (manifest, installationId, installationGeneration, snapshotFiles) => {
+    prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
       const contribution = skillContribution(manifest);
-      const files = snapshotFiles === undefined ? contribution.files.map((file) => {
+      const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
@@ -363,12 +391,14 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const existingMarker = markerIntent(targetRoot);
       if (before.length !== 0 && existingMarker === undefined) throw new Error("Codex native Skill projection conflicts with foreign content");
       if (existingMarker !== undefined && existingMarker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId) throw new Error("Codex native Skill projection target conflicts");
-      const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState: before.length === 0 ? "absent" : "present", desiredDigest: afterDigest, rollbackReference: beforeDigest, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
-      const projectedFiles = [...files, { path: ownershipMarkerName, bytes: markerBytes(intent) }].sort((a, b) => a.path.localeCompare(b.path));
-      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: beforeDigest };
-      return { receipt, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
+      const preimageState = before.length === 0 ? "absent" : "present" as const;
+      const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
+      const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState, desiredDigest: afterDigest, rollbackReference: rollback.reference, rollbackArtifact: rollback, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
+      const projectedFiles = rollbackArtifact !== undefined ? [...files].sort((a, b) => a.path.localeCompare(b.path)) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent) }].sort((a, b) => a.path.localeCompare(b.path));
+      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
+      return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
-    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles) => {
+    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact) => {
       const contribution = skillContribution(manifest);
       const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot);
