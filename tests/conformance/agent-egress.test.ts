@@ -25,14 +25,15 @@ import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/ups
 interface Seen { readonly authorization: string }
 interface Upstream { readonly origin: string; readonly port: number; readonly seen: Seen[]; close(): Promise<void> }
 
-const upstream = async (answer: (response: ServerResponse, seen: Seen) => void): Promise<Upstream> => {
+const upstream = async (answer: (response: ServerResponse, seen: Seen, request: import("node:http").IncomingMessage, body: string) => void): Promise<Upstream> => {
   const seen: Seen[] = [];
   const server: Server = createServer((request, response) => {
     void (async () => {
-      for await (const chunk of request) void chunk;
+      let body = "";
+      for await (const chunk of request) body += String(chunk);
       const call: Seen = { authorization: String(request.headers.authorization ?? "") };
       seen.push(call);
-      answer(response, call);
+      answer(response, call, request, body);
     })();
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -96,6 +97,28 @@ const readAll = async (body: ReadableStream<Uint8Array> | null): Promise<{ text:
 };
 
 describe("what Connect refuses to pass on", () => {
+  it("carries a Codex Responses compaction unchanged to the corresponding upstream route", async () => {
+    let observed: { readonly path: string; readonly body: string } | undefined;
+    const server = await upstream((response, _seen, request, body) => {
+      observed = { path: request.url ?? "", body };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ id: "resp_compact", object: "response.compaction", output: [{ type: "compaction", encrypted_content: "opaque" }] }));
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+    const compact = { model: "small", input: [{ type: "message", role: "user", content: "history" }, { type: "compaction_trigger" }], instructions: null };
+
+    const answer = await fetch(`${connect.origin}/v1/responses/compact`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(compact),
+    });
+
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ object: "response.compaction", output: [{ type: "compaction", encrypted_content: "opaque" }] });
+    expect(observed).toEqual({ path: "/v1/responses/compact", body: JSON.stringify(compact) });
+    expect(server.seen).toEqual([{ authorization: `Bearer ${secret}` }]);
+  });
+
   it("withholds a whole answer that carries the owner's key back", async () => {
     const server = await upstream((response, seen) => {
       response.writeHead(200, { "content-type": "application/json" });

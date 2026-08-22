@@ -19,7 +19,7 @@ export type NormalizedModelEventV1 =
 
 const dialectFor = (path: string): ModelDialectV1 | undefined =>
   path === "/v1/chat/completions" ? "openai_chat"
-    : path === "/v1/responses" ? "openai_responses"
+    : path === "/v1/responses" || path === "/v1/responses/compact" ? "openai_responses"
       : path === "/v1/messages" ? "anthropic_messages" : undefined;
 
 /** Name a model call once before it touches a connection or an upstream. */

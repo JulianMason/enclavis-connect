@@ -269,6 +269,7 @@ const upstreamUrl = (endpoint: string, path: string, search: string): string => 
 const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/chat/completions": "/chat/completions",
   "/v1/responses": "/responses",
+  "/v1/responses/compact": "/responses/compact",
   "/v1/messages": "/messages",
   "/v1/messages/count_tokens": "/messages/count_tokens",
 };
@@ -300,8 +301,8 @@ const anthropicDialect = (path: string): boolean => path === "/v1/messages" || p
  */
 const carriedHeaders = ["anthropic-version", "anthropic-beta"] as const;
 
-/** Asking what a message would cost is not a model answering it. */
-const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens";
+/** Counting or compacting context is not a model answer a canary may claim. */
+const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact";
 
 /** One call an agent asked for, as it goes upstream. */
 interface UpstreamCallV1 {
