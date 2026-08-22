@@ -10,6 +10,7 @@ import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
+import { normalizeExternalPackageDescriptor } from "./external-descriptor-normalizer.js";
 import { resolveExecutorDescriptor } from "./executor-directory.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
@@ -25,6 +26,7 @@ const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packag
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
   }
+  if (source.kind === "external_descriptor") return { manifest: normalizeExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license }) };
   return { manifest: normalizeSkillDirectory({ rootPath: source.rootPath, locator: source.locator, packageId: metadata.packageId, label: metadata.label, license: metadata.license }), snapshotRootPath: source.rootPath };
 };
 
