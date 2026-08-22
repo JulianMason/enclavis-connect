@@ -103,6 +103,69 @@ describe("C2 Package and native projection foundation", () => {
     expect(listPackageProjectionReceipts(owner.database, result.installationId)).toEqual([]);
   });
 
+  it("retargets an enabled Package through a certified attachment and retains the old receipt", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-retarget-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Retarget\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
+    const codex = createCodexPackageProjectionEffect({ installation, home: join(root, "codex"), attachmentGeneration: 1 });
+    const claudeInstallation = { ...installation, agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json" };
+    const claudeLeaf = createClaudeNativeSkillsLeaf(claudeInstallation, join(root, "claude"));
+    if (claudeLeaf === undefined) throw new Error("expected grounded Claude leaf");
+    const claude = createNativeSkillsPackageProjectionEffect({ installation: claudeInstallation, home: join(root, "claude"), leaf: claudeLeaf, attachmentGeneration: 3 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex), now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///retarget" }, label: "Retarget", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const first = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "retarget", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (first.status !== "applied") throw new Error("expected installed Package");
+    const retarget = await packages.prepare({ kind: "retarget", packageId: first.packageId, revision: first.revision, targetAttachmentId: "claude-code", targetAttachmentGeneration: 3 });
+    if (retarget.status !== "ready") throw new Error("expected retarget plan");
+    const moved = await packages.apply(retarget.planId, createOwnerConfirmation({ planId: retarget.planId, planDigest: retarget.planDigest, decision: "approve", confirmationContext: "retarget", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+    expect(moved).toMatchObject({ status: "applied", packageId: first.packageId, revision: 1, installationId: first.installationId, lifecycleState: "enabled" });
+    expect(() => readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"))).toThrow();
+    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe("# Retarget\n");
+    expect(listPackageProjectionReceipts(owner.database, first.installationId).map((receipt) => receipt.attachmentId).sort()).toEqual(["claude-code", "codex"]);
+    expect(listPackageProjectionIntents(owner.database, first.installationId).map((intent) => intent.targetId).sort()).toEqual(["claude-code", "codex"]);
+  });
+
+  it("records both retarget sides before native apply so recovery can finish a pre-removal crash", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-retarget-recovery-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Retarget recovery\n");
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const codexInstallation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
+    const claudeInstallation = { ...codexInstallation, agentId: "claude-code", displayName: "Claude Code", binaryPath: "/usr/local/bin/claude", binaryVersion: "2.1.235", configPath: "/tmp/claude/settings.json" };
+    const claudeLeaf = createClaudeNativeSkillsLeaf(claudeInstallation, join(root, "claude"));
+    if (claudeLeaf === undefined) throw new Error("expected grounded Claude leaf");
+    const codex = createCodexPackageProjectionEffect({ installation: codexInstallation, home: join(root, "codex"), attachmentGeneration: 1 });
+    const claude = createNativeSkillsPackageProjectionEffect({ installation: claudeInstallation, home: join(root, "claude"), leaf: claudeLeaf, attachmentGeneration: 3 });
+    const base = createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex);
+    let retargetApplyCount = 0;
+    // SAFETY: this fixture only narrows the private sealed authorization overload;
+    // the public owner confirmation path remains unavailable by construction.
+    const failing = { ...base, apply: (async (planId: string, authorization: SealedPackageAuthorizationV1) => {
+      if (isSealedPackageAuthorization(authorization) && ++retargetApplyCount === 2) throw new Error("crash before old target removal");
+      return base.apply(planId, authorization);
+    }) as AgentAccess["apply"] };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: base, now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///retarget-recovery" }, label: "Retarget recovery", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const first = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "retarget-recovery", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (first.status !== "applied") throw new Error("expected installed Package");
+    const retargeting = createLocalPackages({ database: owner.database, agentAccess: failing, now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await retargeting.prepare({ kind: "retarget", packageId: first.packageId, revision: first.revision, targetAttachmentId: "claude-code", targetAttachmentGeneration: 3 });
+    if (plan.status !== "ready") throw new Error("expected retarget plan");
+    const failed = await retargeting.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "retarget-recovery", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+    expect(failed).toMatchObject({ status: "rejected", reason: "apply_failed" });
+    expect(findPackageInstallation(owner.database, first.installationId)?.lifecycleState).toBe("recovery_required");
+    expect(listPackageProjectionIntents(owner.database, first.installationId).find((intent) => intent.targetId === "codex")?.desiredState).toBe("absent");
+    const recovery = await packages.prepare({ kind: "recover", packageId: first.packageId, revision: first.revision });
+    if (recovery.status !== "ready") throw new Error("expected retarget recovery plan");
+    const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "retarget-recovery", confirmedAt: "2026-08-22T12:00:03.000Z" }));
+    expect(completed).toMatchObject({ status: "applied", lifecycleState: "enabled", installationId: first.installationId });
+    expect(() => readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"))).toThrow();
+    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe("# Retarget recovery\n");
+  });
+
   it("keeps the old revision anchor while an update requires same-generation recovery", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-package-update-recovery-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), "# Original\n");

@@ -4,7 +4,7 @@ import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 interface PackageSourceWire { readonly kind?: string; readonly rootPath?: string; readonly locator?: string }
-interface PackageWireObject { readonly kind?: string; readonly source?: PackageSourceWire; readonly label?: string; readonly license?: string; readonly desiredState?: string; readonly packageId?: string; readonly revision?: number; readonly planId?: string; readonly planDigest?: string; readonly decision?: "approve" | "deny"; readonly recoveryChoice?: "complete_original_generation" | "rollback_original_generation" }
+interface PackageWireObject { readonly kind?: string; readonly source?: PackageSourceWire; readonly label?: string; readonly license?: string; readonly desiredState?: string; readonly packageId?: string; readonly revision?: number; readonly targetAttachmentId?: string; readonly targetAttachmentGeneration?: number; readonly planId?: string; readonly planDigest?: string; readonly decision?: "approve" | "deny"; readonly recoveryChoice?: "complete_original_generation" | "rollback_original_generation" }
 
 type PackageCommandResponse = PackagePlanV1 | PackageResultV1 | { readonly error: string };
 const json = (status: number, value: PackageCommandResponse): CommandResponse => ({ status, body: `${JSON.stringify(value)}\n` });
@@ -30,6 +30,7 @@ export const parsePackageCommand = (value: PackageWireObject | undefined): Packa
     if (value.source === undefined || value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator) || !text(value.packageId) || value.revision === undefined || !Number.isSafeInteger(value.revision) || value.revision < 1 || !text(value.label) || !text(value.license)) return undefined;
     return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "local_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license };
   }
+  if (value.kind === "retarget" && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.targetAttachmentId) && value.targetAttachmentGeneration !== undefined && Number.isSafeInteger(value.targetAttachmentGeneration) && value.targetAttachmentGeneration > 0) return { kind: "retarget", packageId: value.packageId, revision: value.revision, targetAttachmentId: value.targetAttachmentId, targetAttachmentGeneration: value.targetAttachmentGeneration };
   if ((value.kind === "enable" || value.kind === "disable" || value.kind === "uninstall") && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0) return { kind: value.kind, packageId: value.packageId, revision: value.revision };
   if (value.kind === "recover" && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0) return { kind: "recover", packageId: value.packageId, revision: value.revision };
   return undefined;

@@ -69,6 +69,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       if (command.kind === "enable" && installation.lifecycleState === "enabled") return rejected(planId, "conflict");
       if ((command.kind === "disable" || command.kind === "uninstall") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
     const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
@@ -144,7 +145,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
         const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-        const lifecycleState = choice === "rollback_original_generation" ? (updatingGeneration ? installation.desiredState : "disabled") : installation.desiredState;
+        const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
+        const lifecycleState = choice === "rollback_original_generation" ? (updatingGeneration || retargetingGeneration ? installation.desiredState : "disabled") : installation.desiredState;
         if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock());
         else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
@@ -167,7 +169,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const lifecycleCommand = plan.command.kind === "install" ? undefined : plan.command;
     const existing = lifecycleCommand === undefined ? undefined : listPackageInstallations(options.database).find((row) => row.packageId === lifecycleCommand.packageId && row.revision === lifecycleCommand.revision && row.lifecycleState !== "uninstalled");
     if (plan.command.kind === "update" && (existing === undefined || (existing.lifecycleState !== "enabled" && existing.lifecycleState !== "disabled"))) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-    const desiredState = plan.command.kind === "install" ? plan.command.desiredState : plan.command.kind === "update" ? existing!.desiredState : plan.command.kind === "enable" ? "enabled" : "disabled";
+    const desiredState = plan.command.kind === "install" ? plan.command.desiredState : plan.command.kind === "update" || plan.command.kind === "retarget" ? existing!.desiredState : plan.command.kind === "enable" ? "enabled" : "disabled";
     if (lifecycleCommand !== undefined && existing === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
@@ -184,9 +186,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
         stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision);
       } else {
-        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock());
+        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), lifecycleCommand?.kind === "retarget" ? revision : undefined);
       }
-      if (lifecycleCommand?.kind === "update") markPackageInstallationUpdating(options.database, installationId, clock());
+      if (lifecycleCommand?.kind === "update" || lifecycleCommand?.kind === "retarget") markPackageInstallationUpdating(options.database, installationId, clock());
       else setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
       options.database.exec("COMMIT");
     } catch {
@@ -202,35 +204,50 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     let prepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1 | undefined;
     let preparedReceipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest"> | undefined;
     try {
-      const priorReceipt = plan.command.kind === "update" && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId)[0] : undefined;
-      const priorIntent = plan.command.kind === "update" && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId).find((intent) => intent.targetId === priorReceipt?.attachmentId && intent.contributionId === priorReceipt?.contributionId) : undefined;
+      const priorReceipt = (plan.command.kind === "update" || plan.command.kind === "retarget") && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).find((receipt) => receipt.status === "applied") : undefined;
+      const priorIntent = (plan.command.kind === "update" || plan.command.kind === "retarget") && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId).find((intent) => intent.targetId === priorReceipt?.attachmentId && intent.contributionId === priorReceipt?.contributionId) : undefined;
       if (plan.command.kind === "update" && (priorReceipt === undefined || priorIntent === undefined)) throw new Error("Package update has no durable prior projection");
+      if (plan.command.kind === "retarget" && (priorReceipt === undefined || priorIntent === undefined || priorReceipt.attachmentId === plan.command.targetAttachmentId)) throw new Error("Package retarget has no distinct prior projection");
+      const targetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : priorReceipt?.attachmentId ?? "pending";
+      const targetAttachmentGeneration = plan.command.kind === "retarget" ? plan.command.targetAttachmentGeneration : priorReceipt?.attachmentGeneration ?? 0;
       const projectionCommand = sealPackageProjectionCommand({
         kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment",
         packageId: manifest.packageId,
         packageRevision: revision,
         installationId,
         installationGeneration: generation,
-        attachmentId: priorReceipt?.attachmentId ?? "pending",
-        attachmentGeneration: priorReceipt?.attachmentGeneration ?? 0,
+        attachmentId: targetAttachmentId,
+        attachmentGeneration: targetAttachmentGeneration,
         contributionId: manifest.contributions.find((entry) => entry.kind === "skill")?.contributionId ?? "",
         manifest,
         snapshotFiles,
         desiredState,
-        canonicalProjectionTarget: priorIntent?.canonicalTarget,
-        consumerAttachmentGenerations: priorIntent?.consumerAttachmentGenerations,
+        canonicalProjectionTarget: plan.command.kind === "retarget" ? undefined : priorIntent?.canonicalTarget,
+        consumerAttachmentGenerations: plan.command.kind === "retarget" ? [{ attachmentId: targetAttachmentId, generation: targetAttachmentGeneration }] : priorIntent?.consumerAttachmentGenerations,
       });
       const projectionPlan = await options.agentAccess.prepare(projectionCommand);
       if (projectionPlan.status !== "ready" || projectionPlan.receipt === undefined) throw new Error("Package projection preparation was rejected");
       prepared = projectionPlan;
       preparedReceipt = projectionPlan.receipt;
+      const oldRemovalPlan = plan.command.kind === "retarget" && priorReceipt !== undefined && priorIntent !== undefined ? await options.agentAccess.prepare(sealPackageProjectionCommand({
+        kind: "remove_package_fragment", packageId: manifest.packageId, packageRevision: revision,
+        installationId, installationGeneration: generation, attachmentId: priorReceipt.attachmentId,
+        attachmentGeneration: priorReceipt.attachmentGeneration, contributionId: priorReceipt.contributionId,
+        manifest, snapshotFiles, desiredState: "disabled", canonicalProjectionTarget: priorIntent.canonicalTarget,
+        consumerAttachmentGenerations: priorIntent.consumerAttachmentGenerations, projectionIntentId: priorIntent.effectIdentity,
+      })) : undefined;
+      if (plan.command.kind === "retarget" && (oldRemovalPlan?.status !== "ready" || oldRemovalPlan.receipt === undefined || oldRemovalPlan.intent === undefined)) throw new Error("Package old target removal preparation was rejected");
       options.database.exec("BEGIN IMMEDIATE");
       try {
         if (preparedReceipt === undefined) throw new Error("Package projection receipt disappeared");
         stagePackageProjectionReceipt(options.database, preparedReceipt, clock());
         if (prepared.intent === undefined) throw new Error("Package projection intent was not returned by AgentAccess");
         upsertPackageProjectionIntent(options.database, { installationId, packageId: preparedReceipt.packageId, packageRevision: preparedReceipt.packageRevision, installationGeneration: preparedReceipt.installationGeneration, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: desiredState === "enabled" ? "present" : "absent", expectedDigest: preparedReceipt.afterDigest, inspectionState: "not_applied", ...prepared.intent }, clock());
-        if (plan.command.kind === "update") markPackageInstallationUpdating(options.database, installationId, clock());
+        if (oldRemovalPlan?.status === "ready" && oldRemovalPlan.receipt !== undefined && oldRemovalPlan.intent !== undefined) {
+          stagePackageProjectionReceipt(options.database, oldRemovalPlan.receipt, clock());
+          upsertPackageProjectionIntent(options.database, { installationId, packageId: oldRemovalPlan.receipt.packageId, packageRevision: oldRemovalPlan.receipt.packageRevision, installationGeneration: oldRemovalPlan.receipt.installationGeneration, targetId: oldRemovalPlan.receipt.attachmentId, contributionId: oldRemovalPlan.receipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: "absent", expectedDigest: oldRemovalPlan.receipt.afterDigest, inspectionState: "not_applied", ...oldRemovalPlan.intent }, clock());
+        }
+        if (plan.command.kind === "update" || plan.command.kind === "retarget") markPackageInstallationUpdating(options.database, installationId, clock());
         else setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
         options.database.exec("COMMIT");
       } catch (error) {
@@ -245,23 +262,40 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       try {
         settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
         updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId }, settled.status === "applied" || settled.status === "removed" ? "settled_exact" : "not_applied", clock());
-        const lifecycleState = lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState === "enabled" ? "enabled" : settled.status === "removed" ? "disabled" : "disabled";
-        setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock());
         options.database.exec("COMMIT");
       } catch (error) {
         options.database.exec("ROLLBACK");
         throw error;
       }
+      if (plan.command.kind === "retarget" && priorReceipt !== undefined && priorIntent !== undefined) {
+        if (oldRemovalPlan === undefined || oldRemovalPlan.status !== "ready" || oldRemovalPlan.receipt === undefined) throw new Error("Package old target removal plan disappeared");
+        const oldReceipt = oldRemovalPlan.receipt;
+        const oldAuthorization = sealPackageAuthorization({ planDigest: oldRemovalPlan.planDigest, packageId: manifest.packageId, packageRevision: revision, installationGeneration: generation, installationId, targetId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId });
+        const oldSettled = await options.agentAccess.apply(oldRemovalPlan.planId, oldAuthorization);
+        if (oldSettled.status !== "removed") throw new Error("Package old target removal did not settle");
+        options.database.exec("BEGIN IMMEDIATE");
+        try {
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId, status: oldSettled.status, receiptDigest: oldSettled.receiptDigest }, clock());
+          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId }, "settled_exact", clock());
+          options.database.exec("COMMIT");
+        } catch (error) { options.database.exec("ROLLBACK"); throw error; }
+      }
+      options.database.exec("BEGIN IMMEDIATE");
+      try {
+        const lifecycleState = lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState === "enabled" ? "enabled" : settled.status === "removed" ? "disabled" : "disabled";
+        setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock());
+        options.database.exec("COMMIT");
+      } catch (error) { options.database.exec("ROLLBACK"); throw error; }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
     } catch {
-      const recovery = plan.command.kind === "update" ? "recovery_required" as const : "rolled_back" as const;
+      const recovery = plan.command.kind === "update" || plan.command.kind === "retarget" ? "recovery_required" as const : "rolled_back" as const;
       if (preparedReceipt !== undefined) {
         const terminalReceipt = { ...preparedReceipt, status: recovery, receiptDigest: digest(JSON.stringify({ ...preparedReceipt, status: recovery })) };
         options.database.exec("BEGIN IMMEDIATE");
         try {
-          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock());
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock(), plan.command.kind === "update" || plan.command.kind === "retarget");
           updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId }, "not_applied", clock());
-          if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
+          if (plan.command.kind === "update" || plan.command.kind === "retarget") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
           else setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
           options.database.exec("COMMIT");
         } catch (error) {
@@ -273,7 +307,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         // user edited the native Skill). The staged row must not remain
         // misleadingly in `applying`; no native change was proved.
         try {
-          if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
+          if (plan.command.kind === "update" || plan.command.kind === "retarget") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
           else setPackageInstallationState(options.database, installationId, "failed", revision, clock());
         } catch { /* preserve the durable applying state for recovery */ }
       }

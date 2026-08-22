@@ -52,7 +52,7 @@ import {
   type SealedPackageProjectionCommandV1,
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
-import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
 
 /**
  * The one attachment transition.
@@ -428,7 +428,7 @@ export const createLocalAgentAccess = ({
     }
   };
 
-  const findPackageProjectionEffect = async (_manifest: PackageManifestV1, _installationId: string, _installationGeneration: number): Promise<PackageProjectionEffectV1 | undefined> => {
+  const findPackageProjectionEffect = async (_manifest: PackageManifestV1, _installationId: string, _installationGeneration: number, requestedAttachmentId?: string, requestedAttachmentGeneration?: number): Promise<PackageProjectionEffectV1 | undefined> => {
     // A discovered executable is not an eligible target by itself. Packages
     // may project only into an attachment that AgentAccess has already proved.
     await initialDiscovery;
@@ -439,7 +439,9 @@ export const createLocalAgentAccess = ({
       { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
       { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
       { agentId: "pi", home: process.env.PI_CODING_AGENT_DIR?.startsWith("/") === true ? process.env.PI_CODING_AGENT_DIR : join(homedir(), ".pi", "agent"), leaf: createPiNativeSkillsLeaf },
+      { agentId: "opencode", home: join(process.env.XDG_CONFIG_HOME?.startsWith("/") === true ? process.env.XDG_CONFIG_HOME : join(homedir(), ".config"), "opencode"), leaf: createOpenCodeNativeSkillsLeaf },
     ] as const) {
+      if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
       const adapter = byId.get(candidate.agentId);
       if (adapter === undefined) continue;
       let installation: AgentInstallationV1 | undefined;
@@ -447,6 +449,7 @@ export const createLocalAgentAccess = ({
       if (installation === undefined || !installation.supported) continue;
       const live = findLiveAttachment(database, candidate.agentId);
       if (live === undefined || live.lifecycleState !== "attached") continue;
+      if (requestedAttachmentGeneration !== undefined && live.generation !== requestedAttachmentGeneration) continue;
       if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
       const leaf = candidate.leaf(installation, candidate.home);
       if (leaf === undefined) continue;
@@ -464,7 +467,7 @@ export const createLocalAgentAccess = ({
   const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => {
     if (!isSealedPackageProjectionCommand(command)) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId: newId(), status: "rejected", planDigest: "", reason: "invalid_command" });
     const planId = newId();
-    const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration);
+    const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration, command.attachmentId === "pending" ? undefined : command.attachmentId, command.attachmentGeneration > 0 ? command.attachmentGeneration : undefined);
     if (effect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
     try {
       if (command.kind === "inspect_package_fragment") {
