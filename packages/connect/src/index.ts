@@ -50,7 +50,7 @@ export type {
   AuthorizationResumeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
-export { createOwnerConfirmation, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
+export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
 export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";

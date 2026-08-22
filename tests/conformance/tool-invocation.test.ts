@@ -11,6 +11,7 @@ import { createHttpToolCallChannel } from "../../packages/connect/src/internal/u
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import type { InvocationRequestV1 } from "../../packages/connect/src/contracts/types.js";
+import { createApprovalResume } from "../../packages/connect/src/contracts/validation.js";
 
 /**
  * Calling one connected tool, against a real tool source on loopback.
@@ -55,7 +56,7 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 /** An owner with one connected tool source, its catalogue and its stored key. */
-const owner = (address: string, enabled = true) => {
+const owner = (address: string, enabled = true, allowTools = true) => {
   const directory = mkdtempSync(join(tmpdir(), "connect-invoke-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const database = openOwnerDatabase(join(directory, "connect.sqlite"));
@@ -77,7 +78,7 @@ const owner = (address: string, enabled = true) => {
     remove: async () => undefined,
   };
   const artifacts = createArtifactStore(database.database, join(directory, "artifacts"));
-  const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel(), artifacts });
+  const catalogue = createLocalCatalogue({ database: database.database, credentials, tools: createHttpToolCallChannel(), artifacts, ...(allowTools ? { toolPolicy: () => "allow" as const } : {}) });
   return { catalogue, artifacts, revision: currentAuthorityRevision(database.database), owner: database, path: join(directory, "connect.sqlite"), credentials };
 };
 
@@ -172,6 +173,30 @@ describe("calling one connected tool", () => {
       const afterRestart = createLocalCatalogue({ database: reopened.database, credentials: first.credentials, tools: createHttpToolCallChannel() });
       const replayed = await afterRestart.invoke(call(first.revision));
       expect(replayed).toEqual(completed);
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+    } finally { await server.close(); }
+  });
+
+  it("holds a non-read tool for owner approval and resumes the same invocation after restart", async () => {
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: "approved once" }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    try {
+      const first = owner(server.origin, true, false);
+      const pending = await first.catalogue.invoke(call(first.revision));
+      expect(pending).toMatchObject({ schema: "InvocationContinuationV1", status: "continuation", continuationKind: "approval" });
+      if (pending.status !== "continuation") throw new Error("the write did not wait for its owner");
+      expect(server.seen).toEqual([]);
+      first.owner.close();
+      const reopened = openOwnerDatabase(first.path);
+      cleanup.push(() => { try { reopened.close(); } catch {} });
+      const resumed = createLocalCatalogue({ database: reopened.database, credentials: first.credentials, tools: createHttpToolCallChannel() });
+      const outcome = await resumed.resume({ schema: "ResumeRequestV1", invocationId: pending.invocationId, continuationId: pending.continuationId, completion: createApprovalResume({ invocationId: pending.invocationId, continuationId: pending.continuationId, decision: "approve" }) });
+      expect(outcome).toMatchObject({ schema: "InvocationResultV1", status: "completed", invocationId: pending.invocationId });
+      expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+      expect(await resumed.resume({ schema: "ResumeRequestV1", invocationId: pending.invocationId, continuationId: pending.continuationId, completion: createApprovalResume({ invocationId: pending.invocationId, continuationId: pending.continuationId, decision: "approve" }) })).toMatchObject({ status: "failed", reason: "invalid_request" });
       expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
     } finally { await server.close(); }
   });

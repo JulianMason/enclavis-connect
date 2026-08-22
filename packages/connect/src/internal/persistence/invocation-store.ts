@@ -1,106 +1,80 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1 } from "../../contracts/types.js";
+import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1 } from "../../contracts/types.js";
 
-type LifecycleState = "accepted" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
-
+type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
-  readonly invocation_id: string;
-  readonly attachment_id: string;
-  readonly client_request_id: string;
-  readonly resource_address: string;
-  readonly catalogue_revision: number;
-  readonly input_digest: string;
-  readonly parent_invocation_id: string | null;
-  readonly child_ordinal: number | null;
-  readonly lifecycle_state: LifecycleState;
-  readonly result_inline: string | null;
-  readonly result_artifact_id: string | null;
-  readonly result_sha256: string | null;
-  readonly result_media_type: string | null;
-  readonly result_size: number | null;
-  readonly failure_reason: InvocationFailedV1["reason"] | null;
-  readonly failure_message: string | null;
-  readonly reconciliation_id: string | null;
-  readonly effect_reason: "provider_timeout" | "connection_lost" | "process_crash" | null;
+  readonly invocation_id: string; readonly attachment_id: string; readonly client_request_id: string; readonly resource_address: string; readonly catalogue_revision: number; readonly input_digest: string; readonly request_inline: string | null;
+  readonly parent_invocation_id: string | null; readonly child_ordinal: number | null; readonly lifecycle_state: LifecycleState;
+  readonly continuation_id: string | null; readonly continuation_kind: "approval" | "authorization" | null; readonly continuation_digest: string | null; readonly continuation_prompt: string | null; readonly approval_decision: OwnerDecisionV1 | null;
+  readonly result_inline: string | null; readonly result_artifact_id: string | null; readonly result_sha256: string | null; readonly result_media_type: string | null; readonly result_size: number | null;
+  readonly failure_reason: InvocationFailedV1["reason"] | null; readonly failure_message: string | null; readonly reconciliation_id: string | null; readonly effect_reason: "provider_timeout" | "connection_lost" | "process_crash" | null;
 }
-
 export interface InvocationIdentity {
-  readonly invocationId: string;
-  readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
-  readonly resourceAddress: string;
-  readonly inputDigest: string;
-  /** Present only for a child call reached from one bounded program. */
-  readonly parentInvocationId?: string;
-  /** Stable position of that child in its parent program's callback sequence. */
-  readonly childOrdinal?: number;
+  readonly invocationId: string; readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
+  readonly resourceAddress: string; readonly inputDigest: string; /** Bounded request input/program source needed for durable resume. */ readonly requestInline: string;
+  readonly parentInvocationId?: string; readonly childOrdinal?: number;
 }
+export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
+export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
+export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
 
-export type BeginInvocation =
-  | { readonly status: "accepted"; readonly invocationId: string }
-  | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 }
-  | { readonly status: "conflict"; readonly invocationId: string };
-
-const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(
-  "SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason FROM invocations WHERE invocation_id = ?",
-).get(invocationId) as InvocationRow | undefined;
-
-const same = (value: InvocationRow, identity: InvocationIdentity): boolean =>
-  value.attachment_id === identity.request.attachmentId
-  && value.client_request_id === identity.request.clientRequestId
-  && value.resource_address === identity.resourceAddress
-  && value.catalogue_revision === identity.request.catalogueRevision
-  && value.input_digest === identity.inputDigest
-  && value.parent_invocation_id === (identity.parentInvocationId ?? null)
-  && value.child_ordinal === (identity.childOrdinal ?? null);
-
+const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason";
+const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
+const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
+const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
+  const pending = continuation(value); if (pending !== undefined) return pending;
   if (value.lifecycle_state === "succeeded" && value.result_sha256 !== null && value.result_media_type !== null && value.result_size !== null) {
     const output = value.result_inline !== null ? { kind: "inline_json" as const, canonicalJson: value.result_inline, sha256: value.result_sha256, mediaType: "application/json" as const, size: value.result_size } : value.result_artifact_id !== null ? { kind: "artifact" as const, artifactId: value.result_artifact_id, sha256: value.result_sha256, mediaType: value.result_media_type, size: value.result_size } : undefined;
     if (output !== undefined) return { schema: "InvocationResultV1", status: "completed", invocationId: value.invocation_id, output };
   }
   if (value.lifecycle_state === "failed" && value.failure_reason !== null && value.failure_message !== null) return { schema: "InvocationResultV1", status: "failed", invocationId: value.invocation_id, reason: value.failure_reason, message: value.failure_message };
-  // If a process died after it recorded dispatching, this is the only honest
-  // replay: upstream may have run and no second attempt is allowed.
   return { schema: "InvocationResultV1", status: "effect_unknown", invocationId: value.invocation_id, reconciliationId: value.reconciliation_id ?? value.invocation_id, reason: value.effect_reason ?? "process_crash" };
 };
 
-/** Inserts the recoverable `accepted` state or returns one durable prior result. */
+/** Inserts the recoverable accepted state or returns its one durable successor. */
 export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, at: string): BeginInvocation => {
   const sameRequest = db.prepare("SELECT invocation_id FROM invocations WHERE attachment_id = ? AND client_request_id = ?").get(identity.request.attachmentId, identity.request.clientRequestId) as { invocation_id?: string } | undefined;
   if (sameRequest?.invocation_id !== undefined && sameRequest.invocation_id !== identity.invocationId) return { status: "conflict", invocationId: identity.invocationId };
   const existing = row(db, identity.invocationId);
-  if (existing !== undefined) return same(existing, identity) ? (existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) }) : { status: "conflict", invocationId: identity.invocationId };
-  db.prepare(
-    "INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)",
-  ).run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
+  if (existing !== undefined) {
+    if (!same(existing, identity)) return { status: "conflict", invocationId: identity.invocationId };
+    // A V18 accepted row may learn its exact request only from a retry which
+    // proved its identity. It can never learn one after dispatch.
+    if (existing.lifecycle_state === "accepted" && existing.request_inline === null) db.prepare("UPDATE invocations SET request_inline = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND request_inline IS NULL").run(identity.requestInline, at, identity.invocationId);
+    return existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) };
+  }
+  db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
   return { status: "accepted", invocationId: identity.invocationId };
 };
 
-/** Claims the single dispatch lease. A prior crash leaves `dispatching` behind. */
-export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean =>
-  db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
+export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
+export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };
 
-export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
-  const existing = row(db, invocationId);
-  return existing === undefined ? undefined : replay(existing);
+/** Moves accepted work to its content-bound owner approval without another ledger. */
+export const requestInvocationApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
+  const existing = row(db, invocationId); if (existing === undefined) return { status: "invalid" };
+  const pending = continuation(existing); if (pending !== undefined) return existing.continuation_id === approval.continuationId && existing.continuation_digest === approval.continuationDigest ? { status: "pending", continuation: pending } : { status: "invalid" };
+  if (existing.lifecycle_state === "accepted" && existing.approval_decision === "approve") return { status: "approved" };
+  if (existing.lifecycle_state !== "accepted") return { status: "settled", outcome: replay(existing) };
+  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND continuation_id IS NULL").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
+  const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
+  return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };
+
+/** A denial is terminal. Approval only reopens work that has never dispatched. */
+export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string; readonly decision: OwnerDecisionV1 }, at: string): ApprovalState => {
+  const existing = row(db, input.invocationId); if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
+  if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
+  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = 'the owner denied this invocation', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
+  const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
+};
+
+export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
 
 const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string): void => {
-  if (outcome.status === "completed") {
-    db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'")
-      .run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId);
-    return;
-  }
-  if (outcome.status === "failed") {
-    db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'")
-      .run(outcome.reason, outcome.message, at, outcome.invocationId);
-    return;
-  }
-  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'")
-    .run(outcome.reconciliationId, outcome.reason, at, outcome.invocationId);
+  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId); return; }
+  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, at, outcome.invocationId); return; }
+  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, at, outcome.invocationId);
 };
-
-export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string): InvocationOutcomeV1 => {
-  settle(db, outcome, at);
-  return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" };
-};
+export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string): InvocationOutcomeV1 => { settle(db, outcome, at); return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" }; };

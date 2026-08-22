@@ -291,7 +291,7 @@ describe("the one attachment transition", () => {
       database.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(invocationId, "attachment-1", "request-1", "{\"schema\":\"ResourceAddressV1\"}", 1, "a".repeat(64), "dispatching", "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
       database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
-      expect(migrateOwnerDatabase(database, 13)).toBe(18);
+      expect(migrateOwnerDatabase(database, 13)).toBe(19);
       expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
       expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get(invocationId)).toEqual({ attachment_id: "attachment-1" });
       expect(database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}' });

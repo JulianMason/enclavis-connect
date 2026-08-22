@@ -1,15 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { initialInvocationsTable, invocationsWithCodeChildrenTable as codeChildrenTable } from "./invocation-migration-tables.js";
-/**
- * The one local migration chain.
- * A database only moves forward. Each step runs inside its own transaction and
- * writes its own version last, so an interrupted upgrade either leaves the
- * previous version wholly intact or lands wholly on the next one.
- * Version 1 is the C0 spine: metadata pragmas and no tables. Every later step
- * adds exactly the tables its owning module writes in the same slice. A table
- * whose owner does not exist yet is not created early, because an unowned table
- * cannot be read, written or proved by anything.
- */
+import { initialInvocationsTable, invocationsWithApprovalTable as approvalTable, invocationsWithCodeChildrenTable as codeChildrenTable } from "./invocation-migration-tables.js";
+/** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
@@ -18,24 +9,8 @@ export interface MigrationStep {
 const maximumSafeInteger = "9007199254740991";
 const invocationsTable = initialInvocationsTable(maximumSafeInteger);
 const invocationsWithCodeChildrenTable = codeChildrenTable(maximumSafeInteger);
-/**
- * `model_connections` holds model endpoint and provider lifecycle plus safe
- * metadata only. Secret bytes never enter this table: the row carries the
- * opaque OS credential-store locator, and the credential store holds the
- * material. Tool schemas belong to `tool_catalogue` and never appear here.
- *
- * `staging` is the first half of the two-store write. A staging row names the
- * credential locator before the credential exists, so a crash leaves something
- * durable that can find and remove the material. Nothing reads a staging row as
- * a connection.
- *
- * `plan_id` and `plan_digest` make the apply durable-idempotent. A lost response
- * is answered from the row after a restart rather than becoming a second effect.
- *
- * Every integer column is bounded to what the JavaScript reader can represent,
- * because a value SQLite accepts but `node:sqlite` refuses to return would make
- * an otherwise valid row unreadable.
- */
+const invocationsWithApprovalTable = approvalTable(maximumSafeInteger);
+/** Safe model metadata only; credential bytes stay in the OS store. Staging and plan digests make the two-store write recoverable and idempotent. */
 const modelConnectionsTable = `
 CREATE TABLE model_connections (
   connection_id      TEXT    NOT NULL PRIMARY KEY,
@@ -405,6 +380,19 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE UNIQUE INDEX invocations_parent_ordinal ON invocations (parent_invocation_id, child_ordinal) WHERE parent_invocation_id IS NOT NULL",
     ],
   },
+  {
+    // An approval belongs to its invocation; freezing its request makes a
+    // restart-safe resume possible without a parallel approval/workflow table.
+    version: 19,
+    statements: [
+      invocationsWithApprovalTable,
+      "INSERT INTO invocations_v19 (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at) SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, parent_invocation_id, child_ordinal, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at FROM invocations",
+      "DROP TABLE invocations", "ALTER TABLE invocations_v19 RENAME TO invocations",
+      "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
+      "CREATE UNIQUE INDEX invocations_parent_ordinal ON invocations (parent_invocation_id, child_ordinal) WHERE parent_invocation_id IS NOT NULL",
+      "CREATE UNIQUE INDEX invocations_continuation ON invocations (continuation_id) WHERE continuation_id IS NOT NULL",
+    ],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -488,9 +476,19 @@ const invocationCodeColumns: readonly string[] = [
   "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
   "created_at", "updated_at",
 ];
+const invocationApprovalColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "request_inline", "parent_invocation_id", "child_ordinal", "lifecycle_state",
+  "continuation_id", "continuation_kind", "continuation_digest", "continuation_prompt", "approval_decision", "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason", "created_at", "updated_at",
+];
 const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
 const oauthOperationColumns: readonly string[] = ["operation_id", "connection_id", "operation_kind", "provider", "lifecycle_state", "operation_locator", "grant_locator", "state_sha256", "request_digest", "expires_at", "failure_code", "created_at", "updated_at"];
 const currentTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationApprovalColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
+];
+const preApprovalTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
   { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationCodeColumns },
@@ -509,7 +507,7 @@ const currentIndexes: readonly IndexExpectation[] = [
   { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: false, where: undefined }, { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
   { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" }, { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
   { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined }, { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined }, { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
-  { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "invocations_parent_ordinal", table: "invocations", columns: ["parent_invocation_id", "child_ordinal"], unique: true, where: "parent_invocation_id IS NOT NULL" }, { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+  { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "invocations_parent_ordinal", table: "invocations", columns: ["parent_invocation_id", "child_ordinal"], unique: true, where: "parent_invocation_id IS NOT NULL" }, { name: "invocations_continuation", table: "invocations", columns: ["continuation_id"], unique: true, where: "continuation_id IS NOT NULL" }, { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
   { name: "oauth_operations_operation_locator", table: "oauth_operations", columns: ["operation_locator"], unique: true, where: "operation_locator IS NOT NULL" }, { name: "oauth_operations_grant_locator", table: "oauth_operations", columns: ["grant_locator"], unique: true, where: "grant_locator IS NOT NULL" },
   { name: "oauth_operations_live_connection", table: "oauth_operations", columns: ["connection_id", "operation_kind"], unique: true, where: "connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')" },
 ];
@@ -722,13 +720,14 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
       { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
     ],
   },
-  { version: 12, tables: preCodeTables, indexes: currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal") },
-  { version: 13, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 14, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 15, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 16, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 17, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_parent_ordinal"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 18, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 12, tables: preCodeTables, indexes: currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)) },
+  { version: 13, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 14, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 15, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 16, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 17, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 18, tables: preApprovalTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_continuation"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 19, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

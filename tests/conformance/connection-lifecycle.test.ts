@@ -482,7 +482,7 @@ describe("an OAuth connection", () => {
       expect(connected.accountLabel).toBe("oauth:https://api.example");
       await expect(readConnectionSecret(credentials, connected)).resolves.toBe("oauth-access-token");
       const delivered: string[] = [];
-      const catalogue = createLocalCatalogue({ database: reopened.database, credentials, oauth, protocolRegistry: createProtocolRegistry({ mcp: {
+      const catalogue = createLocalCatalogue({ database: reopened.database, credentials, oauth, toolPolicy: () => "allow", protocolRegistry: createProtocolRegistry({ mcp: {
         discoverTools: async () => ({ serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [] }),
         callTool: async (_source, secret) => { delivered.push(secret ?? ""); return { outcome: "answered", result: { ok: true } }; },
       } }) });
@@ -549,7 +549,7 @@ describe("the injected protocol registry", () => {
       const originalRevision = currentAuthorityRevision(database.database);
       const source = listToolConnections(database.database)[0];
       if (source === undefined) throw new Error("source was not connected");
-      const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols });
+      const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols, toolPolicy: () => "allow" });
 
       state = "unavailable";
       await eventually(async () => (await owner.snapshot({ authorityId: "local" })).status === "degraded" ? true : undefined, "source outage was not surfaced");
@@ -590,7 +590,7 @@ describe("the injected protocol registry", () => {
       expect(listCatalogueTools(database.database).map((row) => [row.operationKey, row.deliveryRecipe])).toEqual([["pets.list", "{\"schema\":\"FakeOpenApiDeliveryV1\"}"]]);
       const connection = listToolConnections(database.database)[0];
       if (connection === undefined) throw new Error("tool connection was not published");
-      const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols });
+      const catalogue = createLocalCatalogue({ database: database.database, credentials: store, protocolRegistry: protocols, toolPolicy: () => "allow" });
       await expect(catalogue.invoke({
         schema: "InvocationRequestV1", attachmentId: "agent-1", clientRequestId: "openapi-1", catalogueRevision: currentAuthorityRevision(database.database),
         address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "pets.list" }, input: { limit: 10 },

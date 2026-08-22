@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
+import type { ApprovalResumeV1, BrowserOpenReceiptV1, OwnerConfirmationV1, OwnerDecisionV1, ProductProjectionV1 } from "./types.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 /**
@@ -30,6 +30,15 @@ export const validateOwnerConfirmation = (input: unknown): input is OwnerConfirm
   if (!record(input) || input.schema !== "OwnerConfirmationV1" || typeof input.planId !== "string" || typeof input.planDigest !== "string" || !/^[0-9a-f]{64}$/.test(input.planDigest) || !["approve", "deny"].includes(String(input.decision)) || typeof input.confirmationContext !== "string" || typeof input.confirmedAt !== "string" || typeof input.decisionDigest !== "string") return false;
   return input.decisionDigest === digest(canonicalDecision(input.planId, input.planDigest, input.decision as OwnerDecisionV1, input.confirmationContext, input.confirmedAt));
 };
+
+/**
+ * An invocation continuation id is already a digest of the exact frozen
+ * request. This binds the owner choice to that continuation without exposing
+ * a reusable approval capability to an attached agent.
+ */
+const canonicalApprovalResume = (invocationId: string, continuationId: string, decision: OwnerDecisionV1): string => JSON.stringify({ invocationId, continuationId, decision });
+export const createApprovalResume = (input: { readonly invocationId: string; readonly continuationId: string; readonly decision: OwnerDecisionV1 }): ApprovalResumeV1 => ({ continuationKind: "approval", decision: input.decision, decisionDigest: digest(canonicalApprovalResume(input.invocationId, input.continuationId, input.decision)) });
+export const validateApprovalResume = (input: unknown, invocationId: string, continuationId: string): input is ApprovalResumeV1 => record(input) && input.continuationKind === "approval" && (input.decision === "approve" || input.decision === "deny") && typeof input.decisionDigest === "string" && input.decisionDigest === digest(canonicalApprovalResume(invocationId, continuationId, input.decision as OwnerDecisionV1));
 
 /** Runtime boundary validation for JSON/control responses. */
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
