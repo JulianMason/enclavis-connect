@@ -331,7 +331,7 @@ const packageRecipePanel = () => {
     return { kind: "oauth", provider, authorizationEndpoint, tokenEndpoint, clientId, scopes, ...(audience ? { deliveryAudience: audience } : {}) };
   };
   credentialKind.addEventListener("change", () => { apiKeyField.hidden = value("#package-recipe-credential-kind") !== "api_key"; oauthFields.hidden = value("#package-recipe-credential-kind") !== "oauth"; });
-  credentialKind.dispatchEvent({ type: "change" });
+  credentialKind.dispatchEvent(new Event("change"));
   review.addEventListener("click", () => {
     if (!select.value) { message.textContent = "Choose an enabled Package recipe first."; return; }
     let reference;
