@@ -453,7 +453,8 @@ export const createLocalAgentAccess = ({
     return report?.ran === true && witness.sawCall(request.grantToken, kind, operationKey) ? "pass" : "fail";
   };
 
-  const summaries = (query: AgentQueryV1): { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean } => {
+  interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
+  const summaries = (query: AgentQueryV1): AgentSummaryProjectionV1 => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const agents: AgentSummaryV1[] = [];
     let degraded = false;
@@ -474,15 +475,16 @@ export const createLocalAgentAccess = ({
       // needs to know the agent is there. It is simply never attached.
       if (installation?.supported === false && query.includeUnsupported === false) continue;
       const row = live.get(adapter.agentId);
-      agents.push({
+      let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
         installed: installation !== undefined,
         attached: row?.lifecycleState === "attached",
-        ...(row?.lifecycleState === "attached" ? { toolsAttached: row.toolCanary === "pass" } : {}),
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
-      });
+      };
+      if (row?.lifecycleState === "attached") summary = { ...summary, toolsAttached: row.toolCanary === "pass" };
+      agents.push(summary);
     }
     return { agents, degraded, stale };
   };
@@ -713,7 +715,8 @@ export const createLocalAgentAccess = ({
             // owner is never told their settings were put back when they were
             // not.
             const leftBehind = adapter.holdsOwnBody(after);
-            const detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after), ...(leftBehind ? { settingsLeftBehind: true } as const : {}) };
+            let detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+            if (leftBehind) detached = { ...detached, settingsLeftBehind: true };
             answered.set(planId, detached);
             return detached;
           }

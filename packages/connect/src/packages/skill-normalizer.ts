@@ -15,11 +15,11 @@ const safeRelativePath = (root: string, file: string): string => {
   return path;
 };
 
-const filesUnder = (root: string, current: string, files: string[]): void => {
+const filesUnder = (current: string, files: string[]): void => {
   const stat = lstatSync(current);
   if (stat.isSymbolicLink()) throw new Error("package symlinks are not supported");
   if (stat.isDirectory()) {
-    for (const child of readdirSync(current, { withFileTypes: true })) filesUnder(root, join(current, child.name), files);
+    for (const child of readdirSync(current, { withFileTypes: true })) filesUnder(join(current, child.name), files);
     return;
   }
   if (!stat.isFile()) throw new Error("package contains a non-file entry");
@@ -37,7 +37,7 @@ export const normalizeSkillDirectory = (input: {
 }): PackageManifestV1 => {
   const root = input.rootPath;
   const all: string[] = [];
-  filesUnder(root, root, all);
+  filesUnder(root, all);
   const entries: PackageFileV1[] = [];
   let total = 0;
   for (const file of all.sort()) {
