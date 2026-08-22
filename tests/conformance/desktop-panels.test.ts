@@ -432,6 +432,38 @@ describe("the Package panel", () => {
     expect(nodes.get("#package-message")!.textContent).toContain("absolute local path");
   });
 
+  it("sends only the external descriptor path through Packages", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "PackagePlanV1", status: "ready", planId: "external-plan", planDigest: "e".repeat(64), command: { kind: "install" }, manifest: { label: "External", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [] } };
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-source-kind")!.value = "external_descriptor";
+    nodes.get("#package-root")!.value = "/tmp/package.json";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-source-kind")!.listeners.get("change")?.({});
+    nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "external_descriptor", descriptorPath: "/tmp/package.json" } } });
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_package_prepare" && JSON.stringify(args).includes("locator"))).toBeUndefined();
+  });
+
+  it("does not call Packages for a relative external descriptor path", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-source-kind")!.value = "external_descriptor";
+    nodes.get("#package-root")!.value = "relative/package.json";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
+    expect(nodes.get("#package-message")!.textContent).toContain("absolute local file path");
+  });
+
   it("sends only an installed recipe reference to the separate Connections review", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-plan", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["connect Docs"] } };

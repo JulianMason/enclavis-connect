@@ -281,15 +281,18 @@ const packagePanel = () => {
     const rootPath = value("#package-root");
     const selectedKind = value("#package-source-kind");
     if (selectedKind === "claude_plugin_directory" && (!rootPath.startsWith("/") || rootPath.length < 2)) { message.textContent = "Claude plugin directories must be an absolute local path."; return; }
-    const source = selectedKind === "claude_plugin_directory" ? { kind: "claude_plugin_directory", rootPath, locator: `file://${rootPath}` } : { kind: "local_directory", rootPath, locator: value("#package-locator") };
+    if (selectedKind === "external_descriptor" && (!rootPath.startsWith("/") || rootPath.length < 2)) { message.textContent = "External Package descriptor files must be an absolute local file path."; return; }
+    const source = selectedKind === "external_descriptor" ? { kind: "external_descriptor", descriptorPath: rootPath } : selectedKind === "claude_plugin_directory" ? { kind: "claude_plugin_directory", rootPath, locator: `file://${rootPath}` } : { kind: "local_directory", rootPath, locator: value("#package-locator") };
     const command = { kind: "install", source, label: value("#package-label"), license: value("#package-license"), desiredState: value("#package-state") };
     prepare(command);
   });
   sourceKind.addEventListener("change", () => {
-    const plugin = value("#package-source-kind") === "claude_plugin_directory";
-    locatorField.hidden = plugin;
+    const selectedKind = value("#package-source-kind");
+    const plugin = selectedKind === "claude_plugin_directory";
+    const external = selectedKind === "external_descriptor";
+    locatorField.hidden = plugin || external;
     const locator = document.querySelector("#package-locator");
-    if (locator) locator.required = !plugin;
+    if (locator) locator.required = !plugin && !external;
   });
   window.addEventListener("enclavis-generated-package", (event) => prepare(event.detail));
   approve.addEventListener("click", () => void decide("approve")); cancel.addEventListener("click", () => void decide("deny"));
