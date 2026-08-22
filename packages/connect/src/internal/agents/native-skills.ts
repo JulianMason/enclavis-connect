@@ -11,6 +11,8 @@ export interface NativeSkillsLeafV1 {
   readonly reload: "new_process" | "live";
   readonly invocation: "agent_prompt";
   readonly supportsManagedDirectory: true;
+  readonly contributionKind: "skill" | "engine_extension";
+  readonly targetRoot?: (packageId: string, contributionId: string) => string;
   projectionPath(packageId: string, contributionId: string): string;
 }
 
@@ -35,6 +37,7 @@ export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, h
     reload: "new_process" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
+    contributionKind: "skill" as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };
@@ -65,7 +68,32 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
     reload: "live" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
+    contributionKind: "skill" as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safe(contributionId), "SKILL.md"),
+  });
+};
+
+/** Claude 2.1.238's skills-directory plugin agent leaf. Only markdown agents
+ * plus the plugin manifest are projected; hooks, commands, MCP and executables
+ * remain outside this certified surface. */
+export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
+  if (installation.agentId !== "claude-code" || installation.binaryVersion !== "2.1.238" || !installation.supported) return undefined;
+  const discoveryRoot = join(home, "skills");
+  const safe = (value: string): string => {
+    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Claude plugin projection identity is not path-safe");
+    return value;
+  };
+  return Object.freeze({
+    schema: "NativeSkillsLeafV1" as const,
+    agentId: "claude-code" as const,
+    binaryVersion: "2.1.238",
+    discoveryRoot,
+    reload: "live" as const,
+    invocation: "agent_prompt" as const,
+    supportsManagedDirectory: true as const,
+    contributionKind: "engine_extension" as const,
+    targetRoot: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId)),
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "agents", "agent.md"),
   });
 };
 
@@ -93,6 +121,7 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1): Nat
     reload: "new_process" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
+    contributionKind: "skill" as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };
@@ -118,6 +147,7 @@ export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1
     reload: "new_process" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
+    contributionKind: "skill" as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };

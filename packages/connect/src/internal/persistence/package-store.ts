@@ -22,6 +22,7 @@ export interface PackageInstallationRowV1 {
   readonly currentRevision: number | undefined;
 }
 export interface PackageRevisionFileV1 {
+  readonly contributionId: string;
   readonly path: string;
   readonly bytes: Buffer;
   readonly sha256: string;
@@ -93,7 +94,7 @@ const canonicalTargetFromStoredJson = (value: string): CanonicalProjectionTarget
   const materializationMode = storedText(record?.materializationMode);
   const managedObjectKind = storedText(record?.managedObjectKind);
   const canonicalTargetId = storedText(record?.canonicalTargetId);
-  if (schema !== "CanonicalProjectionTargetV1" || canonicalParentIdentity === undefined || normalizedRelativePath === undefined || (filesystemCaseMode !== "sensitive" && filesystemCaseMode !== "insensitive") || (materializationMode !== "atomic_directory" && materializationMode !== "atomic_file") || managedObjectKind !== "native_skill_directory" || canonicalTargetId === undefined) return undefined;
+  if (schema !== "CanonicalProjectionTargetV1" || canonicalParentIdentity === undefined || normalizedRelativePath === undefined || (filesystemCaseMode !== "sensitive" && filesystemCaseMode !== "insensitive") || (materializationMode !== "atomic_directory" && materializationMode !== "atomic_file") || (managedObjectKind !== "native_skill_directory" && managedObjectKind !== "native_claude_plugin_directory") || canonicalTargetId === undefined) return undefined;
   return { schema, canonicalParentIdentity, normalizedRelativePath, filesystemCaseMode, materializationMode, managedObjectKind, canonicalTargetId };
 };
 const consumersFromStoredJson = (value: string): readonly { readonly attachmentId: string; readonly generation: number }[] | undefined => {
@@ -183,14 +184,16 @@ export const insertPackageRevision = (db: DatabaseSync, row: PackageRevisionRowV
   db.prepare("INSERT INTO package_revisions (package_id, revision, manifest_json, root_sha256, source_locator, license, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(row.packageId, row.revision, JSON.stringify(row.manifest), row.rootSha256, row.sourceLocator, row.license, at);
 };
 export const insertPackageRevisionFiles = (db: DatabaseSync, packageId: string, revision: number, files: readonly PackageRevisionFileV1[], at: string): void => {
-  const statement = db.prepare("INSERT INTO package_revision_files (package_id, revision, path, bytes, sha256, size, executable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
-  for (const file of files) statement.run(packageId, revision, file.path, file.bytes, file.sha256, file.size, file.executable ? 1 : 0, at);
+  const statement = db.prepare("INSERT INTO package_revision_files (package_id, revision, contribution_id, path, bytes, sha256, size, executable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  for (const file of files) statement.run(packageId, revision, file.contributionId, file.path, file.bytes, file.sha256, file.size, file.executable ? 1 : 0, at);
 };
-export const listPackageRevisionFiles = (db: DatabaseSync, packageId: string, revision: number): readonly PackageRevisionFileV1[] => {
+export const listPackageRevisionFiles = (db: DatabaseSync, packageId: string, revision: number, contributionId?: string): readonly PackageRevisionFileV1[] => {
   // SAFETY: SQLite returns named columns from this STRICT table; the assertion only describes that fixed row shape.
-  const rows = db.prepare("SELECT path, bytes, sha256, size, executable FROM package_revision_files WHERE package_id = ? AND revision = ? ORDER BY path").all(packageId, revision) as Array<Record<string, SQLOutputValue>>;
+  const rows = (contributionId === undefined
+    ? db.prepare("SELECT contribution_id, path, bytes, sha256, size, executable FROM package_revision_files WHERE package_id = ? AND revision = ? ORDER BY contribution_id, path").all(packageId, revision)
+    : db.prepare("SELECT contribution_id, path, bytes, sha256, size, executable FROM package_revision_files WHERE package_id = ? AND revision = ? AND contribution_id = ? ORDER BY path").all(packageId, revision, contributionId)) as Array<Record<string, SQLOutputValue>>;
   // SAFETY: the BLOB column is Uint8Array-compatible; hash and size are checked by the projection before use.
-  return rows.map((row) => ({ path: requiredText(row.path), bytes: Buffer.from(row.bytes as Uint8Array), sha256: requiredText(row.sha256), size: Number(row.size), executable: storedBoolean(row.executable) }));
+  return rows.map((row) => ({ contributionId: requiredText(row.contribution_id), path: requiredText(row.path), bytes: Buffer.from(row.bytes as Uint8Array), sha256: requiredText(row.sha256), size: Number(row.size), executable: storedBoolean(row.executable) }));
 };
 export const findPackageRevision = (db: DatabaseSync, packageId: string, revision: number): PackageRevisionRowV1 | undefined => {
   // SAFETY: the selected columns are the named RawRevision domain row and the

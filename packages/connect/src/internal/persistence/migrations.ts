@@ -269,12 +269,13 @@ const packageRevisionFilesTable = `
 CREATE TABLE package_revision_files (
   package_id       TEXT    NOT NULL,
   revision         INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${maximumSafeInteger}),
+  contribution_id  TEXT    NOT NULL CHECK (length(contribution_id) BETWEEN 1 AND 256),
   path             TEXT    NOT NULL CHECK (length(path) BETWEEN 1 AND 4096),
   bytes            BLOB    NOT NULL,
   sha256           TEXT    NOT NULL CHECK (length(sha256) = 64),
   size             INTEGER NOT NULL CHECK (size BETWEEN 0 AND 1073741824),
   created_at       TEXT    NOT NULL,
-  PRIMARY KEY (package_id, revision, path),
+  PRIMARY KEY (package_id, revision, contribution_id, path),
   FOREIGN KEY (package_id, revision) REFERENCES package_revisions (package_id, revision) ON DELETE CASCADE
 ) STRICT
 `.trim();
@@ -493,6 +494,11 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "ALTER TABLE package_projection_intents ADD COLUMN rollback_artifact_json TEXT NOT NULL DEFAULT '{\"schema\":\"ProjectionRollbackArtifactV1\",\"reference\":\"legacy\",\"state\":\"absent\",\"files\":[]}'",
   ] },
   { version: 25, statements: ["ALTER TABLE package_revision_files ADD COLUMN executable INTEGER NOT NULL DEFAULT 0 CHECK (executable IN (0, 1))"] },
+  { version: 26, statements: [
+    `CREATE TABLE package_revision_files_v26 (package_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${maximumSafeInteger}), contribution_id TEXT NOT NULL CHECK (length(contribution_id) BETWEEN 1 AND 256), path TEXT NOT NULL CHECK (length(path) BETWEEN 1 AND 4096), bytes BLOB NOT NULL, sha256 TEXT NOT NULL CHECK (length(sha256) = 64), size INTEGER NOT NULL CHECK (size BETWEEN 0 AND 1073741824), executable INTEGER NOT NULL CHECK (executable IN (0, 1)), created_at TEXT NOT NULL, PRIMARY KEY (package_id, revision, contribution_id, path), FOREIGN KEY (package_id, revision) REFERENCES package_revisions (package_id, revision) ON DELETE CASCADE) STRICT`,
+    "INSERT INTO package_revision_files_v26 (package_id, revision, contribution_id, path, bytes, sha256, size, executable, created_at) SELECT package_id, revision, 'legacy', path, bytes, sha256, size, executable, created_at FROM package_revision_files",
+    "DROP TABLE package_revision_files", "ALTER TABLE package_revision_files_v26 RENAME TO package_revision_files", "CREATE INDEX package_revision_files_revision ON package_revision_files (package_id, revision)"
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -588,6 +594,7 @@ const packageInstallationColumns: readonly string[] = ["installation_id", "packa
 const packageReceiptColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "attachment_generation", "status", "before_digest", "after_digest", "rollback_digest", "receipt_digest", "updated_at"];
 const packageRevisionFileColumns: readonly string[] = ["package_id", "revision", "path", "bytes", "sha256", "size", "created_at"];
 const packageRevisionFileColumnsWithExecutable: readonly string[] = [...packageRevisionFileColumns, "executable"];
+const packageRevisionFileColumnsWithContribution: readonly string[] = ["package_id", "revision", "contribution_id", "path", "bytes", "sha256", "size", "executable", "created_at"];
 const packageProjectionIntentColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at", "canonical_target_json", "effect_identity", "preimage_digest", "preimage_state", "desired_digest", "rollback_reference", "consumer_generations_json", "rollback_artifact_json"];
 const currentTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
@@ -596,6 +603,7 @@ const currentTables: readonly TableExpectation[] = [
   { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns }, { name: "package_revisions", columns: packageRevisionColumns }, { name: "package_installations", columns: packageInstallationColumns }, { name: "package_projection_receipts", columns: packageReceiptColumns }, { name: "package_revision_files", columns: packageRevisionFileColumns }, { name: "package_projection_intents", columns: packageProjectionIntentColumns },
 ];
 const currentTablesWithExecutable: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_revision_files" ? { ...table, columns: packageRevisionFileColumnsWithExecutable } : table);
+const currentTablesWithContribution: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_revision_files" ? { ...table, columns: packageRevisionFileColumnsWithContribution } : table);
 const packageProjectionIntentColumnsBeforeIntegrity: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at"];
 const currentTablesBeforeProjectionIntegrity: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_projection_intents" ? { ...table, columns: packageProjectionIntentColumnsBeforeIntegrity } : table);
 const packageProjectionIntentColumnsBeforeRollbackArtifact: readonly string[] = packageProjectionIntentColumns.filter((column) => column !== "rollback_artifact_json");
@@ -853,6 +861,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 23, tables: currentTablesBeforeRollbackArtifact, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
   { version: 24, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
   { version: 25, tables: currentTablesWithExecutable, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 26, tables: currentTablesWithContribution, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
-import type { ClaudePluginDirectorySourceV1, PackageContributionV1, PackageFileV1, PackageManifestV1, PackageSkillContributionV1, PackageUnsupportedDeclarationV1 } from "../contracts/types.js";
+import type { ClaudePluginDirectorySourceV1, PackageContributionV1, PackageEngineExtensionContributionV1, PackageFileV1, PackageManifestV1, PackageSkillContributionV1, PackageUnsupportedDeclarationV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 
@@ -50,6 +50,14 @@ const unsupportedSourceDigest = (rootPath: string, entries: readonly string[]): 
   for (const entry of [...entries].sort()) visit(join(rootPath, entry), entry);
   return sha256(canonicalJson(evidence) ?? "");
 };
+const packageFile = (rootPath: string, sourcePath: string, projectedPath = sourcePath): PackageFileV1 => {
+  if (sourcePath.length === 0 || sourcePath.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Claude plugin file path is unsafe");
+  const bytes = readFileSync(join(rootPath, sourcePath));
+  if (bytes.byteLength > maximumEvidenceFileBytes) throw new Error("Claude plugin file is too large");
+  const stat = lstatSync(join(rootPath, sourcePath));
+  if (!stat.isFile()) throw new Error("Claude plugin file is not regular");
+  return { path: projectedPath, sourcePath, sha256: sha256(bytes), size: bytes.byteLength, executable: (stat.mode & 0o111) !== 0 };
+};
 
 /** Read only the documented local Claude plugin shape; never executes discovered files. */
 export const readClaudePluginDirectory = (rootPath: string, sourceLocator = `file://${rootPath}`): ClaudePluginImportV1 => {
@@ -69,7 +77,7 @@ export const readClaudePluginDirectory = (rootPath: string, sourceLocator = `fil
   // are validated before they influence the closed Package descriptor.
   const manifest = JSON.parse(readFileSync(join(rootPath, ".claude-plugin", "plugin.json"), "utf8")) as { readonly name?: string; readonly description?: string; readonly license?: string };
   if (manifest.name === undefined || !/^[a-z0-9][a-z0-9-]*$/.test(manifest.name)) throw new Error("Claude plugin manifest name is invalid");
-  for (const [directory, kind] of [["hooks", "hook"], ["commands", "extension"], ["agents", "extension"], ["scripts", "daemon"]] as const) if (existsSync(join(rootPath, directory))) unsupported.push({ kind, id: directory });
+  for (const [directory, kind] of [["hooks", "hook"], ["commands", "extension"], ["scripts", "daemon"]] as const) if (existsSync(join(rootPath, directory))) unsupported.push({ kind, id: directory });
   const skillDirectories = existsSync(join(rootPath, "skills")) ? readdirSync(join(rootPath, "skills"), { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(join(rootPath, "skills", entry.name, "SKILL.md"))) : [];
   if (skillDirectories.length === 0) throw new Error("Claude plugin has no portable Skill");
   if (skillDirectories.length > 1) throw new Error("Claude plugin contains multiple Skills; import them separately");
@@ -78,6 +86,18 @@ export const readClaudePluginDirectory = (rootPath: string, sourceLocator = `fil
   const skill = skillManifest.contributions.find((contribution): contribution is PackageSkillContributionV1 => contribution.kind === "skill");
   if (skill === undefined) throw new Error("Claude plugin has no portable Skill");
   const mcpServers: Array<{ readonly id: string; readonly source: string }> = [];
+  const skillFiles = skill.files.map((file) => ({ ...file, sourcePath: `skills/${skillDirectories[0].name}/${file.path}` }));
+  const extensions: ClaudePluginImportV1["extensions"][number][] = [];
+  const agentsRoot = join(rootPath, "agents");
+  if (existsSync(agentsRoot)) {
+    const agentEntries = readdirSync(agentsRoot, { withFileTypes: true });
+    const markdown = agentEntries.filter((entry) => entry.isFile() && entry.name.endsWith(".md"));
+    const other = agentEntries.filter((entry) => !entry.isFile() || !entry.name.endsWith(".md"));
+    if (markdown.length === 1 && other.length === 0) {
+      const agent = markdown[0];
+      extensions.push({ id: `agent-${agent.name.slice(0, -3)}`, agentId: "claude-code", agentVersion: "2.1.238", files: [packageFile(rootPath, `.claude-plugin/plugin.json`), packageFile(rootPath, `agents/${agent.name}`)] });
+    } else unsupported.push({ kind: "extension", id: "agents" });
+  }
   const mcpPath = join(rootPath, ".mcp.json");
   if (existsSync(mcpPath)) {
     try {
@@ -90,21 +110,22 @@ export const readClaudePluginDirectory = (rootPath: string, sourceLocator = `fil
       unsupported.push({ kind: "daemon", id: "mcp:invalid" });
     }
   }
-  return { packageId: `claude.${manifest.name}`, label: manifest.name, license: manifest.license ?? "unknown", sourceRoot: skillRoot, sourceLocator, sourceDigest, skill: { name: skill.name, description: skill.description, files: skill.files }, mcpServers, extensions: [], unsupported };
+  return { packageId: `claude.${manifest.name}`, label: manifest.name, license: manifest.license ?? "unknown", sourceRoot: rootPath, sourceLocator, sourceDigest, skill: { name: skill.name, description: skill.description, files: skillFiles }, mcpServers, extensions, unsupported };
 };
 
 export const normalizeClaudePluginDirectory = (source: ClaudePluginDirectorySourceV1): ClaudePluginDirectoryNormalizationV1 => {
   const normalized = normalizeClaudePlugin(readClaudePluginDirectory(source.rootPath, source.locator));
   if (normalized.status !== "ready") throw new Error("Claude plugin has no supported Package content");
   if (normalized.manifest.source.kind !== "local_directory") throw new Error("Claude plugin source is not local");
-  return { manifest: normalized.manifest, snapshotRootPath: normalized.manifest.source.rootPath };
+  return { manifest: normalized.manifest, snapshotRootPath: source.rootPath };
 };
 
 /** Decompose a Claude-style plugin into existing closed Package contributions. */
 export const normalizeClaudePlugin = (input: ClaudePluginImportV1): ClaudePluginNormalizationV1 => {
-  const unsupported = [...input.unsupported, ...input.extensions.map((extension) => ({ kind: "extension" as const, id: extension.id }))];
+  const unsupported = [...input.unsupported];
   if (input.skill.files.length === 0) return { status: "rejected", unsupported: [...unsupported, { kind: "extension", id: "no-portable-skill" }] };
   const contributions: PackageContributionV1[] = [{ kind: "skill", contributionId: `skill-${input.skill.name}`, name: input.skill.name, description: input.skill.description, files: input.skill.files } satisfies PackageSkillContributionV1];
+  for (const extension of input.extensions) contributions.push({ kind: "engine_extension", contributionId: `extension-${extension.id}`, agentId: extension.agentId, agentVersion: extension.agentVersion, files: extension.files } satisfies PackageEngineExtensionContributionV1);
   for (const server of input.mcpServers) contributions.push({ kind: "connection_recipe", contributionId: `connection-recipe-${server.id}`, label: server.id, protocol: "mcp", source: server.source });
   const base = { schema: "PackageManifestV1" as const, packageId: input.packageId, revision: 1, label: input.label, source: { kind: "local_directory" as const, rootPath: input.sourceRoot, locator: input.sourceLocator }, license: input.license, rootSha256: "", contributions };
   const withSourceDigest = input.sourceDigest === undefined ? base : { ...base, sourceDigest: input.sourceDigest };

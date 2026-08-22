@@ -59,6 +59,8 @@ export type PackageDesiredStateV1 = "enabled" | "disabled";
 export type PackageContributionKindV1 = "skill" | "connection_recipe" | "engine_extension";
 export interface PackageFileV1 {
   readonly path: string;
+  /** Source-relative path when the source root differs from the projected path. */
+  readonly sourcePath?: string;
   readonly sha256: string;
   readonly size: number;
   /** Source mode metadata; Connect preserves it but never executes the file. */
