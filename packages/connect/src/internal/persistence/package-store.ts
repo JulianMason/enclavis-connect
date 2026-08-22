@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { PackageDesiredStateV1, PackageManifestV1, PackageSummaryV1 } from "../../contracts/types.js";
 import type { PackageProjectionReceiptV1 } from "../agents/package-projection.js";
 
@@ -23,17 +23,58 @@ export interface PackageInstallationRowV1 {
 }
 
 interface RawRevision { package_id: string; revision: number; manifest_json: string; root_sha256: string; source_locator: string; license: string }
-interface RawInstallation { installation_id: string; package_id: string; revision: number; generation: number; desired_state: string; lifecycle_state: string; current_revision: number | null }
+interface RawInstallation { installation_id: string; package_id: string; revision: number; generation: number; desired_state: PackageDesiredStateV1; lifecycle_state: PackageInstallationStateV1; current_revision: number | null }
+interface RawReceipt { installation_id: string; package_id: string; package_revision: number; installation_generation: number; target_id: string; contribution_id: string; attachment_generation: number; status: PackageProjectionReceiptV1["status"]; before_digest: string; after_digest: string; rollback_digest: string; receipt_digest: string }
 
-const revisionFrom = (raw: RawRevision): PackageRevisionRowV1 => ({ packageId: raw.package_id, revision: Number(raw.revision), manifest: JSON.parse(raw.manifest_json) as PackageManifestV1, rootSha256: raw.root_sha256, sourceLocator: raw.source_locator, license: raw.license });
-const installationFrom = (raw: RawInstallation): PackageInstallationRowV1 => ({ installationId: raw.installation_id, packageId: raw.package_id, revision: Number(raw.revision), generation: Number(raw.generation), desiredState: raw.desired_state as PackageDesiredStateV1, lifecycleState: raw.lifecycle_state as PackageInstallationStateV1, currentRevision: raw.current_revision == null ? undefined : Number(raw.current_revision) });
+const requiredText = (value: SQLOutputValue): string => String(value);
+const requiredPositiveInteger = (value: SQLOutputValue): number => {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number <= 0) throw new Error("Stored Package integer is invalid");
+  return number;
+};
+const desiredState = (value: SQLOutputValue): PackageDesiredStateV1 => {
+  const state = String(value);
+  if (state !== "enabled" && state !== "disabled") throw new Error("Stored Package desired state is invalid");
+  return state;
+};
+const lifecycleState = (value: SQLOutputValue): PackageInstallationStateV1 => {
+  const state = String(value);
+  if (!["staged", "applying", "enabled", "disabled", "updating", "recovery_required", "failed", "uninstalled"].includes(state)) throw new Error("Stored Package lifecycle state is invalid");
+  // SAFETY: the closed membership check immediately above proves the domain union.
+  return state as PackageInstallationStateV1;
+};
+const receiptStatus = (value: SQLOutputValue): PackageProjectionReceiptV1["status"] => {
+  const status = String(value);
+  if (!["staged", "applied", "removed", "rolled_back", "recovery_required"].includes(status)) throw new Error("Stored Package receipt status is invalid");
+  // SAFETY: the closed membership check immediately above proves the receipt union.
+  return status as PackageProjectionReceiptV1["status"];
+};
+// SAFETY: these decoders consume only named columns selected from STRICT
+// tables; each field is converted and constrained before it enters a domain row.
+const revisionRow = (row: Record<string, SQLOutputValue>): RawRevision => ({ package_id: requiredText(row.package_id), revision: requiredPositiveInteger(row.revision), manifest_json: requiredText(row.manifest_json), root_sha256: requiredText(row.root_sha256), source_locator: requiredText(row.source_locator), license: requiredText(row.license) });
+const installationRow = (row: Record<string, SQLOutputValue>): RawInstallation => ({ installation_id: requiredText(row.installation_id), package_id: requiredText(row.package_id), revision: requiredPositiveInteger(row.revision), generation: requiredPositiveInteger(row.generation), desired_state: desiredState(row.desired_state), lifecycle_state: lifecycleState(row.lifecycle_state), current_revision: row.current_revision === null ? null : requiredPositiveInteger(row.current_revision) });
+const receiptRow = (row: Record<string, SQLOutputValue>): RawReceipt => ({ installation_id: requiredText(row.installation_id), package_id: requiredText(row.package_id), package_revision: requiredPositiveInteger(row.package_revision), installation_generation: requiredPositiveInteger(row.installation_generation), target_id: requiredText(row.target_id), contribution_id: requiredText(row.contribution_id), attachment_generation: requiredPositiveInteger(row.attachment_generation), status: receiptStatus(row.status), before_digest: requiredText(row.before_digest), after_digest: requiredText(row.after_digest), rollback_digest: requiredText(row.rollback_digest), receipt_digest: requiredText(row.receipt_digest) });
+
+const revisionFrom = (raw: RawRevision): PackageRevisionRowV1 => {
+  let manifest: PackageManifestV1;
+  try {
+    // SAFETY: this row is selected from the STRICT package_revisions table;
+    // inserts accept only the PackageManifestV1 produced by the normalizer.
+    manifest = JSON.parse(raw.manifest_json) as PackageManifestV1;
+  } catch { throw new Error("Stored Package manifest is not valid JSON"); }
+  return { packageId: raw.package_id, revision: raw.revision, manifest, rootSha256: raw.root_sha256, sourceLocator: raw.source_locator, license: raw.license };
+};
+const installationFrom = (raw: RawInstallation): PackageInstallationRowV1 => ({ installationId: raw.installation_id, packageId: raw.package_id, revision: raw.revision, generation: raw.generation, desiredState: raw.desired_state, lifecycleState: raw.lifecycle_state, currentRevision: raw.current_revision ?? undefined });
+const receiptFrom = (raw: RawReceipt): PackageProjectionReceiptV1 => ({ packageId: raw.package_id, packageRevision: raw.package_revision, installationGeneration: raw.installation_generation, installationId: raw.installation_id, attachmentId: raw.target_id, attachmentGeneration: raw.attachment_generation, contributionId: raw.contribution_id, beforeDigest: raw.before_digest, afterDigest: raw.after_digest, rollbackDigest: raw.rollback_digest, status: raw.status, receiptDigest: raw.receipt_digest });
 
 export const nextPackageRevision = (db: DatabaseSync, packageId: string): number => {
-  const raw = db.prepare("SELECT MAX(revision) AS highest FROM package_revisions WHERE package_id = ?").get(packageId) as { highest?: number | null } | undefined;
+  // SAFETY: the aggregate query has one nullable integer column by SQLite contract.
+  const raw: { highest?: number | null } | undefined = db.prepare("SELECT MAX(revision) AS highest FROM package_revisions WHERE package_id = ?").get(packageId);
   return Number(raw?.highest ?? 0) + 1;
 };
 export const nextPackageInstallationGeneration = (db: DatabaseSync, packageId: string): number => {
-  const raw = db.prepare("SELECT MAX(generation) AS highest FROM package_installations WHERE package_id = ?").get(packageId) as { highest?: number | null } | undefined;
+  // SAFETY: the aggregate query has one nullable integer column by SQLite contract.
+  const raw: { highest?: number | null } | undefined = db.prepare("SELECT MAX(generation) AS highest FROM package_installations WHERE package_id = ?").get(packageId);
   return Number(raw?.highest ?? 0) + 1;
 };
 
@@ -41,18 +82,29 @@ export const insertPackageRevision = (db: DatabaseSync, row: PackageRevisionRowV
   db.prepare("INSERT INTO package_revisions (package_id, revision, manifest_json, root_sha256, source_locator, license, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(row.packageId, row.revision, JSON.stringify(row.manifest), row.rootSha256, row.sourceLocator, row.license, at);
 };
 export const findPackageRevision = (db: DatabaseSync, packageId: string, revision: number): PackageRevisionRowV1 | undefined => {
-  const raw = db.prepare("SELECT package_id, revision, manifest_json, root_sha256, source_locator, license FROM package_revisions WHERE package_id = ? AND revision = ?").get(packageId, revision) as RawRevision | undefined;
-  return raw === undefined ? undefined : revisionFrom(raw);
+  // SAFETY: the selected columns are the named RawRevision domain row and the
+  // table is STRICT; no arbitrary dictionary is accepted at this boundary.
+  const raw = db.prepare("SELECT package_id, revision, manifest_json, root_sha256, source_locator, license FROM package_revisions WHERE package_id = ? AND revision = ?").get(packageId, revision);
+  const domain = raw === undefined ? undefined : revisionRow(raw);
+  return domain === undefined ? undefined : revisionFrom(domain);
 };
 
 export const stagePackageInstallation = (db: DatabaseSync, row: Omit<PackageInstallationRowV1, "lifecycleState" | "currentRevision">, at: string): void => {
   db.prepare("INSERT INTO package_installations (installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'staged', NULL, ?, ?)").run(row.installationId, row.packageId, row.revision, row.generation, row.desiredState, at, at);
 };
 export const findPackageInstallation = (db: DatabaseSync, installationId: string): PackageInstallationRowV1 | undefined => {
-  const raw = db.prepare("SELECT installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision FROM package_installations WHERE installation_id = ?").get(installationId) as RawInstallation | undefined;
-  return raw === undefined ? undefined : installationFrom(raw);
+  // SAFETY: the selected columns are the named RawInstallation domain row
+  // returned by the STRICT package_installations schema.
+  const raw = db.prepare("SELECT installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision FROM package_installations WHERE installation_id = ?").get(installationId);
+  const domain = raw === undefined ? undefined : installationRow(raw);
+  return domain === undefined ? undefined : installationFrom(domain);
 };
-export const listPackageInstallations = (db: DatabaseSync): readonly PackageInstallationRowV1[] => (db.prepare("SELECT installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision FROM package_installations ORDER BY created_at, installation_id").all() as unknown as RawInstallation[]).map(installationFrom);
+export const listPackageInstallations = (db: DatabaseSync): readonly PackageInstallationRowV1[] => {
+  // SAFETY: the selected columns are the named RawInstallation domain rows
+  // returned by the STRICT package_installations schema.
+  const rows = db.prepare("SELECT installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision FROM package_installations ORDER BY created_at, installation_id").all();
+  return rows.map((row) => installationFrom(installationRow(row)));
+};
 
 export const setPackageInstallationState = (db: DatabaseSync, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string): void => {
   db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, at, installationId);
@@ -73,6 +125,8 @@ export const settlePackageProjectionReceipt = (db: DatabaseSync, receipt: Pick<P
   if (changes !== 1) throw new Error("Package projection receipt was not in the staged state");
 };
 export const listPackageProjectionReceipts = (db: DatabaseSync, installationId: string): readonly PackageProjectionReceiptV1[] => {
-  const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest FROM package_projection_receipts WHERE installation_id = ? ORDER BY target_id, contribution_id").all(installationId) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({ packageId: String(row.package_id), packageRevision: Number(row.package_revision), installationGeneration: Number(row.installation_generation), installationId: String(row.installation_id), attachmentId: String(row.target_id), attachmentGeneration: Number(row.attachment_generation), contributionId: String(row.contribution_id), beforeDigest: String(row.before_digest), afterDigest: String(row.after_digest), rollbackDigest: String(row.rollback_digest), status: String(row.status) as PackageProjectionReceiptV1["status"], receiptDigest: String(row.receipt_digest) }));
+  // SAFETY: the selected columns are the named RawReceipt domain rows from
+  // the STRICT package_projection_receipts schema.
+  const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest FROM package_projection_receipts WHERE installation_id = ? ORDER BY target_id, contribution_id").all(installationId);
+  return rows.map((row) => receiptFrom(receiptRow(row)));
 };
