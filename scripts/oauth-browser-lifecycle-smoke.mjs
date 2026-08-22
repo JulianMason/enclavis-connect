@@ -504,6 +504,14 @@ try {
 
     await repairPi("fail");
     await resumeProvider();
+    // The intentional outage may have left the persisted source honestly
+    // unavailable. A normal Connect restart is the owner-visible recovery
+    // boundary: it reopens the durable source without pretending an in-memory
+    // stale catalogue is healthy. Reopen the one-time Desktop ticket too.
+    await restartDaemon("Pi repair source did not revalidate after recovery");
+    const recoveredTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+    await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["Connect a tool source"]);
+    await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
     await repairPi("pass");
     await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
     await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]')?.click()");
