@@ -118,7 +118,7 @@ const rollbackArtifactFromStoredJson = (value: string): ProjectionRollbackArtifa
   if (schema !== "ProjectionRollbackArtifactV1" || reference === undefined || (state !== "absent" && state !== "present") || filesRaw === undefined) return undefined;
   const files = filesRaw.map((entry) => {
     const file = storedRecord(entry) ? entry : undefined;
-    const path = storedText(file?.path); const bytesBase64 = storedText(file?.bytesBase64); const sha256 = storedText(file?.sha256); const size = storedInteger(file?.size); const rawExecutable = file?.executable; const executable = rawExecutable === undefined ? undefined : Object.prototype.toString.call(rawExecutable) === "[object Boolean]" ? rawExecutable : null;
+    const path = storedText(file?.path); const bytesBase64 = storedText(file?.bytesBase64); const sha256 = storedText(file?.sha256); const size = storedInteger(file?.size); const rawExecutable = file?.executable; const executable: boolean | undefined | null = rawExecutable === undefined ? undefined : Object.prototype.toString.call(rawExecutable) === "[object Boolean]" ? rawExecutable === true : null;
     if (path === undefined || bytesBase64 === undefined || sha256 === undefined || size === undefined || executable === null) return undefined;
     const parsed = { path, bytesBase64, sha256, size };
     return executable === undefined ? parsed : { ...parsed, executable };
