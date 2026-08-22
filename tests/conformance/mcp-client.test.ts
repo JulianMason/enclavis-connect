@@ -70,13 +70,29 @@ describe("the outbound tool source reader", () => {
       expect(found).toEqual({
         serverLabel: "Test tool source",
         protocolVersion: "2025-06-18",
-        tools: [{ operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify(echoTool.inputSchema) }],
+        tools: [{ operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify(echoTool.inputSchema), deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: "echo" }) }],
       });
       expect(server.seen.map((call) => call.method)).toEqual(["initialize", "notifications/initialized", "tools/list"]);
       // The key goes to every call, and the session the server issued comes back
       // on the calls after it, so the server can hold state for this reader.
       expect(server.seen.every((call) => call.authorization === "Bearer source-key")).toBe(true);
       expect(server.seen.map((call) => call.session)).toEqual(["", "session-7", "session-7"]);
+    } finally { await server.close(); }
+  });
+
+  it("keeps a server-declared read-only hint in the durable delivery recipe without trusting other annotations", async () => {
+    const server = await upstream((message, response) => {
+      if (message.method === "initialize") { sendJson(response, { jsonrpc: "2.0", id: message.id, result: opening }); return; }
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      sendJson(response, { jsonrpc: "2.0", id: message.id, result: { tools: [
+        { ...echoTool, name: "declared-read", annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false } },
+        { ...echoTool, name: "unclassified", annotations: { idempotentHint: true } },
+      ] } });
+    });
+    try {
+      const found = await createHttpToolSourceProbe().discoverTools(server.origin, undefined);
+      expect(JSON.parse(found?.tools.find((tool) => tool.operationKey === "declared-read")?.deliveryRecipe ?? "{}")).toEqual({ schema: "McpDeliveryRecipeV1", operationKey: "declared-read", readOnly: true });
+      expect(JSON.parse(found?.tools.find((tool) => tool.operationKey === "unclassified")?.deliveryRecipe ?? "{}")).toEqual({ schema: "McpDeliveryRecipeV1", operationKey: "unclassified" });
     } finally { await server.close(); }
   });
 

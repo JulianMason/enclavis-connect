@@ -15,6 +15,8 @@ const socket = join(data, "connectd.sock");
 const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
 const modelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
 const modelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+const requestedAgents = (process.env.C2_LIVE_AGENT_IDS ?? "pi,opencode").split(",").map((agent) => agent.trim()).filter(Boolean);
+if (requestedAgents.length === 0 || requestedAgents.some((agent) => agent !== "pi" && agent !== "opencode")) throw new Error("C2_LIVE_AGENT_IDS must name Pi and/or OpenCode");
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR });
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
@@ -67,12 +69,12 @@ const startDaemon = () => {
 let daemon = startDaemon();
 const control = (path, method = "GET") => requestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const controlJson = async (path, method = "GET") => { const response = await control(path, method); if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`); return JSON.parse(response.body); };
-const catalogueTargetFor = (label) => {
+const catalogueTargetFor = (label, operationKey, input = {}) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
-    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1 ORDER BY tool_catalogue.operation_key LIMIT 1").get(label);
-    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
-    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.revision };
+    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, (SELECT MAX(highest) FROM (SELECT COALESCE(MAX(revision), 0) AS highest FROM model_connections WHERE lifecycle_state <> 'staging' UNION ALL SELECT COALESCE(MAX(revision), 0) AS highest FROM tool_connections WHERE lifecycle_state <> 'staging')) AS authority_revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1" + (operationKey === undefined ? " ORDER BY tool_catalogue.operation_key LIMIT 1" : " AND tool_catalogue.operation_key = ?")).get(...(operationKey === undefined ? [label] : [label, operationKey]));
+    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.authority_revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.authority_revision, input };
   } finally { database.close(); }
 };
 const piCatalogueCommand = async (tool, prompt) => {
@@ -128,36 +130,68 @@ try {
     await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"); if (typeof message === "string" && message.includes(`${displayName} is connected.`)) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
   };
-  await attach("pi", "Pi");
-  await attach("opencode", "OpenCode");
+  if (requestedAgents.includes("pi")) await attach("pi", "Pi");
+  if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode");
+  if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
   for (const source of sources.slice(1)) await addSource(source);
-  const customSource = sources.find((source) => source.evidenceProtocol === "custom" || source.protocol === "custom");
-  if (customSource === undefined) throw new Error("C2 protocol integration has no custom-manifest source");
-  const customTarget = catalogueTargetFor(customSource.label);
-  const customSessions = [
-    ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(customSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
-    ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(customTarget)}. Do not use another tool. After it returns, reply only with ok.`],
-    ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...customTarget, input: {} })}. Do not use another tool. After it returns, reply only with ok.`],
+  const journeys = [
+    { protocol: "openapi31", source: sources[0], operationKey: "rate-limit/get", input: {} },
+    { protocol: "openapi", source: sources[1], operationKey: "rate-limit/get", input: {} },
+    { protocol: "graphql", source: sources[2], operationKey: "query.continents", input: {} },
+    { protocol: "mcp", source: sources[3], operationKey: "get_categories", input: {} },
+    // Bound the returned collection as well as the request. This verifies the
+    // real Discovery adapter without making an agent's continuation context
+    // depend on a changing multi-megabyte public search response.
+    { protocol: "discovery", source: sources[4], operationKey: "volumes.list", input: { q: "Enclavis Connect", maxResults: 1 } },
+    { protocol: "website", source: sources[6], operationKey: "website.read", input: {} },
+    { protocol: "custom", source: sources[7], operationKey: "c2.readiness", input: {} },
   ];
-  for (const [tool, prompt] of customSessions) {
-    const transcript = await piCatalogueCommand(tool, prompt);
-    if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} for the custom-manifest source`);
-    evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against local portable custom manifest`, stdout: { protocol: "custom", source: customSource.source, tool, transcript } });
+  for (const journey of journeys) {
+    const target = catalogueTargetFor(journey.source.label, journey.operationKey, journey.input);
+    const describedTarget = { address: target.address, catalogueRevision: target.catalogueRevision };
+    const sessions = [
+      ["enclavis_connect_search", `Use enclavis_connect_search now with exactly ${JSON.stringify({ resourceKind: "tool", text: journey.source.label })}. Do not use another tool. After it returns, reply only with ok.`],
+      ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(describedTarget)}. Do not use another tool. After it returns, reply only with ok.`],
+      ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
+    ];
+    for (const [tool, prompt] of sessions) {
+      // A completion that did not call the requested local tool has not
+      // reached Connect, so retrying it cannot repeat an upstream effect. This
+      // makes a flaky small local model distinguishable from an invocation that
+      // actually dispatched: once the transcript shows the tool name, there is
+      // no retry path below.
+      let transcript = "";
+      let attempts = 0;
+      for (; attempts < 3; attempts += 1) {
+        transcript = await piCatalogueCommand(tool, prompt);
+        if (transcript.includes(tool)) break;
+      }
+      if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} for ${journey.protocol}`);
+      if (tool === "enclavis_connect_search" && !transcript.includes("\\\"resourceKind\\\":\\\"tool\\\"")) throw new Error(`Pi did not search the tool catalogue for ${journey.protocol}`);
+      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) {
+        evidence?.record({ leg: "agent_protocol_diagnostic", source: "agent", command: `Pi ${tool} incomplete result against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, transcript } });
+        throw new Error(`Pi did not complete the harmless ${journey.protocol} operation`);
+      }
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, attempts: attempts + 1, transcript } });
+    }
   }
   const inventory = (status) => ({ sourceCount: status.product?.connections?.toolSources?.length, toolCount: status.product?.catalogue?.toolCount, attachedAgentCount: status.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length });
   const beforeRestart = await controlJson("/v1/control/status");
-  if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 2) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
+  if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== requestedAgents.length) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
   const restarted = await restartDaemon("packaged daemon did not restart after eight-source setup");
-  if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== 2) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);
+  if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== requestedAgents.length) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);
   const restartTicket = await controlJson("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
-  if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes("2 attached agents")) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: ["Pi", "OpenCode"], initial_agent_tool_invocation: "GitHub OpenAPI 3.1", custom_manifest_agent_journey: "Pi searched, described, and invoked the local portable-manifest readiness operation", local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
+  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
 } catch (error) {
-  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
+  // Preserve only the bounded failure classification. Successful transcripts
+  // are already recorded above; this never copies a model prompt, credential,
+  // or an upstream response into a failed raw-evidence summary.
+  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: error instanceof Error ? error.message.slice(0, 512) : "runner failed" } });
   throw error;
 } finally {
   await observer?.close().catch(() => undefined);

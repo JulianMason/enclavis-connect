@@ -249,11 +249,17 @@ const readTool = (value: unknown): McpToolDescriptor | undefined => {
   if (declared === undefined) return undefined;
   const inputSchema = JSON.stringify(declared);
   if (inputSchema.length > maximumSchemaLength) return undefined;
+  // This is a source declaration, captured beside the exact operation it
+  // described. It is deliberately not inferred from names, descriptions, or
+  // the other advisory MCP annotations: Connections may only apply the
+  // owner's configured read rule to an explicit read-only declaration.
+  const readOnly = asRecord(tool.annotations)?.readOnlyHint === true;
   return {
     operationKey: name,
     label: (text(tool.title) ?? name).slice(0, maximumLabelLength),
     description: (text(tool.description) ?? "").slice(0, maximumDescriptionLength),
     inputSchema,
+    deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: name, ...(readOnly ? { readOnly: true } : {}) }),
   };
 };
 
