@@ -74,6 +74,7 @@ const browserHost = async () => {
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
     resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
+    openMcpApp: (artifactId) => post("/v1/ui/apps/open", { artifactId }),
     openAuthorization: (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
@@ -90,6 +91,7 @@ const host = invoke
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
       resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
+      openMcpApp: (artifactId) => invoke("connect_mcp_app_open", { artifactId }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
@@ -166,6 +168,30 @@ window.addEventListener("blur", () => refreshController.handleBlur());
 
 const value = (id) => document.querySelector(id).value;
 const failureText = (error) => (error instanceof Error ? error.message : String(error));
+const mcpAppForm = document.querySelector("#open-mcp-app");
+const mcpAppArtifactId = document.querySelector("#mcp-app-artifact-id");
+const mcpAppMessage = document.querySelector("#mcp-app-message");
+const mcpAppHost = document.querySelector("#mcp-app-host");
+const validMcpAppUrl = (value) => /^http:\/\/127\.0\.0\.1:\d+\/v1\/apps\/[A-Za-z0-9_-]{43}$/.test(value);
+if (mcpAppForm && mcpAppArtifactId && mcpAppMessage && mcpAppHost) mcpAppForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const artifactId = mcpAppArtifactId.value.trim().toLowerCase();
+  if (!/^[0-9a-f-]{36}$/.test(artifactId)) { mcpAppMessage.textContent = "Enter the full immutable artifact ID."; return; }
+  mcpAppMessage.textContent = "Opening the sandboxed app…";
+  void host.openMcpApp(artifactId).then((app) => {
+    if (app?.schema !== "McpAppOpenV1" || app.artifactId !== artifactId || !/^[0-9a-f]{64}$/.test(app.sha256) || typeof app.url !== "string" || !validMcpAppUrl(app.url)) throw new Error("Connect refused an invalid app address.");
+    const frame = document.createElement("iframe");
+    // This removes the app's origin even though its short-lived document has a
+    // loopback address. It has no Tauri bridge, storage, cookies or parent DOM.
+    frame.className = "mcp-app-frame";
+    frame.setAttribute("sandbox", "allow-scripts");
+    frame.referrerPolicy = "no-referrer";
+    frame.src = app.url;
+    mcpAppHost.replaceChildren(frame);
+    mcpAppHost.hidden = false;
+    mcpAppMessage.textContent = `Opened immutable artifact ${app.sha256.slice(0, 12)}… in its sandbox.`;
+  }).catch((error) => { mcpAppHost.replaceChildren(); mcpAppHost.hidden = true; mcpAppMessage.textContent = `Connect could not open that app: ${failureText(error)}`; });
+});
 const agentRejectionText = {
   invalid_command: "Connect could not find that agent on this machine.",
   conflict: "Connect could not read that agent's settings. Nothing was changed.",

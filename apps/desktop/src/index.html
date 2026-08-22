@@ -114,6 +114,16 @@
           </div>
         </div>
       </section>
+      <section class="connections" aria-label="Open an MCP App artifact">
+        <h2>Open an MCP App</h2>
+        <p class="hint">Paste the immutable artifact ID returned by an agent. Connect opens only a self-contained HTML artifact; it receives no network, filesystem or Connect credentials.</p>
+        <form id="open-mcp-app" autocomplete="off">
+          <label>Artifact ID<input id="mcp-app-artifact-id" type="text" required="" maxlength="36" pattern="[0-9a-fA-F-]{36}" placeholder="123e4567-e89b-12d3-a456-426614174000"></label>
+          <button type="submit" class="primary">Open app</button>
+        </form>
+        <p id="mcp-app-message" class="hint" role="status"></p>
+        <div id="mcp-app-host" hidden=""></div>
+      </section>
       <section class="agents" aria-label="Your agents">
         <h2>Your agents</h2>
         <p class="hint">Connect changes the agent's own settings so it uses the models and tools above. You see the exact change first. Connect keeps it only if the agent then answers on it, and puts the settings back if it does not.</p>

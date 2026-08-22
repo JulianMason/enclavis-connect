@@ -35,4 +35,5 @@ button:disabled { opacity: .55; cursor: default; }
 .plan-title { margin: 0 0 .6rem; color: #eef3ee; font-weight: 600; }
 .plan ul { margin: 0; padding-left: 1.1rem; color: #b6c5bb; line-height: 1.6; }
 .plan-actions { display: flex; gap: .75rem; margin-top: 1rem; }
+.mcp-app-frame { width: 100%; min-height: 360px; border: 1px solid #52685a; border-radius: .35rem; background: #fff; }
 @media (max-width: 700px) { form { grid-template-columns: 1fr; } }

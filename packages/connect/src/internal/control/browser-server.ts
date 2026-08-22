@@ -13,14 +13,19 @@ import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { handleInvocationResume } from "./invocation-commands.js";
+import { handleMcpAppOpen } from "./mcp-app-commands.js";
+import type { ArtifactStore } from "../artifacts/local-owner.js";
+import { mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 8 * 1024;
 type Capability = { expiresAt: number };
+type AppCapability = Capability & { artifactId: string; sha256: string };
 type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: string; session_issued: boolean };
 export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
 export type BrowserReceiptStatus = { schema: "BrowserReceiptStatusV1"; ticket_sha256: string; state: "pending" | "redeemed" | "expired" | "unknown"; issued_at?: string; redeemed_at?: string; session_issued: boolean };
+export type McpAppOpenV1 = { schema: "McpAppOpenV1"; artifactId: string; sha256: string; url: string };
 const maxTicketReceipts = 1024;
 /**
  * How long a socket may sit quiet while the daemon works on one command.
@@ -59,6 +64,8 @@ export interface BrowserServer {
   readonly origin: string;
   issueTicket(): IssuedBrowserTicket;
   receiptStatus(ticketSha256: string): BrowserReceiptStatus;
+  /** A one-use URL for one immutable app bundle; it is never a Connect bearer. */
+  openMcpApp(artifactId: string): McpAppOpenV1 | undefined;
   close(): Promise<void>;
 }
 
@@ -91,10 +98,11 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
+  const appTickets = new Map<string, AppCapability>();
   let origin = "";
   const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin }, agent);
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
@@ -109,6 +117,18 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const path = new URL(request.url ?? "/", origin).pathname;
       if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets.index, "text/html; charset=utf-8"); return; }
       if (["/app.js", "/preset-directory.js", "/render.js", "/styles.css", "/refresh-controller.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/app.js" ? uiAssets.app : path === "/preset-directory.js" ? uiAssets.presetDirectory : path === "/render.js" ? uiAssets.render : path === "/styles.css" ? uiAssets.styles : uiAssets.refreshController; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
+      const app = /^\/v1\/apps\/([A-Za-z0-9_-]{43})$/.exec(path);
+      if (app !== null) {
+        if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
+        const capability = appTickets.get(app[1]);
+        appTickets.delete(app[1]);
+        if (!capability || capability.expiresAt <= Date.now()) { send(response, 404, JSON.stringify({ error: "mcp_app_unavailable" })); return; }
+        const artifact = readMcpAppArtifact(artifacts, capability.artifactId);
+        if (!artifact || artifact.sha256 !== capability.sha256) { send(response, 404, JSON.stringify({ error: "mcp_app_unavailable" })); return; }
+        response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(artifact.html), "content-security-policy": mcpAppCsp, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" });
+        response.end(artifact.html);
+        return;
+      }
       if (!path.startsWith("/v1/ui/") || request.headers.origin !== origin) { send(response, 403, JSON.stringify({ error: "invalid_origin" })); return; }
       const token = bearer(request);
       if (path === "/v1/ui/session" && request.method === "POST") {
@@ -150,6 +170,16 @@ export const startBrowserServer = async (projection: ProductProjection, database
         const outcome = await answering(request, async () => handleInvocationResume(catalogue, await body(request)));
         send(response, outcome.status, outcome.body); return;
       }
+      if (path === "/v1/ui/apps/open" && request.method === "POST") {
+        const outcome = handleMcpAppOpen({ openMcpApp: (artifactId) => {
+          const artifact = readMcpAppArtifact(artifacts, artifactId);
+          if (!artifact) return undefined;
+          const ticket = randomBytes(32).toString("base64url");
+          appTickets.set(ticket, { expiresAt: Date.now() + ticketTtlMs, artifactId, sha256: artifact.sha256 });
+          return { schema: "McpAppOpenV1", artifactId, sha256: artifact.sha256, url: `${origin}/v1/apps/${ticket}` };
+        } }, await body(request));
+        send(response, outcome.status, outcome.body); return;
+      }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;
         try { action = JSON.parse(await body(request)).action; } catch { send(response, 400, JSON.stringify({ error: "invalid_json" })); return; }
@@ -180,7 +210,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("browser server did not expose a loopback port");
   origin = `http://127.0.0.1:${address.port}`;
-  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) sessions.delete(key); }, 30_000);
+  const openMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
+    const artifact = readMcpAppArtifact(artifacts, artifactId);
+    if (!artifact) return undefined;
+    const ticket = randomBytes(32).toString("base64url");
+    appTickets.set(ticket, { expiresAt: Date.now() + ticketTtlMs, artifactId, sha256: artifact.sha256 });
+    return { schema: "McpAppOpenV1", artifactId, sha256: artifact.sha256, url: `${origin}/v1/apps/${ticket}` };
+  };
+  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) sessions.delete(key); for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();
   return {
     origin,
@@ -200,6 +237,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (receipt.expiresAt <= Date.now()) { receipts.delete(ticketSha256); return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "expired", session_issued: false }; }
       return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: receipt.redeemed_at ? "redeemed" : "pending", issued_at: receipt.issued_at, ...(receipt.redeemed_at ? { redeemed_at: receipt.redeemed_at } : {}), session_issued: receipt.session_issued };
     },
+    openMcpApp,
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
