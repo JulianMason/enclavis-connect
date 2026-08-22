@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join, dirname, relative, sep } from "node:path";
 import type { PackageDesiredStateV1 } from "../../contracts/types.js";
+import type { PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
+import { canonicalJson } from "../canonical-json.js";
+import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
+import type { AgentInstallationV1 } from "./agent-adapter.js";
 
 /**
  * Package projection is an internal, non-serializable variant of AgentAccess.
@@ -46,7 +52,7 @@ export interface PackageProjectionReceiptV1 {
   readonly receiptDigest: string;
 }
 
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+const digest = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
 
 /** Internal constructor used by Packages only; it never crosses a public decoder. */
 export const sealPackageProjectionCommand = (input: Omit<SealedPackageProjectionCommandV1, typeof projectionBrand>): SealedPackageProjectionCommandV1 =>
@@ -57,3 +63,112 @@ export const sealPackageAuthorization = (input: Omit<SealedPackageAuthorizationV
 
 export const packageReceiptDigest = (receipt: Omit<PackageProjectionReceiptV1, "receiptDigest">): string =>
   digest(JSON.stringify(receipt));
+
+export interface PreparedPackageProjectionV1 {
+  readonly receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">;
+  readonly files: readonly { readonly path: string; readonly bytes: Buffer }[];
+  readonly beforeFiles: readonly { readonly path: string; readonly bytes: Buffer }[];
+  readonly targetRoot: string;
+}
+
+export interface PackageProjectionEffectV1 {
+  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number): Promise<PreparedPackageProjectionV1>;
+  apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
+  rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
+}
+
+const digestFiles = (files: readonly { readonly path: string; readonly bytes: Uint8Array }[]): string =>
+  digest(canonicalJson(files.map((file) => ({ path: file.path, sha256: digest(file.bytes) }))) ?? "");
+const skillContribution = (manifest: PackageManifestV1): PackageSkillContributionV1 => {
+  const contribution = manifest.contributions.find((entry): entry is PackageSkillContributionV1 => entry.kind === "skill");
+  if (contribution === undefined) throw new Error("Package has no portable Skill contribution");
+  return contribution;
+};
+const safePath = (value: string): string => {
+  if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
+  return value;
+};
+const readTree = (root: string): readonly { readonly path: string; readonly bytes: Buffer }[] => {
+  if (!existsSync(root)) return [];
+  const files: { path: string; bytes: Buffer }[] = [];
+  const visit = (current: string): void => {
+    const stat = statSync(current);
+    if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current) }); return; }
+    for (const child of readdirSync(current)) visit(join(current, child));
+  };
+  visit(root);
+  return files.sort((a, b) => a.path.localeCompare(b.path));
+};
+
+/**
+ * The first real native projection effect. It writes only the Codex Skills
+ * root, verifies the exact bytes at Codex's documented discovery path, and
+ * leaves reload/invocation to the new Codex process. No MCP or prompt fallback
+ * is involved.
+ */
+export const createCodexPackageProjectionEffect = (options: {
+  readonly installation: AgentInstallationV1;
+  readonly home: string;
+  readonly attachmentGeneration: number;
+}): PackageProjectionEffectV1 => {
+  const leaf: NativeSkillsLeafV1 | undefined = createCodexNativeSkillsLeaf(options.installation, options.home);
+  if (leaf === undefined) throw new Error("Codex native Skills projection is unsupported for this exact installation");
+  return {
+    prepare: async (manifest, installationId, installationGeneration) => {
+      const contribution = skillContribution(manifest);
+      const files = contribution.files.map((file) => {
+        safePath(file.path);
+        const bytes = readFileSync(join(manifest.source.rootPath, file.path));
+        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
+        return { path: file.path, bytes };
+      });
+      const targetRoot = dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const before = readTree(targetRoot);
+      const beforeDigest = digestFiles(before);
+      const afterDigest = digestFiles(files);
+      const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest, rollbackDigest: beforeDigest };
+      return { receipt, files, beforeFiles: before, targetRoot };
+    },
+    apply: async (prepared) => {
+      const parent = dirname(prepared.targetRoot);
+      mkdirSync(parent, { recursive: true, mode: 0o700 });
+      const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
+      const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
+      try {
+        for (const file of prepared.files) {
+          const destination = join(temporary, safePath(file.path));
+          mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+          writeFileSync(destination, file.bytes, { mode: 0o600 });
+        }
+        if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
+        renameSync(temporary, prepared.targetRoot);
+        const observed = readTree(prepared.targetRoot);
+        if (digestFiles(observed) !== prepared.receipt.afterDigest) throw new Error("Codex native Skill projection verification failed");
+        rmSync(backup, { recursive: true, force: true });
+        return { ...prepared.receipt, status: "applied", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "applied" }) };
+      } catch (error) {
+        rmSync(temporary, { recursive: true, force: true });
+        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (existsSync(backup)) renameSync(backup, prepared.targetRoot);
+        throw error;
+      }
+    },
+    rollback: async (prepared) => {
+      try {
+        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (prepared.beforeFiles.length !== 0) {
+          mkdirSync(prepared.targetRoot, { recursive: true, mode: 0o700 });
+          for (const file of prepared.beforeFiles) {
+            const destination = join(prepared.targetRoot, safePath(file.path));
+            mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+            writeFileSync(destination, file.bytes, { mode: 0o600 });
+          }
+          if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) return "recovery_required";
+        }
+        return "rolled_back";
+      } catch {
+        return "recovery_required";
+      }
+    },
+  };
+};

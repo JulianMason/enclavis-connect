@@ -6,13 +6,15 @@ import type { OwnerConfirmationV1, PackageCommandV1, PackagePlanV1, PackageResul
 import { findPackageRevision, insertPackageRevision, listPackageInstallations, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, setPackageInstallationState } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
+import { packageReceiptDigest, type PackageProjectionEffectV1 } from "../internal/agents/package-projection.js";
+import { settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
 
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
-export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly now?: () => string }): Packages => {
+export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly now?: () => string; readonly projectionEffect?: PackageProjectionEffectV1 }): Packages => {
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
@@ -63,13 +65,55 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     try {
       insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
       stagePackageInstallation(options.database, { installationId, packageId: manifest.packageId, revision, generation, desiredState }, clock());
-      setPackageInstallationState(options.database, installationId, desiredState === "enabled" ? "enabled" : "disabled", revision, clock());
+      setPackageInstallationState(options.database, installationId, desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
       options.database.exec("COMMIT");
     } catch (error) {
       options.database.exec("ROLLBACK");
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
     }
-    return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: desiredState };
+    if (desiredState === "disabled" || options.projectionEffect === undefined) {
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: desiredState === "disabled" ? "disabled" : "staged" };
+    }
+    let prepared;
+    try {
+      const installation = await options.projectionEffect.prepare(manifest, installationId, generation);
+      prepared = installation;
+      options.database.exec("BEGIN IMMEDIATE");
+      try {
+        stagePackageProjectionReceipt(options.database, installation.receipt, clock());
+        setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
+        options.database.exec("COMMIT");
+      } catch (error) {
+        options.database.exec("ROLLBACK");
+        throw error;
+      }
+      const settled = await options.projectionEffect.apply(installation);
+      options.database.exec("BEGIN IMMEDIATE");
+      try {
+        settlePackageProjectionReceipt(options.database, { installationId, attachmentId: installation.receipt.attachmentId, contributionId: installation.receipt.contributionId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
+        setPackageInstallationState(options.database, installationId, desiredState === "enabled" ? "enabled" : "disabled", revision, clock());
+        options.database.exec("COMMIT");
+      } catch (error) {
+        options.database.exec("ROLLBACK");
+        throw error;
+      }
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: desiredState };
+    } catch {
+      const recovery = prepared === undefined ? "rolled_back" : await options.projectionEffect.rollback(prepared);
+      if (prepared !== undefined) {
+        const terminalReceipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
+        options.database.exec("BEGIN IMMEDIATE");
+        try {
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: prepared.receipt.attachmentId, contributionId: prepared.receipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock());
+          setPackageInstallationState(options.database, installationId, recovery === "recovery_required" ? "recovery_required" : "failed", undefined, clock());
+          options.database.exec("COMMIT");
+        } catch (error) {
+          options.database.exec("ROLLBACK");
+          throw error;
+        }
+      }
+      return { schema: "PackageResultV1", status: "rejected", planId, reason: recovery === "recovery_required" ? "apply_failed" : "apply_failed" };
+    }
   };
   return { snapshot, prepare, apply };
 };

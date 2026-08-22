@@ -34,6 +34,6 @@ export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, h
     reload: "new_process" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
-    projectionPath: (packageId: string, contributionId: string): string => join(discoveryRoot, safe(packageId), safe(contributionId), "SKILL.md"),
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };

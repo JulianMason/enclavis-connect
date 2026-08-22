@@ -53,7 +53,7 @@ export const normalizeSkillDirectory = (input: {
   const name = basename(root).slice(0, 128) || "skill";
   const contribution: PackageSkillContributionV1 = {
     kind: "skill",
-    contributionId: "skill:" + name,
+    contributionId: "skill-" + name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, ""),
     name,
     description: skillText.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim().slice(0, 2048) ?? name,
     files: entries,
@@ -63,4 +63,3 @@ export const normalizeSkillDirectory = (input: {
   const rootSha256 = sha256(canonicalJson({ ...unsigned, rootSha256: undefined }) ?? "");
   return Object.freeze({ ...unsigned, rootSha256 });
 };
-

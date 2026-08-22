@@ -64,7 +64,8 @@ export const stagePackageProjectionReceipt = (db: DatabaseSync, receipt: Omit<Pa
 };
 export const settlePackageProjectionReceipt = (db: DatabaseSync, receipt: Pick<PackageProjectionReceiptV1, "installationId" | "attachmentId" | "contributionId" | "status" | "receiptDigest">, at: string): void => {
   if (receipt.status === "staged") throw new Error("a projection receipt must settle to a terminal state");
-  db.prepare("UPDATE package_projection_receipts SET status = ?, receipt_digest = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND status = 'staged'").run(receipt.status, receipt.receiptDigest, at, receipt.installationId, receipt.attachmentId, receipt.contributionId);
+  const changes = db.prepare("UPDATE package_projection_receipts SET status = ?, receipt_digest = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND status = 'staged'").run(receipt.status, receipt.receiptDigest, at, receipt.installationId, receipt.attachmentId, receipt.contributionId).changes;
+  if (changes !== 1) throw new Error("Package projection receipt was not in the staged state");
 };
 export const listPackageProjectionReceipts = (db: DatabaseSync, installationId: string): readonly PackageProjectionReceiptV1[] => {
   const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest FROM package_projection_receipts WHERE installation_id = ? ORDER BY target_id, contribution_id").all(installationId) as Array<Record<string, unknown>>;

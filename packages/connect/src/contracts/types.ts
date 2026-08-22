@@ -104,7 +104,7 @@ export interface PackageSummaryV1 {
   readonly label: string;
   readonly rootSha256: string;
   readonly desiredState: PackageDesiredStateV1;
-  readonly lifecycleState: "staged" | "enabled" | "disabled" | "updating" | "recovery_required" | "failed" | "uninstalled";
+  readonly lifecycleState: "staged" | "applying" | "enabled" | "disabled" | "updating" | "recovery_required" | "failed" | "uninstalled";
 }
 export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
