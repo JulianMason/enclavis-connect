@@ -43,11 +43,6 @@ const parse = (source: string | undefined): KiloConfig | undefined => {
 };
 const pretty = (value: KiloConfig, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
 const originAt = (value: string | undefined, origin: string): boolean => { try { return value !== undefined && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-const objectAt = (value: KiloJsonValue | undefined, key: string): KiloJsonRecord | undefined => {
-  if (!isJsonRecord(value)) return undefined;
-  const found = value[key];
-  return found === undefined ? {} : isJsonRecord(found) ? found : undefined;
-};
 const modelName = (value: KiloConfig | undefined): string | undefined => value?.model;
 
 const matchesAttachedProvider = (value: KiloJsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
