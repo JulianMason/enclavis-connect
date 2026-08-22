@@ -1,0 +1,42 @@
+import { describe, expect, it } from "vitest";
+import { createKimiAdapter } from "../../packages/connect/src/internal/agents/adapters/kimi.js";
+import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
+import type { AgentInstallationV1, AgentLaunchEnvironmentRequestV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+
+const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "kimi-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
+const installation = (configPath = "/tmp/kimi/mcp.json"): AgentInstallationV1 => ({ agentId: "kimi-code", displayName: "Kimi Code", binaryPath: "/usr/bin/kimi", binaryVersion: "1.49.0", configPath, supported: true });
+
+describe("Kimi Code adapter", () => {
+  it("uses the documented MCP JSON and keeps model credentials launch-only", () => {
+    const adapter = createKimiAdapter();
+    const source = JSON.stringify({ mcpServers: { existing: { url: "https://example.test/mcp" } } });
+    const fragment = adapter.compileManagedFragment(installation(), source, surface);
+    expect(fragment).toBeDefined();
+    expect(fragment?.bytes).toContain('"bearerTokenEnvVar": "ENCLAVIS_CONNECT_TOKEN"');
+    expect(fragment?.bytes).toContain('"x-enclavis-connect": "kimi-for-test"');
+    expect(fragment?.bytes).not.toContain("grant-token");
+    const request: AgentLaunchEnvironmentRequestV1 = { installation: installation(), source: fragment?.bytes, modelOrigin: surface.modelOrigin, grantToken: "grant-token-that-must-not-be-persisted" };
+    const environment = prepareAgentLaunchEnvironment({ adapter, request, inherited: { OWNER_ENV: "kept" } });
+    expect(environment).toMatchObject({ OWNER_ENV: "kept", KIMI_MODEL_NAME: surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${surface.modelOrigin}/v1`, ENCLAVIS_CONNECT_TOKEN: request.grantToken });
+    expect(fragment?.bytes).not.toContain(request.grantToken);
+  });
+
+  it("refuses collisions and restores the exact pre-attachment JSON", () => {
+    const adapter = createKimiAdapter();
+    const collision = JSON.stringify({ mcpServers: { ["enclavis-connect"]: { url: "https://owner.example/mcp" } } });
+    expect(adapter.compileManagedFragment(installation(), collision, surface)).toBeUndefined();
+    const fragment = adapter.compileManagedFragment(installation(), undefined, surface);
+    expect(fragment).toBeDefined();
+    expect(adapter.removeManagedFragment(installation(), fragment?.bytes, { fileExistedBefore: false, restoreBytes: undefined, sourceMatchesManaged: true })).toEqual({ bytes: undefined, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] });
+    expect(adapter.launchArguments?.(installation(), fragment?.bytes, [])).toEqual(["--model", surface.modelKey]);
+    expect(adapter.launchArguments?.(installation(), fragment?.bytes, ["--model", "owner-model"])).toBeUndefined();
+  });
+
+  it("uses /v1 for the documented KIMI_MODEL_BASE_URL contract", () => {
+    const adapter = createKimiAdapter();
+    const fragment = adapter.compileManagedFragment(installation(), undefined, { ...surface, toolUrl: undefined });
+    expect(fragment).toBeDefined();
+    const environment = prepareAgentLaunchEnvironment({ adapter, request: { installation: installation(), source: fragment?.bytes, modelOrigin: surface.modelOrigin, grantToken: "grant" }, inherited: {} });
+    expect(environment?.KIMI_MODEL_BASE_URL).toBe(`${surface.modelOrigin}/v1`);
+  });
+});

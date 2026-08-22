@@ -1,0 +1,123 @@
+import { spawn } from "node:child_process";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { addressOnThisMachine } from "./local-address.js";
+import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+
+const agentId = "kimi-code";
+const displayName = "Kimi Code";
+const ownName = "enclavis-connect";
+const modelMetadata = "x-enclavis-connect";
+// Kimi Code's official release currently documents the 1.49.x line. The
+// binary is still checked at attach time; this is a format bound, not a claim
+// that an unrun binary is certified.
+const provedFrom = [1, 49, 0] as const;
+const provedBelow = [2, 0, 0] as const;
+const bearerEnvName = connectTokenEnvName;
+
+export interface KimiAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
+type JsonObject = Record<string, unknown>;
+const record = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+const parse = (source: string | undefined): JsonObject | undefined => {
+  try { const value = source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as unknown; return record(value) ? value : undefined; }
+  catch { return undefined; }
+};
+const pretty = (value: JsonObject, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const map = (value: unknown): JsonObject | undefined => value === undefined ? {} : record(value) ? value : undefined;
+const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+
+const modelFrom = (value: unknown): string | undefined => {
+  if (!record(value) || typeof value[modelMetadata] !== "string" || value[modelMetadata].length === 0) return undefined;
+  return value[modelMetadata];
+};
+const serverShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
+  && value.url === surface.toolUrl
+  && value.bearerTokenEnvVar === bearerEnvName
+  && value.transport === undefined
+  && (value.headers === undefined || (record(value.headers) && Object.keys(value.headers).length === 0));
+const ownedServerShape = (value: unknown): boolean => record(value)
+  && typeof value.url === "string"
+  && addressOnThisMachine(value.url)
+  && value.bearerTokenEnvVar === bearerEnvName
+  && value.transport === undefined
+  && (value.headers === undefined || (record(value.headers) && Object.keys(value.headers).length === 0));
+
+/**
+ * Kimi Code keeps models/providers in config.toml but deliberately supports a
+ * launch-only KIMI_MODEL_* provider. Connect uses that documented path so no
+ * key or base URL is persisted. Its user-level MCP contract is the adjacent
+ * `$KIMI_CODE_HOME/mcp.json`, which is the one file this adapter owns.
+ */
+export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapter => {
+  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const home = options.home ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code");
+  const configPath = options.configPath ?? join(home, "mcp.json");
+  const detect = async (): Promise<AgentInstallationV1 | undefined> => {
+    const binaryPath = onPath("kimi", searchPath); if (binaryPath === undefined) return undefined;
+    const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
+    const version = printed === undefined ? undefined : versionOf(printed);
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false };
+    return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow) };
+  };
+  const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
+  const compileManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+    const held = parse(source); if (!held) return undefined;
+    const servers = map(held.mcpServers);
+    const existing = servers?.[ownName];
+    if (!servers || (existing !== undefined && (!serverShape(existing, surface) || modelFrom(held) !== surface.modelKey))) return undefined;
+    const nextServer = surface.toolUrl === undefined ? undefined : { url: surface.toolUrl, bearerTokenEnvVar: bearerEnvName };
+    const next: JsonObject = { ...held, [modelMetadata]: surface.modelKey };
+    if (nextServer !== undefined) next.mcpServers = { ...servers, [ownName]: nextServer };
+    return { bytes: pretty(next, source), redactedChanges: ["Selects the connected model through Kimi's launch-only KIMI_MODEL_* environment contract.", ...(nextServer === undefined ? ["Leaves Kimi MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server called enclavis-connect to Kimi's documented mcp.json."]), "Holds no upstream key in config.toml or mcp.json; the launcher supplies a short-lived Connect pass." ] };
+  };
+  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+    const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;
+    const servers = map(held.mcpServers); const server = servers?.[ownName];
+    if (server !== undefined && !ownedServerShape(server)) return undefined;
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] };
+    const next = { ...held }; delete next[modelMetadata];
+    if (server !== undefined && servers !== undefined) { const nextServers = { ...servers }; delete nextServers[ownName]; next.mcpServers = nextServers; }
+    const bytes = pretty(next, source);
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kimi Code's Connect model marker and MCP server."] };
+  };
+  const holdsOwnFragment = (source: string | undefined): boolean => {
+    const held = parse(source); if (!held || modelFrom(held) === undefined) return false;
+    const servers = map(held.mcpServers); return servers?.[ownName] === undefined || ownedServerShape(servers[ownName]);
+  };
+  const holdsOwnBody = (source: string | undefined): boolean => {
+    const held = parse(source); const servers = held === undefined ? undefined : map(held.mcpServers);
+    return modelFrom(held) !== undefined || ownedServerShape(servers?.[ownName]);
+  };
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
+    const held = parse(source); if (!held || modelFrom(held) === undefined) return false;
+    const servers = map(held.mcpServers); const server = servers?.[ownName];
+    return server === undefined || (ownedServerShape(server) && record(server) && originAt(server.url, modelOrigin));
+  };
+  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
+    const model = modelFrom(parse(source)); return model === undefined ? undefined : ["--model", model, ...supplied];
+  };
+  const launchEnvironment = ({ source, modelOrigin, grantToken }: { readonly source: string | undefined; readonly modelOrigin: string; readonly grantToken: string }): Record<string, string> | undefined => {
+    const model = modelFrom(parse(source)); if (model === undefined) return undefined;
+    return { KIMI_MODEL_NAME: model, KIMI_MODEL_API_KEY: grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${modelOrigin}/v1` };
+  };
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
+    let done = false; let stdout = "";
+    const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
+    const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
+      ? `Use the attached Kimi MCP tool named mcp__${ownName}__invoke with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.`
+      : "Reply with the single word ok.";
+    // Kimi's documented prompt mode is already non-interactive/auto-approved;
+    // `--prompt` and `--yolo` are explicitly mutually exclusive.
+    const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json", "--model", request.surface.modelKey], {
+      cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KIMI_CODE_HOME: dirname(request.installation.configPath), KIMI_MODEL_NAME: request.surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${request.surface.modelOrigin}/v1` },
+    });
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
+    child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
+    child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+    child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+  });
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, launchEnvironment, runCanary };
+};
