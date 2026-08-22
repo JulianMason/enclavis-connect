@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
 
 /** An exact, independently proved native Skills compatibility leaf. */
@@ -66,5 +66,33 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safe(contributionId), "SKILL.md"),
+  });
+};
+
+/**
+ * Pi 0.80.3's global Skills loader reads the `skills` directory below its
+ * agent directory. The adapter's `configPath` is the authority for that
+ * directory (normally `<agentDir>/models.json`); never infer a second home
+ * from `HOME` or fall back to the cross-agent `.agents` convention.
+ *
+ * Pi discovers Skills when a new process is created. This leaf therefore
+ * advertises only the exact version exercised by the loader canary.
+ */
+export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1): NativeSkillsLeafV1 | undefined => {
+  if (installation.agentId !== "pi" || installation.binaryVersion !== "0.80.3" || !installation.supported) return undefined;
+  const discoveryRoot = join(dirname(installation.configPath), "skills");
+  const safe = (value: string): string => {
+    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
+    return value;
+  };
+  return Object.freeze({
+    schema: "NativeSkillsLeafV1" as const,
+    agentId: "pi" as const,
+    binaryVersion: "0.80.3",
+    discoveryRoot,
+    reload: "new_process" as const,
+    invocation: "agent_prompt" as const,
+    supportsManagedDirectory: true as const,
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };
