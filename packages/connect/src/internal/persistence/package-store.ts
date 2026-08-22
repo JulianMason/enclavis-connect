@@ -213,9 +213,25 @@ export const setPackageInstallationState = (db: DatabaseSync, installationId: st
   db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, at, installationId);
 };
 
+/** Keep the old revision while native targets switch to a staged new revision. */
+export const markPackageInstallationUpdating = (db: DatabaseSync, installationId: string, at: string): void => {
+  db.prepare("UPDATE package_installations SET lifecycle_state = 'updating', updated_at = ? WHERE installation_id = ?").run(at, installationId);
+};
+
+/** Roll an updating installation back to the revision recorded before the switch. */
+export const settlePackageInstallationRollback = (db: DatabaseSync, installationId: string, at: string): void => {
+  db.prepare("UPDATE package_installations SET revision = current_revision, current_revision = NULL, lifecycle_state = 'disabled', updated_at = ? WHERE installation_id = ? AND current_revision IS NOT NULL").run(at, installationId);
+};
+
 /** Stage a state transition without creating a second visible installation row. */
-export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string): void => {
-  db.prepare("UPDATE package_installations SET generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, updated_at = ? WHERE installation_id = ?").run(generation, desiredState, at, installationId);
+export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string, nextRevision?: number): void => {
+  if (nextRevision === undefined) {
+    db.prepare("UPDATE package_installations SET generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, updated_at = ? WHERE installation_id = ?").run(generation, desiredState, at, installationId);
+    return;
+  }
+  // Capture the old current revision before replacing the selected revision;
+  // this is the durable old-to-new anchor for an updating generation.
+  db.prepare("UPDATE package_installations SET current_revision = revision, revision = ?, generation = ?, desired_state = ?, lifecycle_state = 'staged', updated_at = ? WHERE installation_id = ?").run(nextRevision, generation, desiredState, at, installationId);
 };
 
 export const stagePackageProjectionReceipt = (db: DatabaseSync, receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">, at: string): void => {

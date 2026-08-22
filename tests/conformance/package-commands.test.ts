@@ -18,6 +18,7 @@ describe("the public local Package control boundary", () => {
   it("parses only owner-shaped Package commands", () => {
     expect(parsePackageCommand({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" })).toEqual({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "enabled" });
     expect(parsePackageCommand({ kind: "install", source: { kind: "local_directory", rootPath: "/tmp/skill", locator: "file:///skill" }, label: "Skill", license: "MIT", desiredState: "bad" })).toBeUndefined();
+    expect(parsePackageCommand({ kind: "update", packageId: "skill.example", revision: 1, source: { kind: "local_directory", rootPath: "/tmp/skill-v2", locator: "file:///skill-v2" }, label: "Skill v2", license: "MIT" })).toEqual({ kind: "update", packageId: "skill.example", revision: 1, source: { kind: "local_directory", rootPath: "/tmp/skill-v2", locator: "file:///skill-v2" }, label: "Skill v2", license: "MIT" });
     expect(parsePackageCommand({ kind: "enable", packageId: "skill.example", revision: 1 })).toEqual({ kind: "enable", packageId: "skill.example", revision: 1 });
   });
 

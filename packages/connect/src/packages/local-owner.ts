@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
-import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, nextPackageInstallationGeneration, nextPackageRevision, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
@@ -38,6 +38,14 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       } catch {
         return rejected(planId, "invalid_command");
       }
+    } else if (command.kind === "update") {
+      const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
+      if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
+      try {
+        manifest = normalizeSkillDirectory({ rootPath: command.source.rootPath, locator: command.source.locator, packageId: command.packageId, label: command.label, license: command.license });
+      } catch {
+        return rejected(planId, "invalid_command");
+      }
     } else {
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
       const revision = findPackageRevision(options.database, command.packageId, command.revision);
@@ -63,12 +71,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if ((command.kind === "disable" || command.kind === "uninstall") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
-    const revision = command.kind === "install" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
+    const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
     const frozenManifest = Object.freeze({ ...manifest, revision });
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
     pending.set(planId, plan);
-    if (command.kind === "install") {
+    if (command.kind === "install" || command.kind === "update") {
       try {
         const contribution = manifest.contributions.find((entry) => entry.kind === "skill");
         if (contribution === undefined || contribution.kind !== "skill") throw new Error("missing skill contribution");
@@ -136,14 +144,16 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
         const lifecycleState = choice === "rollback_original_generation" ? "disabled" : installation.desiredState;
-        setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
-        return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState };
+        if (choice === "rollback_original_generation" && installation.currentRevision !== undefined) settlePackageInstallationRollback(options.database, installation.installationId, clock());
+        else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+        const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState };
       } catch {
         try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.revision, clock()); } catch { /* preserve durable recovery state */ }
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
       }
     }
-    if (plan.command.kind === "install") {
+    if (plan.command.kind === "install" || plan.command.kind === "update") {
       try {
         const current = normalizeSkillDirectory({ rootPath: plan.command.source.rootPath, locator: plan.command.source.locator, packageId: plan.manifest.packageId, label: plan.command.label, license: plan.command.license });
         if (current.rootSha256 !== plan.manifest.rootSha256) return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
@@ -154,8 +164,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const manifest = plan.manifest;
     const revision = manifest.revision;
     const lifecycleCommand = plan.command.kind === "install" ? undefined : plan.command;
-    const desiredState = plan.command.kind === "install" ? plan.command.desiredState : plan.command.kind === "enable" ? "enabled" : "disabled";
     const existing = lifecycleCommand === undefined ? undefined : listPackageInstallations(options.database).find((row) => row.packageId === lifecycleCommand.packageId && row.revision === lifecycleCommand.revision && row.lifecycleState !== "uninstalled");
+    if (plan.command.kind === "update" && (existing === undefined || (existing.lifecycleState !== "enabled" && existing.lifecycleState !== "disabled"))) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    const desiredState = plan.command.kind === "install" ? plan.command.desiredState : plan.command.kind === "update" ? existing!.desiredState : plan.command.kind === "enable" ? "enabled" : "disabled";
     if (lifecycleCommand !== undefined && existing === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
@@ -167,30 +178,43 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
         insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
         stagePackageInstallation(options.database, { installationId, packageId: manifest.packageId, revision, generation, desiredState }, clock());
+      } else if (lifecycleCommand.kind === "update") {
+        insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
+        insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
+        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision);
       } else {
         stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock());
       }
-      setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
+      if (lifecycleCommand?.kind === "update") markPackageInstallationUpdating(options.database, installationId, clock());
+      else setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
       options.database.exec("COMMIT");
     } catch {
       options.database.exec("ROLLBACK");
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
     }
+    // A disabled install is a durable immutable revision only. It must not
+    // probe, remove or otherwise touch a native target until enablement.
+    if (plan.command.kind === "install" && desiredState === "disabled") return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "disabled" };
     let prepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1 | undefined;
     let preparedReceipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest"> | undefined;
     try {
+      const priorReceipt = plan.command.kind === "update" && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId)[0] : undefined;
+      const priorIntent = plan.command.kind === "update" && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId).find((intent) => intent.targetId === priorReceipt?.attachmentId && intent.contributionId === priorReceipt?.contributionId) : undefined;
+      if (plan.command.kind === "update" && (priorReceipt === undefined || priorIntent === undefined)) throw new Error("Package update has no durable prior projection");
       const projectionCommand = sealPackageProjectionCommand({
         kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment",
         packageId: manifest.packageId,
         packageRevision: revision,
         installationId,
         installationGeneration: generation,
-        attachmentId: "pending",
-        attachmentGeneration: 0,
+        attachmentId: priorReceipt?.attachmentId ?? "pending",
+        attachmentGeneration: priorReceipt?.attachmentGeneration ?? 0,
         contributionId: manifest.contributions.find((entry) => entry.kind === "skill")?.contributionId ?? "",
         manifest,
         snapshotFiles,
         desiredState,
+        canonicalProjectionTarget: priorIntent?.canonicalTarget,
+        consumerAttachmentGenerations: priorIntent?.consumerAttachmentGenerations,
       });
       const projectionPlan = await options.agentAccess.prepare(projectionCommand);
       if (projectionPlan.status !== "ready" || projectionPlan.receipt === undefined) throw new Error("Package projection preparation was rejected");
@@ -202,7 +226,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         stagePackageProjectionReceipt(options.database, preparedReceipt, clock());
         if (prepared.intent === undefined) throw new Error("Package projection intent was not returned by AgentAccess");
         upsertPackageProjectionIntent(options.database, { installationId, packageId: preparedReceipt.packageId, packageRevision: preparedReceipt.packageRevision, installationGeneration: preparedReceipt.installationGeneration, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: desiredState === "enabled" ? "present" : "absent", expectedDigest: preparedReceipt.afterDigest, inspectionState: "not_applied", ...prepared.intent }, clock());
-        setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
+        if (plan.command.kind === "update") markPackageInstallationUpdating(options.database, installationId, clock());
+        else setPackageInstallationState(options.database, installationId, "applying", undefined, clock());
         options.database.exec("COMMIT");
       } catch (error) {
         options.database.exec("ROLLBACK");
@@ -225,14 +250,15 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
     } catch {
-      const recovery = "rolled_back" as const;
+      const recovery = plan.command.kind === "update" ? "recovery_required" as const : "rolled_back" as const;
       if (preparedReceipt !== undefined) {
         const terminalReceipt = { ...preparedReceipt, status: recovery, receiptDigest: digest(JSON.stringify({ ...preparedReceipt, status: recovery })) };
         options.database.exec("BEGIN IMMEDIATE");
         try {
           settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock());
           updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId }, "not_applied", clock());
-          setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+          if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
+          else setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
           options.database.exec("COMMIT");
         } catch (error) {
           options.database.exec("ROLLBACK");
@@ -242,7 +268,10 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         // Preparation can fail before a receipt exists (for example because a
         // user edited the native Skill). The staged row must not remain
         // misleadingly in `applying`; no native change was proved.
-        try { setPackageInstallationState(options.database, installationId, "failed", revision, clock()); } catch { /* preserve the durable applying state for recovery */ }
+        try {
+          if (plan.command.kind === "update") setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
+          else setPackageInstallationState(options.database, installationId, "failed", revision, clock());
+        } catch { /* preserve the durable applying state for recovery */ }
       }
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
     }

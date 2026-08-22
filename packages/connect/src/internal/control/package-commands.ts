@@ -26,6 +26,10 @@ export const parsePackageCommand = (value: PackageWireObject | undefined): Packa
     if (value.source === undefined || value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator) || !text(value.label) || !text(value.license) || (value.desiredState !== "enabled" && value.desiredState !== "disabled")) return undefined;
     return { kind: "install", source: { kind: "local_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license, desiredState: value.desiredState };
   }
+  if (value.kind === "update") {
+    if (value.source === undefined || value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator) || !text(value.packageId) || value.revision === undefined || !Number.isSafeInteger(value.revision) || value.revision < 1 || !text(value.label) || !text(value.license)) return undefined;
+    return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "local_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license };
+  }
   if ((value.kind === "enable" || value.kind === "disable" || value.kind === "uninstall") && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0) return { kind: value.kind, packageId: value.packageId, revision: value.revision };
   if (value.kind === "recover" && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0) return { kind: "recover", packageId: value.packageId, revision: value.revision };
   return undefined;

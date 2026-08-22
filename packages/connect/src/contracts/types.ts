@@ -112,6 +112,7 @@ export interface PackageSnapshotV1 {
 }
 export type PackageCommandV1 =
   | { readonly kind: "install"; readonly source: PackageSourceV1; readonly label: string; readonly license: string; readonly desiredState: PackageDesiredStateV1 }
+  | { readonly kind: "update"; readonly packageId: string; readonly revision: number; readonly source: PackageSourceV1; readonly label: string; readonly license: string }
   | { readonly kind: "enable"; readonly packageId: string; readonly revision: number }
   | { readonly kind: "disable"; readonly packageId: string; readonly revision: number }
   | { readonly kind: "uninstall"; readonly packageId: string; readonly revision: number }
