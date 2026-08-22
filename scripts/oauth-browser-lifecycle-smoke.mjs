@@ -511,7 +511,7 @@ try {
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent?.includes('Pi is disconnected.')") === true, "Desktop did not complete the repaired Pi disconnect");
     const detached = JSON.parse(readFileSync(piConfigPath, "utf8"));
-    if (detached?.c3LiveOwnerDrift !== ownerDrift || detached?.providers?.["enclavis-connect"] !== undefined) throw new Error("Pi detach did not preserve the owner drift while removing only Connect's provider");
+    if (detached?.c3LiveOwnerDrift !== ownerDrift || detached?.providers?.["enclavis-connect"] !== undefined) throw new Error(`Pi detach did not preserve the owner drift while removing only Connect's provider: owner_drift=${String(detached?.c3LiveOwnerDrift === ownerDrift)} connect_provider_present=${String(detached?.providers?.["enclavis-connect"] !== undefined)}`);
     c3RepairRollback = { agent: "Pi", real_owner_drift: true, failed_canary: "tool_source_unavailable", model_canary: "passed", exact_rollback: true, owner_approved_repair: true, detached: true };
     evidence?.record({ leg: "c3_repair_rollback", source: "desktop", command: "Pi owner drift -> Desktop reviewed repair -> unavailable tool canary rollback -> reviewed repair -> detach", stdout: c3RepairRollback });
   }
