@@ -21,4 +21,11 @@ export interface AgentAccess {
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1>;
   /** Internal in-process overload. AgentAccess owns the adapter effect and rollback. */
   apply(planId: string, confirmation: SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1>;
+  /**
+   * The attached native Skills targets eligible for one Package contribution.
+   * Packages uses this only to fan one immutable revision out through the
+   * same sealed prepare/apply seam; adapter selection remains AgentAccess's
+   * responsibility.
+   */
+  packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number }[]>;
 }

@@ -29,7 +29,8 @@ writeFileSync(join(skill, "SKILL.md"), "# Browser package proof\n");
 writeFileSync(join(skill, "helper.sh"), "#!/bin/sh\necho SHOULD_NOT_RUN > \\\"$ENCLAVIS_TEST_HELPER_MARKER\\\"\n");
 chmodSync(join(skill, "helper.sh"), 0o755);
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
-const daemon = spawnOwnedChild(process.execPath, [join(root, "apps/daemon/dist/main.js")], { label: "C2 browser daemon", cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+const startDaemon = () => spawnOwnedChild(process.execPath, [join(root, "apps/daemon/dist/main.js")], { label: "C2 browser daemon", cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+let daemon = startDaemon();
 const requestUnix = async (path, method, value) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
   const response = await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
@@ -120,6 +121,15 @@ try {
   const projected = join(home, ".codex", "skills", "skill-skill-enabled");
   const helper = join(projected, "helper.sh");
   if (!existsSync(helper) || (statSync(helper).mode & 0o777) !== 0o700) throw new Error("native executable helper projection was not 0700");
+  const nativeSkillRoots = {
+    codex: join(home, ".codex", "skills", "skill-skill-enabled"),
+    claude: join(home, ".claude", "skills", "skill-skill-enabled"),
+    pi: join(home, ".pi", "agent", "skills", "skill-skill-enabled"),
+    opencode: join(home, ".config", "opencode", "skills", "skill-skill-enabled"),
+  };
+  for (const [agentId, rootPath] of Object.entries(nativeSkillRoots)) {
+    if (!existsSync(join(rootPath, "SKILL.md")) || !existsSync(join(rootPath, ".enclavis-connect-ownership.json"))) throw new Error(`${agentId} did not receive the one immutable native Skill projection`);
+  }
   const claudePluginRoot = join(home, ".claude", "skills", "extension-agent-reviewer");
   const claudePluginManifest = join(claudePluginRoot, ".claude-plugin", "plugin.json");
   const claudeAgentFile = join(claudePluginRoot, "agents", "reviewer.md");
@@ -135,7 +145,7 @@ try {
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
   if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
-  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
+  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {

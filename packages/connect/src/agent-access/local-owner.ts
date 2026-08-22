@@ -463,6 +463,38 @@ export const createLocalAgentAccess = ({
   };
 
   /**
+   * Return every already-attached, version-certified native Skills consumer.
+   * The Package owner still prepares and applies each target separately; this
+   * method only lets one immutable Package revision fan out without teaching
+   * Packages about binaries, paths, or adapter formats.
+   */
+  const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number }[]> => {
+    await initialDiscovery;
+    const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
+    const extensionRequested = contribution?.kind === "engine_extension";
+    const targets: { attachmentId: string; attachmentGeneration: number }[] = [];
+    for (const candidate of [
+      { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
+      { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
+      { agentId: "pi", home: process.env.PI_CODING_AGENT_DIR?.startsWith("/") === true ? process.env.PI_CODING_AGENT_DIR : join(homedir(), ".pi", "agent"), leaf: createPiNativeSkillsLeaf },
+      { agentId: "opencode", home: join(process.env.XDG_CONFIG_HOME?.startsWith("/") === true ? process.env.XDG_CONFIG_HOME : join(homedir(), ".config"), "opencode"), leaf: createOpenCodeNativeSkillsLeaf },
+    ] as const) {
+      const adapter = byId.get(candidate.agentId);
+      if (adapter === undefined) continue;
+      let installation: AgentInstallationV1 | undefined;
+      try { installation = await adapter.detect(); } catch { continue; }
+      if (installation === undefined || !installation.supported) continue;
+      const live = findLiveAttachment(database, candidate.agentId);
+      if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
+      const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, candidate.home) : undefined : candidate.leaf(installation, candidate.home);
+      if (leaf === undefined) continue;
+      try { createNativeSkillsPackageProjectionEffect({ installation, home: candidate.home, attachmentGeneration: live.generation, leaf }); } catch { continue; }
+      targets.push({ attachmentId: candidate.agentId, attachmentGeneration: live.generation });
+    }
+    return targets;
+  };
+
+  /**
    * Package projection deliberately enters through the same AgentAccess
    * prepare/apply seam as a host transition. The adapter effect is selected
    * here, never returned to Packages, and the prepared effect is retained only
@@ -662,6 +694,7 @@ export const createLocalAgentAccess = ({
 
   return {
     recover: () => serialize(recover),
+    packageProjectionTargets,
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await recoverWhenIdle();
