@@ -399,7 +399,7 @@ describe("the Package panel", () => {
 
   it("submits a Claude plugin as an absolute file source through Packages only", async () => {
     const { nodes, document } = page();
-    const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill", name: "Example", files: [{ path: "SKILL.md", sha256: "b".repeat(64), size: 42 }] }, { kind: "connection_recipe", label: "Docs", protocol: "mcp" }], unsupported: [{ kind: "hook", id: "hooks" }] } };
+    const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill", name: "Example", files: [{ path: "SKILL.md", sha256: "b".repeat(64), size: 42 }] }, { kind: "connection_recipe", label: "Docs", protocol: "mcp" }, { kind: "engine_extension", agentId: "claude-code", agentVersion: "2.1.235", files: [{ path: "extension.json", sha256: "c".repeat(64), size: 7 }] }], unsupported: [{ kind: "hook", id: "hooks" }] } };
     const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
@@ -414,7 +414,7 @@ describe("the Package panel", () => {
     expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "claude_plugin_directory", rootPath: "/tmp/claude-plugin", locator: "file:///tmp/claude-plugin" } } });
     expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
     expect(nodes.get("#package-plan")!.hidden).toBe(false);
-    expect(nodes.get("#package-plan-changes")!.children.map((child) => child.textContent)).toEqual(expect.arrayContaining([`Portable Skill: Example; files: SKILL.md [${"b".repeat(64)}, 42 bytes]; executable helpers: none declared.`, "Required connection: Docs (mcp); inert until separate Connections approval."]));
+    expect(nodes.get("#package-plan-changes")!.children.map((child) => child.textContent)).toEqual(expect.arrayContaining([`Portable Skill: Example; files: SKILL.md [${"b".repeat(64)}, 42 bytes]; executable helpers: none declared.`, "Required connection: Docs (mcp); inert until separate Connections approval.", `Engine extension for certified agent claude-code 2.1.235; files: extension.json [${"c".repeat(64)}, 7 bytes]; executable helpers: none declared.`]));
   });
 
   it("does not call Packages for a relative Claude plugin path", async () => {

@@ -82,6 +82,8 @@ export interface PackageEngineExtensionContributionV1 {
   readonly kind: "engine_extension";
   readonly contributionId: string;
   readonly agentId: string;
+  /** Exact certified native agent version this extension targets. */
+  readonly agentVersion: string;
   readonly files: readonly PackageFileV1[];
 }
 export type PackageContributionV1 = PackageSkillContributionV1 | PackageConnectionRecipeContributionV1 | PackageEngineExtensionContributionV1;
