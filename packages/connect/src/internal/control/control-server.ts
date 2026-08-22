@@ -9,6 +9,7 @@ import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
+import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
@@ -258,6 +259,11 @@ export const startControlServer = async ({
       if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
       const apply = req.url.endsWith("/apply");
       void answerCommand(req, res, (raw) => apply ? handlePackageApply(packages, raw, "desktop-window") : handlePackagePrepare(packages, raw), "invalid_package_request");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/package-recipes/prepare") {
+      if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
+      void answerCommand(req, res, (raw) => handlePackageRecipePrepare(packages, connections, raw), "invalid_package_recipe_request");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

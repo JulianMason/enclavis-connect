@@ -44,9 +44,9 @@ export const validateApprovalResume = (input: unknown, invocationId: string, con
 
 /** Runtime boundary validation for JSON/control responses. */
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
-  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess)) return false;
+  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages)) return false;
   const projection = input as unknown as ProductProjectionV1;
-  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents)) return false;
+  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents) || projection.packages.schema !== "PackageSnapshotV1" || !Array.isArray(projection.packages.packages)) return false;
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";
   const agentsEmpty = projection.agentAccess.status === "empty";
@@ -54,7 +54,7 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   // An empty product is one they have not used yet, so what counts here is an
   // agent they attached, not an agent they happen to have.
   const anyAttached = projection.agentAccess.agents.some((agent) => record(agent) && agent.attached === true);
-  const empty = connectionsEmpty && catalogueEmpty && !anyAttached;
+  const empty = connectionsEmpty && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached;
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;

@@ -94,7 +94,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
   const packages: Packages = createLocalPackages({ database: database.database, agentAccess });
-  const projection = createProductProjection(connections, catalogue, agentAccess);
+  const projection = createProductProjection(connections, catalogue, agentAccess, packages);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {

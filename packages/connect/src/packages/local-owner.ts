@@ -4,7 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageManifestV1, PackagePlanV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageManifestV1, PackagePlanV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
 import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
@@ -37,9 +37,19 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
       const revision = findPackageRevision(options.database, row.packageId, row.revision);
-      return { packageId: row.packageId, revision: row.revision, label: revision?.manifest.label ?? row.packageId, rootSha256: revision?.rootSha256 ?? "0".repeat(64), desiredState: row.desiredState, lifecycleState: row.lifecycleState };
+      const recipeRefs = row.lifecycleState === "enabled" ? revision?.manifest.contributions.filter((contribution): contribution is PackageConnectionRecipeContributionV1 => contribution.kind === "connection_recipe").map((contribution): PackageRecipeRefV1 => ({ packageId: row.packageId, revision: row.revision, contributionId: contribution.contributionId, label: contribution.label, protocol: contribution.protocol })) : undefined;
+      const summary: PackageSummaryV1 = { packageId: row.packageId, revision: row.revision, label: revision?.manifest.label ?? row.packageId, rootSha256: revision?.rootSha256 ?? "0".repeat(64), desiredState: row.desiredState, lifecycleState: row.lifecycleState };
+      return recipeRefs === undefined || recipeRefs.length === 0 ? summary : { ...summary, recipeRefs };
     }),
   });
+  const resolveRecipe = (reference: PackageRecipeIdentityV1): PackageConnectionRecipeContributionV1 | undefined => {
+    const installation = listPackageInstallations(options.database).find((row) => row.packageId === reference.packageId && row.revision === reference.revision && row.lifecycleState === "enabled");
+    if (installation === undefined) return undefined;
+    const revision = findPackageRevision(options.database, reference.packageId, reference.revision);
+    const contribution = revision?.manifest.contributions.find((entry): entry is PackageConnectionRecipeContributionV1 => entry.kind === "connection_recipe" && entry.contributionId === reference.contributionId);
+    if (contribution === undefined) return undefined;
+    return contribution;
+  };
   const prepare = async (command: PackageCommandV1): Promise<PackagePlanV1> => {
     const planId = randomUUID();
     let manifest: PackageManifestV1;
@@ -352,5 +362,5 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
     }
   };
-  return { snapshot, prepare, apply, reconcile };
+  return { snapshot, prepare, apply, resolveRecipe, reconcile };
 };

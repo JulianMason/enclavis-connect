@@ -66,6 +66,8 @@ describe("C2 Package and native projection foundation", () => {
     expect(manifestChanged.manifest.rootSha256).not.toBe(mcpChanged.manifest.rootSha256);
     const result = await packages.apply(manifestChanged.planId, createOwnerConfirmation({ planId: manifestChanged.planId, planDigest: manifestChanged.planDigest, decision: "approve", confirmationContext: "claude-plugin", confirmedAt: "2026-08-22T12:00:02.000Z" }));
     expect(result.status).toBe("applied");
+    const snapshot = await packages.snapshot();
+    expect(snapshot.packages[0]?.recipeRefs).toEqual([{ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs", label: "docs", protocol: "mcp" }]);
     expect(readFileSync(join(root, "codex", "skills", "skill-example", "SKILL.md"), "utf8")).toBe("# Claude skill\n");
     if (result.status === "applied") expect(listPackageProjectionReceipts(owner.database, result.installationId).map((receipt) => receipt.contributionId)).toEqual(["skill-example"]);
   });

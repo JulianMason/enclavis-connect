@@ -53,7 +53,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -429,5 +429,24 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
     expect(nodes.get("#package-message")!.textContent).toContain("absolute local path");
+  });
+
+  it("sends only an installed recipe reference to the separate Connections review", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-plan", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["connect Docs"] } };
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_recipe_prepare" ? Promise.resolve(plan) : name === "connect_connection_apply" ? Promise.resolve({ schema: "ConnectionResultV1", status: "applied" }) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-recipe")!.value = JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs" });
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_recipe_prepare")?.[1]).toEqual({ command: { packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs", credential: { kind: "none" } } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
+    expect(nodes.get("#package-recipe-plan")!.hidden).toBe(false);
+    nodes.get("#package-recipe-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_apply")?.[1]).toMatchObject({ planId: "recipe-plan", planDigest: "d".repeat(64), decision: "approve" });
   });
 });

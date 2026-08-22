@@ -22,7 +22,7 @@ const invalid = (error: string): CommandResponse => json(400, { error });
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string";
 
-const parseCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
+export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
@@ -43,7 +43,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
   if (!record(value)) return undefined;
   switch (value.kind) {
     case "add_model": {
-      const credential = parseCredential(value.credential);
+      const credential = parseConnectionCredential(value.credential);
       if (!text(value.provider) || !text(value.endpoint) || credential === undefined) return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
       return value.label === undefined
@@ -51,7 +51,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
         : { kind: "add_model", provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
     }
     case "add_tool_source": {
-      const credential = parseCredential(value.credential);
+      const credential = parseConnectionCredential(value.credential);
       if (!text(value.source) || credential === undefined || !toolProtocols.includes(value.protocol as ToolProtocolV1)) return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
       const protocol = value.protocol as ToolProtocolV1;

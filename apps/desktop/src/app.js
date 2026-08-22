@@ -72,6 +72,7 @@ const browserHost = async () => {
     status: () => call("/v1/ui/status", { method: "POST" }),
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
+    preparePackageRecipe: (command) => post("/v1/ui/package-recipes/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
     resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
     openMcpApp: (artifactId) => post("/v1/ui/apps/open", { artifactId }),
@@ -92,6 +93,7 @@ const host = invoke
       status: () => invoke("connect_status"),
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
+      preparePackageRecipe: (command) => invoke("connect_package_recipe_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
       resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
       openMcpApp: (artifactId) => invoke("connect_mcp_app_open", { artifactId }),
@@ -289,6 +291,40 @@ const packagePanel = () => {
   approve.addEventListener("click", () => void decide("approve")); cancel.addEventListener("click", () => void decide("deny"));
   return () => undefined;
 };
+
+const packageRecipePanel = () => {
+  const select = document.querySelector("#package-recipe");
+  const review = document.querySelector("#package-recipe-review");
+  const planBox = document.querySelector("#package-recipe-plan");
+  const changes = document.querySelector("#package-recipe-plan-changes");
+  const message = document.querySelector("#package-recipe-message");
+  const approve = document.querySelector("#package-recipe-approve");
+  const cancel = document.querySelector("#package-recipe-cancel");
+  if (!select || !review || !planBox || !changes || !message || !approve || !cancel || host.preparePackageRecipe === undefined) return;
+  let pending;
+  const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
+  review.addEventListener("click", () => {
+    if (!select.value) { message.textContent = "Choose an enabled Package recipe first."; return; }
+    let reference;
+    try { reference = JSON.parse(select.value); } catch { message.textContent = "That Package recipe selection is invalid."; return; }
+    message.textContent = "Preparing the separate Connection change…";
+    void host.preparePackageRecipe({ ...reference, credential: { kind: "none" } }).then((plan) => {
+      if (plan.status !== "ready") { message.textContent = "Connections refused that Package recipe."; return; }
+      pending = { planId: plan.planId, planDigest: plan.planDigest };
+      changes.replaceChildren(...(plan.changeSummary?.redactedChanges ?? ["Connect the installed Package recipe"] ).map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+      planBox.hidden = false; message.textContent = "Review the separate Connection change, then approve it.";
+    }).catch((error) => { message.textContent = `Connections could not prepare that recipe: ${failureText(error)}`; });
+  });
+  approve.addEventListener("click", () => {
+    if (!pending) return;
+    const current = pending;
+    pending = undefined;
+    void host.applyConnection(current.planId, current.planDigest, "approve").then((result) => { clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Connections refused that change."; }).catch((error) => { message.textContent = `Connections could not settle that recipe: ${failureText(error)}`; });
+  });
+  cancel.addEventListener("click", () => { if (pending) void host.applyConnection(pending.planId, pending.planDigest, "deny"); clear(); message.textContent = "Nothing was changed."; });
+};
+
+packageRecipePanel();
 
 const rejectionText = {
   invalid_command: "Check what you typed. The address must be a plain web address such as http://127.0.0.1:11434/v1, with no question mark, no hash and no sign in details. An address outside this machine must use https. A key must have no spaces around it, and must not appear in any other field.",

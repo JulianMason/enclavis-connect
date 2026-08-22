@@ -2,6 +2,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
 import type { CatalogueSnapshotV1, ProductProjectionV1 } from "../../contracts/types.js";
+import type { Packages } from "../../packages/index.js";
 
 export interface ProductProjection {
   snapshot(): Promise<ProductProjectionV1>;
@@ -26,13 +27,15 @@ export const createProductProjection = (
   connections: Connections,
   catalogue: Catalogue,
   agentAccess: AgentAccess,
+  packages: Packages,
 ): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot] = await Promise.all([
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot] = await Promise.all([
       connections.snapshot({ authorityId: "local" }),
       catalogue.search({ resourceKind: "model" }),
       catalogue.search({ resourceKind: "tool" }),
       agentAccess.snapshot({}),
+      packages.snapshot(),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded";
     // An agent that is only installed is a fact about this machine, not
@@ -40,13 +43,14 @@ export const createProductProjection = (
     // never heard of Connect, and that laptop is still empty. What counts is
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
-    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && !anyAttached;
+    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached;
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
       catalogue: catalogueSnapshot(modelPage, toolPage),
       agentAccess: agentSnapshot,
+      packages: packageSnapshot,
     };
   },
 });

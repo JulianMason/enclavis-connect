@@ -133,6 +133,17 @@ export const render = (value) => {
   // and counting the two together would tell them they connected something
   // they never did.
   const agents = value?.product.agentAccess.agents ?? [];
+  const recipeSelect = document.querySelector("#package-recipe");
+  if (recipeSelect) {
+    recipeSelect.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose an enabled Package recipe" }));
+    for (const pkg of value?.product.packages?.packages ?? []) {
+      if (pkg.lifecycleState !== "enabled") continue;
+      for (const recipe of pkg.recipeRefs ?? []) {
+        const option = Object.assign(document.createElement("option"), { value: JSON.stringify({ packageId: recipe.packageId, revision: recipe.revision, contributionId: recipe.contributionId }), textContent: `${recipe.label} · ${recipe.protocol}` });
+        recipeSelect.append(option);
+      }
+    }
+  }
   const attached = agents.filter((agent) => agent.attached).length;
   const details = value ? {
     "#transport": `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,

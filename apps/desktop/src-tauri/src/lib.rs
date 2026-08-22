@@ -484,6 +484,12 @@ fn connect_connection_prepare(command: serde_json::Value) -> Result<serde_json::
 }
 
 #[tauri::command]
+fn connect_package_recipe_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Package recipe command".to_string())?;
+    control_request_within(&control_post_request("/v1/control/package-recipes/prepare", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
 fn connect_connection_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
     let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
@@ -659,7 +665,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

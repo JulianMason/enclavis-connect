@@ -2,6 +2,7 @@ import type {
   AgentSnapshotV1,
   CatalogueSnapshotV1,
   ConnectionSnapshotV1,
+  PackageSnapshotV1,
   ProductProjectionV1,
 } from "./types.js";
 
@@ -29,6 +30,7 @@ export const EMPTY_AGENTS: AgentSnapshotV1 = {
   status: "empty",
   agents: [],
 };
+export const EMPTY_PACKAGES: PackageSnapshotV1 = { schema: "PackageSnapshotV1", packages: [] };
 
 export const emptyProductProjection = (): ProductProjectionV1 => ({
   schema: "ProductProjectionV1",
@@ -40,4 +42,5 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   connections: EMPTY_CONNECTIONS,
   catalogue: EMPTY_CATALOGUE,
   agentAccess: EMPTY_AGENTS,
+  packages: EMPTY_PACKAGES,
 });

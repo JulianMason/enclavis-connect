@@ -9,6 +9,7 @@ import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createControlStatus, type AgentOrigin } from "./control-server.js";
 import type { Connections } from "../../connections/index.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
+import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -160,6 +161,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
         const outcome = await answering(request, async () => path.endsWith("/apply")
           ? handleConnectionApply(connections, raw, "desktop-browser")
           : handleConnectionPrepare(connections, raw));
+        send(response, outcome.status, outcome.body); return;
+      }
+      if (path === "/v1/ui/package-recipes/prepare" && request.method === "POST") {
+        if (packages === undefined) { send(response, 503, JSON.stringify({ error: "packages_unavailable" })); return; }
+        const outcome = await answering(request, async () => handlePackageRecipePrepare(packages, connections, await body(request)));
         send(response, outcome.status, outcome.body); return;
       }
       if ((path === "/v1/ui/agents/prepare" || path === "/v1/ui/agents/apply") && request.method === "POST") {

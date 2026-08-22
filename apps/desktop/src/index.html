@@ -78,6 +78,12 @@
           <label>Desired state<select id="package-state"><option value="enabled">Install &amp; enable</option><option value="disabled">Install disabled</option></select></label>
           <button id="package-review" type="submit" class="primary">Review Package</button>
         </form>
+        <div class="package-recipe-connection">
+          <label>Installed MCP recipe<select id="package-recipe"><option value="">Choose an enabled Package recipe</option></select></label>
+          <button id="package-recipe-review" type="button">Review Connection</button>
+          <div id="package-recipe-plan" class="plan" hidden=""><p class="plan-title">Connections will make this change.</p><ul id="package-recipe-plan-changes"></ul><div class="plan-actions"><button id="package-recipe-approve" type="button" class="primary">Approve</button><button id="package-recipe-cancel" type="button">Cancel</button></div></div>
+          <p id="package-recipe-message" class="hint" role="status"></p>
+        </div>
         <div id="package-plan" class="plan" hidden="">
           <p class="plan-title">Packages will make this change.</p>
           <ul id="package-plan-changes"></ul>
