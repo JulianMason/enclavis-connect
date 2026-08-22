@@ -451,4 +451,19 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.find(([name]) => name === "connect_connection_apply")?.[1]).toMatchObject({ planId: "recipe-plan", planDigest: "d".repeat(64), decision: "approve" });
   });
+
+  it("does not silently downgrade an empty recipe API key to no credential", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-recipe")!.value = JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs" });
+    nodes.get("#package-recipe-credential-kind")!.value = "api_key";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_recipe_prepare")).toBeUndefined();
+    expect(nodes.get("#package-recipe-message")!.textContent).toContain("Enter an API key");
+  });
 });
