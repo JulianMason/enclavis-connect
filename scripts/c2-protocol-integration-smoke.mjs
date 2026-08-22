@@ -161,14 +161,7 @@ try {
     { protocol: "custom", source: sources[7], operationKey: "c2.readiness", input: {} },
   ];
   for (const journey of journeys) {
-    const target = catalogueTargetFor(journey.source.label, journey.operationKey, journey.input);
-    const describedTarget = { address: target.address, catalogueRevision: target.catalogueRevision };
-    const sessions = [
-      ["enclavis_connect_search", `Use enclavis_connect_search now with exactly ${JSON.stringify({ resourceKind: "tool", text: journey.source.label })}. Do not use another tool. After it returns, reply only with ok.`],
-      ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(describedTarget)}. Do not use another tool. After it returns, reply only with ok.`],
-      ["enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
-    ];
-    for (const [tool, prompt] of sessions) {
+    const run = async (tool, prompt) => {
       // A completion that did not call the requested local tool has not
       // reached Connect, so retrying it cannot repeat an upstream effect. This
       // makes a flaky small local model distinguishable from an invocation that
@@ -182,12 +175,31 @@ try {
       }
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} for ${journey.protocol}`);
       if (tool === "enclavis_connect_search" && !transcript.includes("\\\"resourceKind\\\":\\\"tool\\\"")) throw new Error(`Pi did not search the tool catalogue for ${journey.protocol}`);
-      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) {
-        evidence?.record({ leg: "agent_protocol_diagnostic", source: "agent", command: `Pi ${tool} incomplete result against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, transcript } });
-        throw new Error(`Pi did not complete the harmless ${journey.protocol} operation: ${transcript.slice(-4_096)}`);
-      }
-      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, attempts: attempts + 1, transcript } });
+      return { transcript, attempts: attempts + 1 };
+    };
+    const searchPrompt = `Use enclavis_connect_search now with exactly ${JSON.stringify({ resourceKind: "tool", text: journey.source.label })}. Do not use another tool. After it returns, reply only with ok.`;
+    let target = catalogueTargetFor(journey.source.label, journey.operationKey, journey.input);
+    const describePrompt = () => `Use enclavis_connect_describe now with exactly ${JSON.stringify({ address: target.address, catalogueRevision: target.catalogueRevision })}. Do not use another tool. After it returns, reply only with ok.`;
+    const invokePrompt = () => `Use enclavis_connect_invoke now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`;
+    for (const [tool, prompt] of [["enclavis_connect_search", searchPrompt], ["enclavis_connect_describe", describePrompt()]]) {
+      const outcome = await run(tool, prompt);
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool, ...outcome } });
     }
+    let invocation = await run("enclavis_connect_invoke", invokePrompt());
+    if (invocation.transcript.includes("\\\"reason\\\":\\\"stale_address\\\"")) {
+      // A stale address performed no external effect. Refresh the agent-facing
+      // discovery pair before one bounded retry; never replay an arbitrary
+      // failed invocation just because it was read-only in this fixture.
+      target = catalogueTargetFor(journey.source.label, journey.operationKey, journey.input);
+      await run("enclavis_connect_search", searchPrompt);
+      await run("enclavis_connect_describe", describePrompt());
+      invocation = await run("enclavis_connect_invoke", invokePrompt());
+    }
+    if (!invocation.transcript.includes("\\\"status\\\":\\\"completed\\\"")) {
+      evidence?.record({ leg: "agent_protocol_diagnostic", source: "agent", command: `Pi enclavis_connect_invoke incomplete result against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool: "enclavis_connect_invoke", ...invocation } });
+      throw new Error(`Pi did not complete the harmless ${journey.protocol} operation: ${invocation.transcript.slice(-4_096)}`);
+    }
+    evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi enclavis_connect_invoke against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool: "enclavis_connect_invoke", ...invocation } });
   }
   const inventory = (status) => ({ sourceCount: status.product?.connections?.toolSources?.length, toolCount: status.product?.catalogue?.toolCount, attachedAgentCount: status.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length });
   const beforeRestart = await controlJson("/v1/control/status");
