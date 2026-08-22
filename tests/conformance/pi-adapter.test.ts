@@ -42,4 +42,21 @@ describe("the Pi configuration Connect writes", () => {
       expect(compiled?.redactedChanges).toContain("Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface.");
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
+
+  it("removes only its provider when a repair's managed bytes equal the owner's drifted pre-image", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
+    try {
+      const adapter = createPiAdapter({ agentDir: directory });
+      const path = join(directory, "models.json");
+      const original = '{\n  "c3LiveOwnerDrift": "kept",\n  "providers": {}\n}\n';
+      const compiled = adapter.compileManagedFragment(installation(path), original, surface);
+      // A repair that only observes this unrelated owner field can be a
+      // bytewise no-op. Local AgentAccess marks it non-exact for removal, so
+      // Pi must take out only the provider rather than restore the same bytes.
+      const removed = adapter.removeManagedFragment(installation(path), compiled?.bytes, { fileExistedBefore: true, restoreBytes: compiled?.bytes, sourceMatchesManaged: false });
+      const parsed = JSON.parse(removed?.bytes ?? "{}");
+      expect(parsed.c3LiveOwnerDrift).toBe("kept");
+      expect(parsed.providers?.["enclavis-connect"]).toBeUndefined();
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
 });

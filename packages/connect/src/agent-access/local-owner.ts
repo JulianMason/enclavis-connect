@@ -538,7 +538,12 @@ export const createLocalAgentAccess = ({
       const removal = adapter.removeManagedFragment(installation, source, {
         fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined),
         restoreBytes: live?.restoreBytes,
-        sourceMatchesManaged: sourceDigest(source) === live?.managedDigest,
+        // A repair can be an ownership-only transition: the owner changed an
+        // unrelated field while Connect's fragment already has the exact
+        // desired bytes. In that case the repair's managed and restore
+        // digests are equal. Treating it as a whole-file exact restore would
+        // keep Connect's fragment forever; remove only that fragment instead.
+        sourceMatchesManaged: sourceDigest(source) === live?.managedDigest && live?.restoreDigest !== live?.managedDigest,
       });
       if (removal === undefined) return { reason: "conflict" };
       return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
