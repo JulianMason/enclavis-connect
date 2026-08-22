@@ -242,6 +242,10 @@ const packagePanel = () => {
   if (!form || !planBox || !changes || !message || !approve || !cancel || !sourceKind || !locatorField || host.preparePackage === undefined) return () => undefined;
   let pending;
   let working = false;
+  const fileSummary = (files) => {
+    const shown = files.slice(0, 128).map((file) => `${file.path} [${file.sha256}, ${file.size} bytes]`).join(", ");
+    return files.length > 128 ? `${shown}, … ${files.length - 128} more files` : shown;
+  };
   const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
   const prepare = (command) => {
     if (working) return;
@@ -255,7 +259,7 @@ const packagePanel = () => {
         Object.assign(document.createElement("li"), { textContent: `Desired state: ${desired}.` }),
         Object.assign(document.createElement("li"), { textContent: `Licence: ${plan.manifest.license}. Immutable Package digest: ${plan.manifest.rootSha256}.` }),
         ...(plan.manifest.unsupported ?? []).map((item) => Object.assign(document.createElement("li"), { textContent: `Unsupported and not executed: ${item.kind} ${item.id}.` })),
-        ...plan.manifest.contributions.map((contribution) => Object.assign(document.createElement("li"), { textContent: contribution.kind === "connection_recipe" ? `Required connection: ${contribution.label} (${contribution.protocol}); inert until separate Connections approval.` : contribution.kind === "skill" ? `Portable Skill: ${contribution.name} (${contribution.files.length} file${contribution.files.length === 1 ? "" : "s"}); projects through the Packages owner.` : `Engine extension: ${contribution.agentId} ${contribution.agentVersion} (${contribution.files.length} file${contribution.files.length === 1 ? "" : "s"}).` })),
+        ...plan.manifest.contributions.map((contribution) => Object.assign(document.createElement("li"), { textContent: contribution.kind === "connection_recipe" ? `Required connection: ${contribution.label} (${contribution.protocol}); inert until separate Connections approval.` : contribution.kind === "skill" ? `Portable Skill: ${contribution.name}; files: ${fileSummary(contribution.files)}; executable helpers: none declared.` : `Engine extension for certified agent ${contribution.agentId}; files: ${fileSummary(contribution.files)}; executable helpers: none declared.` })),
       );
       planBox.hidden = false; message.textContent = "Review the Package change, then approve it below."; planBox.scrollIntoView({ behavior: "smooth", block: "center" });
     }).catch((error) => { message.textContent = `Packages could not prepare that change: ${failureText(error)}`; });
