@@ -454,7 +454,7 @@ try {
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
-      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error("Pi reached Connect but the public source did not complete the requested harmless operation");
+      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${transcript.slice(-4_096)}`);
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
     }
   }
