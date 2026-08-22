@@ -49,7 +49,11 @@ const directSource = exerciseOpenApi30
       : exerciseWebsite
         ? { protocol: "website", source: "https://example.com", label: "Example governed website", expectedToolCount: 1, schema: "WebsiteBrowserSmokeV1" }
         : exerciseGoogleDiscovery
-          ? { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/books/v1/rest", label: "Google Books Discovery", expectedToolCount: 51, schema: "GoogleDiscoveryBrowserSmokeV1", requiresAgent: false }
+          // Google's own Discovery Directory exposes `apis.list` as a public,
+          // read-only operation.  Unlike Books, this is not subject to a
+          // shared anonymous content-search quota, so a human-style agent
+          // journey can prove the Discovery adapter without an API key.
+          ? { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest", label: "Google Discovery Directory", expectedToolCount: 2, schema: "GoogleDiscoveryBrowserSmokeV1", agentOperationKey: "apis.list" }
           : exerciseCustomManifest
             ? { protocol: "custom", source: customManifestSource, label: "Enclavis Connect public custom manifest", expectedToolCount: 1, schema: "CustomManifestBrowserSmokeV1" }
           : undefined;
@@ -126,10 +130,10 @@ const rowsForLabel = (label) => {
     return database.prepare("SELECT artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, sha256, media_type, size FROM artifacts WHERE label = ? ORDER BY version ASC").all(label);
   } finally { database.close(); }
 };
-const catalogueTargetFor = (label) => {
+const catalogueTargetFor = (label, operationKey) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
-    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1 ORDER BY tool_catalogue.operation_key LIMIT 1").get(label);
+    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1" + (operationKey === undefined ? " ORDER BY tool_catalogue.operation_key LIMIT 1" : " AND tool_catalogue.operation_key = ?")).get(...(operationKey === undefined ? [label] : [label, operationKey]));
     if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
     return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.revision };
   } finally { database.close(); }
@@ -376,7 +380,7 @@ try {
   }
   if (exercisePiCatalogue) {
     if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
-    const target = catalogueTargetFor(directSource.label);
+    const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
     const sessions = [
       ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(directSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
       ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
@@ -385,6 +389,7 @@ try {
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
+      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error("Pi reached Connect but the public source did not complete the requested harmless operation");
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
     }
   }
