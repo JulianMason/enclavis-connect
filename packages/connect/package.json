@@ -68,6 +68,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.29.0",
+    "json5": "2.2.3",
     "js-yaml": "4.1.1"
   },
   "devDependencies": {
