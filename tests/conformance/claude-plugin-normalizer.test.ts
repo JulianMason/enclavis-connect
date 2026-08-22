@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { normalizeClaudePlugin, type ClaudePluginImportV1 } from "../../packages/connect/src/packages/claude-plugin-normalizer.js";
+import { normalizeClaudePlugin, readClaudePluginDirectory, type ClaudePluginImportV1 } from "../../packages/connect/src/packages/claude-plugin-normalizer.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 
 const file = { path: "SKILL.md", sha256: "a".repeat(64), size: 12 };
 const plugin = (overrides: Partial<ClaudePluginImportV1> = {}): ClaudePluginImportV1 => ({ packageId: "claude.example", label: "Example Claude plugin", license: "MIT", sourceRoot: "/tmp/claude-plugin", sourceLocator: "file:///tmp/claude-plugin", skill: { name: "example", description: "Portable skill", files: [file] }, mcpServers: [{ id: "docs", source: "https://mcp.example.test/mcp" }], extensions: [{ id: "commands", agentId: "claude-code", agentVersion: "2.1.235", files: [{ path: "commands.json", sha256: "b".repeat(64), size: 2 }] }], unsupported: [], ...overrides });
@@ -22,5 +25,19 @@ describe("Claude-style plugin decomposition", () => {
   it("rejects an extension outside the certified Claude leaf", () => {
     const result = normalizeClaudePlugin(plugin({ extensions: [{ id: "commands", agentId: "claude-code", agentVersion: "3.0.0", files: [] }] }));
     expect(result).toEqual({ status: "rejected", unsupported: [{ kind: "extension", id: "commands" }] });
+  });
+
+  it("reads a bounded local plugin directory without executing unsupported surfaces", () => {
+    const root = mkdtempSync(join(tmpdir(), "claude-plugin-fixture-"));
+    try {
+      mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "example"), { recursive: true }); mkdirSync(join(root, "hooks"));
+      writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", description: "Example", license: "MIT" }));
+      writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n"); writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } }));
+      const imported = readClaudePluginDirectory(root);
+      expect(imported.skill.files[0]?.path).toBe(join(root, "skills", "example", "SKILL.md"));
+      expect(imported.mcpServers).toEqual([{ id: "docs", source: "https://mcp.example.test/mcp" }]);
+      expect(imported.unsupported).toEqual([{ kind: "hook", id: "hooks" }]);
+      expect(normalizeClaudePlugin(imported).status).toBe("rejected");
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
