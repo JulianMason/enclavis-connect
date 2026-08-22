@@ -25,6 +25,13 @@ interface ClaudePluginDirectoryNormalizationV1 { readonly manifest: PackageManif
 const sha256 = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const maximumEvidenceFileBytes = 2 * 1024 * 1024;
 const maximumEvidenceBytes = 16 * 1024 * 1024;
+const isSafeMcpSource = (value: string): boolean => {
+  if (value.startsWith("https://")) return true;
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1");
+  } catch { return false; }
+};
 const unsupportedSourceDigest = (rootPath: string, entries: readonly string[]): string => {
   const evidence: Array<{ readonly path: string; readonly sha256: string; readonly size: number }> = [];
   let total = 0;
@@ -73,11 +80,11 @@ export const readClaudePluginDirectory = (rootPath: string, sourceLocator = `fil
   const mcpPath = join(rootPath, ".mcp.json");
   if (existsSync(mcpPath)) {
     try {
-      // SAFETY: the parser reads only URL/command fields and rejects every
-      // non-HTTPS or command-based server as unsupported.
+      // SAFETY: the parser reads only URL/command fields; remote sources must
+      // use HTTPS, with HTTP allowed only for loopback test/local services.
       const mcp = JSON.parse(readFileSync(mcpPath, "utf8")) as { readonly mcpServers?: Record<string, { readonly url?: string; readonly command?: string }> };
       if (mcp.mcpServers === undefined || Object.prototype.toString.call(mcp.mcpServers) !== "[object Object]") throw new Error("invalid mcp server map");
-      for (const [id, server] of Object.entries(mcp.mcpServers)) if (server.url?.startsWith("https://") === true) mcpServers.push({ id, source: server.url }); else unsupported.push({ kind: "daemon", id: `mcp:${id}` });
+      for (const [id, server] of Object.entries(mcp.mcpServers)) if (server.url !== undefined && isSafeMcpSource(server.url)) mcpServers.push({ id, source: server.url }); else unsupported.push({ kind: "daemon", id: `mcp:${id}` });
     } catch {
       unsupported.push({ kind: "daemon", id: "mcp:invalid" });
     }
