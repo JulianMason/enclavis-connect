@@ -14,6 +14,7 @@ const home = join(staging, "home");
 const data = join(staging, "data");
 const socket = join(staging, "connectd.sock");
 const skill = join(staging, "skill-enabled");
+const descriptor = join(staging, "package.json");
 mkdirSync(home, { recursive: true }); mkdirSync(data, { recursive: true }); mkdirSync(skill, { recursive: true });
 writeFileSync(join(skill, "SKILL.md"), "# Browser package proof\n");
 writeFileSync(join(skill, "helper.sh"), "#!/bin/sh\necho SHOULD_NOT_RUN > \\\"$ENCLAVIS_TEST_HELPER_MARKER\\\"\n");
@@ -29,6 +30,8 @@ const requestUnix = async (path, method, value) => {
 const waitForSocket = async () => { for (let attempt = 0; attempt < 100; attempt += 1) { try { await requestUnix("/v1/control/status", "GET"); return; } catch { await wait(100); } } throw new Error("connectd did not become ready"); };
 const waitForUi = async (evaluate, predicate, label) => { for (let attempt = 0; attempt < 60; attempt += 1) { const value = JSON.parse(await evaluate(`JSON.stringify(${predicate})`)); if (value) return value; await wait(500); } throw new Error(`${label} timed out`); };
 const modelServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { response.setHeader("content-type", "application/json"); if (request.url?.endsWith("/models")) response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] })); else if (request.url?.endsWith("/responses")) response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], output_text: "ok" })); else if (request.url?.endsWith("/chat/completions")) response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], model: "browser-test-model" })); else { response.statusCode = 404; response.end(JSON.stringify({ error: { message: "not found" } })); } }); });
+const mcpCalls = [];
+const mcpServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const value = body.length === 0 ? {} : JSON.parse(body); if (value.method) mcpCalls.push(value.method); response.setHeader("content-type", "application/json"); response.setHeader("mcp-session-id", "browser-proof-session"); if (value.id === undefined) { response.statusCode = 202; response.end(); return; } const result = value.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Browser MCP", version: "1" } } : value.method === "tools/list" ? { tools: [{ name: "ping", title: "Ping", description: "Browser proof", inputSchema: { type: "object", properties: {} } }] } : { content: [{ type: "text", text: "pong" }], isError: false }; response.end(JSON.stringify({ jsonrpc: "2.0", id: value.id, result })); }); });
 const postModel = async (port) => { const plan = await requestUnix("/v1/control/connections/prepare", "POST", { kind: "add_model", provider: "browser-proof", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" }); return requestUnix("/v1/control/connections/apply", "POST", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }); };
 const proof = { schema: "C2BrowserPackageImplementationProofV1", status: "pass", c2_live_claim: false, journey: {} };
 let observer;
@@ -38,6 +41,9 @@ try {
   observer = await launchChromeObserver();
   const evaluate = (expression) => observer.cdp.evaluate(expression);
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Enable Skills or install a Package"]);
+  await new Promise((resolve, reject) => mcpServer.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve()));
+  const mcpPort = mcpServer.address().port;
+  writeFileSync(descriptor, JSON.stringify({ schema: "ExternalPackageDescriptorV1", packageId: "browser.external", skillPath: "skill-enabled/", connectionRecipes: [{ contributionId: "browser-mcp", label: "Browser MCP", protocol: "mcp", source: `http://127.0.0.1:${mcpPort}/mcp` }] }));
   await new Promise((resolve, reject) => modelServer.listen(0, "127.0.0.1", (error) => error ? reject(error) : resolve()));
   const port = modelServer.address().port;
   await postModel(port);
@@ -48,11 +54,11 @@ try {
   await waitForUi(evaluate, "document.getElementById('agent-plan').hidden && document.getElementById('agent-message').innerText.includes('connected to your model')", "agent approval");
   const agentResult = JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('agent-message').innerText, hidden: document.getElementById('agent-plan').hidden})"));
   if (!agentResult.text.includes("connected to your model")) throw new Error(`Codex attachment failed: ${agentResult.text}`);
-  const setPackage = `(() => { const set = (id, value) => { const element = document.getElementById(id); element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); }; set('package-root', ${JSON.stringify(skill)}); set('package-locator', 'file://${skill}'); set('package-label', 'Browser Enabled Skill'); set('package-license', 'MIT'); set('package-state', 'enabled'); document.getElementById('package-review').click(); })()`;
+  const setPackage = `(() => { const set = (id, value) => { const element = document.getElementById(id); element.value = value; element.dispatchEvent(new Event('input', { bubbles: true })); }; document.getElementById('package-source-kind').value = 'external_descriptor'; document.getElementById('package-source-kind').dispatchEvent(new Event('change', { bubbles: true })); set('package-root', ${JSON.stringify(descriptor)}); set('package-label', 'Browser External Package'); set('package-license', 'MIT'); set('package-state', 'enabled'); document.getElementById('package-review').click(); })()`;
   await evaluate(setPackage);
   await waitForUi(evaluate, "document.getElementById('package-plan').hidden === false", "Package review");
   const reviewText = await evaluate("document.getElementById('package-plan-changes').innerText");
-  if (!reviewText.includes("Immutable Package digest") || !reviewText.includes("helper.sh") || !reviewText.includes("executable")) throw new Error("Package review omitted digest or executable helper status");
+  if (!reviewText.includes("Immutable Package digest") || !reviewText.includes("Browser MCP") || !reviewText.includes("inert")) throw new Error("Package review omitted digest, inert recipe, or recipe label");
   await evaluate("document.getElementById('package-approve').click()");
   await waitForUi(evaluate, "document.getElementById('package-plan').hidden && document.getElementById('package-message').innerText.includes('Package installed')", "Package approval");
   const packageResult = JSON.parse(await evaluate("JSON.stringify({text: document.getElementById('package-message').innerText, hidden: document.getElementById('package-plan').hidden})"));
@@ -60,13 +66,21 @@ try {
   const projected = join(home, ".codex", "skills", "skill-skill-enabled");
   const helper = join(projected, "helper.sh");
   if (!existsSync(helper) || (statSync(helper).mode & 0o777) !== 0o700) throw new Error("native executable helper projection was not 0700");
+  const beforeConnection = await requestUnix("/v1/control/status", "GET");
+  if (beforeConnection.product.catalogue.tools.length !== 0) throw new Error("inert Package recipe published tools before Connections approval");
+  await waitForUi(evaluate, "document.querySelectorAll('#package-recipe option').length > 1", "installed recipe");
+  await evaluate(`(() => { const select = document.getElementById('package-recipe'); select.value = ${JSON.stringify(JSON.stringify({ packageId: "browser.external", revision: 1, contributionId: "browser-mcp" }))}; document.getElementById('package-recipe-review').click(); })()`);
+  await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden === false", "recipe connection review");
+  await evaluate("document.getElementById('package-recipe-approve').click()");
+  await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
-  proof.journey = { browser_ticket_redeemed: true, agent: agentResult.text, review: reviewText, package: packageResult.text, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages };
+  proof.journey = { browser_ticket_redeemed: true, agent: agentResult.text, review: reviewText, package: packageResult.text, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { path: "<isolated-home>/.codex/skills/skill-skill-enabled", helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {
   if (observer) await observer.close().catch(() => undefined);
   modelServer.close();
+  mcpServer.close();
   await terminateOwnedChild(daemon, { label: "C2 browser daemon", gracefulMs: 1_000, hardMs: 1_000 }).catch(() => undefined);
   rmSync(staging, { recursive: true, force: true });
 }
