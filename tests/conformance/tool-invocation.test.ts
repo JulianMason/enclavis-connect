@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
-import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { insertStagedToolConnection, listCatalogueTools, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../../packages/connect/src/internal/persistence/authority-revision.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
@@ -93,6 +93,16 @@ const call = (revision: number, extra: Partial<InvocationRequestV1> = {}): Invoc
 });
 
 describe("calling one connected tool", () => {
+  it("keeps an advertised MCP App bundle inside the one immutable artifact owner", () => {
+    const { owner: database, artifacts } = owner("http://127.0.0.1:9/mcp");
+    const app = artifacts.put(Buffer.from("<!doctype html><p>app</p>"), "text/html", "App", new Date().toISOString());
+    const at = new Date().toISOString();
+    const tool = { connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }), appArtifactId: app.artifactId };
+    replaceCatalogueTools(database.database, "tools-1", [tool], at);
+    expect(listCatalogueTools(database.database)).toMatchObject([{ operationKey: "echo", appArtifactId: app.artifactId }]);
+    expect(() => replaceCatalogueTools(database.database, "tools-1", [{ ...tool, appArtifactId: "123e4567-e89b-12d3-a456-426614174000" }], at)).toThrow(/FOREIGN KEY/);
+  });
+
   it("calls the source with the owner's key and returns what it said", async () => {
     const server = await source((message, response) => {
       if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
