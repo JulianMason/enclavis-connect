@@ -18,31 +18,66 @@ const provedBelow = [2, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
 export interface KimiAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
-type JsonObject = Record<string, unknown>;
-const record = (value: unknown): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-const parse = (source: string | undefined): JsonObject | undefined => {
-  try { const value = source === undefined || source.trim().length === 0 ? {} : JSON.parse(source) as unknown; return record(value) ? value : undefined; }
-  catch { return undefined; }
+type KimiJsonValue = string | number | boolean | null | KimiJsonValue[] | KimiJsonRecord;
+interface KimiJsonRecord { readonly [key: string]: KimiJsonValue | undefined }
+type KimiMcpServer = KimiJsonRecord & {
+  readonly url?: string;
+  readonly bearerTokenEnvVar?: string;
+  readonly transport?: "sse";
+  readonly headers?: KimiStringMap;
 };
-const pretty = (value: JsonObject, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
-const map = (value: unknown): JsonObject | undefined => value === undefined ? {} : record(value) ? value : undefined;
-const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+type KimiStringMap = KimiJsonRecord & { readonly [key: string]: string };
+type KimiMcpServers = KimiJsonRecord & { readonly [key: string]: KimiMcpServer };
+type KimiMcpConfig = KimiJsonRecord & {
+  readonly mcpServers?: KimiMcpServers;
+  readonly [modelMetadata]?: string;
+};
 
-const modelFrom = (value: unknown): string | undefined => {
-  if (!record(value) || typeof value[modelMetadata] !== "string" || value[modelMetadata].length === 0) return undefined;
-  return value[modelMetadata];
+function isString(value: KimiJsonValue | undefined): value is string { return Object.prototype.toString.call(value) === "[object String]"; }
+function isJsonRecord(value: KimiJsonValue): value is KimiJsonRecord { return Object.prototype.toString.call(value) === "[object Object]"; }
+const isStringMap = (value: KimiJsonValue | undefined): value is KimiStringMap => {
+  if (value === undefined || !isJsonRecord(value)) return false;
+  return Object.values(value).every((entry) => isString(entry));
 };
-const serverShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
+function isMcpServer(value: KimiJsonRecord): value is KimiMcpServer {
+  return (value.url === undefined || isString(value.url))
+    && (value.bearerTokenEnvVar === undefined || isString(value.bearerTokenEnvVar))
+    && (value.transport === undefined || value.transport === "sse")
+    && (value.headers === undefined || isStringMap(value.headers));
+}
+const isMcpServers = (value: KimiJsonValue | undefined): value is KimiMcpServers => {
+  if (value === undefined || !isJsonRecord(value)) return false;
+  return Object.values(value).every((entry) => entry !== undefined && isJsonRecord(entry) && isMcpServer(entry));
+};
+const isMcpConfig = (value: KimiJsonValue): value is KimiMcpConfig => isJsonRecord(value)
+  && (value.mcpServers === undefined || isMcpServers(value.mcpServers))
+  && (value[modelMetadata] === undefined || isString(value[modelMetadata]));
+const parse = (source: string | undefined): KimiMcpConfig | undefined => {
+  try {
+    if (source === undefined || source.trim().length === 0) return {};
+    // SAFETY: JSON.parse is immediately validated against the closed Kimi MCP config contract.
+    const value = JSON.parse(source) as KimiJsonValue;
+    return isMcpConfig(value) ? value : undefined;
+  } catch { return undefined; }
+};
+const pretty = (value: KimiMcpConfig, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const originAt = (value: string | undefined, origin: string): boolean => { try { return value !== undefined && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+
+const modelFrom = (value: KimiMcpConfig | undefined): string | undefined => {
+  const model = value?.[modelMetadata];
+  return model === undefined || model.length === 0 ? undefined : model;
+};
+const matchesAttachedMcpServer = (value: KimiMcpServer, surface: ConnectSurfaceV1): boolean => isMcpServer(value)
   && value.url === surface.toolUrl
   && value.bearerTokenEnvVar === bearerEnvName
   && value.transport === undefined
-  && (value.headers === undefined || (record(value.headers) && Object.keys(value.headers).length === 0));
-const ownedServerShape = (value: unknown): boolean => record(value)
-  && typeof value.url === "string"
+  && (value.headers === undefined || Object.keys(value.headers).length === 0);
+const isOwnedMcpServer = (value: KimiMcpServer | undefined): boolean => value !== undefined && isMcpServer(value)
+  && isString(value.url)
   && addressOnThisMachine(value.url)
   && value.bearerTokenEnvVar === bearerEnvName
   && value.transport === undefined
-  && (value.headers === undefined || (record(value.headers) && Object.keys(value.headers).length === 0));
+  && (value.headers === undefined || Object.keys(value.headers).length === 0);
 
 /**
  * Kimi Code keeps models/providers in config.toml but deliberately supports a
@@ -64,18 +99,18 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
   const compileManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
     const held = parse(source); if (!held) return undefined;
-    const servers = map(held.mcpServers);
+    const servers = held.mcpServers ?? {};
     const existing = servers?.[ownName];
-    if (!servers || (existing !== undefined && (!serverShape(existing, surface) || modelFrom(held) !== surface.modelKey))) return undefined;
+    if (existing !== undefined && (!matchesAttachedMcpServer(existing, surface) || modelFrom(held) !== surface.modelKey)) return undefined;
     const nextServer = surface.toolUrl === undefined ? undefined : { url: surface.toolUrl, bearerTokenEnvVar: bearerEnvName };
-    const next: JsonObject = { ...held, [modelMetadata]: surface.modelKey };
+    const next = { ...held, [modelMetadata]: surface.modelKey };
     if (nextServer !== undefined) next.mcpServers = { ...servers, [ownName]: nextServer };
     return { bytes: pretty(next, source), redactedChanges: ["Selects the connected model through Kimi's launch-only KIMI_MODEL_* environment contract.", ...(nextServer === undefined ? ["Leaves Kimi MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server called enclavis-connect to Kimi's documented mcp.json."]), "Holds no upstream key in config.toml or mcp.json; the launcher supplies a short-lived Connect pass." ] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;
-    const servers = map(held.mcpServers); const server = servers?.[ownName];
-    if (server !== undefined && !ownedServerShape(server)) return undefined;
+    const servers = held.mcpServers; const server = servers?.[ownName];
+    if (server !== undefined && !isOwnedMcpServer(server)) return undefined;
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] };
     const next = { ...held }; delete next[modelMetadata];
     if (server !== undefined && servers !== undefined) { const nextServers = { ...servers }; delete nextServers[ownName]; next.mcpServers = nextServers; }
@@ -84,16 +119,16 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return false;
-    const servers = map(held.mcpServers); return servers?.[ownName] === undefined || ownedServerShape(servers[ownName]);
+    const servers = held.mcpServers; return servers?.[ownName] === undefined || isOwnedMcpServer(servers[ownName]);
   };
   const holdsOwnBody = (source: string | undefined): boolean => {
-    const held = parse(source); const servers = held === undefined ? undefined : map(held.mcpServers);
-    return modelFrom(held) !== undefined || ownedServerShape(servers?.[ownName]);
+    const held = parse(source); const servers = held?.mcpServers;
+    return modelFrom(held) !== undefined || isOwnedMcpServer(servers?.[ownName]);
   };
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return false;
-    const servers = map(held.mcpServers); const server = servers?.[ownName];
-    return server === undefined || (ownedServerShape(server) && record(server) && originAt(server.url, modelOrigin));
+    const servers = held.mcpServers; const server = servers?.[ownName];
+    return server === undefined || (isOwnedMcpServer(server) && originAt(server.url, modelOrigin));
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
