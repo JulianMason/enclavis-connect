@@ -21,6 +21,28 @@ const opened = () => {
 };
 
 describe("MCP App artifact admission", () => {
+  it("admits an immutable declared bundle only when every declared artifact is available", () => {
+    const artifacts = opened();
+    const entry = artifacts.put(Buffer.from("<!doctype html><button>Open</button>"), "text/html", "App entry", new Date().toISOString());
+    const bundle = artifacts.put(Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId] })), "application/vnd.enclavis.mcp-app-bundle+json", "App bundle", new Date().toISOString());
+    expect(readMcpAppArtifact(artifacts, bundle.artifactId)).toMatchObject({ schema: "McpAppArtifactV1", artifactId: bundle.artifactId, sha256: entry.sha256, declaredArtifactIds: [entry.artifactId] });
+    expect(artifacts.remove(entry.artifactId, new Date().toISOString())).toBe(true);
+    expect(readMcpAppArtifact(artifacts, bundle.artifactId)).toBeUndefined();
+  });
+
+  it("refuses a bundle whose entry is not declared or whose declaration is malformed", () => {
+    const artifacts = opened();
+    const entry = artifacts.put(Buffer.from("<!doctype html><p>ok</p>"), "text/html", "App entry", new Date().toISOString());
+    for (const value of [
+      { schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [] },
+      { schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId, entry.artifactId] },
+      { schema: "McpAppBundleV1", entryArtifactId: "not-an-artifact", artifactIds: [entry.artifactId] },
+    ]) {
+      const bundle = artifacts.put(Buffer.from(JSON.stringify(value)), "application/vnd.enclavis.mcp-app-bundle+json", "Malformed app bundle", new Date().toISOString());
+      expect(readMcpAppArtifact(artifacts, bundle.artifactId)).toBeUndefined();
+    }
+  });
+
   it("admits one immutable self-contained HTML artifact behind a deny-by-default document policy", () => {
     const artifacts = opened();
     const stored = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html; charset=utf-8", "Interactive result", new Date().toISOString());
@@ -75,12 +97,14 @@ describe("MCP App artifact admission", () => {
 
   it("runs an intended interaction in a real Chrome renderer while network and storage stay denied", async () => {
     const artifacts = opened();
-    const stored = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html", "Interactive", new Date().toISOString());
+    const entry = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html", "Interactive", new Date().toISOString());
+    const declaredData = artifacts.put(Buffer.from('{"title":"declared only"}'), "application/json", "App data", new Date().toISOString());
+    const bundle = artifacts.put(Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId, declaredData.artifactId] })), "application/vnd.enclavis.mcp-app-bundle+json", "Interactive bundle", new Date().toISOString());
     const empty = {} as never;
     const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
     const observer = await launchChromeObserver();
     try {
-      const app = browser.openMcpApp(stored.artifactId);
+      const app = browser.openMcpApp(bundle.artifactId);
       await observer.cdp.send("Page.navigate", { url: app!.url });
       expect(await observer.cdp.evaluate("document.querySelector('button')?.click(); document.body.innerText")).toBe("working");
       expect(await observer.cdp.evaluate("fetch('https://example.com').then(() => 'allowed', () => 'blocked')")).toBe("blocked");

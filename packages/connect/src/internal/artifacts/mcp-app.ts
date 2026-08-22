@@ -1,15 +1,53 @@
 import type { ArtifactStore } from "./local-owner.js";
 
 const maximumMcpAppBytes = 512 * 1024;
+const maximumDeclaredArtifacts = 16;
 const artifactIdPattern = /^[0-9a-f-]{36}$/;
+const mcpAppBundleMediaType = "application/vnd.enclavis.mcp-app-bundle+json";
 const declaredExternal = /<(?:script|link|iframe|img|audio|video|source|embed|object|track)\b[^>]*\b(?:src|href|poster|srcset)\s*=\s*["']?\s*(?!data:image\/)[^\s"'>]+|\b(?:action|formaction)\s*=\s*["']?\s*[^\s"'>]+|\burl\(\s*["']?\s*(?!data:image\/)[^)"']+/i;
 
 export interface McpAppArtifactV1 {
   readonly schema: "McpAppArtifactV1";
+  /** The capability-bearing artifact: either an HTML document or its bundle. */
   readonly artifactId: string;
   readonly sha256: string;
   readonly html: string;
+  /** The full immutable bundle the app is permitted to reference in future. */
+  readonly declaredArtifactIds: readonly string[];
 }
+
+interface McpAppBundleV1 {
+  readonly schema: "McpAppBundleV1";
+  readonly entryArtifactId: string;
+  readonly artifactIds: readonly string[];
+}
+
+const mediaType = (value: string): string => value.toLowerCase().split(";", 1)[0]!;
+
+const readHtml = (artifacts: ArtifactStore, artifactId: string): Omit<McpAppArtifactV1, "declaredArtifactIds"> | undefined => {
+  const stored = artifacts.read(artifactId);
+  if (!stored || mediaType(stored.mediaType) !== "text/html" || stored.bytes.byteLength === 0 || stored.bytes.byteLength > maximumMcpAppBytes) return undefined;
+  const html = stored.bytes.toString("utf8");
+  // Invalid UTF-8 is not a stable UI document. Re-encoding also makes a
+  // malformed byte sequence fail before it can acquire browser semantics.
+  if (!Buffer.from(html, "utf8").equals(stored.bytes) || declaredExternal.test(html) || /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh/i.test(html) || /<base\b/i.test(html)) return undefined;
+  return { schema: "McpAppArtifactV1", artifactId, sha256: stored.sha256, html };
+};
+
+const parseBundle = (bytes: Buffer): McpAppBundleV1 | undefined => {
+  if (bytes.byteLength === 0 || bytes.byteLength > maximumMcpAppBytes) return undefined;
+  const json = bytes.toString("utf8");
+  if (!Buffer.from(json, "utf8").equals(bytes)) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(json); } catch { return undefined; }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
+  const value = parsed as Record<string, unknown>;
+  if (value.schema !== "McpAppBundleV1" || typeof value.entryArtifactId !== "string" || !artifactIdPattern.test(value.entryArtifactId) || !Array.isArray(value.artifactIds) || value.artifactIds.length === 0 || value.artifactIds.length > maximumDeclaredArtifacts) return undefined;
+  if (!value.artifactIds.every((artifactId): artifactId is string => typeof artifactId === "string" && artifactIdPattern.test(artifactId))) return undefined;
+  const artifactIds = value.artifactIds as string[];
+  if (new Set(artifactIds).size !== artifactIds.length || !artifactIds.includes(value.entryArtifactId)) return undefined;
+  return { schema: "McpAppBundleV1", entryArtifactId: value.entryArtifactId, artifactIds };
+};
 
 /**
  * The sole admission boundary for an artifact opened as an MCP App.
@@ -21,14 +59,15 @@ export interface McpAppArtifactV1 {
  * agent grant, browser session, filesystem path, or daemon command channel.
  */
 export const readMcpAppArtifact = (artifacts: ArtifactStore | undefined, artifactId: string): McpAppArtifactV1 | undefined => {
-  if (!artifactIdPattern.test(artifactId)) return undefined;
-  const stored = artifacts?.read(artifactId);
-  if (!stored || stored.mediaType.toLowerCase().split(";", 1)[0] !== "text/html" || stored.bytes.byteLength === 0 || stored.bytes.byteLength > maximumMcpAppBytes) return undefined;
-  const html = stored.bytes.toString("utf8");
-  // Invalid UTF-8 is not a stable UI document. Re-encoding also makes a
-  // malformed byte sequence fail before it can acquire browser semantics.
-  if (!Buffer.from(html, "utf8").equals(stored.bytes) || declaredExternal.test(html) || /<meta\b[^>]*\bhttp-equiv\s*=\s*["']?refresh/i.test(html) || /<base\b/i.test(html)) return undefined;
-  return { schema: "McpAppArtifactV1", artifactId, sha256: stored.sha256, html };
+  if (!artifacts || !artifactIdPattern.test(artifactId)) return undefined;
+  const direct = readHtml(artifacts, artifactId);
+  if (direct) return { ...direct, declaredArtifactIds: [artifactId] };
+  const stored = artifacts.read(artifactId);
+  if (!stored || mediaType(stored.mediaType) !== mcpAppBundleMediaType) return undefined;
+  const bundle = parseBundle(stored.bytes);
+  if (!bundle || !bundle.artifactIds.every((declaredArtifactId) => artifacts.read(declaredArtifactId) !== undefined)) return undefined;
+  const entry = readHtml(artifacts, bundle.entryArtifactId);
+  return entry === undefined ? undefined : { ...entry, artifactId, declaredArtifactIds: bundle.artifactIds };
 };
 
 /** Headers on the distinct app document, in addition to the iframe sandbox. */
