@@ -16,7 +16,7 @@ export const deliverArtifact = (response: ServerResponse, artifacts: ArtifactSto
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "content-disposition": "attachment",
-    etag: `\"${stored.sha256}\"`,
+    etag: `"${stored.sha256}"`,
   });
   response.end(stored.bytes);
 };

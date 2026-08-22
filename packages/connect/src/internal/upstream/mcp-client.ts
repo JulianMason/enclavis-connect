@@ -1,6 +1,6 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isMcpAppDocument } from "../artifacts/mcp-app.js";
-import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
+import { mayCarryCredential, sendOutbound } from "./http-request.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -58,13 +58,6 @@ const timeLeft = (endsAt: number | undefined, fallbackMs: number): number =>
   endsAt === undefined ? fallbackMs : Math.min(fallbackMs, endsAt - performance.now());
 
 const clientProtocolVersion = "2025-06-18";
-/**
- * The versions this client can speak.
- *
- * A server that names anything else has not agreed a protocol with Connect, and
- * an unread agreement is not a connection, so the address is refused.
- */
-const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 const callTimeoutMs = 15_000;
 const maximumAnswerBytes = 1024 * 1024;
 /** C2's reconciled source set needs thousands of operations, never a prefix. */
@@ -128,104 +121,6 @@ const openSdkConversation = async (source: string, secret: string | undefined, e
 
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-
-const parseJson = (text: string): unknown => {
-  try { return JSON.parse(text) as unknown; } catch { return undefined; }
-};
-
-/** Every whole event the stream has delivered so far, oldest first. */
-const eventEnvelopes = (body: string): Array<Record<string, unknown>> => {
-  const envelopes: Array<Record<string, unknown>> = [];
-  const blocks = body.split(/\n\r?\n/);
-  // The last block has no blank line after it, so it may still be arriving.
-  for (const block of blocks.slice(0, -1)) {
-    const data = block
-      .split("\n")
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice("data:".length).trim())
-      .join("\n");
-    if (data.length === 0) continue;
-    const envelope = asRecord(parseJson(data));
-    if (envelope !== undefined) envelopes.push(envelope);
-  }
-  return envelopes;
-};
-
-/**
- * True once the stream has delivered the answer this call is waiting for.
- *
- * A server may send a notification before it answers, and may hold the stream
- * open long after. Stopping at the first event would throw away the answer;
- * waiting for the close would lose the call to the clock. So the read ends at
- * the event carrying the identifier that was asked about, and no earlier.
- */
-const answerDelivered = (id: number) => (text: string): boolean =>
-  /\n\r?\n/.test(text) && eventEnvelopes(text).some((envelope) => envelope.id === id);
-
-/** True once any whole event has arrived. Used where no answer is expected. */
-const eventDelivered = (text: string): boolean => /(?:^|\n)data:/.test(text) && /\n\r?\n/.test(text);
-
-/** The envelope carrying this identifier, from either answer shape. */
-const answerFor = (response: OutboundResponse, id: number): Record<string, unknown> | undefined => {
-  const contentType = (response.headers["content-type"] ?? "").toLowerCase();
-  if (!contentType.includes("text/event-stream")) {
-    // A source that answers as something other than JSON has not spoken this
-    // protocol, whatever its bytes happen to parse as.
-    if (!contentType.includes("application/json")) return undefined;
-    const envelope = asRecord(parseJson(response.body));
-    return envelope?.id === id ? envelope : undefined;
-  }
-  // A stream ended early carries its last event without a trailing blank line.
-  return eventEnvelopes(`${response.body}\n\n`).find((envelope) => envelope.id === id);
-};
-
-interface Conversation {
-  readonly source: string;
-  readonly secret: string | undefined;
-  sessionId: string | undefined;
-  negotiatedVersion: string;
-  /** When the caller's time runs out. Nothing when this call sets its own bound. */
-  readonly endsAt: number | undefined;
-}
-
-const post = async (talk: Conversation, payload: Record<string, unknown>, awaiting?: number): Promise<OutboundResponse> => {
-  const budget = timeLeft(talk.endsAt, callTimeoutMs);
-  if (budget <= 0) throw new Error("the pass that started this call has run out");
-  return sendOutbound({
-    url: talk.source,
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      accept: "application/json, text/event-stream",
-      "mcp-protocol-version": talk.negotiatedVersion,
-      ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }),
-      ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
-    },
-    body: JSON.stringify(payload),
-    timeoutMs: budget,
-    // A server sending one byte before every timeout must not be able to hold
-    // this call past the end of the pass that started it.
-    overallTimeoutMs: budget,
-    maximumBytes: maximumAnswerBytes,
-    complete: awaiting === undefined ? eventDelivered : answerDelivered(awaiting),
-  });
-};
-
-/** Sends one request and returns its result, or nothing when the server refused it. */
-const ask = async (talk: Conversation, id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
-  const response = await post(talk, { jsonrpc: "2.0", id, method, params }, id);
-  if (response.status < 200 || response.status > 299) return undefined;
-  // A server that sends the owner's key back is not a source Connect can read
-  // from: everything read here is stored, and then shown to an agent.
-  if (talk.secret !== undefined && carriesSecret(response.body, talk.secret)) return undefined;
-  const envelope = answerFor(response, id);
-  // The envelope must be JSON-RPC, and it must carry a result. Anything else is
-  // a service answering in its own language, not this protocol.
-  if (envelope === undefined || envelope.jsonrpc !== "2.0" || envelope.error !== undefined) return undefined;
-  const session = response.headers["mcp-session-id"];
-  if (session !== undefined && session.length !== 0) talk.sessionId = session;
-  return asRecord(envelope.result);
-};
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.length !== 0 ? value : undefined);
 
