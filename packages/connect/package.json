@@ -37,6 +37,10 @@
       "types": "./dist/agent-access/index.d.ts",
       "import": "./dist/agent-access/index.js"
     },
+    "./packages": {
+      "types": "./dist/packages/index.d.ts",
+      "import": "./dist/packages/index.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -52,6 +56,8 @@
     "dist/catalogue/index.d.ts",
     "dist/agent-access/index.js",
     "dist/agent-access/index.d.ts",
+    "dist/packages/index.js",
+    "dist/packages/index.d.ts",
     "dist/contracts/*.d.ts",
     "dist/contracts/*.js",
     "dist/runtime",

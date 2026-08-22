@@ -1,6 +1,6 @@
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
-export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "HostComposition";
+export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
 export type DeliveryTaskV1 = "C1" | "C2" | "C3" | "C4" | "C5" | "post-beta-unsupported";
 export type LiveProofGateV1 = "C0-LIVE" | "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE";
 
@@ -49,6 +49,86 @@ export type AgentCommandV1 =
   | { readonly kind: "attach_model"; readonly agentId: string }
   | { readonly kind: "repair"; readonly agentId: string }
   | { readonly kind: "detach"; readonly agentId: string };
+
+/**
+ * Package state is deliberately separate from agent state.  A Package owns
+ * one immutable, content-addressed revision; AgentAccess owns the disposable
+ * native projection of that revision into an attached agent.
+ */
+export type PackageDesiredStateV1 = "enabled" | "disabled";
+export type PackageContributionKindV1 = "skill" | "connection_recipe" | "engine_extension";
+export interface PackageFileV1 {
+  readonly path: string;
+  readonly sha256: string;
+  readonly size: number;
+}
+export interface PackageSkillContributionV1 {
+  readonly kind: "skill";
+  readonly contributionId: string;
+  readonly name: string;
+  readonly description: string;
+  readonly files: readonly PackageFileV1[];
+}
+export interface PackageConnectionRecipeContributionV1 {
+  readonly kind: "connection_recipe";
+  readonly contributionId: string;
+  readonly label: string;
+  readonly protocol: ToolProtocolV1;
+  readonly source: string;
+}
+export interface PackageEngineExtensionContributionV1 {
+  readonly kind: "engine_extension";
+  readonly contributionId: string;
+  readonly agentId: string;
+  readonly files: readonly PackageFileV1[];
+}
+export type PackageContributionV1 = PackageSkillContributionV1 | PackageConnectionRecipeContributionV1 | PackageEngineExtensionContributionV1;
+export interface PackageSourceV1 {
+  readonly kind: "local_directory";
+  readonly rootPath: string;
+  readonly locator: string;
+}
+export interface PackageManifestV1 {
+  readonly schema: "PackageManifestV1";
+  readonly packageId: string;
+  readonly revision: number;
+  readonly label: string;
+  readonly source: PackageSourceV1;
+  readonly license: string;
+  readonly rootSha256: string;
+  readonly contributions: readonly PackageContributionV1[];
+}
+export interface PackageSummaryV1 {
+  readonly packageId: string;
+  readonly revision: number;
+  readonly label: string;
+  readonly rootSha256: string;
+  readonly desiredState: PackageDesiredStateV1;
+  readonly lifecycleState: "staged" | "enabled" | "disabled" | "updating" | "recovery_required" | "failed" | "uninstalled";
+}
+export interface PackageSnapshotV1 {
+  readonly schema: "PackageSnapshotV1";
+  readonly packages: readonly PackageSummaryV1[];
+}
+export type PackageCommandV1 =
+  | { readonly kind: "install"; readonly source: PackageSourceV1; readonly label: string; readonly license: string; readonly desiredState: PackageDesiredStateV1 }
+  | { readonly kind: "enable"; readonly packageId: string; readonly revision: number }
+  | { readonly kind: "disable"; readonly packageId: string; readonly revision: number }
+  | { readonly kind: "uninstall"; readonly packageId: string; readonly revision: number };
+export interface ReadyPackagePlanV1 {
+  readonly schema: "PackagePlanV1";
+  readonly planId: string;
+  readonly status: "ready";
+  readonly command: PackageCommandV1;
+  readonly manifest: PackageManifestV1;
+  readonly planDigest: string;
+  readonly expiresAt: string;
+}
+export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict" }
+export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
+export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"] }
+export interface RejectedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "source_changed" | "generation_conflict" | "apply_failed" }
+export type PackageResultV1 = AppliedPackageResultV1 | RejectedPackageResultV1;
 
 export type OwnerDecisionV1 = "approve" | "deny";
 

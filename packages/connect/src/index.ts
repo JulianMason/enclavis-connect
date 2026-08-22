@@ -49,6 +49,24 @@ export type {
   InvocationOutputV1,
   ApprovalResumeV1,
   AuthorizationResumeV1,
+  PackageDesiredStateV1,
+  PackageContributionKindV1,
+  PackageFileV1,
+  PackageSkillContributionV1,
+  PackageConnectionRecipeContributionV1,
+  PackageEngineExtensionContributionV1,
+  PackageContributionV1,
+  PackageSourceV1,
+  PackageManifestV1,
+  PackageSummaryV1,
+  PackageSnapshotV1,
+  PackageCommandV1,
+  PackagePlanV1,
+  ReadyPackagePlanV1,
+  RejectedPackagePlanV1,
+  PackageResultV1,
+  AppliedPackageResultV1,
+  RejectedPackageResultV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
@@ -56,4 +74,5 @@ export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";
 export type { Catalogue } from "./catalogue/index.js";
+export type { Packages } from "./packages/index.js";
 export { createConnectClient, type ConnectClient } from "./client.js";

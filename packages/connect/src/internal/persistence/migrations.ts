@@ -214,6 +214,56 @@ CREATE TABLE oauth_operations (
 ) STRICT
 `.trim();
 
+/** Package revisions are immutable manifests; bytes live in the managed content store. */
+const packageRevisionsTable = `
+CREATE TABLE package_revisions (
+  package_id       TEXT    NOT NULL CHECK (length(package_id) BETWEEN 1 AND 128),
+  revision         INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${maximumSafeInteger}),
+  manifest_json    TEXT    NOT NULL CHECK (length(manifest_json) BETWEEN 2 AND 4194304),
+  root_sha256      TEXT    NOT NULL CHECK (length(root_sha256) = 64),
+  source_locator   TEXT    NOT NULL CHECK (length(source_locator) BETWEEN 1 AND 2048),
+  license          TEXT    NOT NULL CHECK (length(license) BETWEEN 1 AND 256),
+  created_at       TEXT    NOT NULL,
+  PRIMARY KEY (package_id, revision)
+) STRICT
+`.trim();
+
+/** One staged installation generation, with explicit mixed/recovery truth. */
+const packageInstallationsTable = `
+CREATE TABLE package_installations (
+  installation_id  TEXT    NOT NULL PRIMARY KEY CHECK (length(installation_id) BETWEEN 1 AND 128),
+  package_id       TEXT    NOT NULL CHECK (length(package_id) BETWEEN 1 AND 128),
+  revision         INTEGER NOT NULL CHECK (revision BETWEEN 1 AND ${maximumSafeInteger}),
+  generation       INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  desired_state    TEXT    NOT NULL CHECK (desired_state IN ('enabled', 'disabled')),
+  lifecycle_state  TEXT    NOT NULL CHECK (lifecycle_state IN ('staged', 'applying', 'enabled', 'disabled', 'updating', 'recovery_required', 'failed', 'uninstalled')),
+  current_revision INTEGER CHECK (current_revision IS NULL OR current_revision BETWEEN 1 AND ${maximumSafeInteger}),
+  created_at       TEXT    NOT NULL,
+  updated_at       TEXT    NOT NULL,
+  UNIQUE (package_id, generation)
+) STRICT
+`.trim();
+
+/** Durable content-bound per-target effects. A receipt is never a Package authority. */
+const packageProjectionReceiptsTable = `
+CREATE TABLE package_projection_receipts (
+  installation_id      TEXT    NOT NULL REFERENCES package_installations (installation_id) ON DELETE CASCADE,
+  package_id            TEXT    NOT NULL CHECK (length(package_id) BETWEEN 1 AND 128),
+  package_revision      INTEGER NOT NULL CHECK (package_revision BETWEEN 1 AND ${maximumSafeInteger}),
+  installation_generation INTEGER NOT NULL CHECK (installation_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  target_id             TEXT    NOT NULL CHECK (length(target_id) BETWEEN 1 AND 128),
+  contribution_id       TEXT    NOT NULL CHECK (length(contribution_id) BETWEEN 1 AND 256),
+  attachment_generation INTEGER NOT NULL CHECK (attachment_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  status                TEXT    NOT NULL CHECK (status IN ('staged', 'applied', 'removed', 'rolled_back', 'recovery_required')),
+  before_digest         TEXT    NOT NULL CHECK (length(before_digest) = 64),
+  after_digest          TEXT    NOT NULL CHECK (length(after_digest) = 64),
+  rollback_digest       TEXT    NOT NULL CHECK (length(rollback_digest) = 64),
+  receipt_digest        TEXT    NOT NULL CHECK (length(receipt_digest) = 64),
+  updated_at            TEXT    NOT NULL,
+  PRIMARY KEY (installation_id, target_id, contribution_id)
+) STRICT
+`.trim();
+
 /** Version 10 adds the restrictive artifact reference to a settled call. */
 const invocationsWithArtifactsTable = `
 CREATE TABLE invocations_v10 (
@@ -394,6 +444,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     ],
   },
   { version: 20, statements: ["ALTER TABLE tool_catalogue ADD COLUMN app_artifact_id TEXT REFERENCES artifacts (artifact_id) ON DELETE RESTRICT"] },
+  { version: 21, statements: [packageRevisionsTable, packageInstallationsTable, packageProjectionReceiptsTable, "CREATE INDEX package_installations_state ON package_installations (lifecycle_state)", "CREATE INDEX package_receipts_installation ON package_projection_receipts (installation_id)"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 /**
@@ -484,7 +535,16 @@ const invocationApprovalColumns: readonly string[] = [
 ];
 const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
 const oauthOperationColumns: readonly string[] = ["operation_id", "connection_id", "operation_kind", "provider", "lifecycle_state", "operation_locator", "grant_locator", "state_sha256", "request_digest", "expires_at", "failure_code", "created_at", "updated_at"];
+const packageRevisionColumns: readonly string[] = ["package_id", "revision", "manifest_json", "root_sha256", "source_locator", "license", "created_at"];
+const packageInstallationColumns: readonly string[] = ["installation_id", "package_id", "revision", "generation", "desired_state", "lifecycle_state", "current_revision", "created_at", "updated_at"];
+const packageReceiptColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "attachment_generation", "status", "before_digest", "after_digest", "rollback_digest", "receipt_digest", "updated_at"];
 const currentTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationApprovalColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns }, { name: "package_revisions", columns: packageRevisionColumns }, { name: "package_installations", columns: packageInstallationColumns }, { name: "package_projection_receipts", columns: packageReceiptColumns },
+];
+const currentTablesBeforePackages: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
   { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationApprovalColumns },
@@ -731,7 +791,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 17, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 18, tables: preApprovalTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_continuation"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
   { version: 19, tables: currentTablesBeforeMcpApps, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
-  { version: 20, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 20, tables: currentTablesBeforePackages, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 21, tables: currentTables, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const expectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
