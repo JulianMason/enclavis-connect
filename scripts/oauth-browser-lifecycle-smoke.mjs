@@ -312,7 +312,10 @@ const killPiDuringModelWork = async () => {
 const openCodeHumanCommand = async () => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=opencode", "POST")).body);
   const agentHome = join(staging, "opencode-human-home");
-  mkdirSync(agentHome, { mode: 0o700 });
+  // This helper may be called more than once in a failure-isolation journey.
+  // Reusing its disposable home is safe; a second human-style OpenCode turn
+  // must never turn a passed attachment into a runner crash.
+  mkdirSync(agentHome, { recursive: true, mode: 0o700 });
   return new Promise((resolve, reject) => {
     let output = ""; let errors = ""; let settled = false;
     const child = spawn("opencode", ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], {
