@@ -17,46 +17,53 @@ const bearer = `Bearer \${${connectTokenEnvName}}`;
 
 export interface OpenClawAdapterOptions { readonly searchPath?: string; readonly stateDir?: string; readonly configPath?: string }
 
-const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const parse = (source: string | undefined): Record<string, unknown> | undefined => {
-  try { const value = source === undefined || source.trim().length === 0 ? {} : JSON5.parse(source) as unknown; return record(value) ? value : undefined; }
+type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
+interface JsonObject { readonly [key: string]: JsonValue }
+const isJsonObject = (value: JsonValue): value is JsonObject => value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]";
+const isJsonString = (value: JsonValue): value is string => Object.prototype.toString.call(value) === "[object String]";
+const parse = (source: string | undefined): JsonObject | undefined => {
+  try {
+    // SAFETY: JSON5.parse is the config-file boundary; the object guard below rejects every non-object root.
+    const value = source === undefined || source.trim().length === 0 ? {} : JSON5.parse(source) as JsonValue;
+    return isJsonObject(value) ? value : undefined;
+  }
   catch { return undefined; }
 };
-const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
-const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-const map = (value: unknown): Record<string, unknown> | undefined => value === undefined ? {} : record(value) ? value : undefined;
+const pretty = (value: JsonObject, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
+const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return value !== undefined && isJsonString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+const map = (value: JsonValue | undefined): JsonObject | undefined => value === undefined ? {} : isJsonObject(value) ? value : undefined;
 
-const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
+const providerConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => isJsonObject(value)
   && value.baseUrl === `${surface.modelOrigin}/v1`
   && value.apiKey === apiKeyValue
   && value.api === "openai-completions"
   && Array.isArray(value.models)
   && value.models.length === 1
-  && record(value.models[0])
+  && isJsonObject(value.models[0])
   && value.models[0].id === surface.modelKey
   && value.models[0].name === surface.modelKey;
-const ownedProviderShape = (value: unknown): string | undefined => record(value)
-  && typeof value.baseUrl === "string"
+const ownedProviderModel = (value: JsonValue | undefined): string | undefined => isJsonObject(value)
+  && isJsonString(value.baseUrl)
   && addressOnThisMachine(value.baseUrl)
   && value.baseUrl.endsWith("/v1")
   && value.apiKey === apiKeyValue
   && value.api === "openai-completions"
   && Array.isArray(value.models)
   && value.models.length === 1
-  && record(value.models[0])
-  && typeof value.models[0].id === "string"
+  && isJsonObject(value.models[0])
+  && isJsonString(value.models[0].id)
   && value.models[0].name === value.models[0].id
   ? value.models[0].id : undefined;
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
+const mcpConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => isJsonObject(value)
   && value.url === surface.toolUrl
   && (value.transport === undefined || value.transport === "streamable-http")
-  && record(value.headers)
+  && isJsonObject(value.headers)
   && value.headers.Authorization === bearer;
-const ownedMcpShape = (value: unknown): boolean => record(value)
-  && typeof value.url === "string"
+const ownedMcpConfig = (value: JsonValue | undefined): boolean => isJsonObject(value)
+  && isJsonString(value.url)
   && addressOnThisMachine(value.url)
   && (value.transport === undefined || value.transport === "streamable-http")
-  && record(value.headers)
+  && isJsonObject(value.headers)
   && value.headers.Authorization === bearer;
 
 /**
@@ -82,12 +89,12 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     const held = parse(source); if (!held) return undefined;
     const models = map(held.models); const providers = models === undefined ? undefined : map(models.providers);
     const mcp = map(held.mcp); const servers = mcp === undefined ? undefined : map(mcp.servers);
-    if (!models || !providers || !mcp || !servers || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface)) || (servers[ownName] !== undefined && (surface.toolUrl === undefined || !mcpShape(servers[ownName], surface)))) return undefined;
-    const next: Record<string, unknown> = {
+    if (!models || !providers || !mcp || !servers || (providers[ownName] !== undefined && !providerConfigMatches(providers[ownName], surface)) || (servers[ownName] !== undefined && (surface.toolUrl === undefined || !mcpConfigMatches(servers[ownName], surface)))) return undefined;
+    const next: JsonObject = {
       ...held,
       models: { ...models, mode: models.mode ?? "merge", providers: { ...providers, [ownName]: { baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, api: "openai-completions", models: [{ id: surface.modelKey, name: surface.modelKey }] } } },
-      ...(surface.toolUrl === undefined ? {} : { mcp: { ...mcp, servers: { ...servers, [ownName]: { transport: "streamable-http", url: surface.toolUrl, headers: { Authorization: bearer } } } } }),
     };
+    if (surface.toolUrl !== undefined) next.mcp = { ...mcp, servers: { ...servers, [ownName]: { transport: "streamable-http", url: surface.toolUrl, headers: { Authorization: bearer } } } };
     return { bytes: pretty(next, source), redactedChanges: ["Adds OpenClaw's Enclavis Connect OpenAI-compatible model provider.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local streamable HTTP MCP server called enclavis-connect."]), "Holds no upstream key; OpenClaw resolves a short-lived Connect pass from the launch environment."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
@@ -95,26 +102,27 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     const models = map(held.models); const providers = models === undefined ? undefined : map(models.providers);
     const mcp = map(held.mcp); const servers = mcp === undefined ? undefined : map(mcp.servers);
     const provider = providers?.[ownName]; const server = servers?.[ownName];
-    if (ownedProviderShape(provider) === undefined || (server !== undefined && !ownedMcpShape(server))) return undefined;
+    if (ownedProviderModel(provider) === undefined || (server !== undefined && !ownedMcpConfig(server))) return undefined;
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact OpenClaw configuration from before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextServers = { ...servers }; delete nextServers[ownName];
-    const next: Record<string, unknown> = { ...held, models: { ...models, providers: nextProviders }, ...(server === undefined ? {} : { mcp: { ...mcp, servers: nextServers } }) };
+    const next: JsonObject = { ...held, models: { ...models, providers: nextProviders } };
+    if (server !== undefined) next.mcp = { ...mcp, servers: nextServers };
     return { bytes: pretty(next, source), redactedChanges: ["Takes out Connect's OpenClaw model provider and MCP server."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers); const mcp = held === undefined ? undefined : map(held.mcp); const servers = mcp === undefined ? undefined : map(mcp.servers);
-    return ownedProviderShape(providers?.[ownName]) !== undefined || ownedMcpShape(servers?.[ownName]);
+    return ownedProviderModel(providers?.[ownName]) !== undefined || ownedMcpConfig(servers?.[ownName]);
   };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
     const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers); const mcp = held === undefined ? undefined : map(held.mcp); const servers = mcp === undefined ? undefined : map(mcp.servers);
     const provider = providers?.[ownName]; const server = servers?.[ownName];
-    return ownedProviderShape(provider) !== undefined && record(provider) && originAt(provider.baseUrl, modelOrigin) && (server === undefined || (ownedMcpShape(server) && record(server) && originAt(server.url, modelOrigin)));
+    return ownedProviderModel(provider) !== undefined && isJsonObject(provider) && originAt(provider.baseUrl, modelOrigin) && (server === undefined || (ownedMcpConfig(server) && isJsonObject(server) && originAt(server.url, modelOrigin)));
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
-    const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers); const model = ownedProviderShape(providers?.[ownName]);
+    const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers); const model = ownedProviderModel(providers?.[ownName]);
     return model === undefined ? undefined : [...supplied, "--model", `${ownName}/${model}`];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
