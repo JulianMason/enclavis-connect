@@ -97,6 +97,8 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     const requestHeaders = Object.keys(headers).some((name) => name.toLowerCase() === "user-agent")
       ? headers
       : { "user-agent": "Enclavis-Connect/0.1", ...headers };
+    const outboundHeaders = { ...requestHeaders };
+    if (body !== undefined) outboundHeaders["content-length"] = String(Buffer.byteLength(body));
     const request = send(
       {
         protocol: target.protocol,
@@ -107,7 +109,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         port: target.port,
         path: `${target.pathname}${target.search}`,
         method,
-        headers: { ...requestHeaders, ...(body === undefined ? {} : { "content-length": String(Buffer.byteLength(body)) }) },
+        headers: outboundHeaders,
       },
       (response) => {
         const received: Record<string, string> = {};
