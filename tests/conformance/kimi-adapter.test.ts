@@ -1,10 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
 import { createKimiAdapter } from "../../packages/connect/src/internal/agents/adapters/kimi.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
 import type { AgentInstallationV1, AgentLaunchEnvironmentRequestV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "kimi-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
-const installation = (configPath = "/tmp/kimi/mcp.json"): AgentInstallationV1 => ({ agentId: "kimi-code", displayName: "Kimi Code", binaryPath: "/usr/bin/kimi", binaryVersion: "1.49.0", configPath, supported: true });
+const installation = (configPath = "/tmp/kimi/mcp.json"): AgentInstallationV1 => ({ agentId: "kimi-code", displayName: "Kimi Code", binaryPath: "/usr/bin/kimi", binaryVersion: "0.34.0", configPath, supported: true });
+const roots: string[] = [];
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 describe("Kimi Code adapter", () => {
   it("uses the documented MCP JSON and keeps model credentials launch-only", () => {
@@ -38,5 +43,12 @@ describe("Kimi Code adapter", () => {
     expect(fragment).toBeDefined();
     const environment = prepareAgentLaunchEnvironment({ adapter, request: { installation: installation(), source: fragment?.bytes, modelOrigin: surface.modelOrigin, grantToken: "grant" }, inherited: {} });
     expect(environment?.KIMI_MODEL_BASE_URL).toBe(`${surface.modelOrigin}/v1`);
+  });
+
+  it("detects the current Kimi Code 0.34.x line", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
+    const binary = join(root, "kimi"); writeFileSync(binary, "#!/bin/sh\nprintf '0.34.0\\n'\n"); chmodSync(binary, 0o755);
+    const adapter = createKimiAdapter({ searchPath: root, home: root });
+    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kimi-code", binaryPath: binary, binaryVersion: "0.34.0", supported: true, configPath: join(root, "mcp.json") });
   });
 });

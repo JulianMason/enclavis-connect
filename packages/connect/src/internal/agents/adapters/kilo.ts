@@ -13,8 +13,10 @@ const ownName = "enclavis-connect";
 const schema = "https://app.kilo.ai/config.json";
 const bearer = `Bearer {env:${connectTokenEnvName}}`;
 const apiKey = `{env:${connectTokenEnvName}}`;
-const provedFrom = [1, 0, 0] as const;
-const provedBelow = [2, 0, 0] as const;
+// Kilo CLI 7.x is the current official distribution. Its documented JSON
+// provider/MCP contract is unchanged; a future major remains fail-closed.
+const provedFrom = [7, 0, 0] as const;
+const provedBelow = [8, 0, 0] as const;
 
 export interface KiloAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 type KiloJsonValue = string | number | boolean | null | KiloJsonValue[] | KiloJsonRecord;

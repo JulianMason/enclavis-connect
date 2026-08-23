@@ -10,11 +10,11 @@ const agentId = "kimi-code";
 const displayName = "Kimi Code";
 const ownName = "enclavis-connect";
 const modelMetadata = "x-enclavis-connect";
-// Kimi Code's official release currently documents the 1.49.x line. The
-// binary is still checked at attach time; this is a format bound, not a claim
-// that an unrun binary is certified.
-const provedFrom = [1, 49, 0] as const;
-const provedBelow = [2, 0, 0] as const;
+// Kimi Code's current 0.34.x release documents both mcp.json and the
+// launch-only KIMI_MODEL_* provider. A future major stays fail-closed until
+// its files and invocation contract have been exercised.
+const provedFrom = [0, 34, 0] as const;
+const provedBelow = [1, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
 export interface KimiAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }

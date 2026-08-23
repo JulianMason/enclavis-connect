@@ -4,17 +4,16 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
-import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 const agentId = "grok-build";
 const displayName = "Grok Build";
 const ownName = "enclavis-connect";
-// The currently documented CLI line is 0.2.x. The 0.1 early-access line is
-// deliberately left unsupported until its shipped binary is exercised.
-const provedFrom = [0, 2, 0] as const;
-const provedBelow = [0, 3, 0] as const;
+// The shipped 1.x CLI retains the documented config.toml custom-model and
+// MCP contracts. Pre-1.0 releases were early access and remain unsupported.
+const provedFrom = [1, 0, 0] as const;
+const provedBelow = [2, 0, 0] as const;
 const modelTable = `model.${ownName}`;
 const mcpTable = `mcp_servers.${ownName}`;
 
