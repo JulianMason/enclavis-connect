@@ -902,7 +902,8 @@ export const createLocalAgentAccess = ({
             // agent that rewrote it while proving itself would leave the owner
             // told they are attached through a file that no longer says so.
             const after = await adapter.readSource(installation).catch(() => undefined);
-            holds = sourceDigest(after) === row.managedDigest;
+            holds = sourceDigest(after) === row.managedDigest
+              || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
             if (holds) {
               // A repair's source is the owner's current drifted file. Once
               // its canaries pass, that is the exact pre-image a later detach

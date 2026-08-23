@@ -743,6 +743,19 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
   });
 
+  it("accepts only an adapter-validated agent setting written during its canary", async () => {
+    const stage = await world();
+    const agent = stage.agent("meddle");
+    agent.holdsConnectAfterCanary = (source) => source?.endsWith('other = "the agent edited this"\n') === true && source.includes(managedMarker);
+    const connect = stage.access(agent);
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    await expect(connect.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied", verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
+    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
+    await connect.apply(detach.planId, approval(detach));
+    expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
+  });
+
   it("gives up on a change that waited too long for its turn", async () => {
     const stage = await world();
     // One change at a time. This one holds the queue for two whole check

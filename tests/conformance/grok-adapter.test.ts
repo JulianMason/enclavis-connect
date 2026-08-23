@@ -54,6 +54,17 @@ describe("Grok Build adapter", () => {
     expect(adapter.compileManagedFragment(installation(path), `[model.enclavis-connect]\nmodel = "owner-model"\n`, surface)).toBeUndefined();
   });
 
+  it("preserves Grok's known marketplace default when it is written during a canary", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
+    const adapter = createGrokAdapter({ home: root });
+    const path = join(root, "config.toml");
+    const owner = "[ui]\ntheme = \"auto\"\n";
+    const managed = adapter.compileManagedFragment(installation(path), owner, surface)?.bytes;
+    const adjusted = managed?.replace("# <<< enclavis-connect: end of managed lines <<<", "[marketplace]\ndefault_skills_installs_purged = true\n# <<< enclavis-connect: end of managed lines <<<");
+    expect(adapter.holdsConnectAfterCanary?.(adjusted, surface.modelOrigin)).toBe(true);
+    expect(adapter.removeManagedFragment(installation(path), adjusted, { fileExistedBefore: true, sourceMatchesManaged: false, restoreBytes: owner })).toMatchObject({ bytes: `${owner}[marketplace]\ndefault_skills_installs_purged = true\n` });
+  });
+
   it("accepts the current Grok Build 1.x line and refuses pre-release builds", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-grok-adapter-")); roots.push(root);
     const binary = join(root, "grok");

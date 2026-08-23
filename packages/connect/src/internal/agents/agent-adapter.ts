@@ -217,6 +217,12 @@ export interface AgentAdapter {
    */
   holdsConnect(source: string | undefined, modelOrigin: string): boolean;
   /**
+   * A narrowly validated post-canary configuration shape an agent is known to
+   * create for itself. It does not authorize arbitrary drift: when present,
+   * the adapter must still prove that Connect's exact local routes remain.
+   */
+  holdsConnectAfterCanary?(source: string | undefined, modelOrigin: string): boolean;
+  /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *
    * Most agents select Connect exclusively from their managed configuration.
