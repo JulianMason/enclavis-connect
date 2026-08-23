@@ -40,6 +40,7 @@
     "smoke:preset-directory": "node scripts/preset-directory-smoke.mjs",
     "reconcile:large-catalogue": "pnpm --filter enclavis-connect build && node scripts/reconcile-large-catalogue.mjs",
     "smoke:large-catalogue": "node scripts/large-catalogue-browser-smoke.mjs",
+    "smoke:c2-remote-ui": "node scripts/c2-remote-ui-smoke.mjs",
     "smoke:oauth-audience": "node scripts/oauth-audience-browser-smoke.mjs",
     "smoke:oauth-browser-lifecycle": "node scripts/oauth-browser-lifecycle-smoke.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
