@@ -124,7 +124,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
           if (!done) { done = true; clearTimeout(timer); resolve(value); }
         };
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
-          ? `Use the attached Enclavis Connect MCP tool named ${ownName.replace(/-/g, "_")}_invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
+          ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke now with these exact JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
         const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
           cwd: directory,
