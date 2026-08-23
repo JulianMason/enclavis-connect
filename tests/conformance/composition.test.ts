@@ -130,7 +130,9 @@ describe("private persistence seam exercised only by composition tests", () => {
     expect(() => openOwnerDatabase(path)).toThrow(/foreign database/);
     expect(readFileSync(path)).toEqual(before);
     const verify = new DatabaseSync(path, { readOnly: true });
+    // SAFETY: this fixed PRAGMA projection always returns the named integer column.
     expect((verify.prepare("PRAGMA application_id").get() as { application_id: number }).application_id).toBe(0x12345678);
+    // SAFETY: this fixed PRAGMA projection always returns the named integer column.
     expect((verify.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(0);
     expect(verify.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='foreign_state'").all()).toHaveLength(1);
     verify.close();
@@ -293,6 +295,11 @@ describe("the macOS credential adapter", () => {
       await expect(store.read(locator)).resolves.toBe("sk-conformance-value");
       await store.put(locator, "sk-conformance-rotated");
       await expect(store.read(locator)).resolves.toBe("sk-conformance-rotated");
+      // The macOS `security -w` prompt silently truncates after 128 bytes, so
+      // a provider token must round-trip through the bounded chunk format.
+      const longCredential = `sk-${"a".repeat(192)}`;
+      await store.put(locator, longCredential);
+      await expect(store.read(locator)).resolves.toBe(longCredential);
       await expect(store.put(locator, "")).rejects.toThrow(/empty credential material/);
       await expect(store.put(locator, "line\nbreak")).rejects.toThrow(/line break/);
     } finally {

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { execFile, type ExecFileException } from "node:child_process";
 
 /**
@@ -17,6 +17,11 @@ const securityExecutable = "/usr/bin/security";
 const expectExecutable = "/usr/bin/expect";
 const serviceName = "com.enclavis.connect";
 const commandTimeoutMs = 10_000;
+// `security -w` silently retains only its first 128 interactive bytes. Keep
+// headroom below that OS-command transport limit, not a credential limit.
+const securityPromptChunkBytes = 96;
+const maximumCredentialChunks = 128;
+const chunkManifestPrefix = "enclavis-keychain-chunks-v1";
 
 export type CredentialKind = "api_key";
 
@@ -99,8 +104,50 @@ const writeSecurityPassword = (locator: CredentialLocator, secret: string): Prom
 /** Removes the one line terminator `security` prints after the value. */
 const storedValue = (stdout: string): string => (stdout.endsWith("\n") ? stdout.slice(0, -1) : stdout);
 
-export const createOsCredentialStore = (): CredentialStore => ({
-  put: async (locator, secret) => {
+interface ChunkManifest {
+  readonly version: string;
+  readonly count: number;
+  readonly digest: string;
+}
+
+const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+const chunkLocator = (locator: CredentialLocator, version: string, index: number): CredentialLocator => ({
+  kind: locator.kind,
+  account: `${locator.account}.${version}.${index}`,
+});
+
+const encodeManifest = (manifest: ChunkManifest): string =>
+  [chunkManifestPrefix, manifest.version, String(manifest.count), manifest.digest].join(":");
+
+const decodeManifest = (value: string): ChunkManifest | undefined => {
+  const match = new RegExp(`^${chunkManifestPrefix}:([a-f0-9]{24}):([1-9][0-9]{0,2}):([a-f0-9]{64})$`).exec(value);
+  if (match === null) return undefined;
+  const count = Number(match[2]);
+  if (!Number.isSafeInteger(count) || count > maximumCredentialChunks) return undefined;
+  return { version: match[1], count, digest: match[3] };
+};
+
+/** Splits by UTF-8 bytes because the interactive `security` buffer is byte-limited. */
+const splitForSecurityPrompt = (secret: string): readonly string[] => {
+  const chunks: string[] = [];
+  let current = "";
+  let currentBytes = 0;
+  for (const character of secret) {
+    const characterBytes = Buffer.byteLength(character, "utf8");
+    if (currentBytes !== 0 && currentBytes + characterBytes > securityPromptChunkBytes) {
+      chunks.push(current);
+      current = "";
+      currentBytes = 0;
+    }
+    current += character;
+    currentBytes += characterBytes;
+  }
+  if (current.length !== 0) chunks.push(current);
+  return chunks;
+};
+
+export const createOsCredentialStore = (): CredentialStore => {
+  const writeOne = async (locator: CredentialLocator, secret: string): Promise<void> => {
     if (secret.length === 0) throw new Error("refusing to store empty credential material");
     if (secret.includes("\n") || secret.includes("\r")) throw new Error("refusing to store credential material containing a line break");
     const written = await writeSecurityPassword(locator, secret);
@@ -110,11 +157,49 @@ export const createOsCredentialStore = (): CredentialStore => ({
     const removed = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);
     if (removed.code !== 0 && removed.code !== 44) throw new Error("the macOS credential store did not retain the credential and refused to remove the unusable item");
     throw new Error("the macOS credential store did not retain the credential");
-  },
-  read: async (locator) => {
+  };
+  const readOne = async (locator: CredentialLocator): Promise<string | undefined> => {
     const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]);
     if (outcome.code !== 0) return undefined;
     return storedValue(outcome.stdout);
+  };
+  const removeOne = async (locator: CredentialLocator): Promise<void> => {
+    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);
+    if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove the credential");
+  };
+  const removeChunks = async (locator: CredentialLocator, manifest: ChunkManifest): Promise<void> => {
+    for (let index = 0; index < manifest.count; index += 1) await removeOne(chunkLocator(locator, manifest.version, index));
+  };
+
+  return {
+  put: async (locator, secret) => {
+    if (secret.length === 0) throw new Error("refusing to store empty credential material");
+    if (secret.includes("\n") || secret.includes("\r")) throw new Error("refusing to store credential material containing a line break");
+    const chunks = splitForSecurityPrompt(secret);
+    if (chunks.length === 0 || chunks.length > maximumCredentialChunks) throw new Error("credential material exceeds the macOS credential-store limit");
+    const manifest: ChunkManifest = { version: randomBytes(12).toString("hex"), count: chunks.length, digest: digest(secret) };
+    try {
+      for (const [index, chunk] of chunks.entries()) await writeOne(chunkLocator(locator, manifest.version, index), chunk);
+      await writeOne(locator, encodeManifest(manifest));
+    } catch (error) {
+      await removeChunks(locator, manifest);
+      throw error;
+    }
+  },
+  read: async (locator) => {
+    const stored = await readOne(locator);
+    if (stored === undefined) return undefined;
+    const manifest = decodeManifest(stored);
+    if (manifest === undefined) return stored;
+    const chunks: string[] = [];
+    for (let index = 0; index < manifest.count; index += 1) {
+      const chunk = await readOne(chunkLocator(locator, manifest.version, index));
+      if (chunk === undefined) throw new Error("the macOS credential store is missing credential material");
+      chunks.push(chunk);
+    }
+    const secret = chunks.join("");
+    if (digest(secret) !== manifest.digest) throw new Error("the macOS credential store returned corrupt credential material");
+    return secret;
   },
   present: async (locator) => {
     const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName]);
@@ -123,7 +208,10 @@ export const createOsCredentialStore = (): CredentialStore => ({
     throw new Error("the macOS credential store could not say whether the credential is stored");
   },
   remove: async (locator) => {
-    const outcome = await runSecurity(["delete-generic-password", "-a", locator.account, "-s", serviceName]);
-    if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove the credential");
+    const stored = await readOne(locator);
+    const manifest = stored === undefined ? undefined : decodeManifest(stored);
+    if (manifest !== undefined) await removeChunks(locator, manifest);
+    await removeOne(locator);
   },
-});
+  };
+};
