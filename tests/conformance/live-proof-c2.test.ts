@@ -1,9 +1,12 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { openC2RawEvidence } from "../../scripts/c2-raw-evidence.mjs";
+import { createC2State, recordC2Leg } from "../../scripts/c2-live-state.mjs";
+import { publishC2Proof } from "../../scripts/c2-live-publish.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -54,4 +57,38 @@ describe("C2-LIVE proof validation", () => {
   it("rejects reused transcripts and missing source kinds behind a claimed raw observation", () => { const first = fixture(); const second = fixture(); try { const firstManifestPath = join(first.bundle, "manifest.json"); const firstManifest = JSON.parse(readFileSync(firstManifestPath, "utf8")); const firstWitnessPath = firstManifest.legs.protocol_inventory.witness_paths[1]; const firstWitness = JSON.parse(readFileSync(join(first.bundle, firstWitnessPath), "utf8")); const originalWitness = JSON.parse(readFileSync(join(first.bundle, firstManifest.legs.protocol_inventory.witness_paths[0]), "utf8")); firstWitness.transcript_path = originalWitness.transcript_path; firstWitness.transcript_sha256 = originalWitness.transcript_sha256; writeFileSync(join(first.bundle, firstWitnessPath), JSON.stringify(firstWitness)); firstManifest.evidence_files.find((entry: { path: string }) => entry.path === firstWitnessPath).sha256 = sha(readFileSync(join(first.bundle, firstWitnessPath))); writeFileSync(firstManifestPath, JSON.stringify(firstManifest)); expect(() => validate(first, "--milestone", "C2-LIVE", "--artifact-set", first.artifactSet)).toThrow(/raw witnesses are not independent journey observations/);
     const secondManifestPath = join(second.bundle, "manifest.json"); const secondManifest = JSON.parse(readFileSync(secondManifestPath, "utf8")); const oauthWitnessPath = secondManifest.legs.oauth_lifecycle.witness_paths[1]; const oauthWitness = JSON.parse(readFileSync(join(second.bundle, oauthWitnessPath), "utf8")); oauthWitness.source = "desktop"; writeFileSync(join(second.bundle, oauthWitnessPath), JSON.stringify(oauthWitness)); secondManifest.evidence_files.find((entry: { path: string }) => entry.path === oauthWitnessPath).sha256 = sha(readFileSync(join(second.bundle, oauthWitnessPath))); writeFileSync(secondManifestPath, JSON.stringify(secondManifest)); expect(() => validate(second, "--milestone", "C2-LIVE", "--artifact-set", second.artifactSet)).toThrow(/oauth_lifecycle is missing its required raw observation source/);
   } finally { rmSync(first.temp, { recursive: true, force: true }); rmSync(second.temp, { recursive: true, force: true }); } });
+
+  it("publishes a C2-LIVE bundle only by joining one durable run to its same-run raw observations", async () => {
+    const value = fixture();
+    try {
+      const inventory = JSON.parse(readFileSync(join(value.bundle, "artifact_inventory.json"), "utf8"));
+      const inventoryPath = join(value.temp, "release-inventory.json"); writeFileSync(inventoryPath, JSON.stringify(inventory));
+      const stateRoot = join(value.temp, "state");
+      const preflight = {
+        schema: "C2UpgradePreflightV1",
+        c1: { artifact_set_sha256: sha("accepted-c1"), npm_sha256: sha("c1-npm"), dmg_sha256: sha("c1-dmg"), daemon_sidecar_sha256: sha("c1-daemon"), ui_build_sha256: sha("c1-ui") },
+        c2: { artifact_set_sha256: inventory.artifact_set_sha256, npm_sha256: sha("npm"), dmg_sha256: sha("dmg"), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256 },
+      };
+      createC2State({ stateRoot, runId, commitSha: inventory.source_commit, preflight });
+      const rawRoot = join(value.temp, "raw-evidence");
+      for (const [name, fact] of Object.entries(facts)) {
+        const evidence = openC2RawEvidence({ root: rawRoot, producer: "publisher-test", runId, segment: name.replaceAll("_", "-") });
+        const names = witnessSources[name as keyof typeof witnessSources];
+        for (let index = 0; index < witnessCount[name as keyof typeof witnessCount]; index += 1) evidence.record({ leg: name, source: names[index % names.length], command: `packaged ${name} observation ${index}`, stdout: { index } });
+        evidence.finish({ runnerStatus: "pass", summary: { name } });
+        const enriched = name === "preflight"
+          ? { ...fact, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256 }
+          : name === "upgrade"
+          ? { ...fact, agents: ["codex", "claude-code", "pi", "opencode"].map((agent, index) => ({ name: agent, version: "1", executable_sha256: sha(`agent-${index}`) })) }
+          : name === "pi_opencode"
+          ? { ...fact, agents: (fact.agents as Array<object>).map((agent, index) => ({ ...agent, version: "1", executable_sha256: sha(`agent-${index}`) })) }
+          : fact;
+        recordC2Leg({ stateRoot, runId, name, status: "passed", fact: enriched });
+      }
+      const published = await publishC2Proof({ root, stateRoot, runId, rawEvidenceRoot: rawRoot, inventoryPath, artifactRoot: value.temp, proofContainer: join(value.temp, "published/C2"), operator: "test", now: () => "2026-08-23T15:00:00.000Z" });
+      expect(published.verdict).toBe("pass");
+      expect(existsSync(join(published.path, "manifest.json"))).toBe(true);
+      expect(JSON.parse(readFileSync(join(published.path, "manifest.json"), "utf8")).run_id).toBe(runId);
+    } finally { rmSync(value.temp, { recursive: true, force: true }); }
+  });
 });

@@ -32,7 +32,9 @@ const modelKey = modelKeyPath === undefined
 if (modelKey !== undefined && modelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const requestedAgents = (process.env.C2_LIVE_AGENT_IDS ?? "pi,opencode").split(",").map((agent) => agent.trim()).filter(Boolean);
 if (requestedAgents.length === 0 || requestedAgents.some((agent) => agent !== "pi" && agent !== "opencode")) throw new Error("C2_LIVE_AGENT_IDS must name Pi and/or OpenCode");
-const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR });
+const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
+if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "protocol-integration"; }
+const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));

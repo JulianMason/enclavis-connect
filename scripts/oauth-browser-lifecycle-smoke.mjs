@@ -115,7 +115,9 @@ const localModelKey = localModelKeyPath === undefined
     })()
   : readFileSync(localModelKeyPath, "utf8").trim();
 if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
-const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence({ root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" });
+const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" };
+if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "oauth-browser"; }
+const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 let accessToken = `access-${randomBytes(144).toString("hex")}`;

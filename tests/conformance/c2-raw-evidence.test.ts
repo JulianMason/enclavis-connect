@@ -22,4 +22,28 @@ describe("C2 raw evidence recorder", () => {
       expect(result.manifest_sha256).toBe(sha(readFileSync(join(result.path, "manifest.json"))));
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  it("binds independently recorded packaged journeys to one caller-owned C2 run identity", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c2-shared-evidence-"));
+    try {
+      const runId = "c2-live-proof-run";
+      const desktop = openC2RawEvidence({ root, producer: "desktop-journey", runId, segment: "desktop" });
+      const upstream = openC2RawEvidence({ root, producer: "upstream-journey", runId, segment: "upstream" });
+      const desktopWitness = desktop.record({ leg: "oauth_lifecycle", source: "desktop", command: "Desktop completed browser authorization", stdout: { authorized: true } });
+      const upstreamWitness = upstream.record({ leg: "oauth_lifecycle", source: "upstream", command: "Provider completed token refresh", stdout: { refreshed: true } });
+      const desktopResult = desktop.finish({ runnerStatus: "pass", summary: { browser: "Chrome CDP" } });
+      const upstreamResult = upstream.finish({ runnerStatus: "pass", summary: { provider: "test" } });
+
+      expect(desktopResult.run_id).toBe(runId);
+      expect(upstreamResult.run_id).toBe(runId);
+      expect(desktopWitness).toBe("evidence/desktop/000-oauth_lifecycle-witness.json");
+      expect(upstreamWitness).toBe("evidence/upstream/000-oauth_lifecycle-witness.json");
+      const desktopManifest = JSON.parse(readFileSync(join(desktopResult.path, "partial/desktop.manifest.json"), "utf8"));
+      const upstreamManifest = JSON.parse(readFileSync(join(upstreamResult.path, "partial/upstream.manifest.json"), "utf8"));
+      expect(desktopManifest.run_id).toBe(runId);
+      expect(upstreamManifest.run_id).toBe(runId);
+      expect(desktopManifest.witness_paths).toEqual([desktopWitness]);
+      expect(upstreamManifest.witness_paths).toEqual([upstreamWitness]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
