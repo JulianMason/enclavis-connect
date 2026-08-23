@@ -1,0 +1,9 @@
+{
+  "desktop_reopened": true,
+  "daemon_restarted": true,
+  "installed_service_rebooted": true,
+  "surfaces_agree": true,
+  "launch_service": "com.enclavis.connect.test.c1-zen-direct-nologout-20260823b",
+  "prior_daemon_pid": 42753,
+  "restarted_daemon_pid": 45080
+}

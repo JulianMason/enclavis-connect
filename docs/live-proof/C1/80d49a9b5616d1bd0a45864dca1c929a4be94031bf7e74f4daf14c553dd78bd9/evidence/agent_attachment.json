@@ -1,0 +1,20 @@
+{
+  "agents": [
+    {
+      "name": "codex",
+      "version": "0.145.0",
+      "executable_sha256": "1da3f4e0e96028b8a771814293c3033dafd1971f943f6c7e79b0897fe705f590",
+      "before_digest": "5ad38304b535c2987dbd24657c1a11b884984ff600d9f389deb0d4e634fee792",
+      "after_digest": "c65936c2854dc862116250d8135c3eb7988611fdc73cc2f8fc49b3e3d1c1fe24"
+    },
+    {
+      "name": "claude-code",
+      "version": "2.1.238",
+      "executable_sha256": "1c196c456373b57818ae87df84aecee96cb659448c0d6a6bbb401ac5758431b2",
+      "before_digest": "a833102f1371c32e0d4d18d317bd56e63f5a1b768b857614b26be55adc9863ea",
+      "after_digest": "5b825ef8116cb29f22894fd2908a85b8ebb71f15c9b5b13fa880d375e5afa7fa"
+    }
+  ],
+  "shared_transition": true,
+  "surface": "desktop"
+}

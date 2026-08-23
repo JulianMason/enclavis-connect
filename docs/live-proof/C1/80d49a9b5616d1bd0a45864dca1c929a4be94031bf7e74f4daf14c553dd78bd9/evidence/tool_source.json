@@ -1,0 +1,6 @@
+{
+  "upstream": "first-mcp",
+  "tools_before": 0,
+  "tools_after": 1,
+  "surface": "desktop"
+}

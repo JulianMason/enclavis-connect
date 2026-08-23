@@ -1,0 +1,10 @@
+{
+  "killed_after_fragment": true,
+  "killed_before_canaries": true,
+  "outcome": "rolled_back",
+  "generation_before": "2",
+  "generation_after": "2",
+  "other_agent_digest_before": "5b825ef8116cb29f22894fd2908a85b8ebb71f15c9b5b13fa880d375e5afa7fa",
+  "other_agent_digest_after": "5b825ef8116cb29f22894fd2908a85b8ebb71f15c9b5b13fa880d375e5afa7fa",
+  "post_recovery_reattach_generation": "3"
+}

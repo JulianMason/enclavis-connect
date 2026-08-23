@@ -1,0 +1,7 @@
+{
+  "npm_sha256": "b2895a702051fabb576cec1e6aa5fa2ee838d744c80045d5fe26b00acb5cbfb8",
+  "dmg_sha256": "10a14c27e867ccb36c3cb99ee50856cdb6f9b39139a1f89bcc01bbcf4ab82912",
+  "daemon_status": "healthy",
+  "database_owner": "connectd",
+  "disposable_data_and_agent_homes": true
+}
