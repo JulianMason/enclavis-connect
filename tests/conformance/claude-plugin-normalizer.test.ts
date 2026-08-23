@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 
 const file = { path: "SKILL.md", sha256: "a".repeat(64), size: 12 };
 const plugin = (overrides: Partial<ClaudePluginImportV1> = {}): ClaudePluginImportV1 => ({ packageId: "claude.example", label: "Example Claude plugin", license: "MIT", sourceRoot: "/tmp/claude-plugin", sourceLocator: "file:///tmp/claude-plugin", skill: { name: "example", description: "Portable skill", files: [file] }, mcpServers: [{ id: "docs", source: "https://mcp.example.test/mcp" }], extensions: [{ id: "commands", agentId: "claude-code", agentVersion: "2.1.235", files: [{ path: "commands.json", sha256: "b".repeat(64), size: 2 }] }], unsupported: [], ...overrides });
+const skillDocument = (name: string, description: string) => `---\nname: ${name}\ndescription: ${description}\n---\n# ${description}\n`;
 
 describe("Claude-style plugin decomposition", () => {
   it("normalizes the portable Skill and inert MCP recipe into one Package", () => {
@@ -38,7 +39,7 @@ describe("Claude-style plugin decomposition", () => {
     try {
       mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "example"), { recursive: true }); mkdirSync(join(root, "hooks"));
       writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", description: "Example", license: "MIT" }));
-      writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n"); writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } }));
+      writeFileSync(join(root, "skills", "example", "SKILL.md"), skillDocument("example", "Example")); writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { docs: { url: "https://mcp.example.test/mcp" } } }));
       const imported = readClaudePluginDirectory(root);
       expect(imported.skill.files[0]?.path).toBe("SKILL.md");
       expect(imported.mcpServers).toEqual([{ id: "docs", source: "https://mcp.example.test/mcp" }]);
@@ -55,7 +56,7 @@ describe("Claude-style plugin decomposition", () => {
     try {
       mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "one"), { recursive: true }); mkdirSync(join(root, "skills", "two"), { recursive: true });
       writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" }));
-      writeFileSync(join(root, "skills", "one", "SKILL.md"), "# One\n"); writeFileSync(join(root, "skills", "two", "SKILL.md"), "# Two\n");
+      writeFileSync(join(root, "skills", "one", "SKILL.md"), skillDocument("one", "One")); writeFileSync(join(root, "skills", "two", "SKILL.md"), skillDocument("two", "Two"));
       expect(() => readClaudePluginDirectory(root)).toThrow("multiple Skills");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -64,7 +65,7 @@ describe("Claude-style plugin decomposition", () => {
     const root = mkdtempSync(join(tmpdir(), "claude-plugin-mcp-"));
     try {
       mkdirSync(join(root, ".claude-plugin")); mkdirSync(join(root, "skills", "example"), { recursive: true });
-      writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" })); writeFileSync(join(root, "skills", "example", "SKILL.md"), "# Example\n");
+      writeFileSync(join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example" })); writeFileSync(join(root, "skills", "example", "SKILL.md"), skillDocument("example", "Example"));
       writeFileSync(join(root, ".mcp.json"), JSON.stringify({ mcpServers: { local: { command: "run-local" }, ipv6: { url: "http://[::1]/mcp" }, remote: { url: "http://example.test" }, userinfo: { url: "https://user:pass@example.test/mcp" } } }));
       const imported = readClaudePluginDirectory(root);
       expect(imported.mcpServers).toEqual([{ id: "ipv6", source: "http://[::1]/mcp" }]);

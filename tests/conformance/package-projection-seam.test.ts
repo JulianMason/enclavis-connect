@@ -28,12 +28,13 @@ describe("sealed Package projection seam", () => {
     try {
       const skillRoot = join(root, "skill");
       mkdirSync(skillRoot);
-      writeFileSync(join(skillRoot, "SKILL.md"), "# Seam proof\n");
+      const skillDocument = "---\nname: skill\ndescription: Seam proof\n---\n# Seam proof\n";
+      writeFileSync(join(skillRoot, "SKILL.md"), skillDocument);
       const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: join(root, "config.toml"), supported: true };
       const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///seam", packageId: "seam.proof", license: "MIT" });
       const effect = createCodexPackageProjectionEffect({ installation, home: root, attachmentGeneration: 7 });
       const access = createProjectionOnlyAgentAccess(effect);
-      const command = sealPackageProjectionCommand({ kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: manifest.revision, installationId: "install-1", installationGeneration: 1, attachmentId: "pending", attachmentGeneration: 1, contributionId: "skill:seam", manifest, snapshotFiles: [{ path: "SKILL.md", bytes: Buffer.from("# Seam proof\n"), sha256: manifest.contributions[0]?.kind === "skill" ? manifest.contributions[0].files[0]?.sha256 ?? "" : "", size: 13, executable: false }], desiredState: "enabled" });
+      const command = sealPackageProjectionCommand({ kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: manifest.revision, installationId: "install-1", installationGeneration: 1, attachmentId: "pending", attachmentGeneration: 1, contributionId: "skill-skill", manifest, snapshotFiles: [{ path: "SKILL.md", bytes: Buffer.from(skillDocument), sha256: manifest.contributions[0]?.kind === "skill" ? manifest.contributions[0].files[0]?.sha256 ?? "" : "", size: Buffer.byteLength(skillDocument), executable: false }], desiredState: "enabled" });
       const forgedIntent = await access.prepare(sealPackageProjectionCommand({ ...command, projectionIntentId: "not-the-staged-effect" }));
       expect(forgedIntent).toMatchObject({ status: "rejected", reason: "generation_conflict" });
       const prepared = await access.prepare(command);

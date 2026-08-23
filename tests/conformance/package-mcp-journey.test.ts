@@ -48,7 +48,7 @@ describe("the packaged Claude MCP journey", () => {
     const mcp = await localMcpServer();
     const root = mkdtempSync(join(tmpdir(), "enclavis-claude-mcp-package-"));
     const pluginRoot = join(root, "plugin"); mkdirSync(join(pluginRoot, ".claude-plugin"), { recursive: true }); mkdirSync(join(pluginRoot, "skills", "example"), { recursive: true });
-    writeFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", license: "MIT" })); writeFileSync(join(pluginRoot, "skills", "example", "SKILL.md"), "# Portable skill\n"); writeFileSync(join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: { local: { url: mcp.source } } }));
+    writeFileSync(join(pluginRoot, ".claude-plugin", "plugin.json"), JSON.stringify({ name: "example", license: "MIT" })); writeFileSync(join(pluginRoot, "skills", "example", "SKILL.md"), "---\nname: example\ndescription: Portable skill\n---\n# Portable skill\n"); writeFileSync(join(pluginRoot, ".mcp.json"), JSON.stringify({ mcpServers: { local: { url: mcp.source } } }));
     let owner = openOwnerDatabase(join(root, "connect.sqlite"));
     const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: join(root, "codex", "config.toml"), supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
     try {

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
+import { load } from "js-yaml";
 import type { PackageFileV1, PackageManifestV1, PackageSkillContributionV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 
@@ -8,6 +9,30 @@ const maximumFiles = 256;
 const maximumFileBytes = 2 * 1024 * 1024;
 const maximumTotalBytes = 16 * 1024 * 1024;
 const sha256 = (bytes: Uint8Array | string): string => createHash("sha256").update(bytes).digest("hex");
+const skillNamePattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const isText = (value: string | undefined): value is string => Object.prototype.toString.call(value) === "[object String]";
+
+interface SkillFrontmatterV1 {
+  readonly name: string;
+  readonly description: string;
+}
+
+interface SkillFrontmatterCandidateV1 {
+  readonly name?: string;
+  readonly description?: string;
+}
+
+const skillFrontmatter = (skillText: string, directoryName: string): SkillFrontmatterV1 => {
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(skillText);
+  if (match === null) throw new Error("an Agent Skill Package requires YAML frontmatter");
+  // SAFETY: this untrusted YAML value remains a candidate until the mapping
+  // and both scalar fields have passed the checks directly below.
+  const parsed = load(match[1]) as SkillFrontmatterCandidateV1 | null;
+  if (parsed === null || Array.isArray(parsed) || Object(parsed) !== parsed) throw new Error("Agent Skill frontmatter must be a mapping");
+  if (!isText(parsed.name) || parsed.name.length > 64 || !skillNamePattern.test(parsed.name) || parsed.name !== directoryName) throw new Error("Agent Skill frontmatter name must match its directory");
+  if (!isText(parsed.description) || parsed.description.trim().length === 0 || parsed.description.length > 1024) throw new Error("Agent Skill frontmatter description is invalid");
+  return { name: parsed.name, description: parsed.description };
+};
 
 const safeRelativePath = (root: string, file: string): string => {
   const path = relative(root, file).split(sep).join("/");
@@ -52,11 +77,12 @@ export const normalizeSkillDirectory = (input: {
   if (skill === undefined) throw new Error("an Agent Skill Package requires a root SKILL.md");
   const skillText = readFileSync(join(root, "SKILL.md"), "utf8");
   const name = basename(root).slice(0, 128) || "skill";
+  const frontmatter = skillFrontmatter(skillText, name);
   const contribution: PackageSkillContributionV1 = {
     kind: "skill",
-    contributionId: "skill-" + name.toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-|-$/g, ""),
-    name,
-    description: skillText.split(/\r?\n/).find((line) => line.trim().length > 0)?.trim().slice(0, 2048) ?? name,
+    contributionId: "skill-" + frontmatter.name,
+    name: frontmatter.name,
+    description: frontmatter.description,
     files: entries,
   };
   const packageId = input.packageId ?? `skill.${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`;
