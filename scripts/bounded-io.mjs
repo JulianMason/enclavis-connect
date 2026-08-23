@@ -5,6 +5,9 @@ import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 
 const ownedChild = Symbol("enclavis-connect-owned-child");
+const valueTag = (value) => Object.prototype.toString.call(value);
+const isRecord = (value) => valueTag(value) === "[object Object]";
+const isString = (value) => valueTag(value) === "[object String]";
 
 export class BoundedOperationError extends Error {
   constructor(label, timeoutMs, cause) {
@@ -102,11 +105,27 @@ export const spawnOwnedChild = (file, args = [], options = {}) => {
   return child;
 };
 
+const parseOwnershipLease = (candidate) => {
+  if (!isRecord(candidate)
+    || !Number.isInteger(candidate.pid)
+    || candidate.pid <= 0
+    || !isString(candidate.executable)
+    || !isString(candidate.startGeneration)
+    || !isString(candidate.serviceIdentity)) return undefined;
+  return {
+    pid: candidate.pid,
+    executable: candidate.executable,
+    startGeneration: candidate.startGeneration,
+    serviceIdentity: candidate.serviceIdentity,
+  };
+};
+
 export const signalLeasedProcess = async (lease, signal, validate) => {
-  if (!lease || !Number.isInteger(lease.pid) || lease.pid <= 0 || typeof lease.executable !== "string" || typeof lease.startGeneration !== "string" || typeof lease.serviceIdentity !== "string") throw new Error(`refusing to signal without a complete ownership lease: ${lease?.reason ?? "missing lease"}`);
-  if (!(await validate(lease))) throw new Error(`refusing to signal ${lease.serviceIdentity}: ownership lease no longer matches`);
-  try { process.kill(lease.pid, signal); } catch (error) {
-    if (error?.code !== "ESRCH") throw new Error(`${lease.serviceIdentity} could not receive ${signal}`, { cause: error });
+  const ownedLease = parseOwnershipLease(lease);
+  if (!ownedLease) throw new Error(`refusing to signal without a complete ownership lease: ${isRecord(lease) && isString(lease.reason) ? lease.reason : "missing lease"}`);
+  if (!(await validate(ownedLease))) throw new Error(`refusing to signal ${ownedLease.serviceIdentity}: ownership lease no longer matches`);
+  try { process.kill(ownedLease.pid, signal); } catch (error) {
+    if (error?.code !== "ESRCH") throw new Error(`${ownedLease.serviceIdentity} could not receive ${signal}`, { cause: error });
   }
 };
 
@@ -215,7 +234,7 @@ const ownedTempRoots = () => {
 };
 
 export const assertOwnedDirectory = (path, prefix) => {
-  const resolved = typeof path === "string" ? resolve(path) : "";
+  const resolved = isString(path) ? resolve(path) : "";
   const name = basename(resolved);
   if (!resolved || !ownedTempRoots().includes(dirname(resolved)) || !name.startsWith(prefix) || name === prefix) throw new Error(`refusing an unvalidated owned temporary path: ${path}`);
   return resolved;
