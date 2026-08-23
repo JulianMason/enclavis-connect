@@ -80,6 +80,24 @@
       "license_digest": "83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5"
     },
     {
+      "name": "DeepSeek Harness",
+      "repository": "https://github.com/deepseek-ai/deepseek-harness",
+      "commit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "license": "MIT",
+      "used_for": [
+        "deep replaceable-module architecture",
+        "custom provider and streamable HTTP MCP configuration conformance"
+      ],
+      "rejected": [
+        "runtime import",
+        "UI copy",
+        "credential custody",
+        "policy ownership"
+      ],
+      "license_path": "LICENSE",
+      "license_digest": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
+    },
+    {
       "name": "Node.js bundled SEA runtime",
       "license": "Node.js MIT plus bundled third-party notices",
       "repository": "https://github.com/nodejs/node",

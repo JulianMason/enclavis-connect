@@ -915,7 +915,7 @@ Values selected during the named task, without changing architecture:
 
 ## 20. Primary references
 
-- DeepSeek Harness: <https://github.com/deepseek-ai/deepseek-harness>
+- DeepSeek Harness (`b150a551b8d465e31e418e1b2eaf5e79bbb7d28e`): <https://github.com/deepseek-ai/deepseek-harness>
 - Executor (`d572658d74097917412256f10a3ea2e3974f44dd`): <https://github.com/UsefulSoftwareCo/executor>
 - Vercel Connect (`17d9ebaf8e9b335d550dea1a243743a74edc772e`, source `packages/connect`): <https://github.com/vercel/vercel/tree/17d9ebaf8e9b335d550dea1a243743a74edc772e/packages/connect>
 - CLIProxyAPI (`d757063c967426eaf78a71b1980ebdef5c2299eb`): <https://github.com/router-for-me/CLIProxyAPI>

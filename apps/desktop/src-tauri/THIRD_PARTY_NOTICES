@@ -5,6 +5,7 @@ Reference and conformance sources reviewed; their source code is not copied or b
 - Executor: MIT; https://github.com/UsefulSoftwareCo/executor; commit d572658d74097917412256f10a3ea2e3974f44dd; LICENSE sha256=216e92ed2c5b69ae52480c2a1638bce00b098f6dc85c787ce03cd5a7e95b8f4b.
 - CLIProxyAPI: MIT; https://github.com/router-for-me/CLIProxyAPI; commit d757063c967426eaf78a71b1980ebdef5c2299eb; LICENSE sha256=879792e89cf1bdd6a8d446033ec87e30496f97dcafc4656dc53f641509b346a6.
 - add-mcp: Apache-2.0; https://github.com/neon-solutions/add-mcp; commit c8170811732fdf183ebc4f451a8b8ecbd97b6478; LICENSE sha256=83f20acb33966138b351be86c02d626387c9d79cf58cf8ad815d7547ecab10f5.
+- DeepSeek Harness: MIT; https://github.com/deepseek-ai/deepseek-harness; commit b150a551b8d465e31e418e1b2eaf5e79bbb7d28e; LICENSE sha256=ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be.
 
 Bundled runtime code:
 - Node.js bundled SEA runtime: https://github.com/nodejs/node; https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz; distribution sha256=8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d; node-v24.19.0-darwin-arm64/LICENSE sha256=148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5.
