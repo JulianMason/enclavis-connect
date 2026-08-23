@@ -132,7 +132,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
-    const model = modelFrom(parse(source)); return model === undefined ? undefined : ["--model", model, ...supplied];
+    return modelFrom(parse(source)) === undefined ? undefined : supplied;
   };
   const launchEnvironment = ({ source, modelOrigin, grantToken }: { readonly source: string | undefined; readonly modelOrigin: string; readonly grantToken: string }): Record<string, string> | undefined => {
     const model = modelFrom(parse(source)); if (model === undefined) return undefined;
@@ -146,7 +146,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
       : "Reply with the single word ok.";
     // Kimi's documented prompt mode is already non-interactive/auto-approved;
     // `--prompt` and `--yolo` are explicitly mutually exclusive.
-    const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json", "--model", request.surface.modelKey], {
+    const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json"], {
       cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KIMI_CODE_HOME: dirname(request.installation.configPath), KIMI_MODEL_NAME: request.surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${request.surface.modelOrigin}/v1`, [connectTokenEnvName]: request.grantToken },
     });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();

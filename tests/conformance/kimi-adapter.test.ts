@@ -33,7 +33,7 @@ describe("Kimi Code adapter", () => {
     const fragment = adapter.compileManagedFragment(installation(), undefined, surface);
     expect(fragment).toBeDefined();
     expect(adapter.removeManagedFragment(installation(), fragment?.bytes, { fileExistedBefore: false, restoreBytes: undefined, sourceMatchesManaged: true })).toEqual({ bytes: undefined, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] });
-    expect(adapter.launchArguments?.(installation(), fragment?.bytes, [])).toEqual(["--model", surface.modelKey]);
+    expect(adapter.launchArguments?.(installation(), fragment?.bytes, [])).toEqual([]);
     expect(adapter.launchArguments?.(installation(), fragment?.bytes, ["--model", "owner-model"])).toBeUndefined();
   });
 
