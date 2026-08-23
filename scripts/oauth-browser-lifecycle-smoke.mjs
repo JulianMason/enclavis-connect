@@ -10,6 +10,25 @@ import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
+const textValue = (value) => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
+const objectValue = (value) => Object.prototype.toString.call(value) === "[object Object]" ? value : undefined;
+const numberValue = (value) => Object.prototype.toString.call(value) === "[object Number]" ? Number(value) : undefined;
+const requireJsonObject = (raw, label) => {
+  const parsed = objectValue(JSON.parse(raw));
+  if (parsed === undefined) throw new Error(`${label} must be a JSON object`);
+  return parsed;
+};
+const opencodeTextParts = (transcript) => transcript.split("\n").flatMap((line) => {
+  try {
+    const event = objectValue(JSON.parse(line));
+    const part = objectValue(event?.part);
+    const type = textValue(event?.type);
+    const content = textValue(part?.text);
+    return type === "text" && content !== undefined ? [content] : [];
+  } catch {
+    return [];
+  }
+});
 const staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
@@ -50,8 +69,9 @@ const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
 // file, then a second owner-approved repair and detach must work normally.
 const exerciseC3RepairRollback = process.env.C3_LIVE_REPAIR_ROLLBACK === "1";
 const exerciseC3FailureIsolation = process.env.C3_LIVE_FAILURE_ISOLATION === "1";
-const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined ? {} : JSON.parse(process.env.C2_LIVE_DIRECT_TOOL_INPUT);
-if (typeof directToolInput !== "object" || directToolInput === null || Array.isArray(directToolInput)) throw new Error("C2_LIVE_DIRECT_TOOL_INPUT must be a JSON object");
+const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined
+  ? {}
+  : requireJsonObject(process.env.C2_LIVE_DIRECT_TOOL_INPUT, "C2_LIVE_DIRECT_TOOL_INPUT");
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
@@ -62,7 +82,7 @@ if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 
 if (exercisePiCodeMode && !exercisePi) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires C2_LIVE_PI=1");
 if (exercisePiApproval && !exercisePi) throw new Error("C3_LIVE_PI_APPROVAL=1 requires C2_LIVE_PI=1");
 if (exerciseMcpApp && !exercisePi) throw new Error("C3_LIVE_MCP_APP=1 requires C2_LIVE_PI=1");
-if (exerciseCustomManifest && (typeof customManifestSource !== "string" || !customManifestSource.startsWith("https://"))) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
+if (exerciseCustomManifest && !customManifestSource?.startsWith("https://")) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
 if (directScenarioCount > 1) throw new Error("choose only one direct source smoke at a time");
 const directSource = exerciseOpenApi30
   ? { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", expectedToolCount: 1221, schema: "OpenApi30BrowserSmokeV1" }
@@ -108,9 +128,9 @@ const localModelKey = localModelKeyPath === undefined
   ? localModelAuthPath === undefined
     ? undefined
     : (() => {
-      const auth = JSON.parse(readFileSync(localModelAuthPath, "utf8"));
-      const key = auth?.opencode?.key;
-      if (typeof key !== "string" || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
+      const auth = requireJsonObject(readFileSync(localModelAuthPath, "utf8"), "C2_LIVE_OPENCODE_AUTH_FILE");
+      const key = textValue(objectValue(auth.opencode)?.key);
+      if (key === undefined || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
       return key.trim();
     })()
   : readFileSync(localModelKeyPath, "utf8").trim();
@@ -176,17 +196,21 @@ const provider = createServer((request, response) => {
 });
 await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: 0 }, resolve); });
 const providerAddress = provider.address();
-if (!providerAddress || typeof providerAddress === "string") throw new Error("OAuth smoke provider did not bind");
-const origin = `http://127.0.0.1:${providerAddress.port}`;
+const providerPort = numberValue(providerAddress?.port);
+if (providerPort === undefined || !Number.isSafeInteger(providerPort)) throw new Error("OAuth smoke provider did not bind");
+const origin = `http://127.0.0.1:${providerPort}`;
 let providerRunning = true;
 const stopProvider = async () => {
   if (!providerRunning) return;
-  await new Promise((resolve, reject) => provider.close((error) => error === undefined ? resolve() : reject(error)));
+  await new Promise((resolve, reject) => provider.close((error) => {
+    if (error === undefined) resolve();
+    else reject(error);
+  }));
   providerRunning = false;
 };
 const resumeProvider = async () => {
   if (providerRunning) return;
-  await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: providerAddress.port }, resolve); });
+  await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: providerPort }, resolve); });
   providerRunning = true;
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
@@ -214,15 +238,23 @@ const catalogueTargetFor = (label, operationKey) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
     const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1" + (operationKey === undefined ? " ORDER BY tool_catalogue.operation_key LIMIT 1" : " AND tool_catalogue.operation_key = ?")).get(...(operationKey === undefined ? [label] : [label, operationKey]));
-    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
-    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.revision };
+    const connectionId = textValue(row?.connection_id);
+    const connectionGeneration = numberValue(row?.connection_generation);
+    const operation = textValue(row?.operation_key);
+    const revision = numberValue(row?.revision);
+    if (connectionId === undefined || connectionGeneration === undefined || operation === undefined || revision === undefined) throw new Error(`no ready catalogue target for ${label}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration, resourceKind: "tool", operationKey: operation }, catalogueRevision: revision };
   } finally { database.close(); }
 };
 const initializeOpenCodeProject = async () => await new Promise((resolve, reject) => {
   const child = spawn("git", ["init", "--quiet", staging], { stdio: "ignore" });
   const timeout = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("OpenCode proof project was not initialized within ten seconds")); }, 10_000);
   child.once("error", () => { clearTimeout(timeout); reject(new Error("git would not start for the OpenCode proof project")); });
-  child.once("close", (code) => { clearTimeout(timeout); code === 0 ? resolve() : reject(new Error(`git could not initialize the OpenCode proof project: ${String(code)}`)); });
+  child.once("close", (code) => {
+    clearTimeout(timeout);
+    if (code === 0) resolve();
+    else reject(new Error(`git could not initialize the OpenCode proof project: ${String(code)}`));
+  });
 });
 const piArtifactCommand = async (tool, prompt) => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
@@ -269,7 +301,11 @@ const killPiDuringModelWork = async () => {
     });
     const timeout = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("Pi isolation session did not finish after termination")); }, 30_000);
     child.once("error", () => { clearTimeout(timeout); reject(new Error("Pi would not start its isolation session")); });
-    child.once("exit", (code, signal) => { clearTimeout(timeout); signal === "SIGKILL" ? resolve({ signal, code }) : reject(new Error(`Pi isolation session ended before it was terminated: code=${String(code)} signal=${String(signal)}`)); });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timeout);
+      if (signal === "SIGKILL") resolve({ signal, code });
+      else reject(new Error(`Pi isolation session ended before it was terminated: code=${String(code)} signal=${String(signal)}`));
+    });
     setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 750).unref();
   });
 };
@@ -364,9 +400,9 @@ try {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "browser did not render the model review");
     await observer.cdp.evaluate("document.getElementById('model-approve').click()");
     await eventually(async () => {
-      const message = await observer.cdp.evaluate("document.getElementById('model-message')?.textContent");
-      if (typeof message === "string" && message.includes("Connected.")) return true;
-      if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
+      const message = textValue(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"));
+      if (message?.includes("Connected.")) return true;
+      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
       return false;
     }, "local model did not settle through Desktop", 90_000);
   }
@@ -388,22 +424,23 @@ try {
   await eventually(async () => {
     const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('tool-plan')?.hidden, message: document.getElementById('tool-message')?.textContent })"));
     if (state.hidden === false) return true;
-    if (state.message && state.message !== "Preparing this change…") throw new Error(state.message);
+    const message = textValue(state.message);
+    if (message !== undefined && message !== "Preparing this change…") throw new Error(message);
     return false;
   }, "browser did not render the OAuth review");
   await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
   if (directSource !== undefined) {
     await eventually(async () => {
-      const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
-      if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true;
-      if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+      const message = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"));
+      if (message?.includes("Connected. Your agents can use these tools.")) return true;
+      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
       return false;
     }, `${directSource.label} did not settle through Desktop`, 120_000);
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop connected ${directSource.evidenceProtocol ?? directSource.protocol} source`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, label: directSource.label, source: directSource.source, expected_operation_count: directSource.expectedToolCount } });
   } else {
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
-    const authorizationUrl = await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href");
-    if (typeof authorizationUrl !== "string" || !authorizationUrl.startsWith(origin)) throw new Error("browser did not receive the reviewed authorization URL");
+    const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
+    if (authorizationUrl === undefined || !authorizationUrl.startsWith(origin)) throw new Error("browser did not receive the reviewed authorization URL");
     await observer.cdp.evaluate(`void window.open(${JSON.stringify(authorizationUrl)}, "enclavis-oauth-smoke")`);
     await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
     // The provider has answered at this point; let the callback owner finish its
@@ -418,8 +455,7 @@ try {
     while (Date.now() < authorizationDeadline && !authorized) {
       await observer.cdp.evaluate("document.getElementById('tool-authorization-complete').click()");
       await wait(1_000);
-      const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
-      lastAuthorizationMessage = typeof message === "string" ? message : "";
+      lastAuthorizationMessage = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")) ?? "";
       if (lastAuthorizationMessage.includes("Connected. Your agents can use these tools.")) { authorized = true; break; }
       if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
     }
@@ -434,9 +470,9 @@ try {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `browser did not render the ${displayName} review`);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => {
-      const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
-      if (typeof message === "string" && message.includes(`${displayName} is connected.`)) return true;
-      if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+      const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
+      if (message?.includes(`${displayName} is connected.`)) return true;
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, 420_000);
   };
@@ -459,12 +495,7 @@ try {
       await initializeOpenCodeProject();
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
-      const answers = transcript.split("\n").flatMap((line) => {
-        try {
-          const event = JSON.parse(line);
-          return event?.type === "text" && typeof event?.part?.text === "string" ? [event.part.text] : [];
-        } catch { return []; }
-      });
+      const answers = opencodeTextParts(transcript);
       if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}; transcript=${transcript.slice(0, 4_096)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
     }
   }
@@ -492,7 +523,7 @@ try {
     const openCode = await openCodeHumanCommand();
     const hermes = await hermesHumanCommand();
     const openClaw = await openClawHumanCommand();
-    const openCodeAnswers = openCode.output.split("\n").flatMap((line) => { try { const event = JSON.parse(line); return event?.type === "text" && typeof event?.part?.text === "string" ? [event.part.text] : []; } catch { return []; } });
+    const openCodeAnswers = opencodeTextParts(openCode.output);
     if (!openCodeAnswers.some((answer) => answer.trim() === "42") || hermes.output.trim() !== "42" || !/\b42\b/.test(openClaw.output)) throw new Error("an agent other than Pi could not use Connect after Pi was terminated");
     c3FailureIsolation = { killed_agent: "Pi", termination: killed, connectd_healthy: true, other_attached_agents_healthy: otherFive, post_termination_model_exchanges: ["OpenCode", "Hermes", "OpenClaw"] };
     evidence?.record({ leg: "c3_failure_isolation", source: "agent", command: "terminate Pi during direct model work; verify connectd and other attached agents", stdout: c3FailureIsolation });
@@ -506,7 +537,8 @@ try {
     const attachedBytes = readFileSync(piConfigPath, "utf8");
     let owned;
     try { owned = JSON.parse(attachedBytes); } catch { throw new Error("Pi's attached configuration was not valid JSON"); }
-    if (typeof owned !== "object" || owned === null || Array.isArray(owned)) throw new Error("Pi's attached configuration was not an object");
+    owned = objectValue(owned);
+    if (owned === undefined) throw new Error("Pi's attached configuration was not an object");
     const ownerDrift = `c3-live-owner-drift-${randomBytes(12).toString("hex")}`;
     const driftedBytes = `${JSON.stringify({ ...owned, c3LiveOwnerDrift: ownerDrift }, null, 2)}\n`;
     writeFileSync(piConfigPath, driftedBytes, { mode: 0o600 });
@@ -519,9 +551,9 @@ try {
       await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
       if (expectation === "fail") {
         await eventually(async () => {
-          const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
-          if (typeof message === "string" && message.includes("passed the model check but did not complete the tool check")) return true;
-          if (typeof message === "string" && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+          const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
+          if (message?.includes("passed the model check but did not complete the tool check")) return true;
+          if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
           return false;
         }, "Pi's unavailable-tool repair did not roll back", 420_000);
         if (readFileSync(piConfigPath, "utf8") !== driftedBytes) throw new Error("failed Pi repair did not restore the exact drifted owner configuration");
@@ -531,9 +563,9 @@ try {
         return;
       }
       await eventually(async () => {
-        const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
-        if (typeof message === "string" && message.includes("Pi is connected.")) return true;
-        if (typeof message === "string" && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+        const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
+        if (message?.includes("Pi is connected.")) return true;
+        if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
         return false;
       }, "Pi's owner-approved repair did not complete", 420_000);
     };
@@ -661,19 +693,22 @@ try {
     await piArtifactCommand("enclavis_connect_artifact_create", `Use exactly one tool now: enclavis_connect_artifact_create with contentBase64 ${JSON.stringify(Buffer.from(html).toString("base64"))}, mediaType text/html, and label ${JSON.stringify(entryLabel)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     const entryArtifact = await eventually(() => {
       const rows = rowsForLabel(entryLabel);
-      return rows.length === 1 && rows[0].lifecycle_state === "available" && rows[0].media_type === "text/html" && rows[0].sha256 === digest(html) && typeof rows[0].artifact_id === "string" ? rows[0] : undefined;
+      const artifactId = textValue(rows[0]?.artifact_id);
+      return rows.length === 1 && rows[0].lifecycle_state === "available" && rows[0].media_type === "text/html" && rows[0].sha256 === digest(html) && artifactId !== undefined ? rows[0] : undefined;
     }, "Pi did not create the MCP App document");
     const bundleArtifact = entryArtifact;
-    await observer.cdp.evaluate(`(() => { window.__enclavisMcpAppProof = {}; window.addEventListener("message", event => { const value = event.data; if (value?.schema === "EnclavisMcpAppProofV1" && typeof value.event === "string") window.__enclavisMcpAppProof[value.event] = value; }); document.getElementById("mcp-app-artifact-id").value = ${JSON.stringify(bundleArtifact.artifact_id)}; document.getElementById("open-mcp-app").requestSubmit(); })()`);
+    await observer.cdp.evaluate(`(() => { window.__enclavisMcpAppProof = {}; window.addEventListener("message", event => { const value = event.data; const eventName = Object.prototype.toString.call(value?.event) === "[object String]" ? value.event : ""; if (value?.schema === "EnclavisMcpAppProofV1" && eventName) window.__enclavisMcpAppProof[eventName] = value; }); document.getElementById("mcp-app-artifact-id").value = ${JSON.stringify(bundleArtifact.artifact_id)}; document.getElementById("open-mcp-app").requestSubmit(); })()`);
     await eventually(async () => {
-      const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ src: document.querySelector('.mcp-app-frame')?.src, message: document.getElementById('mcp-app-message')?.textContent })"));
-      if (typeof state.message === "string" && state.message.startsWith("Connect could not open")) throw new Error(state.message);
-      return typeof state.src === "string" && state.message?.startsWith("Opened immutable artifact") ? state.src : undefined;
+      const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ src: document.querySelector('.mcp-app-frame')?.src, message: document.getElementById('mcp-app-message')?.textContent })"), "MCP App open state");
+      const message = textValue(state.message);
+      const source = textValue(state.src);
+      if (message?.startsWith("Connect could not open")) throw new Error(message);
+      return source !== undefined && message?.startsWith("Opened immutable artifact") ? source : undefined;
     }, "Desktop did not open the MCP App");
     await eventually(() => observer.cdp.evaluate("window.__enclavisMcpAppProof?.ready?.event === 'ready'"), "MCP App did not start inside Desktop's sandbox");
     await observer.cdp.evaluate("document.querySelector('.mcp-app-frame')?.contentWindow?.postMessage({schema:'EnclavisMcpAppProofV1',operation:'exercise'}, '*')");
     const proof = await eventually(async () => {
-      const value = JSON.parse(await observer.cdp.evaluate("JSON.stringify(window.__enclavisMcpAppProof)"));
+      const value = requireJsonObject(await observer.cdp.evaluate("JSON.stringify(window.__enclavisMcpAppProof)"), "MCP App sandbox proof");
       return value?.sandbox?.network === "blocked" && value?.sandbox?.storage === "blocked" && value?.completed?.message === "app interaction completed" ? value : undefined;
     }, "MCP App did not complete its intended sandbox interaction");
     evidence?.record({ leg: "mcp_app", source: "desktop", command: "Pi created immutable MCP App document; packaged Desktop rendered its sandbox interaction", stdout: { entry_artifact_id: entryArtifact.artifact_id, interaction: proof.completed.message, ambient_network: proof.sandbox.network, ambient_storage: proof.sandbox.storage } });
@@ -683,9 +718,10 @@ try {
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
   await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);
   await eventually(async () => {
-    const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('connection-plan')?.hidden, message: document.getElementById('connection-message')?.textContent })"));
+    const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('connection-plan')?.hidden, message: document.getElementById('connection-message')?.textContent })"), "OAuth-source disconnect review");
     if (state.hidden === false) return true;
-    if (typeof state.message === "string" && state.message.length > 0 && state.message !== "Preparing this change…") throw new Error(state.message);
+    const message = textValue(state.message);
+    if (message !== undefined && message.length > 0 && message !== "Preparing this change…") throw new Error(message);
     return false;
   }, "Desktop did not render the OAuth-source disconnect review");
   await observer.cdp.evaluate("document.getElementById('connection-approve').click()");
@@ -696,9 +732,47 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP", ...(directSource === undefined ? { authorization: "real-browser-redirect", token_exchange: "passed", oauth_grant: "durably-stored", restart: "before-refresh", refresh: exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent", disconnect: "visible-desktop-lifecycle", long_keychain_material: "passed" } : { source: directSource.label, operation_count: expectedToolCount, restart: "source-remained-connected", disconnect: "visible-desktop-lifecycle" }), ...(exerciseAgents ? { local_model: localModelName, attached_agents: [exerciseCodex ? "Codex" : undefined, exerciseClaude ? "Claude Code" : undefined, exerciseOpenCode ? "OpenCode" : undefined, exercisePi ? "Pi" : undefined, exerciseHermes ? "Hermes" : undefined, exerciseOpenClaw ? "OpenClaw" : undefined].filter(Boolean), ...(directSource === undefined ? { oauth_tool_invocation: "passed" } : { agent_tool_invocation: "passed" }), ...(exerciseOpenCodeHuman ? { opencode_human_model_reply: "17+25=42" } : {}), ...(exerciseHermes ? { hermes_foundation_model_reply: "17+25=42" } : {}), ...(exerciseOpenClaw ? { openclaw_foundation_model_reply: "17+25=42" } : {}) } : {}), ...(exercisePiCodeMode ? { pi_code_mode: "searched-described-and-composed-three-real-reads" } : {}), ...(exercisePiApproval ? { pi_approval: "agent-write-paused-desktop-approved-resumed-once" } : {}), ...(exercisePiArtifacts ? { pi_artifact_lifecycle: "binary-created-updated-restarted-shown-tombstoned" } : {}), ...(exerciseMcpApp ? { mcp_app: "Pi-created immutable document completed an interaction in Desktop sandbox" } : {}), ...(c3RepairRollback === undefined ? {} : { c3_repair_rollback: c3RepairRollback }), ...(c3FailureIsolation === undefined ? {} : { c3_failure_isolation: c3FailureIsolation }) };
+  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP" };
+  if (directSource === undefined) {
+    result.authorization = "real-browser-redirect";
+    result.token_exchange = "passed";
+    result.oauth_grant = "durably-stored";
+    result.restart = "before-refresh";
+    result.refresh = exerciseAgents ? "passed-after-restart" : "not-exercised-without-agent";
+    result.disconnect = "visible-desktop-lifecycle";
+    result.long_keychain_material = "passed";
+  } else {
+    result.source = directSource.label;
+    result.operation_count = expectedToolCount;
+    result.restart = "source-remained-connected";
+    result.disconnect = "visible-desktop-lifecycle";
+  }
+  if (exerciseAgents) {
+    const attachedAgents = [];
+    if (exerciseCodex) attachedAgents.push("Codex");
+    if (exerciseClaude) attachedAgents.push("Claude Code");
+    if (exerciseOpenCode) attachedAgents.push("OpenCode");
+    if (exercisePi) attachedAgents.push("Pi");
+    if (exerciseHermes) attachedAgents.push("Hermes");
+    if (exerciseOpenClaw) attachedAgents.push("OpenClaw");
+    result.local_model = localModelName;
+    result.attached_agents = attachedAgents;
+    if (directSource === undefined) result.oauth_tool_invocation = "passed";
+    else result.agent_tool_invocation = "passed";
+    if (exerciseOpenCodeHuman) result.opencode_human_model_reply = "17+25=42";
+    if (exerciseHermes) result.hermes_foundation_model_reply = "17+25=42";
+    if (exerciseOpenClaw) result.openclaw_foundation_model_reply = "17+25=42";
+  }
+  if (exercisePiCodeMode) result.pi_code_mode = "searched-described-and-composed-three-real-reads";
+  if (exercisePiApproval) result.pi_approval = "agent-write-paused-desktop-approved-resumed-once";
+  if (exercisePiArtifacts) result.pi_artifact_lifecycle = "binary-created-updated-restarted-shown-tombstoned";
+  if (exerciseMcpApp) result.mcp_app = "Pi-created immutable document completed an interaction in Desktop sandbox";
+  if (c3RepairRollback !== undefined) result.c3_repair_rollback = c3RepairRollback;
+  if (c3FailureIsolation !== undefined) result.c3_failure_isolation = c3FailureIsolation;
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
-  console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
+  const output = { ...result };
+  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
+  console.log(JSON.stringify(output));
 } catch (error) {
   if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
   throw error;
