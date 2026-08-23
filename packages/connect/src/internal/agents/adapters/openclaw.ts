@@ -18,9 +18,9 @@ const bearer = `Bearer \${${connectTokenEnvName}}`;
 export interface OpenClawAdapterOptions { readonly searchPath?: string; readonly stateDir?: string; readonly configPath?: string }
 
 type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject;
-interface JsonObject { readonly [key: string]: JsonValue }
-const isJsonObject = (value: JsonValue): value is JsonObject => value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]";
-const isJsonString = (value: JsonValue): value is string => Object.prototype.toString.call(value) === "[object String]";
+interface JsonObject { [key: string]: JsonValue }
+const isJsonObject = (value: JsonValue | undefined): value is JsonObject => value !== undefined && value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]";
+const isJsonString = (value: JsonValue | undefined): value is string => value !== undefined && Object.prototype.toString.call(value) === "[object String]";
 const parse = (source: string | undefined): JsonObject | undefined => {
   try {
     // SAFETY: JSON5.parse is the config-file boundary; the object guard below rejects every non-object root.
@@ -33,38 +33,24 @@ const pretty = (value: JsonObject, source: string | undefined): string => `${JSO
 const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return value !== undefined && isJsonString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
 const map = (value: JsonValue | undefined): JsonObject | undefined => value === undefined ? {} : isJsonObject(value) ? value : undefined;
 
-const providerConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => isJsonObject(value)
-  && value.baseUrl === `${surface.modelOrigin}/v1`
-  && value.apiKey === apiKeyValue
-  && value.api === "openai-completions"
-  && Array.isArray(value.models)
-  && value.models.length === 1
-  && isJsonObject(value.models[0])
-  && value.models[0].id === surface.modelKey
-  && value.models[0].name === surface.modelKey;
-const ownedProviderModel = (value: JsonValue | undefined): string | undefined => isJsonObject(value)
-  && isJsonString(value.baseUrl)
-  && addressOnThisMachine(value.baseUrl)
-  && value.baseUrl.endsWith("/v1")
-  && value.apiKey === apiKeyValue
-  && value.api === "openai-completions"
-  && Array.isArray(value.models)
-  && value.models.length === 1
-  && isJsonObject(value.models[0])
-  && isJsonString(value.models[0].id)
-  && value.models[0].name === value.models[0].id
-  ? value.models[0].id : undefined;
-const mcpConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => isJsonObject(value)
-  && value.url === surface.toolUrl
-  && (value.transport === undefined || value.transport === "streamable-http")
-  && isJsonObject(value.headers)
-  && value.headers.Authorization === bearer;
-const ownedMcpConfig = (value: JsonValue | undefined): boolean => isJsonObject(value)
-  && isJsonString(value.url)
-  && addressOnThisMachine(value.url)
-  && (value.transport === undefined || value.transport === "streamable-http")
-  && isJsonObject(value.headers)
-  && value.headers.Authorization === bearer;
+const providerConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
+  if (!isJsonObject(value) || value.baseUrl !== `${surface.modelOrigin}/v1` || value.apiKey !== apiKeyValue || value.api !== "openai-completions" || !Array.isArray(value.models) || value.models.length !== 1) return false;
+  const model = value.models[0];
+  return isJsonObject(model) && model.id === surface.modelKey && model.name === surface.modelKey;
+};
+const ownedProviderModel = (value: JsonValue | undefined): string | undefined => {
+  if (!isJsonObject(value) || !isJsonString(value.baseUrl) || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.apiKey !== apiKeyValue || value.api !== "openai-completions" || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
+  const model = value.models[0];
+  return isJsonObject(model) && isJsonString(model.id) && model.name === model.id ? model.id : undefined;
+};
+const mcpConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
+  if (!isJsonObject(value) || value.url !== surface.toolUrl || (value.transport !== undefined && value.transport !== "streamable-http") || !isJsonObject(value.headers)) return false;
+  return value.headers.Authorization === bearer;
+};
+const ownedMcpConfig = (value: JsonValue | undefined): boolean => {
+  if (!isJsonObject(value) || !isJsonString(value.url) || !addressOnThisMachine(value.url) || (value.transport !== undefined && value.transport !== "streamable-http") || !isJsonObject(value.headers)) return false;
+  return value.headers.Authorization === bearer;
+};
 
 /**
  * OpenClaw's documented custom-provider and outbound MCP seams both live in
