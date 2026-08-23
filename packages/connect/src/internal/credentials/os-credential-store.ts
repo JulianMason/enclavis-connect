@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { execFile } from "node:child_process";
+import { execFile, type ExecFileException } from "node:child_process";
 
 /**
  * The one local credential namespace.
@@ -7,12 +7,14 @@ import { execFile } from "node:child_process";
  * The daemon is the only reader and the only writer. Desktop, the CLI, agents,
  * prompts and logs never receive upstream credential material.
  *
- * The secret never appears in an argument vector. `security` asks for the value
- * twice on standard input when `-w` is the final operand, so `ps` shows only the
- * service and account names. That is the whole reason this adapter shells out
- * the way it does rather than the shorter `-w <value>` form.
+ * The secret never appears in an argument vector. `security` prompts twice for
+ * the value when `-w` is its final operand, and insists on a terminal rather
+ * than accepting a pipe. The macOS-bundled `expect` utility supplies that
+ * private pseudo-terminal; its own source and command line contain only the
+ * prompt protocol, never the secret.
  */
 const securityExecutable = "/usr/bin/security";
+const expectExecutable = "/usr/bin/expect";
 const serviceName = "com.enclavis.connect";
 const commandTimeoutMs = 10_000;
 // `security -w`'s interactive reader silently keeps only its first 128 bytes.
@@ -64,26 +66,61 @@ export const credentialLocator = (connectionId: string, kind: CredentialKind, ge
 
 interface CommandOutcome { readonly code: number; readonly stdout: string; readonly stderr: string }
 
-const runSecurity = (args: readonly string[], stdin?: string): Promise<CommandOutcome> =>
+const isExitStatus = (value: ExecFileException["code"]): value is number => Number.isInteger(value);
+
+const settleCommand = (error: ExecFileException | null, stdout: string, stderr: string, resolve: (outcome: CommandOutcome) => void, reject: (reason: Error) => void): void => {
+  if (error?.code === "ENOENT") { reject(new Error("the macOS credential store command is unavailable")); return; }
+  if (error?.killed === true) { reject(new Error("the macOS credential store command timed out")); return; }
+  resolve({ code: error === null ? 0 : isExitStatus(error.code) ? error.code : 1, stdout, stderr });
+};
+
+const passwordPromptProgram = [
+  "log_user 0",
+  "set timeout 10",
+  "set secret [read stdin]",
+  "spawn /usr/bin/security add-generic-password -a $env(ENCLAVIS_CONNECT_KEYCHAIN_ACCOUNT) -s $env(ENCLAVIS_CONNECT_KEYCHAIN_SERVICE) -U -w",
+  "expect \"password data for new item:\"",
+  "send -- \"$secret\\r\"",
+  "expect \"retype password for new item:\"",
+  "send -- \"$secret\\r\"",
+  "expect eof",
+  "set outcome [wait]",
+  "exit [lindex $outcome 3]",
+].join("\n");
+
+const runSecurity = (args: readonly string[]): Promise<CommandOutcome> =>
   new Promise((resolve, reject) => {
     const child = execFile(securityExecutable, [...args], { timeout: commandTimeoutMs, maxBuffer: 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
-      if (error && (error as NodeJS.ErrnoException).code === "ENOENT") { reject(new Error("the macOS credential store command is unavailable")); return; }
-      if (error && (error as { killed?: boolean }).killed === true) { reject(new Error("the macOS credential store command timed out")); return; }
-      const status = (error as unknown as { code?: unknown } | null)?.code;
-      resolve({ code: error ? (typeof status === "number" ? status : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
+      settleCommand(error, stdout, stderr, resolve, reject);
     });
-    // `security` can exit before it reads standard input, and writing to a pipe
-    // whose reader has gone raises EPIPE asynchronously. Unhandled, that error
-    // ends the daemon process. The command's own exit status is the answer, so
-    // a broken pipe is absorbed here and the outcome is still resolved below.
+    child.stdin?.end();
+  });
+
+/**
+ * `security` deliberately refuses a pipe for `-w`: it reads the password from
+ * a terminal and asks for the same value twice. A pseudo-terminal lets us keep
+ * the password off argv while preserving the OS command's normal verification.
+ */
+const writeSecurityPassword = (locator: CredentialLocator, secret: string): Promise<CommandOutcome> =>
+  new Promise((resolve, reject) => {
+    const child = execFile(expectExecutable, ["-c", passwordPromptProgram], {
+      timeout: commandTimeoutMs,
+      maxBuffer: 1024 * 1024,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        ENCLAVIS_CONNECT_KEYCHAIN_ACCOUNT: locator.account,
+        ENCLAVIS_CONNECT_KEYCHAIN_SERVICE: serviceName,
+      },
+    }, (error, stdout, stderr) => {
+      settleCommand(error, stdout, stderr, resolve, reject);
+    });
     const input = child.stdin;
     if (input !== null) {
       input.on("error", () => undefined);
-      input.end(stdin ?? "");
+      input.end(secret);
     }
   });
-
-const secretLine = (secret: string): string => [secret, secret, ""].join("\n");
 
 /**
  * Removes the one line terminator `security` prints after the value.
@@ -137,7 +174,7 @@ const splitForSecurityPrompt = (secret: string): readonly string[] => {
 
 export const createOsCredentialStore = (): CredentialStore => {
   const writeOne = async (locator: CredentialLocator, secret: string): Promise<void> => {
-    const written = await runSecurity(["add-generic-password", "-a", locator.account, "-s", serviceName, "-U", "-w"], secretLine(secret));
+    const written = await writeSecurityPassword(locator, secret);
     if (written.code !== 0) throw new Error("the macOS credential store refused to store the credential");
     const stored = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]);
     if (stored.code === 0 && storedValue(stored.stdout) === secret) return;
