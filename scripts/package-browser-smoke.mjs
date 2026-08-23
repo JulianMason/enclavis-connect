@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { mkdirSync, mkdtempSync, chmodSync, writeFileSync, readFileSync, existsSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve, wait } from "./observe-public-ui.mjs";
 
@@ -29,6 +29,14 @@ writeFileSync(join(skill, "SKILL.md"), "---\nname: skill-enabled\ndescription: B
 writeFileSync(join(skill, "helper.sh"), "#!/bin/sh\necho SHOULD_NOT_RUN > \\\"$ENCLAVIS_TEST_HELPER_MARKER\\\"\n");
 chmodSync(join(skill, "helper.sh"), 0o755);
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+const runAgent = (binary, arguments_, options) => new Promise((resolve, reject) => {
+  const child = spawn(binary, arguments_, options);
+  let settled = false;
+  const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timer); action(value); } };
+  const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`${binary} did not finish the native Skill discovery process`)); }, 90_000);
+  child.once("error", () => finish(reject, new Error(`${binary} would not start the native Skill discovery process`)));
+  child.once("close", (code) => code === 0 ? finish(resolve) : finish(reject, new Error(`${binary} exited ${String(code)} during native Skill discovery`)));
+});
 const startDaemon = () => spawnOwnedChild(process.execPath, [join(root, "apps/daemon/dist/main.js")], { label: "C2 browser daemon", cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
 let daemon = startDaemon();
 const requestUnix = async (path, method, value) => {
@@ -42,6 +50,7 @@ const waitForUi = async (evaluate, predicate, label, attempts = 60) => { for (le
 const modelServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const requestBody = body.length === 0 ? {} : JSON.parse(body); if (request.url?.endsWith("/models")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] })); } else if (request.url?.endsWith("/responses")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], output_text: "ok" })); } else if (request.url?.includes("/chat/completions")) { if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`data: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }], model: "browser-test-model" })}\n\ndata: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], model: "browser-test-model" })}\n\ndata: [DONE]\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], model: "browser-test-model" })); } } else if (request.url?.endsWith("/messages")) { const message = { id: "browser-proof-anthropic", type: "message", role: "assistant", model: "browser-test-model", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }; if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message })}\n\nevent: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\nevent: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\nevent: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\nevent: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify(message)); } } else { response.statusCode = 404; response.end(JSON.stringify({ error: { message: "not found" } })); } }); });
 const mcpCalls = [];
 const modelRequestMetadata = [];
+const nativeSkillDiscovery = { pi: false, opencode: false };
 const modelSockets = new Set();
 const mcpSockets = new Set();
 modelServer.on("connection", (socket) => { modelSockets.add(socket); socket.once("close", () => modelSockets.delete(socket)); });
@@ -52,6 +61,9 @@ modelServer.on("request", (request) => {
     try {
       const value = JSON.parse(body);
       modelRequestMetadata.push({ path: request.url, top_level_keys: Object.keys(value).sort(), tool_names: Array.isArray(value.tools) ? value.tools.map((tool) => tool?.function?.name ?? tool?.name ?? "unknown") : [], content_blocks: Array.isArray(value.messages) ? value.messages.flatMap((message) => Array.isArray(message.content) ? message.content.map((block) => Object.prototype.toString.call(block) === "[object Object]" && Object.prototype.toString.call(block.type) === "[object String]" ? String(block.type) : "unknown") : []) : [] });
+      const serialized = JSON.stringify(value);
+      if (serialized.includes("ENCLAVIS_PI_NATIVE_SKILL") && serialized.includes("Browser Package Skill proof")) nativeSkillDiscovery.pi = true;
+      if (serialized.includes("ENCLAVIS_OPENCODE_NATIVE_SKILL") && serialized.includes("Browser Package Skill proof")) nativeSkillDiscovery.opencode = true;
     } catch { modelRequestMetadata.push({ path: request.url, top_level_keys: [], content_blocks: ["invalid_json"] }); }
   });
 });
@@ -130,9 +142,18 @@ try {
   for (const [agentId, rootPath] of Object.entries(nativeSkillRoots)) {
     if (!existsSync(join(rootPath, "SKILL.md")) || !existsSync(join(rootPath, ".enclavis-connect-ownership.json"))) throw new Error(`${agentId} did not receive the one immutable native Skill projection`);
   }
+  const piGrant = await requestUnix("/v1/control/grants?agent=pi", "POST");
+  await runAgent("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", "enclavis-connect/browser-test-model", "--no-session", "--no-builtin-tools", "--tools", "read", "--mode", "json", "--print", "ENCLAVIS_PI_NATIVE_SKILL: use the skill-skill-enabled Skill, then reply only OK."], { cwd: staging, env: { ...env, ENCLAVIS_CONNECT_MODEL_ORIGIN: piGrant.model_origin, ENCLAVIS_CONNECT_TOKEN: piGrant.token, PI_CODING_AGENT_DIR: join(home, ".pi", "agent") }, stdio: ["ignore", "ignore", "ignore"] });
+  const openCodeProject = join(staging, "opencode-native-skill-project");
+  execFileSync("git", ["init", "--quiet", openCodeProject]);
+  const openCodeGrant = await requestUnix("/v1/control/grants?agent=opencode", "POST");
+  await runAgent("opencode", ["run", "--pure", "--format", "json", "--model", "enclavis-connect/browser-test-model", "ENCLAVIS_OPENCODE_NATIVE_SKILL: use the skill-skill-enabled Skill, then reply only OK."], { cwd: openCodeProject, env: { ...env, XDG_CONFIG_HOME: join(home, ".config"), OPENCODE_CONFIG: join(home, ".config", "opencode", "opencode.jsonc"), ENCLAVIS_CONNECT_TOKEN: openCodeGrant.token }, stdio: ["ignore", "ignore", "ignore"] });
+  if (!nativeSkillDiscovery.pi || !nativeSkillDiscovery.opencode) throw new Error(`native Skill discovery did not reach the agent model request: ${JSON.stringify(nativeSkillDiscovery)}`);
   await terminateOwnedChild(daemon, { label: "C2 browser daemon", gracefulMs: 1_000, hardMs: 1_000 });
   daemon = startDaemon();
   await waitForSocket();
+  const restartTicket = await requestUnix("/v1/control/browser-ticket", "POST");
+  await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["Enable Skills or install a Package"]);
   const restartedStatus = await requestUnix("/v1/control/status", "GET");
   if (restartedStatus.product.packages.packages.some((entry) => entry.packageId === "browser.external" && entry.lifecycleState === "recovery_required")) {
     throw new Error("Package activation became recovery_required after daemon restart");
@@ -152,7 +173,7 @@ try {
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
   if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
-  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
+  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false, fresh_process_discovery: nativeSkillDiscovery }, package_snapshot: status.product.packages, catalogue_tools: status.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {
