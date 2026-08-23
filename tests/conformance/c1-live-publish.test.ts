@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,9 +26,7 @@ describe("C1-LIVE proof publication", () => {
   it("publishes one validated, immutable bundle from a completed durable run", async () => {
     const temp = mkdtempSync(join(tmpdir(), "enclavis-c1-publish-"));
     try {
-      const sourceCommit = readFileSync(join(root, ".git", "HEAD"), "utf8").startsWith("ref:")
-        ? (await import("node:child_process")).execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim()
-        : readFileSync(join(root, ".git", "HEAD"), "utf8").trim();
+      const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
       const artifacts = join(temp, "artifacts");
       (await import("node:fs")).mkdirSync(artifacts, { recursive: true });
       writeFileSync(join(artifacts, "preview.dmg"), "dmg");
