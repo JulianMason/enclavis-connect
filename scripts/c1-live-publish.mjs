@@ -6,6 +6,11 @@ import { c1RunnerLegs, loadState, readInventory } from "./c1-live-state.mjs";
 
 const sha256 = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const assert = (condition, message) => { if (!condition) throw new Error(`C1-LIVE publication ${message}`); };
+const nonEmptyText = (value, message) => {
+  const parsed = Object.prototype.toString.call(value) === "[object String]" ? String(value) : "";
+  assert(parsed.length > 0, message);
+  return parsed;
+};
 const argument = (name) => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
 const root = new URL("..", import.meta.url).pathname;
 
@@ -25,7 +30,7 @@ const publishedUpstreams = (state) => {
   const model = state.legs.model_connection.fact.upstream;
   const first = state.legs.tool_source.fact.upstream;
   const second = state.legs.second_source.fact.upstream;
-  assert([model, first, second].every((value) => typeof value === "string" && value.length > 0), "connection evidence has no upstream identities");
+  [model, first, second].forEach((value) => nonEmptyText(value, "connection evidence has no upstream identities"));
   assert(first !== second, "the two MCP evidence sources are not distinct");
   return [{ kind: "model", identity: model }, { kind: "mcp", identity: first }, { kind: "mcp", identity: second }];
 };
@@ -33,7 +38,7 @@ const publishedUpstreams = (state) => {
 const validate = ({ root, proofRoot, artifactRoot }) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), join(proofRoot, "..", "..", ".."), "--milestone", "C1-LIVE", "--require-pass", "--bundle-root", proofRoot, "--artifact-root", artifactRoot], { cwd: root, stdio: "pipe" });
 
 export const publishC1Proof = async ({ root: repositoryRoot = root, stateRoot, runId, inventoryPath = join(repositoryRoot, "artifacts", "release-inventory.json"), artifactRoot = repositoryRoot, proofContainer = join(repositoryRoot, "docs", "live-proof", "C1"), operator = process.env.C1_LIVE_OPERATOR ?? "implementation-worker", now = () => new Date().toISOString(), validateProof = validate }) => {
-  assert(typeof operator === "string" && operator.length > 0, "operator is required");
+  nonEmptyText(operator, "operator is required");
   const inventory = readInventory(inventoryPath);
   const state = loadState(stateRoot, runId);
   assert(state.commit_sha === inventory.source_commit, "run and artifact source commits differ");
