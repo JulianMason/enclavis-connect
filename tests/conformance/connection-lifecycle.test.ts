@@ -428,6 +428,31 @@ describe("a connection the owner ends", () => {
 });
 
 describe("an OAuth connection", () => {
+  it("does not reconcile an in-progress OAuth operation again during ordinary status reads", async () => {
+    const { directory, database } = ownerDatabase();
+    const credentials = recordingStore();
+    let reconciliations = 0;
+    const oauth: OAuthOperations = {
+      begin: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z", authorizationUrl: "https://accounts.example/authorize?state=redacted" }),
+      complete: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      completeByState: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      status: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z" }),
+      statusForConnection: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z" }),
+      challengeForConnection: async () => undefined,
+      maintain: async () => ({ status: "current" }),
+      reconcile: async () => { reconciliations += 1; },
+    };
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials, oauth });
+      await owner.snapshot({ authorityId: "local" });
+      await owner.snapshot({ authorityId: "local" });
+      expect(reconciliations).toBe(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("makes a separate OAuth delivery origin explicit in the bound owner plan", async () => {
     const { directory, database } = ownerDatabase();
     const credentials = recordingStore();

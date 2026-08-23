@@ -357,12 +357,14 @@ export const createLocalConnections = ({
     // file that is no longer the one at the configured path is the wrong
     // decision, however carefully the rest of the pass is guarded.
     verifyDatabaseIdentity();
-    // A token exchange found in flight is deliberately fenced before any
-    // connection can be read. OAuth never retries a possibly-dispatched call.
-    await oauth?.reconcile();
     if (reconciled && stagedRows().length === 0 && unpurgedRows().length === 0) return;
     await serialize(async () => {
       if (!reconciled) {
+        // Reconciliation is startup recovery, not a status-read side effect.
+        // Running it beside an active callback mistakes its dispatch fence for
+        // a process crash and destroys a grant that this daemon is still
+        // writing. Serializing and latching it makes that distinction real.
+        await oauth?.reconcile();
         // Latched after the pass, not before. A pass that failed did not happen,
         // and the next call has to run it rather than step over it.
         await endConnectionsWithoutMaterial();
