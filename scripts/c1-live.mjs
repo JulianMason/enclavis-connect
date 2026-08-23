@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { request } from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
@@ -342,27 +343,34 @@ const witnessEntries = () => {
     try { return JSON.parse(line); } catch { fail("tool witness log contains invalid JSON"); }
   });
 };
+const toolInvocation = (operationKey) => {
+  const database = new DatabaseSync(join(state.paths.data, "connect.sqlite"), { readOnly: true });
+  try {
+    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, (SELECT MAX(highest) FROM (SELECT COALESCE(MAX(revision), 0) AS highest FROM model_connections WHERE lifecycle_state <> 'staging' UNION ALL SELECT COALESCE(MAX(revision), 0) AS highest FROM tool_connections WHERE lifecycle_state <> 'staging')) AS authority_revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1 AND tool_catalogue.operation_key = ? ORDER BY tool_catalogue.connection_id LIMIT 1").get(operationKey);
+    if (row === undefined) fail(`no ready catalogue target for ${operationKey}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.authority_revision, input: {} };
+  } finally { database.close(); }
+};
 const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
   const agents = [
     nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
     nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
   ];
+  const invocation = toolInvocation(toolName);
   const observed = [];
   for (const agent of agents) {
     const id = agent.name === "codex" ? "codex" : "claude-code";
-    // This repeats the native adapter's successful canary wording. Codex uses
-    // the MCP tool's public name; Claude Code preserves the Connect server's
-    // hyphen in its public tool name.
-    const prompt = id === "codex"
-      ? `Use the attached Enclavis Connect MCP tool named ${toolName} now. Do not merely describe it. After it returns, reply with the single word ok.`
-      : `Use the attached Enclavis Connect MCP tool named mcp__enclavis-connect__${toolName} now. Do not merely describe it. After it returns, reply with the single word ok.`;
+    // Connect exposes one stable catalogue operation, `invoke`, rather than
+    // publishing every upstream name as a new MCP tool. The address below is
+    // read from this fresh run's local catalogue, as the native adapters do.
+    const prompt = `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(invocation)}. Do not merely describe it. After it returns, reply with the single word ok.`;
     const args = id === "codex"
       // The managed Codex fragment scopes approval to Connect's own local MCP
       // server. Do not add a global approval override here: it cancels that
       // scoped MCP action in a non-interactive proof process.
       ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
-      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", `mcp__enclavis-connect__${toolName}`, "--print", prompt, "--output-format", "text"];
+      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", "mcp__enclavis-connect__invoke", "--print", prompt, "--output-format", "text"];
     let output; let word;
     // This is an agent decision, not a direct tool dispatch. Give a real agent
     // a few bounded turns to follow the explicit instruction, as a person
