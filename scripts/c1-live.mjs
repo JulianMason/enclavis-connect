@@ -548,6 +548,6 @@ let pending;
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
   if (!(name in phases)) break;
-  const fact = await phases[name](); if (fact?.pending === true) { pending = fact; break; } recordLeg({ stateRoot, runId, name, status: "passed", fact });
+  const fact = await phases[name](); if (fact?.pending === true) { pending = fact; break; } state = recordLeg({ stateRoot, runId, name, status: "passed", fact });
 }
 console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null, ...(pending?.awaiting_owner_session_reboot === true ? { awaiting_owner_session_reboot: true } : {}) }));
