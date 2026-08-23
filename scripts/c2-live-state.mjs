@@ -1,0 +1,107 @@
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, sep } from "node:path";
+import { c2Legs } from "./validate-live-proof-c2.mjs";
+
+export const c2RunnerSchema = "C2LiveRunStateV1";
+const runIdPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+const timestamp = () => new Date().toISOString();
+const assert = (condition, message) => { if (!condition) throw new Error(message); };
+const tag = (value) => Object.prototype.toString.call(value);
+const isString = (value) => tag(value) === "[object String]";
+const isRecord = (value) => tag(value) === "[object Object]";
+
+const pathsFor = (directory) => ({ run_root: directory, evidence: join(directory, "evidence") });
+const statePath = (stateRoot, runId) => join(stateRoot, runId, "state.json");
+const physicalMacosPath = (path) => path === "/var" || path.startsWith("/var/") ? `/private${path}` : path === "/tmp" || path.startsWith("/tmp/") ? `/private${path}` : path;
+const canonicalStateRoot = (stateRoot) => physicalMacosPath(stateRoot);
+const isDigest = (value) => isString(value) && /^[0-9a-f]{64}$/.test(value);
+
+const assertNoSymlinkAncestor = (path, label) => {
+  assert(isAbsolute(path), `${label} must be absolute`);
+  let current = sep;
+  for (const part of path.split(sep).filter(Boolean)) {
+    current = join(current, part);
+    if (!existsSync(current)) break;
+    assert(!lstatSync(current).isSymbolicLink(), `${label} contains a symlink`);
+  }
+};
+
+const assertPreflightArtifact = (artifact, label) => {
+  assert(isRecord(artifact), `C2 runner ${label} artifact binding is invalid`);
+  for (const key of ["artifact_set_sha256", "npm_sha256", "dmg_sha256", "daemon_sidecar_sha256", "ui_build_sha256"]) assert(isDigest(artifact[key]), `C2 runner ${label} ${key} is invalid`);
+};
+
+const assertPreflight = (preflight) => {
+  assert(preflight?.schema === "C2UpgradePreflightV1", "C2 runner preflight is invalid");
+  assertPreflightArtifact(preflight.c1, "C1");
+  assertPreflightArtifact(preflight.c2, "C2");
+  assert(preflight.c1.artifact_set_sha256 !== preflight.c2.artifact_set_sha256, "C2 runner predecessor and candidate artifact sets are identical");
+};
+
+const canonicalLegs = () => Object.fromEntries(c2Legs.map((name) => [name, { status: "pending" }]));
+
+const assertState = (state, expected = {}) => {
+  assert(state?.schema === c2RunnerSchema, "C2 runner state schema is invalid");
+  assert(runIdPattern.test(state.run_id), "C2 runner state run id is invalid");
+  assert(isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256), "C2 runner state artifact bindings are invalid");
+  assert(state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "C2 runner state artifact bindings are identical");
+  assert(isString(state.commit_sha) && /^[0-9a-f]{40}$/.test(state.commit_sha), "C2 runner state commit is invalid");
+  const root = canonicalStateRoot(expected.stateRoot ?? dirname(state.paths?.run_root ?? ""));
+  const expectedRoot = join(root, expected.runId ?? state.run_id);
+  assert(isRecord(state.paths) && JSON.stringify(state.paths) === JSON.stringify(pathsFor(expectedRoot)), "C2 runner state paths are invalid");
+  assert(isRecord(state.legs), "C2 runner state legs are invalid");
+  for (const name of c2Legs) {
+    const leg = state.legs[name];
+    assert(["pending", "recorded", "passed", "blocked", "failed"].includes(leg?.status), `C2 runner state leg is invalid: ${name}`);
+    if (leg.status !== "pending") assert(leg.evidence_path === join(state.paths.evidence, `${name}.json`) && isDigest(leg.evidence_sha256) && isRecord(leg.fact), `C2 runner state evidence is invalid: ${name}`);
+    if (leg.status === "passed") assert(existsSync(leg.evidence_path) && lstatSync(leg.evidence_path).isFile() && digest(readFileSync(leg.evidence_path)) === leg.evidence_sha256, `C2 runner evidence is missing or changed: ${name}`);
+  }
+  const terminal = c2Legs.findIndex((name) => state.legs[name].status !== "passed");
+  if (terminal >= 0) assert(c2Legs.slice(terminal + 1).every((name) => state.legs[name].status === "pending"), "C2 runner state has a non-contiguous phase history");
+  return state;
+};
+
+const writeState = (path, state) => {
+  assertState(state);
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify({ ...state, updated_at: timestamp() }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  renameSync(temporary, path);
+  return JSON.parse(readFileSync(path, "utf8"));
+};
+
+export const createC2State = ({ stateRoot, runId, commitSha, preflight }) => {
+  assert(isString(stateRoot) && isAbsolute(stateRoot), "C2 runner state root must be absolute");
+  assert(runIdPattern.test(runId), "C2 runner run id must use lowercase letters, digits, and hyphens");
+  assert(isString(commitSha) && /^[0-9a-f]{40}$/.test(commitSha), "C2 runner requires an exact source commit");
+  assertPreflight(preflight);
+  const root = canonicalStateRoot(stateRoot); const directory = join(root, runId);
+  assert(!existsSync(directory), `C2 runner run already exists: ${runId}`);
+  assertNoSymlinkAncestor(dirname(directory), "C2 runner state root");
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const paths = pathsFor(directory);
+  return writeState(statePath(root, runId), { schema: c2RunnerSchema, run_id: runId, commit_sha: commitSha, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256, artifact_set_sha256: preflight.c2.artifact_set_sha256, created_at: timestamp(), updated_at: timestamp(), paths, legs: canonicalLegs() });
+};
+
+export const loadC2State = (stateRoot, runId) => {
+  assert(isString(stateRoot) && isAbsolute(stateRoot), "C2 runner state root must be absolute");
+  assert(runIdPattern.test(runId), "C2 runner run id must use lowercase letters, digits, and hyphens");
+  const root = canonicalStateRoot(stateRoot); const path = statePath(root, runId);
+  assert(existsSync(path) && lstatSync(path).isFile() && !lstatSync(path).isSymbolicLink(), `C2 runner state is absent for run ${runId}`);
+  return assertState(JSON.parse(readFileSync(path, "utf8")), { stateRoot: root, runId });
+};
+
+export const recordC2Leg = ({ stateRoot, runId, name, status, fact }) => {
+  assert(c2Legs.includes(name), `C2 runner does not know leg ${name}`);
+  assert(["passed", "blocked", "failed"].includes(status), "C2 runner leg status is invalid");
+  const root = canonicalStateRoot(stateRoot); const state = loadC2State(root, runId); const index = c2Legs.indexOf(name);
+  assert(state.legs[name].status === "pending", `C2 runner leg is already settled: ${name}`);
+  assert(c2Legs.slice(0, index).every((leg) => state.legs[leg].status === "passed"), `C2 runner cannot settle ${name} before its predecessors`);
+  const evidence = `${JSON.stringify(fact, null, 2)}\n`; const evidencePath = join(state.paths.evidence, `${name}.json`);
+  mkdirSync(state.paths.evidence, { recursive: true, mode: 0o700 });
+  writeFileSync(evidencePath, evidence, { mode: 0o600, flag: "wx" });
+  state.legs[name] = { status, evidence_path: evidencePath, evidence_sha256: digest(evidence), fact, settled_at: timestamp() };
+  return writeState(statePath(root, runId), state);
+};
