@@ -182,7 +182,11 @@ const requestText = ({ label, timeoutMs, requestOptions, body }) => {
   const controller = new AbortController();
   let req;
   const operation = new Promise((resolve, reject) => {
-    req = request({ ...requestOptions, signal: controller.signal }, (response) => {
+    // These are bounded, one-shot control requests. Reusing Node's global
+    // keep-alive agent leaves an idle Unix socket behind after a runner has
+    // finished its proof, which prevents an otherwise successful process from
+    // exiting cleanly.
+    req = request({ ...requestOptions, agent: false, signal: controller.signal }, (response) => {
       let value = "";
       response.setEncoding("utf8");
       response.on("data", (chunk) => { value += chunk; });
