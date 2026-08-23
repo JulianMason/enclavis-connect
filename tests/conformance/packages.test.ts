@@ -562,4 +562,28 @@ describe("C2 Package and native projection foundation", () => {
     expect(readFileSync(join(target, "user.md"), "utf8")).toBe("owner content\n");
     expect(listPackageInstallations(owner.database)[0]?.lifecycleState).not.toBe("uninstalled");
   });
+
+  it("uninstalls a disabled Package without issuing a second native removal", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-disabled-uninstall-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Disabled cleanup"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///disabled-uninstall" }, label: "Disabled cleanup", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const installed = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "disabled-uninstall", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (installed.status !== "applied") throw new Error("expected installed Package");
+    const disable = await packages.prepare({ kind: "disable", packageId: installed.packageId, revision: installed.revision });
+    if (disable.status !== "ready") throw new Error("expected disable plan");
+    expect(await packages.apply(disable.planId, createOwnerConfirmation({ planId: disable.planId, planDigest: disable.planDigest, decision: "approve", confirmationContext: "disabled-uninstall", confirmedAt: "2026-08-22T12:00:02.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "disabled" });
+    const target = join(root, "codex", "skills", "skill-portable"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "user.md"), "user-owned after disable\n");
+    const uninstall = await packages.prepare({ kind: "uninstall", packageId: installed.packageId, revision: installed.revision });
+    if (uninstall.status !== "ready") throw new Error("expected uninstall plan");
+    expect(await packages.apply(uninstall.planId, createOwnerConfirmation({ planId: uninstall.planId, planDigest: uninstall.planDigest, decision: "approve", confirmationContext: "disabled-uninstall", confirmedAt: "2026-08-22T12:00:03.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "uninstalled" });
+    expect(readFileSync(join(target, "user.md"), "utf8")).toBe("user-owned after disable\n");
+    expect(listPackageInstallations(owner.database)).toEqual([]);
+    expect(findPackageRevision(owner.database, installed.packageId, installed.revision)).toBeUndefined();
+    expect(listPackageProjectionReceipts(owner.database, installed.installationId)).toEqual([]);
+    expect(listPackageProjectionIntents(owner.database, installed.installationId)).toEqual([]);
+  });
 });

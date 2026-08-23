@@ -224,6 +224,15 @@ export const setPackageInstallationState = (db: DatabaseSync, installationId: st
   db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, at, installationId);
 };
 
+/** Remove only a fully disabled Package after its managed projections are gone. */
+export const deleteDisabledPackage = (db: DatabaseSync, installationId: string, packageId: string): boolean => {
+  const deleted = db.prepare("DELETE FROM package_installations WHERE installation_id = ? AND lifecycle_state = 'disabled'").run(installationId).changes;
+  if (deleted !== 1) return false;
+  const remaining = db.prepare("SELECT 1 FROM package_installations WHERE package_id = ? LIMIT 1").get(packageId);
+  if (remaining === undefined) db.prepare("DELETE FROM package_revisions WHERE package_id = ?").run(packageId);
+  return true;
+};
+
 /** Keep the old revision while native targets switch to a staged new revision. */
 export const markPackageInstallationUpdating = (db: DatabaseSync, installationId: string, at: string): void => {
   db.prepare("UPDATE package_installations SET lifecycle_state = 'updating', updated_at = ? WHERE installation_id = ?").run(at, installationId);

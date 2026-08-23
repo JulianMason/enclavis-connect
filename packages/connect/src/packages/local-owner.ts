@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageManifestV1, PackagePlanV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
-import { findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import { deleteDisabledPackage, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
@@ -95,7 +95,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         return recoveryPlan;
       }
       if (command.kind === "enable" && installation.lifecycleState === "enabled") return rejected(planId, "conflict");
-      if ((command.kind === "disable" || command.kind === "uninstall") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") return rejected(planId, "conflict");
       if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
@@ -205,6 +206,21 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (lifecycleCommand !== undefined && existing === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
+    if (lifecycleCommand?.kind === "uninstall" && existing?.lifecycleState === "disabled") {
+      const receipts = listPackageProjectionReceipts(options.database, installationId);
+      const intents = listPackageProjectionIntents(options.database, installationId);
+      if (receipts.some((receipt) => receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent")) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      options.database.exec("BEGIN IMMEDIATE");
+      try {
+        if (!deleteDisabledPackage(options.database, installationId, manifest.packageId)) {
+          options.database.exec("ROLLBACK");
+          return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+        }
+        options.database.exec("COMMIT");
+      }
+      catch { options.database.exec("ROLLBACK"); return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" }; }
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled" };
+    }
     const snapshotFiles = pendingSnapshot ?? listPackageRevisionFiles(options.database, manifest.packageId, revision);
     const hasProjection = manifest.contributions.some((contribution) => contribution.kind !== "connection_recipe");
     if (snapshotFiles.length === 0 && hasProjection) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
