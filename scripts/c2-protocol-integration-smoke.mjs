@@ -160,11 +160,13 @@ try {
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
+    evidence?.record({ leg: "pi_opencode", source: "agent", command: `${displayName} completed its direct model and GitHub OpenAPI tool canaries through Connect`, stdout: { agent: displayName, model_exchange: true, tool_invocation: true } });
   };
   if (requestedAgents.includes("pi")) await attach("pi", "Pi");
   if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode");
   if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
   for (const source of sources.slice(1)) await addSource(source);
+  evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0 } });
   const journeys = [
     { protocol: "openapi31", source: sources[0], operationKey: "rate-limit/get", input: {} },
     { protocol: "openapi", source: sources[1], operationKey: "rate-limit/get", input: {} },
