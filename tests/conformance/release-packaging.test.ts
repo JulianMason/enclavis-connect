@@ -17,7 +17,7 @@ describe("preview release source binding", () => {
     const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")) as { version: string };
     const version = json("packages/connect/package.json").version;
 
-    expect(version).toBe("0.1.0-c2.0");
+    expect(version).toBe("0.1.0-c3.0");
     for (const path of ["package.json", "apps/daemon/package.json", "apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"]) {
       expect(json(path).version).toBe(version);
     }

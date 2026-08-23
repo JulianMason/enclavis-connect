@@ -12,7 +12,7 @@ Canonical destination after repository creation: `enclavis-connect/docs/PLAN.md`
 
 Enclavis Connect is one local connection point for AI agents.
 
-A user installs it once, connects models and tools once, then attaches Codex, Claude Code, Pi, OpenCode, Hermes and OpenClaw to the same local model and MCP endpoints. Adding or removing a connection changes what eligible agents can use; it does not require editing every agent again.
+A user installs it once, connects models and tools once, then attaches Pi, Hermes, Claude Code, Codex, OpenCode, Grok Build, Kimi Code, Kilo Code, Cursor CLI and Droid to the same local model and MCP endpoints wherever the agent exposes a documented compatible surface. Adding or removing a connection changes what eligible agents can use; it does not require editing every agent again.
 
 The public product works without:
 
@@ -478,7 +478,7 @@ The `attachments` row records the staged transition, source digest and grant gen
 
 ### 11.4 Delivery sequence
 
-The first slice certifies Codex and Claude Code because they exercise the OpenAI Responses and Anthropic Messages dialects. Pi and OpenCode follow. Hermes and OpenClaw complete the six-agent claim.
+The first slice certifies Codex and Claude Code because they exercise the OpenAI Responses and Anthropic Messages dialects. Pi and OpenCode follow. Hermes, Grok Build, Kimi Code, Kilo Code, Cursor CLI and Droid fill out the ten-starter-agent matrix. An agent with no documented compatible custom-model surface remains MCP-only until the vendor exposes one; Connect does not manufacture a hidden proxy configuration.
 
 The release never claims native session control, resume, filesystem mediation or Workspace containment for these attached agents.
 
@@ -711,7 +711,11 @@ Production-live acceptance (`C2-LIVE`):
 
 Artifacts:
 
-- Hermes and OpenClaw adapters;
+- a certified starter-agent matrix for Pi, Hermes, Claude Code, Codex,
+  OpenCode, Grok Build, Kimi Code, Kilo Code, Cursor CLI and Droid;
+- a Cursor CLI adapter using Cursor's documented global MCP surface, with an
+  explicit model-routing capability record rather than an invented custom
+  provider configuration;
 - bounded QuickJS code mode;
 - local approval and deterministic resume;
 - sandboxed MCP App rendering over immutable artifacts; and
@@ -719,16 +723,16 @@ Artifacts:
 
 Production-live acceptance (`C3-LIVE`):
 
-- In a fresh environment, install the accepted C2 artifact, reproduce its live connected state through public UI/actions, then upgrade with the packaged C3 release candidate and attach real supported Hermes and OpenClaw binaries through the same `AgentAccess` lifecycle.
-- In all six native agents, list the same authority-qualified catalogue revision and complete one real model exchange plus one harmless tool invocation. Comparing configuration files or calling the daemon directly does not qualify.
+- In a fresh environment, install the accepted C2 artifact, reproduce its live connected state through public UI/actions, then upgrade with the packaged C3 release candidate and attach every installed supported member of the ten-agent starter matrix through the same `AgentAccess` lifecycle.
+- In every starter agent whose documented provider surface supports Connect's local model endpoint, list the same authority-qualified catalogue revision and complete one real model exchange plus one harmless tool invocation. Cursor CLI is exercised through its documented MCP surface and is not described as model-routed unless a documented Cursor model-provider surface has been verified. Comparing configuration files or calling the daemon directly does not qualify.
 - From one real agent, run one bounded code-mode program that searches and composes three real read operations through ordinary Catalogue invocations.
 - Start one real write from a native agent, observe the approval in Desktop, approve it there and prove resume returns the same invocation without repeating prior reads or the external effect.
 - Open one real MCP App from its content-addressed bundle in the packaged Desktop sandbox and prove its intended interaction works while ambient network, filesystem and daemon credentials remain unavailable.
-- Kill one native agent during work and prove the other five and `connectd` remain healthy. Create real config drift/conflict, run an intentionally failing canary, observe exact rollback, then approve repair and detach.
+- Kill one native agent during work and prove the other attached starter agents and `connectd` remain healthy. Create real config drift/conflict, run an intentionally failing canary, observe exact rollback, then approve repair and detach.
 
-`C3-LIVE` evidence includes six native-agent versions and recordings/transcripts, catalogue digest agreement, child invocation identities, the external write receipt, approval/resume proof, sandbox denial proof and failure-isolation/config-repair outcomes.
+`C3-LIVE` evidence includes the ten starter-agent availability/version matrix, real-agent recordings/transcripts for every supported attachment, catalogue digest agreement, child invocation identities, the external write receipt, approval/resume proof, sandbox denial proof and failure-isolation/config-repair outcomes. Any unavailable binary or upstream capability gap remains explicit rather than being counted as support.
 
-Only after C2 and C3 may the product claim the exact pinned Executor tool-surface parity and all-six-agent support. Unqualified product parity remains blocked by any packaging/deployment gap in the generated capability manifest.
+Only after C2 and C3 may the product claim the exact pinned Executor tool-surface parity and ten-starter-agent support. Unqualified product parity remains blocked by any packaging/deployment gap in the generated capability manifest.
 
 ### C4 — Enclavis authority and Clavis cutover
 
