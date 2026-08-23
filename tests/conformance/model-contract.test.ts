@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
-import { chatToResponses } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
+import { chatToResponses, needsOpenCodeResponsesChat } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {
@@ -8,6 +8,12 @@ describe("the internal model compatibility contract", () => {
     expect(normalizeModelRequest("/v1/responses", { model: "gpt", input: "hello" })).toMatchObject({ dialect: "openai_responses", streaming: false });
     expect(normalizeModelRequest("/v1/messages", { model: "claude", messages: [] })).toMatchObject({ dialect: "anthropic_messages" });
     expect(normalizeModelRequest("/v1/unknown", { model: "gpt" })).toBeUndefined();
+  });
+
+  it("uses the Chat compatibility seam for the desktop's OpenCode Zen provider identity", () => {
+    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/responses", {})).toBe(true);
+    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/messages", {})).toBe(true);
+    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/chat/completions", {})).toBe(false);
   });
 
   it("normalizes SSE framing, heartbeats and terminals before a dialect adapter reads chunks", () => {
@@ -27,6 +33,8 @@ describe("the internal model compatibility contract", () => {
     ].join("\n\n");
     const events = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).filter((event) => event.kind === "data" && event.event === "response.output_item.done");
     expect(events).toHaveLength(2);
+    // SAFETY: the immediately preceding length assertion establishes that
+    // these fixture output items are the two tool calls encoded above.
     expect(events.map((event) => ({ index: event.payload.output_index, call: (event.payload.item as { call_id: string; arguments: string }).call_id, arguments: (event.payload.item as { call_id: string; arguments: string }).arguments }))).toEqual([
       { index: 0, call: "call_glob", arguments: '{"path":"src"}' },
       { index: 1, call: "call_read", arguments: '{"filePath":"README.md"}' },
@@ -52,6 +60,7 @@ describe("the internal model compatibility contract", () => {
     const completed = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).find((event) => event.kind === "terminal" && event.event === "response.completed");
     expect(completed).toBeDefined();
     const done = normalizeSseEvents(chatToResponses(stream, { model: "opencode" })).filter((event) => event.kind === "data" && event.event === "response.output_item.done");
+    // SAFETY: this fixed stream encodes one text message and one function call.
     expect(done.map((event) => ({ index: event.payload.output_index, type: (event.payload.item as { type: string }).type }))).toEqual([{ index: 0, type: "message" }, { index: 1, type: "function_call" }]);
   });
 });

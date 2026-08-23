@@ -11,7 +11,7 @@ import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, par
 export const needsOpenCodeResponsesChat = (provider: string, path: string, request: WireObject): boolean => {
   void request;
   if (path !== "/v1/responses" && path !== "/v1/messages") return false;
-  return provider === "opencode";
+  return provider === "opencode" || provider === "opencode-zen";
 };
 
 const responseContent = (value: WireValue | undefined): string => {
