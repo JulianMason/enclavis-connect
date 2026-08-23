@@ -27,6 +27,7 @@
     "validate:live-proof": "node scripts/validate-live-proof.mjs",
     "live:c0": "node scripts/c0-live.mjs",
     "live:c1": "node scripts/c1-live.mjs",
+    "live:c2": "node scripts/c2-live.mjs",
     "release:macos": "node scripts/release-preview-macos.mjs",
     "release:preview": "node scripts/release-preview-macos.mjs",
     "package:daemon": "pnpm --filter enclavis-connect build && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",
