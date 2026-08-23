@@ -14,7 +14,7 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat } from "./opencode-responses-compat.js";
+import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat } from "./opencode-responses-compat.js";
 import { parseWireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
@@ -748,9 +748,14 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           if (compatibility) {
             const answer = await forward(call, token, stop, undefined, true);
             if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
-            const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
-            response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-            response.end(body);
+            if (asked.stream === true) {
+              const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
+              response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+              response.end(body);
+            } else {
+              const value = path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
+              send(response, answer.status, value);
+            }
             return;
           }
           if (asked.stream === true) {

@@ -418,6 +418,31 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain("event: message_stop");
   });
 
+  it("returns an ordinary Messages object when Claude retries a compatible tool turn without streaming", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-claude-json","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-claude-json","type":"function","function":{"name":"probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" },
+      body: JSON.stringify({ model: "small", max_tokens: 100, messages: [{ role: "user", content: [{ type: "text", text: "call probe" }] }], tools: [{ name: "probe", input_schema: { type: "object", properties: {} } }], tool_choice: { type: "any" } }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(await response.json()).toMatchObject({
+      type: "message",
+      role: "assistant",
+      stop_reason: "tool_use",
+      content: [{ type: "tool_use", id: "call-claude-json", name: "probe", input: {} }],
+    });
+  });
+
   it("adapts a Claude Messages tool turn to a direct OpenAI connection without forwarding Anthropic headers", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

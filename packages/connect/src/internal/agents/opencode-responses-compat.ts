@@ -284,6 +284,63 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   return output + event("message_delta", { delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: usage?.output_tokens ?? 0 } }) + event("message_stop", {});
 };
 
+/** Rebuild one ordinary Anthropic Messages object from the compatible stream. */
+export const chatToMessage = (body: string, asked: WireObject): WireObject => {
+  const events = normalizeSseEvents(chatToMessages(body, asked)).flatMap((event) => {
+    if (event.kind !== "data") return [];
+    // SAFETY: normalizeSseEvents accepted this payload from JSON before it exposed it.
+    const payload = parseWireObject(event.payload as WireInput);
+    return payload === undefined ? [] : [{ event: event.event, payload }];
+  });
+  const started = events.find((event) => event.event === "message_start");
+  if (started === undefined || !isWireObject(started.payload.message)) {
+    const failed = events.find((event) => event.event === "error");
+    return { type: "error", error: isWireObject(failed?.payload.error) ? failed.payload.error : { type: "api_error", message: "the compatible upstream did not complete a message" } };
+  }
+  const base = started.payload.message;
+  const blocks = new Map<number, WireObject>();
+  const partialInputs = new Map<number, string>();
+  let stopReason: WireValue = "end_turn";
+  let usage: WireValue = base.usage ?? { input_tokens: 0, output_tokens: 0 };
+  for (const event of events) {
+    const index = event.payload.index;
+    if (event.event === "content_block_start" && isWireNumber(index) && Number.isInteger(index) && index >= 0 && isWireObject(event.payload.content_block)) blocks.set(index, { ...event.payload.content_block });
+    if (event.event === "content_block_delta" && isWireNumber(index) && Number.isInteger(index) && index >= 0 && isWireObject(event.payload.delta)) {
+      const block = blocks.get(index);
+      if (block === undefined) continue;
+      const delta = event.payload.delta;
+      if (block.type === "text" && isWireText(delta.text)) block.text = `${isWireText(block.text) ? block.text : ""}${delta.text}`;
+      if (block.type === "tool_use" && isWireText(delta.partial_json)) partialInputs.set(index, `${partialInputs.get(index) ?? ""}${delta.partial_json}`);
+    }
+    if (event.event === "message_delta" && isWireObject(event.payload.delta)) {
+      if (event.payload.delta.stop_reason !== undefined) stopReason = event.payload.delta.stop_reason;
+      if (event.payload.usage !== undefined) {
+        const merged: WireObject = {};
+        if (isWireObject(usage)) Object.assign(merged, usage);
+        if (isWireObject(event.payload.usage)) Object.assign(merged, event.payload.usage);
+        usage = merged;
+      }
+    }
+  }
+  const content: WireValue[] = [];
+  for (const [index, block] of [...blocks.entries()].sort(([left], [right]) => left - right)) {
+    if (block.type !== "tool_use") { content.push(block); continue; }
+    const source = partialInputs.get(index) ?? "";
+    let input: WireValue = {};
+    if (source.length > 0) {
+      let parsed: WireObject | undefined;
+      try {
+        // SAFETY: JSON.parse returns a JSON-compatible value and parseWireObject rejects every other shape.
+        parsed = parseWireObject(JSON.parse(source) as WireInput);
+      } catch { return { type: "error", error: { type: "api_error", message: "the compatible upstream returned invalid tool arguments" } }; }
+      if (parsed === undefined) return { type: "error", error: { type: "api_error", message: "the compatible upstream returned non-object tool arguments" } };
+      input = parsed;
+    }
+    content.push({ ...block, input });
+  }
+  return { ...base, content, stop_reason: stopReason, usage };
+};
+
 /** Rebuild a complete Responses SSE turn from the upstream's real chat chunks. */
 export const chatToResponses = (body: string, asked: WireObject): string => {
   const sourceEvents = normalizeSseEvents(body);
@@ -389,4 +446,20 @@ export const chatToResponses = (body: string, asked: WireObject): string => {
   output += event("response.content_part.done", { output_index: 0, item_id: item.id, content_index: 0, part: done.content[0] });
   output += event("response.output_item.done", { output_index: 0, item: done });
   return output + event("response.completed", { response: { ...base, status: "completed", output: [done], tools: asked.tools, tool_choice: asked.tool_choice, ...completedMetadata } });
+};
+
+/** Rebuild one ordinary OpenAI Responses object from the compatible stream. */
+export const chatToResponse = (body: string, asked: WireObject): WireObject => {
+  const generated = chatToResponses(body, asked);
+  for (const block of generated.replace(/\r\n/g, "\n").split("\n\n")) {
+    const lines = block.split("\n");
+    if (!lines.some((line) => line === "event: response.completed" || line === "event: response.failed")) continue;
+    const raw = lines.filter((line) => line.startsWith("data:")).map((line) => line.slice(5).replace(/^ /, "")).join("\n");
+    try {
+      // SAFETY: JSON.parse returns a JSON-compatible value and parseWireObject rejects every other shape.
+      const event = parseWireObject(JSON.parse(raw) as WireInput);
+      if (isWireObject(event?.response)) return event.response;
+    } catch { break; }
+  }
+  return { object: "error", error: { code: "upstream_stream_interrupted", message: "the compatible upstream did not complete a response" } };
 };
