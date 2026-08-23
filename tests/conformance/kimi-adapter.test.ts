@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createKimiAdapter } from "../../packages/connect/src/internal/agents/adapters/kimi.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
-import type { AgentInstallationV1, AgentLaunchEnvironmentRequestV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import type { AgentInstallationV1, AgentLaunchEnvironmentRequestV1, CanaryRequestV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "kimi-for-test", toolUrl: "http://127.0.0.1:43123/mcp", toolKey: "invoke" };
 const installation = (configPath = "/tmp/kimi/mcp.json"): AgentInstallationV1 => ({ agentId: "kimi-code", displayName: "Kimi Code", binaryPath: "/usr/bin/kimi", binaryVersion: "0.34.0", configPath, supported: true });
@@ -43,6 +43,15 @@ describe("Kimi Code adapter", () => {
     expect(fragment).toBeDefined();
     const environment = prepareAgentLaunchEnvironment({ adapter, request: { installation: installation(), source: fragment?.bytes, modelOrigin: surface.modelOrigin, grantToken: "grant" }, inherited: {} });
     expect(environment?.KIMI_MODEL_BASE_URL).toBe(`${surface.modelOrigin}/v1`);
+  });
+
+  it("hands its MCP bearer pass to the real canary child only", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-kimi-adapter-")); roots.push(root);
+    const binary = join(root, "kimi");
+    writeFileSync(binary, '#!/bin/sh\n[ "$ENCLAVIS_CONNECT_TOKEN" = "canary-pass" ] || exit 1\nprintf ok\n'); chmodSync(binary, 0o755);
+    const adapter = createKimiAdapter({ home: root });
+    const request: CanaryRequestV1 = { installation: { ...installation(join(root, "mcp.json")), binaryPath: binary }, surface, grantToken: "canary-pass", budgetMs: 5_000 };
+    await expect(adapter.runCanary(request, "model")).resolves.toMatchObject({ ran: true });
   });
 
   it("detects the current Kimi Code 0.34.x line", async () => {
