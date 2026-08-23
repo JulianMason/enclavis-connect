@@ -1,6 +1,6 @@
 {
   "name": "@enclavis/daemon",
-  "version": "0.1.0-c3.8",
+  "version": "0.1.0-c3.9",
   "private": true,
   "type": "module",
   "scripts": {
