@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
@@ -115,6 +115,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => replaceOwnedFile(installation.configPath, bytes, expected);
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
+    const agentHome = join(directory, "home");
+    mkdirSync(agentHome, { mode: 0o700 });
     try {
       if (!await initializeOpenCodeCanaryProject(directory, request.budgetMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
       return await new Promise((resolve) => {
@@ -129,7 +131,17 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
         const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
           cwd: directory,
           stdio: ["ignore", "pipe", "ignore"],
-          env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCODE_CONFIG: request.installation.configPath, [connectTokenEnvName]: request.grantToken },
+          env: {
+            PATH: process.env.PATH ?? "/usr/bin:/bin",
+            HOME: agentHome,
+            TMPDIR: tmpdir(),
+            XDG_CONFIG_HOME: join(agentHome, ".config"),
+            XDG_DATA_HOME: join(agentHome, ".local", "share"),
+            OPENCODE_TEST_HOME: agentHome,
+            OPENCODE_DISABLE_PROJECT_CONFIG: "true",
+            OPENCODE_CONFIG: request.installation.configPath,
+            [connectTokenEnvName]: request.grantToken,
+          },
         });
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();

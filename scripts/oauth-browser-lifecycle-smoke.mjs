@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -90,9 +90,11 @@ const directSource = exerciseOpenApi30
 if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
 if (exerciseC3RepairRollback && (!exercisePi || directSource !== undefined)) throw new Error("C3_LIVE_REPAIR_ROLLBACK=1 requires C2_LIVE_PI=1 and the disposable OAuth source journey");
 if (exerciseC3FailureIsolation && !(exerciseCodex && exerciseClaude && exerciseOpenCode && exercisePi && exerciseHermes && exerciseOpenClaw)) throw new Error("C3_LIVE_FAILURE_ISOLATION=1 requires all six agents");
-const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT ?? "http://127.0.0.1:11434/v1";
-const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER ?? "ollama";
-const localModelName = process.env.C2_LIVE_MODEL_NAME ?? "qwen2.5:7b-instruct";
+const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
+const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
+const localModelName = process.env.C2_LIVE_MODEL_NAME;
+if (exerciseAgents && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("attached-agent live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+if (exerciseAgents && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
 // The live journey takes an optional path rather than a secret environment
 // value.  This keeps the credential out of process listings, evidence and
 // command transcripts; Desktop carries it once into Connect's credential
@@ -271,6 +273,8 @@ const killPiDuringModelWork = async () => {
 };
 const openCodeHumanCommand = async () => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=opencode", "POST")).body);
+  const agentHome = join(staging, "opencode-human-home");
+  mkdirSync(agentHome, { mode: 0o700 });
   return new Promise((resolve, reject) => {
     let output = ""; let errors = ""; let settled = false;
     const child = spawn("opencode", ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], {
@@ -278,7 +282,7 @@ const openCodeHumanCommand = async () => {
       // Match the attachment canary's minimal environment. In particular,
       // unrelated desktop/plugin variables must not be able to turn a normal
       // `opencode run` into a no-op before it reads Connect's configuration.
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
+      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), XDG_CONFIG_HOME: join(agentHome, ".config"), XDG_DATA_HOME: join(agentHome, ".local", "share"), OPENCODE_TEST_HOME: agentHome, OPENCODE_DISABLE_PROJECT_CONFIG: "true", ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
