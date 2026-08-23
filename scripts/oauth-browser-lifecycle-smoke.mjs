@@ -483,7 +483,9 @@ try {
     const isolated = JSON.parse((await control("/v1/control/status")).body);
     const otherFive = ["codex", "claude-code", "opencode", "hermes", "openclaw"];
     if (isolated.product?.daemon?.status !== "healthy" || !otherFive.every((agentId) => isolated.product?.agentAccess?.agents?.some((agent) => agent.agentId === agentId && agent.attached === true && agent.toolsAttached === true))) throw new Error("terminating Pi made another attached agent or connectd unhealthy");
-    const [openCode, hermes, openClaw] = await Promise.all([openCodeHumanCommand(), hermesHumanCommand(), openClawHumanCommand()]);
+    const openCode = await openCodeHumanCommand();
+    const hermes = await hermesHumanCommand();
+    const openClaw = await openClawHumanCommand();
     const openCodeAnswers = openCode.output.split("\n").flatMap((line) => { try { const event = JSON.parse(line); return event?.type === "text" && typeof event?.part?.text === "string" ? [event.part.text] : []; } catch { return []; } });
     if (!openCodeAnswers.some((answer) => answer.trim() === "42") || hermes.output.trim() !== "42" || !/\b42\b/.test(openClaw.output)) throw new Error("an agent other than Pi could not use Connect after Pi was terminated");
     c3FailureIsolation = { killed_agent: "Pi", termination: killed, connectd_healthy: true, other_attached_agents_healthy: otherFive, post_termination_model_exchanges: ["OpenCode", "Hermes", "OpenClaw"] };

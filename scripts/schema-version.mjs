@@ -6,4 +6,4 @@
  * equals `latestSchemaVersion` in the chain, so the two cannot drift apart in
  * silence.
  */
-export const LATEST_SCHEMA_VERSION = 22;
+export const LATEST_SCHEMA_VERSION = 26;

@@ -26,5 +26,9 @@
     "schema": "AgentSnapshotV1",
     "status": "empty",
     "agents": []
+  },
+  "packages": {
+    "schema": "PackageSnapshotV1",
+    "packages": []
   }
 }
