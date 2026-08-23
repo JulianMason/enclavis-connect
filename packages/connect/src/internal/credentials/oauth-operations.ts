@@ -251,7 +251,12 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         if (!grant.accessToken || grant.accessToken.length > 16_384 || (grant.refreshToken !== undefined && grant.refreshToken.length > 16_384)) throw new Error("OAuth exchange returned invalid grant material");
         await credentials.put({ kind: "oauth_grant", account: row.grantLocator }, JSON.stringify({ ...grant, tokenEndpoint: privateState.tokenEndpoint, clientId: privateState.clientId }));
         mark(row.operationId, "succeeded");
-        await credentials.remove({ kind: "oauth_operation", account: row.operationLocator });
+        // The grant and its terminal success marker are durable now. Failing to
+        // erase the short-lived PKCE record must not turn that completed
+        // exchange into an unknown external effect or delete its usable grant.
+        // Reconciliation retries this idempotent local cleanup on the next
+        // owner pass.
+        try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* reconcile removes the transient record later */ }
         return await status(row.operationId);
       } catch (error) {
         try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* the durable fence remains */ }
@@ -327,10 +332,15 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     status,
 
     reconcile: async () => {
-      const rows = database.prepare("SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code FROM oauth_operations WHERE lifecycle_state IN ('staging', 'pending_callback', 'dispatching')").all() as Record<string, unknown>[];
+      const rows = database.prepare("SELECT operation_id, connection_id, operation_kind, provider, lifecycle_state, operation_locator, grant_locator, state_sha256, request_digest, expires_at, failure_code FROM oauth_operations WHERE lifecycle_state IN ('staging', 'pending_callback', 'dispatching', 'succeeded')").all() as Record<string, unknown>[];
       for (const raw of rows) {
         const row = rawToRow(raw);
-        if (row.lifecycleState === "dispatching") {
+        if (row.lifecycleState === "succeeded") {
+          // A prior success may have been unable to remove only its ephemeral
+          // PKCE record. This is local, idempotent cleanup; never downgrade a
+          // stored grant after the authorization exchange was acknowledged.
+          if (row.operationLocator) try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* retry cleanup on a later owner pass */ }
+        } else if (row.lifecycleState === "dispatching") {
           // No automatic retry after a possibly-dispatched token request.
           if (row.operationLocator) try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); } catch { /* retry cleanup later */ }
           if (row.grantLocator) try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); } catch { /* retry cleanup later */ }

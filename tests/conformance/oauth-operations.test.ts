@@ -120,6 +120,39 @@ describe("durable local OAuth operations", () => {
     }
   });
 
+  it("keeps a durably stored grant when only transient OAuth-operation cleanup fails", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    const remove = credentials.remove;
+    let failTransientCleanup = true;
+    credentials.remove = async (locator) => {
+      if (locator.kind === "oauth_operation" && failTransientCleanup) {
+        failTransientCleanup = false;
+        throw new Error("temporary Keychain cleanup failure");
+      }
+      await remove(locator);
+    };
+    try {
+      const owner = createOAuthOperations({
+        database: database.database,
+        credentials,
+        exchange: async () => ({ accessToken: "stored-access", refreshToken: "stored-refresh", expiresAt: "2030-01-01T00:00:00.000Z" }),
+      });
+      const challenge = await owner.begin({ connectionId: "connection-cleanup", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+
+      await expect(owner.completeByState({ state, code: "owner-code" })).resolves.toMatchObject({ status: "succeeded" });
+      expect([...credentials.held.values()].join(" ")).toContain("stored-access");
+      await owner.reconcile();
+      expect(credentials.removals.filter((locator) => locator.kind === "oauth_operation")).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refreshes an expired grant after restart through one durable refresh fence", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
     const database = openOwnerDatabase(join(directory, "connect.sqlite"));
