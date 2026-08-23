@@ -7,7 +7,7 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { createLocalPackages } from "../../packages/connect/src/packages/local-owner.js";
 import { normalizeSkillDirectory } from "../../packages/connect/src/packages/skill-normalizer.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
-import { packageReceiptDigest } from "../../packages/connect/src/internal/agents/package-projection.js";
+import { isSealedPackageProjectionCommand, packageReceiptDigest, type SealedPackageProjectionCommandV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, isSealedPackageAuthorization, type PackageProjectionEffectV1, type SealedPackageAuthorizationV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
@@ -585,5 +585,36 @@ describe("C2 Package and native projection foundation", () => {
     expect(findPackageRevision(owner.database, installed.packageId, installed.revision)).toBeUndefined();
     expect(listPackageProjectionReceipts(owner.database, installed.installationId)).toEqual([]);
     expect(listPackageProjectionIntents(owner.database, installed.installationId)).toEqual([]);
+  });
+
+  it("updates a Package against the current attachment generation", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-current-attachment-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Current attachment"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const baseAccess = createProjectionOnlyAgentAccess(effect);
+    let attachmentGeneration = 1;
+    const prepared: SealedPackageProjectionCommandV1[] = [];
+    const access: AgentAccess = {
+      ...baseAccess,
+      packageProjectionTargets: async () => [{ attachmentId: "codex", attachmentGeneration, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: attachmentGeneration }] }],
+      // SAFETY: this fixture records only sealed Package commands, then forwards the same runtime union to its proven private-brand dispatcher.
+      prepare: (async (command) => {
+        if (isSealedPackageProjectionCommand(command)) prepared.push(command);
+        // SAFETY: the fixture's dispatcher accepts this overloaded AgentAccess command union at runtime.
+        return baseAccess.prepare(command as never);
+      }) as AgentAccess["prepare"],
+    };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
+    const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///current-attachment" }, label: "Current attachment", license: "MIT", desiredState: "enabled" });
+    if (install.status !== "ready") throw new Error("expected install plan");
+    const installed = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "current-attachment", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (installed.status !== "applied") throw new Error("expected installed Package");
+    attachmentGeneration = 2;
+    writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Current attachment revision two"));
+    const update = await packages.prepare({ kind: "update", packageId: installed.packageId, revision: installed.revision, source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///current-attachment" }, label: "Current attachment v2", license: "MIT" });
+    if (update.status !== "ready") throw new Error("expected update plan");
+    expect(await packages.apply(update.planId, createOwnerConfirmation({ planId: update.planId, planDigest: update.planDigest, decision: "approve", confirmationContext: "current-attachment", confirmedAt: "2026-08-22T12:00:02.000Z" }))).toMatchObject({ status: "applied", revision: 2 });
+    expect(prepared.filter((command) => command.packageRevision === 2 && command.kind === "install_package_fragment").map((command) => command.attachmentGeneration)).toEqual([2]);
   });
 });

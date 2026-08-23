@@ -46,8 +46,82 @@ const requestUnix = async (path, method, value) => {
   return JSON.parse(response.body);
 };
 const waitForSocket = async () => { for (let attempt = 0; attempt < 100; attempt += 1) { try { await requestUnix("/v1/control/status", "GET"); return; } catch { await wait(100); } } throw new Error("connectd did not become ready"); };
-const waitForUi = async (evaluate, predicate, label, attempts = 60) => { for (let attempt = 0; attempt < attempts; attempt += 1) { const value = JSON.parse(await evaluate(`JSON.stringify(${predicate})`)); if (value) return value; await wait(500); } const messages = await evaluate("JSON.stringify({ agent: document.getElementById('agent-message')?.innerText ?? '', package: document.getElementById('package-message')?.innerText ?? '', packagePlanHidden: document.getElementById('package-plan')?.hidden ?? true, recoveryChoicesHidden: document.getElementById('package-recovery-choice-field')?.hidden ?? true })"); throw new Error(`${label} timed out: ${messages}; model_requests=${JSON.stringify(modelRequestMetadata)}`); };
-const modelServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const requestBody = body.length === 0 ? {} : JSON.parse(body); if (request.url?.endsWith("/models")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] })); } else if (request.url?.endsWith("/responses")) { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }], output_text: "ok" })); } else if (request.url?.includes("/chat/completions")) { if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`data: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: { role: "assistant", content: "ok" }, finish_reason: null }], model: "browser-test-model" })}\n\ndata: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: "stop" }], model: "browser-test-model" })}\n\ndata: [DONE]\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }], model: "browser-test-model" })); } } else if (request.url?.endsWith("/messages")) { const message = { id: "browser-proof-anthropic", type: "message", role: "assistant", model: "browser-test-model", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } }; if (requestBody.stream === true) { response.setHeader("content-type", "text/event-stream"); response.end(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message })}\n\nevent: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\nevent: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\nevent: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\nevent: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`); } else { response.setHeader("content-type", "application/json"); response.end(JSON.stringify(message)); } } else { response.statusCode = 404; response.end(JSON.stringify({ error: { message: "not found" } })); } }); });
+const waitForUi = async (evaluate, predicate, label, attempts = 60) => { for (let attempt = 0; attempt < attempts; attempt += 1) { const value = JSON.parse(await evaluate(`JSON.stringify(${predicate})`)); if (value) return value; await wait(500); } const messages = await evaluate("JSON.stringify({ agent: document.getElementById('agent-message')?.innerText ?? '', package: document.getElementById('package-message')?.innerText ?? '', packagePlanHidden: document.getElementById('package-plan')?.hidden ?? true, recoveryChoicesHidden: document.getElementById('package-recovery-choice-field')?.hidden ?? true })"); throw new Error(`${label} timed out: ${messages}; model_requests=${JSON.stringify(modelRequestMetadata)}; upstream_mcp_calls=${JSON.stringify(mcpCalls)}`); };
+const textValues = (value) => {
+  const tag = Object.prototype.toString.call(value);
+  if (tag === "[object String]") return [String(value)];
+  if (tag === "[object Array]") return value.flatMap(textValues);
+  if (tag === "[object Object]") return Object.values(value).flatMap(textValues);
+  return [];
+};
+const toolArguments = (requestBody) => {
+  const prompt = textValues(requestBody).find((text) => text.includes("Use the attached Enclavis Connect MCP tool") || text.includes("Use the Enclavis Connect tool enclavis_connect_invoke"));
+  if (prompt === undefined) return undefined;
+  let decoded = prompt;
+  try {
+    const candidate = JSON.parse(prompt);
+    if (Object.prototype.toString.call(candidate) === "[object String]") decoded = String(candidate);
+  } catch { /* OpenAI chat content may already be a plain string. */ }
+  const start = decoded.indexOf("{", decoded.indexOf("JSON"));
+  const end = decoded.indexOf("}. Do not", start);
+  if (start < 0 || end < start) return undefined;
+  try { return JSON.parse(decoded.slice(start, end + 1)); } catch { return undefined; }
+};
+const modelHasToolResult = (requestBody) => {
+  const serialized = JSON.stringify(requestBody);
+  return serialized.includes('"type":"function_call_output"') || serialized.includes('"role":"tool"');
+};
+const invokeToolName = (requestBody) => requestBody.tools?.map((tool) => tool?.function?.name ?? tool?.name).map((name) => Object.prototype.toString.call(name) === "[object String]" ? String(name) : "").find((name) => name.endsWith("_invoke") && name.includes("enclavis")) ?? "enclavis_connect_invoke";
+const modelServer = createServer((request, response) => {
+  let body = "";
+  request.on("data", (chunk) => { body += chunk; });
+  request.on("end", () => {
+    const requestBody = body.length === 0 ? {} : JSON.parse(body);
+    const arguments_ = toolArguments(requestBody);
+    const shouldCallTool = arguments_ !== undefined && !modelHasToolResult(requestBody);
+    const toolName = invokeToolName(requestBody);
+    if (request.url?.endsWith("/models")) {
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ object: "list", data: [{ id: "browser-test-model", object: "model", owned_by: "test" }] }));
+      return;
+    }
+    if (request.url?.endsWith("/responses")) {
+      const output = shouldCallTool
+        ? [{ type: "function_call", id: "browser-tool-call", call_id: "browser-tool-call", name: toolName, arguments: JSON.stringify(arguments_) }]
+        : [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }];
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ id: "browser-proof-response", object: "response", status: "completed", model: "browser-test-model", output, output_text: shouldCallTool ? "" : "ok" }));
+      return;
+    }
+    if (request.url?.includes("/chat/completions")) {
+      const toolCalls = shouldCallTool ? [{ index: 0, id: "browser-tool-call", type: "function", function: { name: toolName, arguments: JSON.stringify(arguments_) } }] : undefined;
+      if (requestBody.stream === true) {
+        response.setHeader("content-type", "text/event-stream");
+        const first = toolCalls === undefined ? { role: "assistant", content: "ok" } : { role: "assistant", tool_calls: toolCalls };
+        const finishReason = toolCalls === undefined ? "stop" : "tool_calls";
+        response.end(`data: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: first, finish_reason: null }], model: "browser-test-model" })}\n\ndata: ${JSON.stringify({ id: "browser-proof-chat", object: "chat.completion.chunk", choices: [{ index: 0, delta: {}, finish_reason: finishReason }], model: "browser-test-model" })}\n\ndata: [DONE]\n\n`);
+      } else {
+        const message = toolCalls === undefined ? { role: "assistant", content: "ok" } : { role: "assistant", content: null, tool_calls: toolCalls };
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ id: "browser-proof-chat", object: "chat.completion", choices: [{ index: 0, message, finish_reason: toolCalls === undefined ? "stop" : "tool_calls" }], model: "browser-test-model" }));
+      }
+      return;
+    }
+    if (request.url?.endsWith("/messages")) {
+      const message = { id: "browser-proof-anthropic", type: "message", role: "assistant", model: "browser-test-model", content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } };
+      if (requestBody.stream === true) {
+        response.setHeader("content-type", "text/event-stream");
+        response.end(`event: message_start\ndata: ${JSON.stringify({ type: "message_start", message })}\n\nevent: content_block_start\ndata: ${JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } })}\n\nevent: content_block_stop\ndata: ${JSON.stringify({ type: "content_block_stop", index: 0 })}\n\nevent: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } })}\n\nevent: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`);
+      } else {
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify(message));
+      }
+      return;
+    }
+    response.statusCode = 404;
+    response.end(JSON.stringify({ error: { message: "not found" } }));
+  });
+});
 const mcpCalls = [];
 const modelRequestMetadata = [];
 const nativeSkillDiscovery = { codex: false, pi: false, opencode: false };
@@ -68,7 +142,7 @@ modelServer.on("request", (request) => {
     } catch { modelRequestMetadata.push({ path: request.url, top_level_keys: [], content_blocks: ["invalid_json"] }); }
   });
 });
-const mcpServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const value = body.length === 0 ? {} : JSON.parse(body); if (value.method) mcpCalls.push(value.method); response.setHeader("content-type", "application/json"); response.setHeader("mcp-session-id", "browser-proof-session"); if (value.id === undefined) { response.statusCode = 202; response.end(); return; } const result = value.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Browser MCP", version: "1" } } : value.method === "tools/list" ? { tools: [{ name: "ping", title: "Ping", description: "Browser proof", inputSchema: { type: "object", properties: {} } }] } : { content: [{ type: "text", text: "pong" }], isError: false }; response.end(JSON.stringify({ jsonrpc: "2.0", id: value.id, result })); }); });
+const mcpServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const value = body.length === 0 ? {} : JSON.parse(body); if (value.method) mcpCalls.push(value.method); response.setHeader("content-type", "application/json"); response.setHeader("mcp-session-id", "browser-proof-session"); if (value.id === undefined) { response.statusCode = 202; response.end(); return; } const result = value.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Browser MCP", version: "1" } } : value.method === "tools/list" ? { tools: [{ name: "ping", title: "Ping", description: "Browser proof", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] } : { content: [{ type: "text", text: "pong" }], isError: false }; response.end(JSON.stringify({ jsonrpc: "2.0", id: value.id, result })); }); });
  mcpServer.on("connection", (socket) => { mcpSockets.add(socket); socket.once("close", () => mcpSockets.delete(socket)); });
 const postModel = async (port) => { const plan = await requestUnix("/v1/control/connections/prepare", "POST", { kind: "add_model", provider: "opencode", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" }); return requestUnix("/v1/control/connections/apply", "POST", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }); };
 const proof = { schema: "C2BrowserPackageImplementationProofV1", status: "pass", c2_live_claim: false, journey: {} };
@@ -177,22 +251,43 @@ try {
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
   const status = await requestUnix("/v1/control/status", "GET");
   if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
+  const upgradeAgentTools = async (agentId) => {
+    const callStart = mcpCalls.length;
+    await waitForUi(evaluate, `document.querySelector('button[data-agent-id=${agentId}][data-agent-upgrade=true]') !== null`, `${agentId} add tools`);
+    await evaluate(`document.querySelector('button[data-agent-id=${agentId}][data-agent-upgrade=true]').click()`);
+    await waitForUi(evaluate, "document.getElementById('agent-plan').hidden === false", `${agentId} tools plan`);
+    await evaluate("document.getElementById('agent-approve').click()");
+    await waitForUi(evaluate, "document.getElementById('agent-plan').hidden && document.getElementById('agent-message').innerText.includes('connected.')", `${agentId} tools approval`, 180);
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      if (mcpCalls.slice(callStart).includes("tools/call")) return mcpCalls.slice(callStart);
+      await wait(500);
+    }
+    throw new Error(`${agentId} tools approval did not reach the connected MCP operation: ${JSON.stringify(mcpCalls.slice(callStart))}`);
+  };
+  const piToolCanary = await upgradeAgentTools("pi");
+  const openCodeToolCanary = await upgradeAgentTools("opencode");
   writeFileSync(join(skill, "SKILL.md"), "---\nname: skill-enabled\ndescription: Browser Package Skill proof, revision two\n---\n# Browser package proof, revision two\n");
   const packageUpdate = await requestUnix("/v1/control/packages/prepare", "POST", { kind: "update", packageId: "browser.external", revision: 1, source: { kind: "external_descriptor", descriptorPath: descriptor }, label: "Browser External Package v2", license: "MIT" });
   if (packageUpdate.status !== "ready") throw new Error("Package update did not produce a reviewed generation");
   const nativeParents = [...new Set(Object.values(nativeSkillRoots).map((path) => join(path, "..")))];
+  const updatedProjection = () => Object.values(nativeSkillRoots).find((path) => existsSync(join(path, "SKILL.md")) && readFileSync(join(path, "SKILL.md"), "utf8").includes("revision two"));
   let crashedAfterProjection = false;
-  const crashWatchers = nativeParents.map((parent) => watch(parent, (_event, filename) => {
-    if (crashedAfterProjection || !String(filename ?? "").includes("skill-skill-enabled")) return;
+  const crashDaemonAfterProjection = () => {
+    if (crashedAfterProjection || updatedProjection() === undefined) return;
     crashedAfterProjection = true;
     if (daemon.pid !== undefined) process.kill(daemon.pid, "SIGKILL");
-  }));
+  };
+  const crashWatchers = nativeParents.map((parent) => watch(parent, crashDaemonAfterProjection));
+  const crashPoll = setInterval(crashDaemonAfterProjection, 25);
   const daemonExit = new Promise((resolve) => daemon.once("exit", resolve));
-  try { await requestUnix("/v1/control/packages/apply", "POST", { planId: packageUpdate.planId, planDigest: packageUpdate.planDigest, decision: "approve" }); } catch { /* the owned daemon is intentionally killed after its atomic write */ }
+  let packageUpdateResult;
+  try { packageUpdateResult = await requestUnix("/v1/control/packages/apply", "POST", { planId: packageUpdate.planId, planDigest: packageUpdate.planDigest, decision: "approve" }); } catch { /* the owned daemon is intentionally killed after its atomic write */ }
   await Promise.race([daemonExit, wait(5_000)]);
+  clearInterval(crashPoll);
   for (const watcher of crashWatchers) watcher.close();
-  if (!crashedAfterProjection || daemon.exitCode === null && daemon.signalCode === null) throw new Error("Package recovery fixture did not kill connectd after the native projection");
-  const updatedTarget = Object.values(nativeSkillRoots).find((path) => existsSync(join(path, "SKILL.md")) && readFileSync(join(path, "SKILL.md"), "utf8").includes("revision two"));
+  const updatedTarget = updatedProjection();
+  if (packageUpdateResult?.status !== undefined && packageUpdateResult.status !== "applied") throw new Error(`Package update was rejected before native projection: ${JSON.stringify(packageUpdateResult)}`);
+  if (!crashedAfterProjection || daemon.exitCode === null && daemon.signalCode === null) throw new Error(`Package recovery fixture did not kill connectd after the native projection: ${JSON.stringify({ crashedAfterProjection, daemonExitCode: daemon.exitCode, daemonSignalCode: daemon.signalCode, updatedProjection: updatedTarget !== undefined })}`);
   if (updatedTarget === undefined) throw new Error("Package update did not atomically project its revised native Skill before the crash");
   const ownershipMarker = join(updatedTarget, ".enclavis-connect-ownership.json");
   const repairedMarker = readFileSync(ownershipMarker);
@@ -213,7 +308,7 @@ try {
   const recoveredStatus = await requestUnix("/v1/control/status", "GET");
   const recoveredPackage = recoveredStatus.product.packages.packages.find((entry) => entry.packageId === "browser.external");
   if (recoveredPackage?.lifecycleState !== "enabled" || recoveredPackage.revision !== 2) throw new Error(`public Package recovery did not settle the original generation: ${JSON.stringify(recoveredPackage)}`);
-  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false, fresh_process_discovery: nativeSkillDiscovery }, recovery: { daemon_killed_after_atomic_projection: true, foreign_marker_reported: true, repaired_before_public_recover: true, original_generation: 2, settled_state: recoveredPackage.lifecycleState }, package_snapshot: recoveredStatus.product.packages, catalogue_tools: recoveredStatus.product.catalogue.tools.length };
+  proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls, agent_tool_canaries: { pi: piToolCanary, opencode: openCodeToolCanary } }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false, fresh_process_discovery: nativeSkillDiscovery }, recovery: { daemon_killed_after_atomic_projection: true, foreign_marker_reported: true, repaired_before_public_recover: true, original_generation: 2, settled_state: recoveredPackage.lifecycleState }, package_snapshot: recoveredStatus.product.packages, catalogue_tools: recoveredStatus.product.catalogue.tools.length };
   if (evidenceRoot) { mkdirSync(evidenceRoot, { recursive: true }); writeFileSync(join(evidenceRoot, "browser-package-implementation.json"), `${JSON.stringify(proof, null, 2)}\n`); }
   process.stdout.write(`${JSON.stringify(proof)}\n`);
 } finally {

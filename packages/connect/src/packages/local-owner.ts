@@ -265,12 +265,14 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (plan.command.kind === "update" && (priorReceipt === undefined || priorIntent === undefined)) throw new Error("Package update has no durable prior projection");
       if (plan.command.kind === "retarget" && (priorReceipt === undefined || priorIntent === undefined || priorReceipt.attachmentId === plan.command.targetAttachmentId)) throw new Error("Package retarget has no distinct prior projection");
       const skillContribution = manifest.contributions.find((entry) => entry.kind === "skill");
-      const fanoutTargets = plan.command.kind === "install" && skillContribution !== undefined && options.agentAccess.packageProjectionTargets !== undefined
+      const fanoutTargets = (plan.command.kind === "install" || plan.command.kind === "update") && skillContribution !== undefined && options.agentAccess.packageProjectionTargets !== undefined
         ? await options.agentAccess.packageProjectionTargets(manifest, skillContribution.contributionId)
         : [];
-      const primaryTarget = fanoutTargets[0];
+      const currentTargetFor = (receipt: PackageProjectionReceiptV1 | undefined) => receipt === undefined ? undefined : fanoutTargets.find((target) => target.attachmentId === receipt.attachmentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === receipt.attachmentId));
+      const priorTarget = currentTargetFor(priorReceipt);
+      const primaryTarget = plan.command.kind === "update" ? priorTarget : fanoutTargets[0];
       const targetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : priorReceipt?.attachmentId ?? primaryTarget?.attachmentId ?? "pending";
-      const targetAttachmentGeneration = plan.command.kind === "retarget" ? plan.command.targetAttachmentGeneration : priorReceipt?.attachmentGeneration ?? primaryTarget?.attachmentGeneration ?? 0;
+      const targetAttachmentGeneration = plan.command.kind === "retarget" ? plan.command.targetAttachmentGeneration : priorTarget?.attachmentGeneration ?? priorReceipt?.attachmentGeneration ?? primaryTarget?.attachmentGeneration ?? 0;
       const projectionCommand = sealPackageProjectionCommand({
         kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment",
         packageId: manifest.packageId,
@@ -284,7 +286,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         snapshotFiles,
         desiredState,
         canonicalProjectionTarget: plan.command.kind === "retarget" ? undefined : priorIntent?.canonicalTarget,
-        consumerAttachmentGenerations: plan.command.kind === "retarget" ? [{ attachmentId: targetAttachmentId, generation: targetAttachmentGeneration }] : primaryTarget?.consumerAttachmentGenerations ?? priorIntent?.consumerAttachmentGenerations,
+        consumerAttachmentGenerations: plan.command.kind === "retarget" ? [{ attachmentId: targetAttachmentId, generation: targetAttachmentGeneration }] : priorTarget?.consumerAttachmentGenerations ?? primaryTarget?.consumerAttachmentGenerations ?? priorIntent?.consumerAttachmentGenerations,
       });
       const projectionPlan = await options.agentAccess.prepare(projectionCommand);
       if (projectionPlan.status !== "ready" || projectionPlan.receipt === undefined) throw new Error("Package projection preparation was rejected");
@@ -306,12 +308,13 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         for (const receipt of priorReceipts.slice(1)) {
           const intent = priorIntents.find((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId);
           if (intent === undefined) throw new Error("Package update has no durable target intent");
+          const target = currentTargetFor(receipt);
           const extra = await options.agentAccess.prepare(sealPackageProjectionCommand({
             kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: revision,
             installationId, installationGeneration: generation, attachmentId: receipt.attachmentId,
-            attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId,
+            attachmentGeneration: target?.attachmentGeneration ?? receipt.attachmentGeneration, contributionId: receipt.contributionId,
             manifest, snapshotFiles, desiredState: "enabled", canonicalProjectionTarget: intent.canonicalTarget,
-            consumerAttachmentGenerations: intent.consumerAttachmentGenerations,
+            consumerAttachmentGenerations: target?.consumerAttachmentGenerations ?? intent.consumerAttachmentGenerations,
           }));
           if (extra.status !== "ready" || extra.receipt === undefined || extra.intent === undefined) throw new Error("Package update projection preparation was rejected");
           additionalPrepared.push(extra);
