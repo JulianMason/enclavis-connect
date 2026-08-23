@@ -47,4 +47,14 @@ describe("Droid adapter", () => {
     await expect(adapter.detect()).resolves.toMatchObject({ agentId: "droid", binaryPath: binary, binaryVersion: "0.36.0", supported: true });
     expect(existsSync(join(f.root, ".factory", "settings.json"))).toBe(false);
   });
+
+  it("uses the documented FACTORY_HOME override when no explicit home is supplied", async () => {
+    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nprintf 'Droid 0.36.0\\n'\n"); chmodSync(binary, 0o755); const previous = process.env.FACTORY_HOME; process.env.FACTORY_HOME = f.root;
+    try {
+      const adapter = createDroidAdapter({ searchPath: f.root });
+      await expect(adapter.detect()).resolves.toMatchObject({ configPath: f.settings });
+    } finally {
+      if (previous === undefined) delete process.env.FACTORY_HOME; else process.env.FACTORY_HOME = previous;
+    }
+  });
 });

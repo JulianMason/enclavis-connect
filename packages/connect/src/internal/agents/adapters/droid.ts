@@ -69,7 +69,7 @@ const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && m
  */
 export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdapter => {
   const searchPath = options.searchPath ?? process.env.PATH ?? "";
-  const home = options.home ?? join(homedir(), ".factory");
+  const home = options.home ?? process.env.FACTORY_HOME ?? join(homedir(), ".factory");
   const settingsPath = options.settingsPath ?? join(home, "settings.json");
   const mcpPath = options.mcpPath ?? join(home, "mcp.json");
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
@@ -120,7 +120,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
     let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Droid MCP tool named ${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.` : "Reply with the single word ok.";
-    const child = spawn(request.installation.binaryPath, ["exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd: tmpdir(), stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(request.installation.configPath), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+    const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd: tmpdir(), stdio: ["ignore", "ignore", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
     child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
     child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the agent ran and finished" } : { ran: false, detail: `the agent exited with code ${String(code ?? -1)}` }));
