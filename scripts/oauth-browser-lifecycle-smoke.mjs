@@ -51,6 +51,9 @@ const exercisePiApproval = process.env.C3_LIVE_PI_APPROVAL === "1";
 // C3 foundation probe: a real agent creates an immutable MCP App bundle, then
 // the packaged Desktop renders its declared-data interaction in the sandbox.
 const exerciseMcpApp = process.env.C3_LIVE_MCP_APP === "1";
+// A packaged proof isolates every agent configuration it knows about.  Its
+// daemon otherwise keeps the logged-in macOS session: changing `HOME` would
+// also change the Keychain context used for Connect's credential custody.
 const exerciseOpenApi30 = process.env.C2_LIVE_OPENAPI30 === "1";
 const exerciseOpenApi31 = process.env.C2_LIVE_OPENAPI31 === "1";
 const exerciseGraphql = process.env.C2_LIVE_GRAPHQL === "1";
@@ -62,6 +65,14 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 // lifecycle as C2, but does not turn its output into a C3-LIVE claim.
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
 const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
+// These adapters are deliberately exercised through the same visible Desktop
+// attachment transaction. Their adapters own the actual child model and MCP
+// canaries, so a successful attachment is a real agent exchange, not merely a
+// rewritten configuration file.
+const exerciseGrok = process.env.C3_LIVE_GROK === "1";
+const exerciseKimi = process.env.C3_LIVE_KIMI === "1";
+const exerciseKilo = process.env.C3_LIVE_KILO === "1";
+const exerciseDroid = process.env.C3_LIVE_DROID === "1";
 // This is deliberately separate from the successful C3 journeys. It proves
 // the destructive branch with a real Pi binary: the model remains the owner's
 // direct endpoint, while the disposable tool source is unavailable only after
@@ -75,7 +86,7 @@ const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
-const exerciseAgents = exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw;
+const exerciseAgents = exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw || exerciseGrok || exerciseKimi || exerciseKilo || exerciseDroid;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
@@ -107,7 +118,7 @@ const directSource = exerciseOpenApi30
               // source is replaced before the Desktop sees the form.
               ? { protocol: "openapi", evidenceProtocol: "openapi", source: "http://127.0.0.1:1/openapi.json", label: "Desktop approval fixture", expectedToolCount: 2, schema: "PiApprovalBrowserSmokeV1", agentOperationKey: "write" }
           : undefined;
-if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires C2_LIVE_PI=1 or C2_LIVE_OPENCODE=1");
+if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires at least one attached live agent");
 if (exerciseC3RepairRollback && (!exercisePi || directSource !== undefined)) throw new Error("C3_LIVE_REPAIR_ROLLBACK=1 requires C2_LIVE_PI=1 and the disposable OAuth source journey");
 if (exerciseC3FailureIsolation && !(exerciseCodex && exerciseClaude && exerciseOpenCode && exercisePi && exerciseHermes && exerciseOpenClaw)) throw new Error("C3_LIVE_FAILURE_ISOLATION=1 requires all six agents");
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
@@ -216,7 +227,7 @@ const resumeProvider = async () => {
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -517,6 +528,10 @@ try {
     const humanSession = await openClawHumanCommand();
     if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
   }
+  if (exerciseGrok) await attach("grok-build", "Grok Build");
+  if (exerciseKimi) await attach("kimi-code", "Kimi Code");
+  if (exerciseKilo) await attach("kilo-code", "Kilo Code");
+  if (exerciseDroid) await attach("droid", "Droid");
   let c3FailureIsolation;
   if (exerciseC3FailureIsolation) {
     const killed = await killPiDuringModelWork();
@@ -758,6 +773,10 @@ try {
     if (exercisePi) attachedAgents.push("Pi");
     if (exerciseHermes) attachedAgents.push("Hermes");
     if (exerciseOpenClaw) attachedAgents.push("OpenClaw");
+    if (exerciseGrok) attachedAgents.push("Grok Build");
+    if (exerciseKimi) attachedAgents.push("Kimi Code");
+    if (exerciseKilo) attachedAgents.push("Kilo Code");
+    if (exerciseDroid) attachedAgents.push("Droid");
     result.local_model = localModelName;
     result.attached_agents = attachedAgents;
     if (directSource === undefined) result.oauth_tool_invocation = "passed";
