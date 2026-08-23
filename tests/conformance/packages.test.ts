@@ -312,42 +312,42 @@ describe("C2 Package and native projection foundation", () => {
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
   });
 
-  it("claims Pi 0.80.3's global Skills leaf from the attached config parent only", () => {
+  it("claims Pi 0.80.3's compatible global Agent Skills leaf", () => {
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: "/tmp/custom-pi-agent/models.json", supported: true };
-    const leaf = createPiNativeSkillsLeaf(installation);
-    expect(leaf?.discoveryRoot).toBe("/tmp/custom-pi-agent/skills");
+    const leaf = createPiNativeSkillsLeaf(installation, "/tmp/shared-home");
+    expect(leaf?.discoveryRoot).toBe("/tmp/shared-home/.agents/skills");
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/custom-pi-agent/skills/skill-portable/SKILL.md");
-    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" })).toBeUndefined();
-    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" })).toBeUndefined();
-    expect(createPiNativeSkillsLeaf({ ...installation, supported: false })).toBeUndefined();
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/shared-home/.agents/skills/skill-portable/SKILL.md");
+    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" }, "/tmp/shared-home")).toBeUndefined();
+    expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" }, "/tmp/shared-home")).toBeUndefined();
+    expect(createPiNativeSkillsLeaf({ ...installation, supported: false }, "/tmp/shared-home")).toBeUndefined();
   });
 
-  it("claims OpenCode 1.14.50's global Skills leaf under its config home", () => {
+  it("claims OpenCode 1.14.50's compatible global Agent Skills leaf", () => {
     const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: "/tmp/opencode/opencode.jsonc", supported: true };
     const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/opencode");
-    expect(leaf?.discoveryRoot).toBe("/tmp/opencode/skills");
+    expect(leaf?.discoveryRoot).toBe("/tmp/opencode/.agents/skills");
     expect(leaf?.reload).toBe("new_process");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/opencode/skills/skill-portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/opencode/.agents/skills/skill-portable/SKILL.md");
     expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.49" }, "/tmp/opencode")).toBeUndefined();
     expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.51" }, "/tmp/opencode")).toBeUndefined();
   });
 
-  it("projects a Pi Skill under the attached agent directory, without .agents fallback", async () => {
+  it("projects a Pi Skill through the compatible shared Agent Skills root", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-pi-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Portable Pi"));
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: join(root, "pi-agent", "models.json"), supported: true };
-    const leaf = createPiNativeSkillsLeaf(installation);
+    const leaf = createPiNativeSkillsLeaf(installation, root);
     if (leaf === undefined) throw new Error("expected Pi native Skills leaf");
     const effect = createNativeSkillsPackageProjectionEffect({ installation, home: join(root, "wrong-home"), attachmentGeneration: 2, leaf });
     const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///pi", packageId: "portable.pi", license: "MIT" });
     const prepared = await effect.prepare(manifest, "install-pi", 1);
     const applied = await effect.apply(prepared);
     expect(applied.status).toBe("applied");
-    expect(readFileSync(join(root, "pi-agent", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable Pi");
+    expect(readFileSync(join(root, ".agents", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable Pi");
     expect(() => readFileSync(join(root, "wrong-home", "skills", "skill-portable", "SKILL.md"))).toThrow();
-    expect(() => readFileSync(join(root, "pi-agent", ".agents", "skills", "skill-portable", "SKILL.md"))).toThrow();
+    expect(() => readFileSync(join(root, "pi-agent", "skills", "skill-portable", "SKILL.md"))).toThrow();
   });
 
   it("uses the same durable projection effect for Claude Skills", async () => {

@@ -370,6 +370,8 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   readonly installation: AgentInstallationV1;
   readonly home: string;
   readonly attachmentGeneration: number;
+  /** Compatible native consumers can share this one physical projection. */
+  readonly consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[];
   readonly leaf: NativeSkillsLeafV1;
 }): PackageProjectionEffectV1 => {
   const leaf = options.leaf;
@@ -401,7 +403,10 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       if (existingMarker !== undefined && existingMarker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId) throw new Error("Codex native Skill projection target conflicts");
       const preimageState = before.length === 0 ? "absent" : "present" as const;
       const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
-      const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState, desiredDigest: afterDigest, rollbackReference: rollback.reference, rollbackArtifact: rollback, consumerAttachmentGenerations: [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] };
+      const consumers = options.consumerAttachmentGenerations?.length === 0 || options.consumerAttachmentGenerations === undefined
+        ? [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }]
+        : options.consumerAttachmentGenerations;
+      const intent: ProjectionIntentV1 = { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget, preimageDigest: beforeDigest, preimageState, desiredDigest: afterDigest, rollbackReference: rollback.reference, rollbackArtifact: rollback, consumerAttachmentGenerations: consumers };
       const projectedFiles = rollbackArtifact !== undefined ? [...files].sort(comparePaths) : [...files, { path: ownershipMarkerName, bytes: markerBytes(intent), executable: false }].sort(comparePaths);
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };

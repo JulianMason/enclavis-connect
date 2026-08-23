@@ -266,7 +266,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         snapshotFiles,
         desiredState,
         canonicalProjectionTarget: plan.command.kind === "retarget" ? undefined : priorIntent?.canonicalTarget,
-        consumerAttachmentGenerations: plan.command.kind === "retarget" ? [{ attachmentId: targetAttachmentId, generation: targetAttachmentGeneration }] : priorIntent?.consumerAttachmentGenerations,
+        consumerAttachmentGenerations: plan.command.kind === "retarget" ? [{ attachmentId: targetAttachmentId, generation: targetAttachmentGeneration }] : primaryTarget?.consumerAttachmentGenerations ?? priorIntent?.consumerAttachmentGenerations,
       });
       const projectionPlan = await options.agentAccess.prepare(projectionCommand);
       if (projectionPlan.status !== "ready" || projectionPlan.receipt === undefined) throw new Error("Package projection preparation was rejected");
@@ -278,7 +278,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
             kind: "install_package_fragment", packageId: manifest.packageId, packageRevision: revision,
             installationId, installationGeneration: generation, attachmentId: target.attachmentId,
             attachmentGeneration: target.attachmentGeneration, contributionId: skillContribution.contributionId,
-            manifest, snapshotFiles, desiredState: "enabled", consumerAttachmentGenerations: [{ attachmentId: target.attachmentId, generation: target.attachmentGeneration }],
+            manifest, snapshotFiles, desiredState: "enabled", consumerAttachmentGenerations: target.consumerAttachmentGenerations,
           }));
           if (extra.status !== "ready" || extra.receipt === undefined || extra.intent === undefined) throw new Error("Package Skill projection fan-out was rejected");
           additionalPrepared.push(extra);

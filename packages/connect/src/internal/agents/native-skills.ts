@@ -1,4 +1,4 @@
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
 
 /** An exact, independently proved native Skills compatibility leaf. */
@@ -98,17 +98,16 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
 };
 
 /**
- * Pi 0.80.3's global Skills loader reads the `skills` directory below its
- * agent directory. The adapter's `configPath` is the authority for that
- * directory (normally `<agentDir>/models.json`); never infer a second home
- * from `HOME` or fall back to the cross-agent `.agents` convention.
+ * Pi 0.80.3 natively reads the cross-agent `~/.agents/skills` directory. That
+ * documented compatibility path is also native to OpenCode, so the pair can
+ * share one exact managed projection without a second Skill runtime.
  *
  * Pi discovers Skills when a new process is created. This leaf therefore
  * advertises only the exact version exercised by the loader canary.
  */
-export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1): NativeSkillsLeafV1 | undefined => {
+export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "pi" || installation.binaryVersion !== "0.80.3" || !installation.supported) return undefined;
-  const discoveryRoot = join(dirname(installation.configPath), "skills");
+  const discoveryRoot = join(home, ".agents", "skills");
   const safe = (value: string): string => {
     if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
     return value;
@@ -127,14 +126,14 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1): Nat
 };
 
 /**
- * OpenCode 1.14.50's global loader scans `~/.config/opencode/skills/<name>/SKILL.md`.
- * Config is loaded at process start, so a fresh OpenCode process is the reload
- * boundary. The leaf is exact-version until another installed version gets its
- * own discovery canary.
+ * OpenCode 1.14.50 natively scans `~/.agents/skills/<name>/SKILL.md` as a
+ * global compatibility source. Config is loaded at process start, so a fresh
+ * OpenCode process is the reload boundary. The leaf is exact-version until
+ * another installed version gets its own discovery canary.
  */
 export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "opencode" || installation.binaryVersion !== "1.14.50" || !installation.supported) return undefined;
-  const discoveryRoot = join(home, "skills");
+  const discoveryRoot = join(home, ".agents", "skills");
   const safe = (value: string): string => {
     if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
     return value;

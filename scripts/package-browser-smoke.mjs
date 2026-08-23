@@ -137,9 +137,10 @@ try {
   const nativeSkillRoots = {
     codex: join(home, ".codex", "skills", "skill-skill-enabled"),
     claude: join(home, ".claude", "skills", "skill-skill-enabled"),
-    pi: join(home, ".pi", "agent", "skills", "skill-skill-enabled"),
-    opencode: join(home, ".config", "opencode", "skills", "skill-skill-enabled"),
+    pi: join(home, ".agents", "skills", "skill-skill-enabled"),
+    opencode: join(home, ".agents", "skills", "skill-skill-enabled"),
   };
+  if (nativeSkillRoots.pi !== nativeSkillRoots.opencode) throw new Error("Pi and OpenCode did not coalesce onto one compatible native Skill target");
   for (const [agentId, rootPath] of Object.entries(nativeSkillRoots)) {
     if (!existsSync(join(rootPath, "SKILL.md")) || !existsSync(join(rootPath, ".enclavis-connect-ownership.json"))) throw new Error(`${agentId} did not receive the one immutable native Skill projection`);
   }
