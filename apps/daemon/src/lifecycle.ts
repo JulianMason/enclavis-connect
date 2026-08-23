@@ -279,7 +279,10 @@ const removeLaunchAgentRegistration = (): void => {
   for (const entry of readdirSync(directory)) {
     const path = join(directory, entry);
     if (!isConnectOwnedLaunchAgentPath(path)) continue;
-    try { unlinkSync(path); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    try { unlinkSync(path); } catch (error) {
+      const code = error instanceof Error && "code" in error ? error.code : undefined;
+      if (code !== "ENOENT") throw error;
+    }
   }
 };
 
@@ -289,7 +292,8 @@ const removePath = (path: string): void => {
     if (stat.isDirectory() && !stat.isSymbolicLink()) rmdirSync(path);
     else unlinkSync(path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    if (code !== "ENOENT") throw error;
   }
 };
 
