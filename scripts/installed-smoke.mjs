@@ -38,5 +38,8 @@ try {
     if (daemon.exitCode === null) daemon.kill("SIGKILL");
   }
 } finally {
-  rmSync(staging, { recursive: true, force: true });
+  // Agent discovery may finish a short-lived cache write after the daemon has
+  // exited. Keep teardown bounded, but do not turn that harmless race into a
+  // false release-candidate failure.
+  rmSync(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
 }

@@ -1,5 +1,5 @@
-import { newQuickJSWASMModule } from "quickjs-emscripten/variants";
-import quickjsSinglefile from "@jitl/quickjs-singlefile-cjs-release-sync";
+import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
+import quickjsSinglefile = require("@jitl/quickjs-singlefile-cjs-release-sync");
 import type { InvocationContinuationV1 } from "../../contracts/types.js";
 
 /** The only host capabilities a code-mode program can ask the catalogue for. */
@@ -44,7 +44,7 @@ export const runCodeMode = async (run: CodeModeRun, host: CodeModeHost): Promise
   // `import.meta.url`. A packaged Node SEA has no such module URL or sibling
   // file. This pinned single-file variant embeds its WASM bytes, so the same
   // bounded runtime works in development and in the sealed daemon.
-  const QuickJS = await newQuickJSWASMModule(quickjsSinglefile.default);
+  const QuickJS = await newQuickJSWASMModuleFromVariant(quickjsSinglefile.default);
   const runtime = QuickJS.newRuntime();
   runtime.setMemoryLimit(maximumMemoryBytes);
   runtime.setMaxStackSize(maximumStackBytes);
