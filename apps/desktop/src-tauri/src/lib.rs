@@ -516,9 +516,14 @@ fn connect_package_prepare(command: serde_json::Value) -> Result<serde_json::Val
 }
 
 #[tauri::command]
-fn connect_package_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
+fn connect_package_apply(plan_id: String, plan_digest: String, decision: String, recovery_choice: Option<String>) -> Result<serde_json::Value, String> {
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
+    if let Some(choice) = recovery_choice.as_deref() {
+        if choice != "complete_original_generation" && choice != "rollback_original_generation" { return Err("invalid Connect recovery choice".to_string()); }
+    }
+    let mut body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision });
+    if let Some(choice) = recovery_choice { body["recoveryChoice"] = serde_json::Value::String(choice); }
+    let body = body.to_string();
     control_request_within(&control_post_request("/v1/control/packages/apply", &body)?, COMMAND_TIMEOUT)
 }
 

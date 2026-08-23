@@ -53,7 +53,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -462,6 +462,37 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
     expect(nodes.get("#package-message")!.textContent).toContain("absolute local file path");
+  });
+
+  it("carries the owner's explicit same-generation recovery choice through Packages", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "PackagePlanV1", status: "ready", planId: "recover-plan", planDigest: "9".repeat(64), command: { kind: "recover", packageId: "example.package", revision: 2 }, manifest: { label: "Example Package", revision: 2, license: "MIT", rootSha256: "a".repeat(64), contributions: [] }, recoveryChoices: ["complete_original_generation", "rollback_original_generation"] };
+    const recoverable = { packageId: "example.package", revision: 2, label: "Example Package", rootSha256: "a".repeat(64), desiredState: "enabled", lifecycleState: "recovery_required" };
+    const initialStatus = status([]);
+    const initial = { ...initialStatus, product: { ...initialStatus.product, packages: { packages: [recoverable] } } };
+    const invoke = vi.fn((name: string) => {
+      if (name === "connect_status") return Promise.resolve(initial);
+      if (name === "connect_package_prepare") return Promise.resolve(plan);
+      if (name === "connect_package_apply") return Promise.resolve({ schema: "PackageResultV1", status: "applied", planId: "recover-plan", packageId: "example.package", revision: 2, installationId: "installation-1", lifecycleState: "enabled" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    nodes.get("#package-recovery-target")!.value = JSON.stringify({ packageId: "example.package", revision: 2 });
+    nodes.get("#package-recovery-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toEqual({ command: { kind: "recover", packageId: "example.package", revision: 2 } });
+    expect(nodes.get("#package-plan")!.hidden).toBe(false);
+    expect(nodes.get("#package-recovery-choice-field")!.hidden).toBe(false);
+
+    nodes.get("#package-recovery-choice")!.value = "rollback_original_generation";
+    nodes.get("#package-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.find(([name]) => name === "connect_package_apply")?.[1]).toEqual({ planId: "recover-plan", planDigest: "9".repeat(64), decision: "approve", recoveryChoice: "rollback_original_generation" });
+    expect(nodes.get("#package-message")!.textContent).toContain("recovery completed");
   });
 
   it("sends only an installed recipe reference to the separate Connections review", async () => {

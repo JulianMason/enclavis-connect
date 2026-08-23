@@ -144,6 +144,15 @@ export const render = (value) => {
       }
     }
   }
+  const recoverySelect = document.querySelector("#package-recovery-target");
+  if (recoverySelect) {
+    recoverySelect.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "No Package recovery needs attention" }));
+    for (const pkg of value?.product.packages?.packages ?? []) {
+      if (pkg.lifecycleState !== "recovery_required") continue;
+      const target = { packageId: pkg.packageId, revision: pkg.revision };
+      recoverySelect.append(Object.assign(document.createElement("option"), { value: JSON.stringify(target), textContent: `${pkg.label} revision ${pkg.revision} requires recovery` }));
+    }
+  }
   const attached = agents.filter((agent) => agent.attached).length;
   const details = value ? {
     "#transport": `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,

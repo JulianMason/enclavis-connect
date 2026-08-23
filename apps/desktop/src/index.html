@@ -78,6 +78,10 @@
           <label>Desired state<select id="package-state"><option value="enabled">Install &amp; enable</option><option value="disabled">Install disabled</option></select></label>
           <button id="package-review" type="submit" class="primary">Review Package</button>
         </form>
+        <div class="package-recovery">
+          <label>Package recovery<select id="package-recovery-target"><option value="">No Package recovery needs attention</option></select></label>
+          <button id="package-recovery-review" type="button">Review Recovery</button>
+        </div>
         <div class="package-recipe-connection">
           <label>Installed MCP recipe<select id="package-recipe"><option value="">Choose an enabled Package recipe</option></select></label>
           <label>Recipe credential<select id="package-recipe-credential-kind"><option value="none">No credential</option><option value="api_key">API key</option><option value="oauth">OAuth</option></select></label>
@@ -90,6 +94,7 @@
         <div id="package-plan" class="plan" hidden="">
           <p class="plan-title">Packages will make this change.</p>
           <ul id="package-plan-changes"></ul>
+          <label id="package-recovery-choice-field" hidden="">Recovery outcome<select id="package-recovery-choice"></select></label>
           <div class="plan-actions"><button id="package-approve" type="button" class="primary">Approve</button><button id="package-cancel" type="button">Cancel</button></div>
         </div>
         <p id="package-message" class="hint" role="status"></p>
