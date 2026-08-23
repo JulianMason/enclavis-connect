@@ -1,6 +1,6 @@
 {
   "name": "enclavis-connect",
-  "version": "0.1.0-c0.0",
+  "version": "0.1.0-c2.0",
   "description": "Enclavis Connect public contracts, client and CLI",
   "license": "MIT",
   "os": [

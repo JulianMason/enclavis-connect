@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,6 +12,19 @@ afterEach(() => {
 });
 
 describe("preview release source binding", () => {
+  it("keeps the C2 package, Desktop bundle, preview artifact names, and installed runtime on one newer release identity", () => {
+    const root = process.cwd();
+    const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")) as { version: string };
+    const version = json("packages/connect/package.json").version;
+
+    expect(version).toBe("0.1.0-c2.0");
+    for (const path of ["package.json", "apps/daemon/package.json", "apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"]) {
+      expect(json(path).version).toBe(version);
+    }
+    expect(readFileSync(join(root, "scripts/release-preview-macos.mjs"), "utf8")).toContain(`const version = "${version}"`);
+    expect(readFileSync(join(root, "apps/daemon/src/lifecycle.ts"), "utf8")).toContain(`?? "${version}"`);
+  });
+
   it("fails closed on tracked edits and untracked release inputs while allowing proof evidence", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-release-source-"));
     temporaryRepositories.push(directory);
