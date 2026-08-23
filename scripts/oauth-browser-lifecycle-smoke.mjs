@@ -637,7 +637,7 @@ try {
     const deleteTranscript = await piArtifactCommand("enclavis_connect_artifact_delete", `Use exactly one tool now: enclavis_connect_artifact_delete with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the word deleted.`);
     assertPiArtifactTool(deleteTranscript, "enclavis_connect_artifact_delete");
     const rows = rowsForLabel(label);
-    if (rows[0]?.sha256 !== digest(first) || rows[1]?.lifecycle_state !== "tombstoned" || rows[1]?.sha256 !== null || rows[1]?.size !== null) throw new Error("Pi artifact tombstone did not revoke exactly the binary version Pi deleted");
+    if (rows.length !== 3 || rows[0]?.sha256 !== digest(first) || rows[1]?.sha256 !== digest(second) || rows[2]?.lifecycle_state !== "tombstoned" || rows[2]?.prior_artifact_id !== current.artifact_id || rows[2]?.sha256 !== null || rows[2]?.size !== null) throw new Error("Pi artifact tombstone did not append the exact content-free terminal version");
   }
   if (exerciseMcpApp) {
     // Create the data, document and bundle through Pi's ordinary MCP tools;
