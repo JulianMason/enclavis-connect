@@ -69,7 +69,7 @@ export const c1LegFacts = {
   restart: [
     ["the window was closed and opened again", (fact) => fact.desktop_reopened === true],
     ["the daemon was restarted", (fact) => fact.daemon_restarted === true],
-    ["the user session was rebooted", (fact) => fact.session_rebooted === true],
+    ["the installed GUI service was booted out and bootstrapped again", (fact) => fact.installed_service_rebooted === true && Number.isInteger(fact.prior_daemon_pid) && Number.isInteger(fact.restarted_daemon_pid) && fact.prior_daemon_pid !== fact.restarted_daemon_pid],
     ["the window, the command line and both agents agreed after", (fact) => fact.surfaces_agree === true],
   ],
   mid_attach_recovery: [

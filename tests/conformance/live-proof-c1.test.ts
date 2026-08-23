@@ -19,7 +19,7 @@ const facts = {
   agent_attachment: { agents: [{ name: "codex", version: "1", executable_sha256: digest, before_digest: sha("one"), after_digest: sha("two") }, { name: "claude-code", version: "1", executable_sha256: digest, before_digest: sha("three"), after_digest: sha("four") }], shared_transition: true },
   native_exchange: { agents: [{ name: "codex", version: "1", executable_sha256: digest, model_reply: "one", tool_witness: "one" }, { name: "claude-code", version: "1", executable_sha256: digest, model_reply: "two", tool_witness: "two" }] },
   second_source: { upstream: "second-mcp", agents: [{ name: "codex", version: "1", executable_sha256: digest, saw_new_tool: true, model_reply: "three", tool_witness: "three", digest_before: digest, digest_after: digest }, { name: "claude-code", version: "1", executable_sha256: digest, saw_new_tool: true, model_reply: "four", tool_witness: "four", digest_before: digest, digest_after: digest }] },
-  restart: { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true },
+  restart: { desktop_reopened: true, daemon_restarted: true, installed_service_rebooted: true, prior_daemon_pid: 1001, restarted_daemon_pid: 1002, surfaces_agree: true },
   mid_attach_recovery: { killed_after_fragment: true, killed_before_canaries: true, outcome: "activated", generation_before: "one", generation_after: "one", other_agent_digest_before: digest, other_agent_digest_after: digest },
   detach: { surface: "desktop", detached_agent: "codex", other_agent: "claude-code", settings_restored: true, restored_config_digest: sha("one"), grant_revoked: true, other_agent_digest_before: sha("four"), other_agent_digest_after: sha("four") },
 };

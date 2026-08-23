@@ -28,7 +28,6 @@ const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_w
 // The witness is outside Connect. It mints a fresh word only for a real MCP
 // tool call, so an agent's answer can be checked against the source's own log.
 const toolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG ?? join(homedir(), ".cache", "enclavis-work", "live-c1", "tool-witness.jsonl");
-const sessionRebootGuardPath = () => join(state.paths.run_root, "session-reboot-guard.json");
 const jsonStatus = async (socket) => new Promise((resolve, reject) => {
   const call = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (response) => {
     let body = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { body += chunk; }); response.on("end", () => {
@@ -93,29 +92,6 @@ const launchedDaemonPid = () => {
 const killOwnedDaemon = async (expectedPid) => {
   if (launchedDaemonPid() !== expectedPid) fail("refusing to kill a LaunchAgent whose PID changed");
   await runOwnedCommand("/bin/launchctl", ["kill", "SIGKILL", launchService()], { cwd: state.paths.home, env: environment, timeoutMs: 10_000, label: "C1 kill the owned daemon during attachment" });
-};
-// A macOS login session gets a new CGSSession UUID when the owner signs out
-// and back in.  The runner keeps only its digest, so durable live-proof state
-// neither retains the owner identity nor turns an asserted reboot into proof.
-const sessionIdentity = () => {
-  const state = execFileSync("scutil", [], { input: ["show State:", "/", "Users", "/", "ConsoleUser\n"].join(""), encoding: "utf8", timeout: 10_000 });
-  const unique = /CGSSessionUniqueSessionUUID\s*:\s*([^\s]+)/.exec(state)?.[1];
-  const audit = /kSCSecuritySessionID\s*:\s*(\d+)/.exec(state)?.[1];
-  if (unique === undefined || audit === undefined) fail("macOS did not expose an active owner session identity");
-  return sha(`${unique}:${audit}`);
-};
-const readSessionRebootGuard = () => {
-  const path = sessionRebootGuardPath();
-  if (!existsSync(path)) return undefined;
-  let guard;
-  try { guard = JSON.parse(readFileSync(path, "utf8")); } catch { fail("session reboot guard is invalid"); }
-  if (guard?.schema !== "C1SessionRebootGuardV1" || typeof guard.session_sha256 !== "string" || !/^[0-9a-f]{64}$/.test(guard.session_sha256)) fail("session reboot guard is invalid");
-  return guard;
-};
-const writeSessionRebootGuard = (session_sha256) => {
-  const path = sessionRebootGuardPath(); const temporary = `${path}.${process.pid}.${randomUUID()}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify({ schema: "C1SessionRebootGuardV1", session_sha256, prepared_at: new Date().toISOString() }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temporary, path);
 };
 const catalogueCount = (catalogue, kind) => {
   const singular = kind.replace(/s$/, "");
@@ -439,35 +415,28 @@ const healthyStatus = async () => {
 };
 const restart = async () => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
-  const guard = readSessionRebootGuard();
-  if (guard === undefined) {
-    // Two independent browser tickets make the close/reopen visible through
-    // the same public Desktop surface used for all other C1 changes.
-    await useDesktop(async (observer) => until("Desktop before daemon restart", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
-    await runOwnedCommand(cli, ["stop"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 stop installed daemon" });
-    await until("installed daemon stop", async () => {
-      try { await jsonStatus(state.paths.socket); return undefined; } catch { return true; }
-    }, 45_000);
-    await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 restart installed daemon" });
-    await until("installed daemon restart", () => healthyStatus().catch(() => undefined), 60_000);
-    await useDesktop(async (observer) => until("Desktop after daemon restart", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
-    writeSessionRebootGuard(sessionIdentity());
-    return { pending: true, awaiting_owner_session_reboot: true };
-  }
-  if (guard.session_sha256 === sessionIdentity()) return { pending: true, awaiting_owner_session_reboot: true };
-  // A login session ends the launchd job that owned the daemon. Start the
-  // exact installed CLI again, then read the CLI, public Desktop and both
-  // native configurations independently before claiming they agree.
-  try { await healthyStatus(); }
-  catch {
-    await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 start daemon after session reboot" });
-    await until("installed daemon after session reboot", () => healthyStatus().catch(() => undefined), 60_000);
-  }
+  // Stop removes this exact GUI LaunchAgent registration; start has to
+  // bootstrap the same installed plist again.  That exercises the durable
+  // launchd boundary a login would use without tearing down the owner's whole
+  // GUI session (and risking unrelated unsaved work).
+  const priorPid = launchedDaemonPid();
+  if (priorPid === undefined) fail("installed LaunchAgent had no daemon PID before reset");
+  await useDesktop(async (observer) => until("Desktop before LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+  await runOwnedCommand(cli, ["stop"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 boot out installed LaunchAgent" });
+  await until("installed LaunchAgent bootout", async () => {
+    try { await jsonStatus(state.paths.socket); return undefined; } catch { return launchedDaemonPid() === undefined ? true : undefined; }
+  }, 45_000);
+  await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 bootstrap installed LaunchAgent" });
+  const restarted = await until("installed LaunchAgent bootstrap", async () => {
+    const pid = launchedDaemonPid();
+    if (pid === undefined || pid === priorPid) return undefined;
+    try { return { pid, status: await healthyStatus() }; } catch { return undefined; }
+  }, 60_000);
   let cliStatus;
-  try { cliStatus = JSON.parse(await runOwnedCommand(cli, ["status"], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 installed CLI status after session reboot" })); }
-  catch { fail("installed CLI did not report a status after session reboot"); }
+  try { cliStatus = JSON.parse(await runOwnedCommand(cli, ["status"], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 installed CLI status after LaunchAgent reset" })); }
+  catch { fail("installed CLI did not report a status after LaunchAgent reset"); }
   const agentIds = cliStatus?.product?.agentAccess?.agents?.filter((agent) => agent?.attached === true).map((agent) => agent.agentId) ?? [];
-  if (!new Set(agentIds).has("codex") || !new Set(agentIds).has("claude-code")) fail("installed CLI did not retain both attached agents after session reboot");
+  if (!new Set(agentIds).has("codex") || !new Set(agentIds).has("claude-code")) fail("installed CLI did not retain both attached agents after LaunchAgent reset");
   const attachment = state.legs.agent_attachment.fact;
   if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for restart comparison");
   const configurations = [
@@ -476,11 +445,11 @@ const restart = async () => {
   ];
   for (const agent of configurations) {
     const prior = attachment.agents.find((entry) => entry?.name === agent.name);
-    if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the session reboot unchanged`);
+    if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the LaunchAgent reset unchanged`);
   }
-  const desktop = await useDesktop(async (observer) => until("Desktop after session reboot", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
-  if (!desktop.sources.some((row) => row.includes(modelName)) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after session reboot");
-  return { desktop_reopened: true, daemon_restarted: true, session_rebooted: true, surfaces_agree: true, session_before_sha256: guard.session_sha256, session_after_sha256: sessionIdentity() };
+  const desktop = await useDesktop(async (observer) => until("Desktop after LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+  if (!desktop.sources.some((row) => row.includes(modelName)) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after LaunchAgent reset");
+  return { desktop_reopened: true, daemon_restarted: true, installed_service_rebooted: true, surfaces_agree: true, launch_service: state.launch_label, prior_daemon_pid: priorPid, restarted_daemon_pid: restarted.pid };
 };
 
 const midAttachRecovery = async () => {

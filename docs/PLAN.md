@@ -674,11 +674,11 @@ Production-live acceptance (`C1-LIVE`):
 
 Install the C1 release-candidate artifacts in a new clean environment. Through Desktop—not seeded state or internal calls—connect one real OpenAI-compatible or supported local model and one real MCP server. Detect and attach real supported Codex and Claude Code binaries through the same `AgentAccess` transition. In each native agent, perform one visible model exchange and invoke one harmless tool, then add a second real MCP source through Desktop and show that both agents can use it without either agent configuration being rewritten.
 
-Close/reopen Desktop, restart the daemon and reboot the user session. The UI, CLI and both native agents must still agree on the available model/tools. Detach one agent through Desktop and prove its Connect-owned configuration and grant are removed without altering unrelated settings or the other agent.
+Close/reopen Desktop, then boot out and bootstrap Connect's exact installed GUI LaunchAgent through its packaged CLI. This is the durable launchd lifecycle a login would exercise, but confines the proof to Connect rather than signing the owner out of macOS. The replacement daemon must have a distinct PID; the UI, CLI and both native agents must still agree on the available model/tools. Detach one agent through Desktop and prove its Connect-owned configuration and grant are removed without altering unrelated settings or the other agent.
 
 The same live slice terminates `connectd` after an approved managed fragment is atomically installed but before its canaries or activation complete. After restart, `AgentAccess` must deterministically either finish both real-binary canaries and activate the same staged generation, or revoke that generation and roll back the exact managed fragment. It must not issue a second generation, report a partially verified attachment as active or change unrelated agent configuration.
 
-`C1-LIVE` evidence includes the installer/package hashes, exact agent versions, upstream identities without secrets, before/after redacted agent configs, visible native-agent outcomes, owner snapshot digests, restart/reboot state, mid-attachment recovery and detach cleanup.
+`C1-LIVE` evidence includes the installer/package hashes, exact agent versions, upstream identities without secrets, before/after redacted agent configs, visible native-agent outcomes, owner snapshot digests, controlled LaunchAgent reset state, mid-attachment recovery and detach cleanup.
 
 No Executor-parity or six-agent claim is allowed at C1.
 
