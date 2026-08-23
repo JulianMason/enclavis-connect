@@ -625,6 +625,7 @@ try {
       const rows = rowsForLabel(label);
       return rows.length === 1 && rows[0].version === 1 && rows[0].lifecycle_state === "available" && rows[0].sha256 === digest(first) ? rows[0] : undefined;
     }, "Pi did not create a durable artifact");
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created an immutable binary artifact through Connect", stdout: { action: "create", artifact_id: created.artifact_id, sha256: created.sha256, version: created.version } });
     const updateTranscript = await piArtifactCommand("enclavis_connect_artifact_update", `Use exactly one tool now: enclavis_connect_artifact_update with artifactId ${JSON.stringify(created.artifact_id)}, contentBase64 ${JSON.stringify(second.toString("base64"))}, mediaType application/octet-stream, and label ${JSON.stringify(label)}. Do not use another tool. After it succeeds, reply only with its artifact ID.`);
     assertPiArtifactTool(updateTranscript, "enclavis_connect_artifact_update");
     const versions = await eventually(() => {
@@ -632,6 +633,7 @@ try {
       return rows.length === 2 && rows[0].artifact_id === created.artifact_id && rows[0].version === 1 && rows[0].sha256 === digest(first) && rows[1].version === 2 && rows[1].sha256 === digest(second) && rows[1].prior_artifact_id === created.artifact_id && rows[0].lineage_id === rows[1].lineage_id ? rows : undefined;
     }, "Pi did not create the next immutable artifact version");
     const current = versions[1];
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created the next immutable binary artifact version through Connect", stdout: { action: "update", artifact_id: current.artifact_id, prior_artifact_id: current.prior_artifact_id, sha256: current.sha256, version: current.version } });
     await restartDaemon("Pi artifacts did not survive the packaged daemon restart");
     // The old localhost page belonged to the pre-restart endpoint.  A human
     // reopening Connect receives a fresh one-time ticket, so make the proof do
@@ -642,10 +644,12 @@ try {
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     assertPiArtifactTool(showTranscript, "enclavis_connect_artifact_show");
     if (!showTranscript.includes(current.artifact_id) || !showTranscript.includes(current.sha256)) throw new Error("Pi did not receive the restarted binary artifact identity and digest");
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi replayed the exact immutable artifact bytes after a packaged daemon restart", stdout: { action: "show", artifact_id: current.artifact_id, sha256: current.sha256, daemon_restarted: true } });
     const deleteTranscript = await piArtifactCommand("enclavis_connect_artifact_delete", `Use exactly one tool now: enclavis_connect_artifact_delete with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the word deleted.`);
     assertPiArtifactTool(deleteTranscript, "enclavis_connect_artifact_delete");
     const rows = rowsForLabel(label);
     if (rows.length !== 3 || rows[0]?.sha256 !== digest(first) || rows[1]?.sha256 !== digest(second) || rows[2]?.lifecycle_state !== "tombstoned" || rows[2]?.prior_artifact_id !== current.artifact_id || rows[2]?.sha256 !== null || rows[2]?.size !== null) throw new Error("Pi artifact tombstone did not append the exact content-free terminal version");
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi tombstoned the immutable artifact through Connect", stdout: { action: "delete", artifact_id: current.artifact_id, lifecycle_state: rows[2].lifecycle_state, tombstone_version: rows[2].version } });
   }
   if (exerciseMcpApp) {
     // Create the data, document and bundle through Pi's ordinary MCP tools;
