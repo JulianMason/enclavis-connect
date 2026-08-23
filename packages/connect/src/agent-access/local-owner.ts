@@ -886,7 +886,7 @@ export const createLocalAgentAccess = ({
             // nothing that ran for this proof keeps any authority.
             const prove = async (kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
               const grant = grants.issue(plan.command.agentId);
-              try { return await proves(adapter, { installation, surface, grantToken: grant.token, budgetMs: canaryBudgetMs }, kind, operationKey); }
+              try { return await proves(adapter, { installation, surface, grantToken: grant.token, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
               finally { witness.forget(grant.token); grants.revoke(grant.token); }
             };
             model = await prove("model", surface.modelKey);

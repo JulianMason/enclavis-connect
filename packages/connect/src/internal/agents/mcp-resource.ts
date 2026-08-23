@@ -146,8 +146,18 @@ const catalogueTools = [
 
 const asAddress = (value: unknown): ResourceAddressV1 | undefined => {
   const address = asRecord(value);
-  if (address === undefined || address.schema !== "ResourceAddressV1" || !["local", "enclavis"].includes(String(address.authorityId)) || typeof address.connectionId !== "string" || !Number.isSafeInteger(address.connectionGeneration) || !["model", "tool"].includes(String(address.resourceKind)) || typeof address.operationKey !== "string") return undefined;
-  return address as unknown as ResourceAddressV1;
+  if (address === undefined || address.schema !== "ResourceAddressV1" || (address.authorityId !== "local" && address.authorityId !== "enclavis") || typeof address.connectionId !== "string" || typeof address.connectionGeneration !== "number" || !Number.isSafeInteger(address.connectionGeneration) || (address.resourceKind !== "model" && address.resourceKind !== "tool") || typeof address.operationKey !== "string") return undefined;
+  // An address is a closed capability.  Keep only the fields that name it:
+  // otherwise a client-added display field can change a durable ledger row
+  // even though it cannot change what Connect will call.
+  return {
+    schema: "ResourceAddressV1",
+    authorityId: address.authorityId,
+    resourceKind: address.resourceKind,
+    connectionId: address.connectionId,
+    connectionGeneration: address.connectionGeneration,
+    operationKey: address.operationKey,
+  };
 };
 
 const asRevision = (value: unknown): number | undefined => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined;

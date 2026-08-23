@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dump, load } from "js-yaml";
-import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -124,7 +124,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     let stdout = "";
     const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
-      ? `Use the attached Enclavis Connect MCP tool to invoke the operation with exactly these JSON arguments: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not merely describe the call. Reply with the single word ok after it returns.`
+      ? `Use the attached Enclavis Connect MCP tool to invoke the operation with exactly these JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`
       : "Reply with the single word ok.";
     const toolsets = kind === "tool" ? ownName : "hermes-cli";
     const child = spawn(request.installation.binaryPath, ["-z", prompt, "--provider", ownName, "--model", request.surface.modelKey, "--toolsets", toolsets], {

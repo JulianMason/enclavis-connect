@@ -96,8 +96,35 @@ export interface CanaryRequestV1 {
   readonly surface: ConnectSurfaceV1;
   /** The pass the agent must use. It is placed in the child's environment, never in a file. */
   readonly grantToken: string;
+  /** A fresh, bounded idempotency key for the one tool effect this canary proves. */
+  readonly toolCanaryRequestId?: string;
   readonly budgetMs: number;
 }
+
+export interface CanaryToolArgumentsV1 {
+  readonly clientRequestId?: string;
+  readonly address: ResourceAddressV1;
+  readonly catalogueRevision: number;
+  readonly input: ToolInvocationInputV1;
+}
+
+/**
+ * The exact stable-tool arguments a canary asks an agent to send.
+ *
+ * A JSON-RPC message id is only unique within an MCP session.  It must never
+ * become the durable identity of a canary that may run in another process, so
+ * the transition gives every tool canary its own opaque request id instead.
+ */
+export const toolCanaryArguments = (request: CanaryRequestV1): CanaryToolArgumentsV1 | undefined => {
+  const invocation = request.surface.toolInvocation;
+  if (invocation === undefined) return undefined;
+  const arguments_: Omit<CanaryToolArgumentsV1, "clientRequestId"> = {
+    address: invocation.address,
+    catalogueRevision: invocation.catalogueRevision,
+    input: invocation.input ?? {},
+  };
+  return request.toolCanaryRequestId === undefined ? arguments_ : { ...arguments_, clientRequestId: request.toolCanaryRequestId };
+};
 
 /**
  * What the adapter saw when it ran the binary.

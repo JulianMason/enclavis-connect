@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { selectCanaryTool } from "../../packages/connect/src/agent-access/canary-tool.js";
+import { toolCanaryArguments } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 describe("agent tool canary selection", () => {
   it("prefers an adapter-declared safe input over an empty but unactionable operation", () => {
@@ -24,5 +25,21 @@ describe("agent tool canary selection", () => {
       { operationKey: "rate-limit/get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey: "rate-limit/get", method: "GET", path: "/rate_limit", server: "https://api.github.com" }) },
     ]);
     expect(selected).toMatchObject({ tool: { operationKey: "rate-limit/get" }, input: {}, retrySafe: true });
+  });
+
+  it("gives each real tool canary the transition's explicit replay key", () => {
+    expect(toolCanaryArguments({
+      installation: { agentId: "test", displayName: "Test", binaryPath: "/bin/test", binaryVersion: "1", configPath: "/tmp/test", supported: true },
+      surface: {
+        modelOrigin: "http://127.0.0.1:43121", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "test-model",
+        toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "source", connectionGeneration: 1, operationKey: "read" }, catalogueRevision: 4, input: { page: 1 } },
+      },
+      grantToken: "not-a-real-token", toolCanaryRequestId: "canary-unique", budgetMs: 1_000,
+    })).toEqual({
+      clientRequestId: "canary-unique",
+      address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "source", connectionGeneration: 1, operationKey: "read" },
+      catalogueRevision: 4,
+      input: { page: 1 },
+    });
   });
 });

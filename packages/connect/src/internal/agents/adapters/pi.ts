@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -106,7 +106,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
-          ? `Use the Enclavis Connect tool enclavis_connect_invoke now with exactly this JSON: ${JSON.stringify({ address: request.surface.toolInvocation.address, catalogueRevision: request.surface.toolInvocation.catalogueRevision, input: request.surface.toolInvocation.input ?? {} })}. Do not describe the call. Reply with the single word ok after it returns.`
+          ? `Use the Enclavis Connect tool enclavis_connect_invoke now with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not describe the call. Reply with the single word ok after it returns.`
           : "Reply with the single word ok.";
         // A canary should establish only the route it claims.  Pi's ordinary
         // coding tools and session store make a small local model choose or

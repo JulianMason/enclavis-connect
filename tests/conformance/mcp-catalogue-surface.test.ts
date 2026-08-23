@@ -67,6 +67,18 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(completed).toHaveBeenCalledTimes(2);
   });
 
+  it("normalizes a qualified address before it reaches the durable catalogue owner", async () => {
+    const owner = catalogue();
+    const clientAddress = { displayName: "Echo for a human", ...address };
+    await answerMcpMessage(owner, new Map(), "attachment-1", call(6, "invoke", {
+      clientRequestId: "agent-request-normalized",
+      address: clientAddress,
+      catalogueRevision: 9,
+      input: {},
+    }));
+    expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ address }), undefined);
+  });
+
   it("returns an authenticated local resource link for a durable artifact", async () => {
     const owner = catalogue();
     (owner.invoke as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ schema: "InvocationResultV1", status: "completed", invocationId: "invoke-artifact", output: { kind: "artifact", artifactId: "4a63b0e0-0a83-4fc7-9f51-4a2de5c5ad0e", sha256: "b".repeat(64), mediaType: "application/octet-stream", size: 524288 } });
