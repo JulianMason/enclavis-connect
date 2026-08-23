@@ -25,6 +25,19 @@ const toolResult = (answer: Awaited<ReturnType<typeof answerMcpMessage>>): Recor
 };
 
 describe("the fixed Connect MCP catalogue surface", () => {
+  it("uses direct-provider-safe top-level schemas for every published tool", async () => {
+    const listed = await answerMcpMessage(catalogue(), new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    const advertised = JSON.stringify(listed.value);
+
+    expect(advertised).toContain("artifact_create");
+    expect(advertised).toContain("artifact_update");
+    expect(advertised).not.toContain('"anyOf"');
+    expect(advertised).not.toContain('"oneOf"');
+    expect(advertised).not.toContain('"allOf"');
+    expect(advertised).not.toContain('"const"');
+    expect(advertised).not.toContain('"not"');
+  });
+
   it("lists its stable catalogue and artifact tools, then resolves one qualified operation through them", async () => {
     const owner = catalogue();
     const completed = vi.fn();
