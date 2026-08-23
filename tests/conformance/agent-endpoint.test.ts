@@ -391,6 +391,26 @@ describe("the endpoint an agent talks to", () => {
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
+  it("does not count an incomplete compatible tool call as a model answer", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-malformed","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_missing_name","function":{"arguments":"{}"}}]}}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "opencode");
+    const grant = connect.grants.issue();
+    connect.witness.watch(grant.token);
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, input: "call probe" }),
+    });
+
+    expect(await response.text()).toContain("event: response.failed");
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
+  });
+
   it("adapts a Claude Messages tool turn to an OpenAI-compatible OpenCode model", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });

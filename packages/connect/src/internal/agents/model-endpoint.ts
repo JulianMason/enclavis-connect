@@ -747,13 +747,18 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         try {
           if (compatibility) {
             const answer = await forward(call, token, stop, undefined, true);
-            if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
             if (asked.stream === true) {
               const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
+              // A valid upstream status is not enough: conversion can reject
+              // a malformed stream. The attachment witness records only a
+              // complete answer the agent actually received.
+              const convertedRefusal = bodyRefuses(body) || (path !== "/v1/messages" && body.includes("event: response.failed\n"));
+              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) witness?.saw(token, "model", model);
               response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
               response.end(body);
             } else {
               const value = path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
+              if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) witness?.saw(token, "model", model);
               send(response, answer.status, value);
             }
             return;

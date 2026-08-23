@@ -249,7 +249,7 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   // Chat's tool-call index is scoped to a choice and may begin at a non-zero
   // value.  It is an identity for assembling fragments, never the outbound
   // Anthropic content-block index.
-  const calls = new Map<string, { choiceIndex: number; callIndex: number; id: string; name: string; arguments: string }>();
+  const calls = new Map<string, { choiceIndex: number; callIndex: number; id?: string; name: string; arguments: string }>();
   let stop = "end_turn";
   for (const chunk of chunks) for (const choice of isWireArray(chunk.choices) ? chunk.choices : []) {
     if (!isWireObject(choice)) continue;
@@ -265,7 +265,10 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
       const callIndex = isWireNumber(call.index) && Number.isInteger(call.index) && call.index >= 0 ? call.index : 0;
       const key = `${choiceIndex}:${callIndex}`;
       const functionValue = isWireObject(call.function) ? call.function : undefined;
-      const current = calls.get(key) ?? { choiceIndex, callIndex, id: isWireText(call.id) ? call.id : `toolu_${randomBytes(8).toString("hex")}`, name: isWireText(functionValue?.name) ? functionValue.name : "", arguments: "" };
+      // A later fragment may carry the id or name, so assemble first. But a
+      // completed tool call missing either is malformed—not an invitation to
+      // mint an identity which an agent could then execute.
+      const current = calls.get(key) ?? { choiceIndex, callIndex, name: "", arguments: "" };
       if (isWireText(call.id)) current.id = call.id;
       if (isWireText(functionValue?.name)) current.name = functionValue.name;
       if (isWireText(functionValue?.arguments)) current.arguments += functionValue.arguments;
@@ -276,6 +279,7 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   const upstreamError = events.find(isUpstreamError);
   const terminal = events.some((source) => source.kind === "terminal");
   if (upstreamError !== undefined || !terminal) return event("error", { error: { type: "api_error", message: upstreamError === undefined ? "the upstream stream ended before its terminal event" : "the upstream returned an error event" } });
+  if ([...calls.values()].some((call) => !isWireText(call.id) || call.name.length === 0)) return event("error", { error: { type: "api_error", message: "the compatible upstream returned an incomplete tool call" } });
   const usage = responseUsage(chunks);
   let output = event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage?.input_tokens ?? 0, output_tokens: 0 } } });
   let index = 0;
@@ -395,7 +399,11 @@ export const chatToResponses = (body: string, asked: WireObject): string => {
       }
     }
   }
-  const completeCalls = [...calls.values()].filter((call) => call.id !== undefined).sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex);
+  if ([...calls.values()].some((call) => call.id === undefined || call.name.length === 0)) {
+    const error = { code: "invalid_tool_call", message: "the compatible upstream returned an incomplete tool call" };
+    return output + event("response.failed", { response: { ...base, status: "failed", error } });
+  }
+  const completeCalls = [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex);
   if (completeCalls.length > 0) {
     const declarations = responseToolDeclarations(asked);
     const completed: WireValue[] = [];

@@ -54,6 +54,17 @@ describe("the internal model compatibility contract", () => {
     }
   });
 
+  it("fails closed instead of fabricating an incomplete streamed tool call", () => {
+    const stream = [
+      'data: {"id":"malformed-tool","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_missing_name","function":{"arguments":"{}"}}]}}]}',
+      "data: [DONE]",
+      "",
+    ].join("\n\n");
+    const events = normalizeSseEvents(chatToResponses(stream, { model: "opencode" }));
+    expect(events.some((event) => event.kind === "data" && event.event === "response.completed")).toBe(false);
+    expect(events.find((event) => event.kind === "data" && event.event === "response.failed")?.payload.response).toMatchObject({ status: "failed", error: { code: "invalid_tool_call" } });
+  });
+
   it("preserves text and a tool call from separate chat choices as separate output items", () => {
     const stream = [
       'data: {"id":"mixed","created":1,"choices":[{"index":0,"delta":{"content":"I will check."}},{"index":1,"delta":{"tool_calls":[{"index":0,"id":"call_read","function":{"name":"read","arguments":"{\\"filePath\\":\\"README.md\\"}"}}]}}]}',
