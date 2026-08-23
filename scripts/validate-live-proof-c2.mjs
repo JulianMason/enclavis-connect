@@ -3,6 +3,21 @@ export const c2Legs = ["preflight", "upgrade", "protocol_inventory", "oauth_life
 const digest = (value) => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 const nonNegative = (value) => Number.isSafeInteger(value) && value >= 0;
 const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+// C2-LIVE must demonstrate a real, declared OAuth provider—not merely a
+// callback shaped like OAuth.  These are public origins only; Connect never
+// ships a client secret or a provider token in the proof bundle.
+const oauthProfiles = {
+  "microsoft-graph-v1": {
+    provider: "Microsoft Graph",
+    authorizationOrigin: "https://login.microsoftonline.com",
+    tokenOrigin: "https://login.microsoftonline.com",
+  },
+  "google-oauth-v2": {
+    provider: "Google",
+    authorizationOrigin: "https://accounts.google.com",
+    tokenOrigin: "https://oauth2.googleapis.com",
+  },
+};
 const requiredWitnesses = { preflight: 1, upgrade: 2, protocol_inventory: 7, oauth_lifecycle: 2, reconciliation: 1, agent_protocols: 7, revision_outage: 2, pi_opencode: 2, artifact_lifecycle: 4 };
 const requiredWitnessSources = { preflight: ["system"], upgrade: ["desktop"], protocol_inventory: ["desktop"], oauth_lifecycle: ["desktop", "upstream"], reconciliation: ["upstream"], agent_protocols: ["agent"], revision_outage: ["desktop", "upstream"], pi_opencode: ["agent"], artifact_lifecycle: ["agent"] };
 const exactly = (entries, names) => Array.isArray(entries) && entries.length === names.length && new Set(entries.map((entry) => entry?.name)).size === names.length && names.every((name) => entries.some((entry) => entry?.name === name));
@@ -13,7 +28,10 @@ export const c2LegFacts = {
   preflight: [["a clean C1 accepted baseline", (fact) => fact.clean_state === true && digest(fact.predecessor_artifact_set_sha256) && fact.c1_live_accepted === true]],
   upgrade: [["the packaged C1 artifact was upgraded through public Desktop actions", (fact) => fact.from_c1_artifact === true && fact.to_c2_artifact === true && fact.surface === "desktop" && fact.seeded_development_data === false]],
   protocol_inventory: [["one Desktop-connected real source of every C2 protocol", (fact) => Array.isArray(fact.sources) && fact.sources.length === protocols.length && protocols.every((protocol) => fact.sources.some((source) => source?.protocol === protocol && source.surface === "desktop" && typeof source.identity === "string" && source.identity.length > 0 && digest(source.source_sha256) && nonNegative(source.operation_count) && source.operation_count > 0))]],
-  oauth_lifecycle: [["a system-browser OAuth grant refreshed after restart and disconnected without agent reauthorization", (fact) => fact.system_browser === true && typeof fact.provider === "string" && fact.provider.length > 0 && fact.authorized === true && fact.daemon_restarted_before_refresh === true && fact.refreshed === true && fact.disconnected === true && fact.agents_reauthorized === false]],
+  oauth_lifecycle: [["a system-browser grant from a declared Google or Microsoft profile refreshed after restart and disconnected without agent reauthorization", (fact) => {
+    const profile = oauthProfiles[fact.provider_profile];
+    return profile !== undefined && fact.system_browser === true && fact.provider === profile.provider && fact.authorization_origin === profile.authorizationOrigin && fact.token_origin === profile.tokenOrigin && fact.authorized === true && fact.daemon_restarted_before_refresh === true && fact.refreshed === true && fact.disconnected === true && fact.agents_reauthorized === false;
+  }]],
   reconciliation: [["at least 3,300 real operations reconciled without loss", (fact) => nonNegative(fact.source_operation_count) && fact.source_operation_count >= 3300 && fact.reconciled_operation_count === fact.source_operation_count && fact.unclassified_operation_count === 0 && fact.silently_dropped_operation_count === 0 && digest(fact.source_sha256)]],
   agent_protocols: [["an attached agent searched, described, and harmlessly invoked each protocol", (fact) => Array.isArray(fact.protocols) && fact.protocols.length === protocols.length && protocols.every((protocol) => fact.protocols.some((item) => item?.protocol === protocol && item.search === true && item.describe === true && item.invoke === true && typeof item.agent === "string" && item.agent.length > 0 && typeof item.witness === "string" && item.witness.length > 0))]],
   revision_outage: [["a real source revision rejected stale work and an outage retained only the last complete catalogue", (fact) => fact.real_source_revision_changed === true && fact.stale_cursor_rejected === true && fact.stale_invocation_rejected === true && fact.network_interrupted === true && fact.source_unavailable === true && fact.last_complete_revision_retained === true]],
