@@ -351,6 +351,22 @@ describe("the connections panel", () => {
     expect(nodes.get("#tool-oauth-client-id")!.value).toBe("");
   });
 
+  it("fills Google's public offline profile but leaves the owner to provide a client ID", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#tool-provider-profile")!.value = "google-oauth-v2";
+    nodes.get("#tool-provider-profile")!.listeners.get("change")?.({});
+    expect(nodes.get("#tool-protocol")!.value).toBe("discovery");
+    expect(nodes.get("#tool-source")!.value).toBe("https://www.googleapis.com/discovery/v1/apis/oauth2/v2/rest");
+    expect(nodes.get("#tool-oauth-authorization-endpoint")!.value).toContain("access_type=offline");
+    expect(nodes.get("#tool-oauth-delivery-audience")!.value).toBe("https://www.googleapis.com");
+    expect(nodes.get("#tool-oauth-client-id")!.value).toBe("");
+  });
+
   it("keeps the approved OAuth plan while the owner completes the separate browser authorization", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-oauth", planDigest: "e".repeat(64), changeSummary: { redactedChanges: ["authorize Google in your system browser"] } };

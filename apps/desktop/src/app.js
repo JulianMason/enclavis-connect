@@ -639,6 +639,20 @@ const providerProfilePicker = () => {
       tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
       scopes: "offline_access User.Read",
       deliveryAudience: "https://graph.microsoft.com",
+      summary: "Microsoft Graph uses your own public OAuth client ID. Connect will send its grant only to graph.microsoft.com after you review the connection.",
+    },
+    "google-oauth-v2": {
+      protocol: "discovery",
+      source: "https://www.googleapis.com/discovery/v1/apis/oauth2/v2/rest",
+      name: "Google account",
+      provider: "Google",
+      // Google issues a refresh token only for an offline authorization. This
+      // is public provider metadata, not a Connect-owned OAuth registration.
+      authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent",
+      tokenEndpoint: "https://oauth2.googleapis.com/token",
+      scopes: "openid email profile",
+      deliveryAudience: "https://www.googleapis.com",
+      summary: "Google uses your own public OAuth client ID. Connect will send its grant only to www.googleapis.com after you review the connection.",
     },
   };
   select.addEventListener("change", () => {
@@ -654,7 +668,7 @@ const providerProfilePicker = () => {
     document.querySelector("#tool-oauth-token-endpoint").value = profile.tokenEndpoint;
     document.querySelector("#tool-oauth-scopes").value = profile.scopes;
     document.querySelector("#tool-oauth-delivery-audience").value = profile.deliveryAudience;
-    summary.textContent = "Microsoft Graph uses your own public OAuth client ID. Connect will send its grant only to graph.microsoft.com after you review the connection.";
+    summary.textContent = profile.summary;
   });
 };
 
