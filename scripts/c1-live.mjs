@@ -361,22 +361,23 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const observed = [];
   for (const agent of agents) {
     const id = agent.name === "codex" ? "codex" : "claude-code";
-    // Connect exposes one stable catalogue operation, `invoke`, rather than
-    // publishing every upstream name as a new MCP tool. The address below is
-    // read from this fresh run's local catalogue, as the native adapters do.
-    const prompt = `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(invocation)}. Do not merely describe it. After it returns, reply with the single word ok.`;
-    const args = id === "codex"
-      // The managed Codex fragment scopes approval to Connect's own local MCP
-      // server. Do not add a global approval override here: it cancels that
-      // scoped MCP action in a non-interactive proof process.
-      ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
-      : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", "mcp__enclavis-connect__invoke", "--print", prompt, "--output-format", "text"];
     let output; let word;
     // This is an agent decision, not a direct tool dispatch. Give a real agent
     // a few bounded turns to follow the explicit instruction, as a person
     // would after an unhelpful first reply; every accepted word is still one
     // that the independent MCP source itself observed.
     for (let attempt = 0; attempt < 3 && word === undefined; attempt += 1) {
+      // Connect exposes one stable catalogue operation, `invoke`, rather than
+      // publishing every upstream name as a new MCP tool. A new proof turn is
+      // a new intended effect, so it receives its own replay identity.
+      const request = { ...invocation, clientRequestId: `c1-${id}-${toolName}-${attempt + 1}` };
+      const prompt = `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(request)}. Do not merely describe it. After it returns, reply with the single word ok.`;
+      const args = id === "codex"
+        // The managed Codex fragment scopes approval to Connect's own local MCP
+        // server. Do not add a global approval override here: it cancels that
+        // scoped MCP action in a non-interactive proof process.
+        ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
+        : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", "mcp__enclavis-connect__invoke", "--print", prompt, "--output-format", "text"];
       const before = witnessEntries();
       try { output = await runNativeAgent(cli, args, { cwd: state.paths.home, env: nativeEnvironment, timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
       catch { fail(`${agent.name} native exchange did not complete`); }
