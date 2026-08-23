@@ -1,3 +1,5 @@
+import type { ToolInvocationInputV1 } from "../internal/agents/agent-adapter.js";
+
 /**
  * Whether an agent attachment can honestly invoke a tool with no owner input.
  *
@@ -17,7 +19,7 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
 };
 
 type CanaryTool = { readonly inputSchema: string; readonly deliveryRecipe?: string };
-export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Readonly<Record<string, unknown>>; readonly retrySafe: boolean }
+export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
 
 /**
  * Fixed public reads are the only source-specific probes declared today.
@@ -27,7 +29,7 @@ export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: Reado
  * means an arbitrary Discovery document cannot turn attachment into a write or
  * cause Connect to invent an owner-specific value.
  */
-const declaredSafeInput = (tool: CanaryTool): Readonly<Record<string, unknown>> | undefined => {
+const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined => {
   if (tool.deliveryRecipe === undefined) return undefined;
   try {
     const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly canaryInput?: unknown; readonly method?: unknown; readonly path?: unknown; readonly server?: unknown };

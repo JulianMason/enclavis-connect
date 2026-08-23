@@ -51,10 +51,14 @@ export interface ConnectSurfaceV1 {
   /** The stable Connect MCP tool that executes the canary operation. */
   readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
-  readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number; readonly input?: Readonly<Record<string, unknown>> };
+  readonly toolInvocation?: { readonly address: ResourceAddressV1; readonly catalogueRevision: number; readonly input?: ToolInvocationInputV1 };
   /** A retry is permitted only when the normalized recipe declares a read. */
   readonly toolCanaryRetrySafe?: boolean;
 }
+
+/** JSON values are the only values an agent can send as tool arguments. */
+export type ToolInvocationValueV1 = null | boolean | number | string | readonly ToolInvocationValueV1[] | ToolInvocationInputV1;
+export interface ToolInvocationInputV1 { readonly [key: string]: ToolInvocationValueV1 }
 
 /** The whole configuration file as Connect would write it, and what to tell the owner. */
 export interface ManagedFragmentV1 {
