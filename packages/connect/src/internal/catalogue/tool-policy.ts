@@ -3,50 +3,49 @@ export type ToolPolicy = "allow" | "require_approval";
 
 const readMethods = new Set(["GET", "HEAD", "OPTIONS"]);
 
-const methodFromRecipe = (recipe: string | undefined): string | undefined => {
+interface RecipeObject {
+  readonly schema?: string | boolean;
+  readonly kind?: string | boolean;
+  readonly method?: string | boolean;
+  readonly operationKey?: string | boolean;
+  readonly readOnly?: string | boolean;
+  readonly origin?: string | boolean;
+}
+
+const textField = (value: string | boolean | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
+
+const parseRecipeObject = (recipe: string | undefined): RecipeObject | undefined => {
   if (recipe === undefined || recipe.length > 65_536) return undefined;
   try {
     const value: unknown = JSON.parse(recipe);
-    if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
-    const method = (value as { method?: unknown }).method;
-    return typeof method === "string" ? method.toUpperCase() : undefined;
+    if (value === null || Array.isArray(value) || Object(value) !== value) return undefined;
+    // SAFETY: JSON null, arrays, and primitives are rejected immediately above; JSON.parse creates a plain record.
+    return value as RecipeObject;
   } catch { return undefined; }
+};
+
+const methodFromRecipe = (recipe: string | undefined): string | undefined => {
+  const value = parseRecipeObject(recipe);
+  const method = value?.method;
+  return textField(method)?.toUpperCase();
 };
 
 /** GraphQL's operation kind is its method: queries are read-only, mutations are not. */
 const isGraphqlQuery = (recipe: string | undefined): boolean => {
-  if (recipe === undefined || recipe.length > 65_536) return false;
-  try {
-    const value: unknown = JSON.parse(recipe);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      && (value as { schema?: unknown }).schema === "GraphqlDeliveryRecipeV1"
-      && (value as { kind?: unknown }).kind === "query";
-  } catch { return false; }
+  const value = parseRecipeObject(recipe);
+  return value?.schema === "GraphqlDeliveryRecipeV1" && value.kind === "query";
 };
 
 /** MCP reads are eligible only when the connected source declared that exact tool read-only. */
 const isDeclaredMcpRead = (recipe: string | undefined): boolean => {
-  if (recipe === undefined || recipe.length > 65_536) return false;
-  try {
-    const value: unknown = JSON.parse(recipe);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      && (value as { schema?: unknown }).schema === "McpDeliveryRecipeV1"
-      && (value as { operationKey?: unknown }).operationKey !== undefined
-      && typeof (value as { operationKey?: unknown }).operationKey === "string"
-      && (value as { readOnly?: unknown }).readOnly === true;
-  } catch { return false; }
+  const value = parseRecipeObject(recipe);
+  return value?.schema === "McpDeliveryRecipeV1" && textField(value.operationKey) !== undefined && value.readOnly === true;
 };
 
 /** A governed website exposes exactly one credential-free same-origin GET capability. */
 const isGovernedWebsiteRead = (recipe: string | undefined): boolean => {
-  if (recipe === undefined || recipe.length > 65_536) return false;
-  try {
-    const value: unknown = JSON.parse(recipe);
-    return typeof value === "object" && value !== null && !Array.isArray(value)
-      && (value as { schema?: unknown }).schema === "GovernedWebsiteDeliveryRecipeV1"
-      && (value as { operationKey?: unknown }).operationKey === "website.read"
-      && typeof (value as { origin?: unknown }).origin === "string";
-  } catch { return false; }
+  const value = parseRecipeObject(recipe);
+  return value?.schema === "GovernedWebsiteDeliveryRecipeV1" && value.operationKey === "website.read" && textField(value.origin) !== undefined;
 };
 
 /** Unknown operations are conservative: only durable, typed read recipes bypass approval. */
