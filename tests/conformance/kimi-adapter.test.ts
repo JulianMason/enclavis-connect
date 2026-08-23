@@ -22,7 +22,7 @@ describe("Kimi Code adapter", () => {
     expect(fragment?.bytes).not.toContain("grant-token");
     const request: AgentLaunchEnvironmentRequestV1 = { installation: installation(), source: fragment?.bytes, modelOrigin: surface.modelOrigin, grantToken: "grant-token-that-must-not-be-persisted" };
     const environment = prepareAgentLaunchEnvironment({ adapter, request, inherited: { OWNER_ENV: "kept" } });
-    expect(environment).toMatchObject({ OWNER_ENV: "kept", KIMI_MODEL_NAME: surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${surface.modelOrigin}/v1`, ENCLAVIS_CONNECT_TOKEN: request.grantToken });
+    expect(environment).toMatchObject({ OWNER_ENV: "kept", KIMI_MODEL_NAME: surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${surface.modelOrigin}/v1`, KIMI_MODEL_CAPABILITIES: "always_thinking,tool_use", ENCLAVIS_CONNECT_TOKEN: request.grantToken });
     expect(fragment?.bytes).not.toContain(request.grantToken);
   });
 
