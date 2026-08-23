@@ -23,7 +23,7 @@ import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
  * matters here, that a streamed answer reaches the agent while it is still
  * being written, so the upstream below is a real server that writes slowly.
  */
-interface Seen { readonly path: string; readonly authorization: string; readonly body: string }
+interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly body: string }
 interface Upstream { readonly origin: string; readonly seen: Seen[]; close(): Promise<void> }
 
 const upstream = async (answer: (response: ServerResponse, seen: Seen) => void): Promise<Upstream> => {
@@ -32,7 +32,13 @@ const upstream = async (answer: (response: ServerResponse, seen: Seen) => void):
     void (async () => {
       let text = "";
       for await (const chunk of request) text += String(chunk);
-      const call: Seen = { path: request.url ?? "", authorization: String(request.headers.authorization ?? ""), body: text };
+      const call: Seen = {
+        path: request.url ?? "",
+        authorization: String(request.headers.authorization ?? ""),
+        anthropicVersion: String(request.headers["anthropic-version"] ?? ""),
+        anthropicBeta: String(request.headers["anthropic-beta"] ?? ""),
+        body: text,
+      };
       seen.push(call);
       answer(response, call);
     })();
@@ -410,6 +416,31 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain('"type":"tool_use"');
     expect(body).toContain('"name":"probe"');
     expect(body).toContain("event: message_stop");
+  });
+
+  it("adapts a Claude Messages tool turn to a direct OpenAI connection without forwarding Anthropic headers", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"id":"chatcmpl-openai","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-openai","type":"function","function":{"name":"probe","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}\n\ndata: [DONE]\n\n');
+    });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin, Date.now, undefined, "openai");
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01", "anthropic-beta": "tools-2025-01-01" },
+      body: JSON.stringify({ model: "small", stream: true, max_tokens: 100, messages: [{ role: "user", content: [{ type: "text", text: "call probe" }] }], tools: [{ name: "probe", input_schema: { type: "object", properties: {} } }], tool_choice: { type: "any" } }),
+    });
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(response.status).toBe(200);
+    expect(server.seen[0]?.path).toBe("/v1/chat/completions");
+    expect(server.seen[0]?.authorization).toBe(`Bearer ${secret}`);
+    expect(server.seen[0]?.anthropicVersion).toBe("");
+    expect(server.seen[0]?.anthropicBeta).toBe("");
+    expect(forwarded).toMatchObject({ model: "small", stream: true, messages: [{ role: "user", content: "call probe" }], tool_choice: "required" });
+    expect(await response.text()).toContain('"name":"probe"');
   });
 
   it("preserves Pi's untyped OpenAI Responses messages through the OpenCode seam", async () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
-import { chatToResponses, needsOpenCodeResponsesChat } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
+import { chatToResponses, needsChatCompatibility } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {
@@ -10,10 +10,13 @@ describe("the internal model compatibility contract", () => {
     expect(normalizeModelRequest("/v1/unknown", { model: "gpt" })).toBeUndefined();
   });
 
-  it("uses the Chat compatibility seam for the desktop's OpenCode Zen provider identity", () => {
-    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/responses", {})).toBe(true);
-    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/messages", {})).toBe(true);
-    expect(needsOpenCodeResponsesChat("opencode-zen", "/v1/chat/completions", {})).toBe(false);
+  it("uses the Chat compatibility seam only for the provider and inbound dialect that need it", () => {
+    expect(needsChatCompatibility("opencode-zen", "/v1/responses", {})).toBe(true);
+    expect(needsChatCompatibility("opencode-zen", "/v1/messages", {})).toBe(true);
+    expect(needsChatCompatibility("opencode-zen", "/v1/chat/completions", {})).toBe(false);
+    expect(needsChatCompatibility("openai", "/v1/messages", {})).toBe(true);
+    expect(needsChatCompatibility("openai", "/v1/responses", {})).toBe(false);
+    expect(needsChatCompatibility("anthropic", "/v1/messages", {})).toBe(false);
   });
 
   it("normalizes SSE framing, heartbeats and terminals before a dialect adapter reads chunks", () => {

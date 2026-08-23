@@ -3,15 +3,19 @@ import { normalizeSseEvents } from "./model-contract.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
 /**
- * Whether this approved provider needs the explicit Responses-to-chat seam.
+ * Whether this approved provider needs the explicit Chat Completions seam.
  *
- * OpenCode exposes OpenAI-compatible chat completions here. Ollama exposes a
- * native Responses endpoint, so every Ollama caller must retain that dialect.
+ * OpenCode exposes only Chat Completions, so it needs the seam for both the
+ * Responses and Messages callers. A direct OpenAI connection already speaks
+ * Responses, but cannot receive an Anthropic Messages request; that one route
+ * is translated to Chat Completions. Other provider labels retain the exact
+ * protocol the owner chose when creating the connection.
  */
-export const needsOpenCodeResponsesChat = (provider: string, path: string, request: WireObject): boolean => {
+export const needsChatCompatibility = (provider: string, path: string, request: WireObject): boolean => {
   void request;
-  if (path !== "/v1/responses" && path !== "/v1/messages") return false;
-  return provider === "opencode" || provider === "opencode-zen";
+  const identity = provider.trim().toLowerCase();
+  if (identity === "opencode" || identity === "opencode-zen") return path === "/v1/responses" || path === "/v1/messages";
+  return identity === "openai" && path === "/v1/messages";
 };
 
 const responseContent = (value: WireValue | undefined): string => {

@@ -14,7 +14,7 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsOpenCodeResponsesChat, responsesToChat } from "./opencode-responses-compat.js";
+import { chatToMessages, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat } from "./opencode-responses-compat.js";
 import { parseWireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
@@ -271,8 +271,9 @@ const relayedPaths: Readonly<Record<string, string>> = {
 };
 
 /**
- * OpenCode's compatible endpoint speaks chat-completions, while current Codex
- * speaks Responses.  This is the one explicit provider dialect seam: other
+ * OpenCode's compatible endpoint speaks Chat Completions, while current Codex
+ * speaks Responses. Direct OpenAI can also serve Claude Code's Messages route
+ * through that same target dialect. These are explicit provider seams; other
  * providers retain their approved wire bytes unchanged.
  */
 
@@ -726,14 +727,17 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
-        const compatibility = needsOpenCodeResponsesChat(connection.provider, path, asked);
+        const compatibility = needsChatCompatibility(connection.provider, path, asked);
         const upstreamRequest = connection.provider === "ollama" ? lowerOllamaAdditionalTools(asked) : asked;
         const call: UpstreamCallV1 = {
           connection,
           path: compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
           body: JSON.stringify(compatibility ? path === "/v1/messages" ? messagesToChat(asked) : responsesToChat(asked) : upstreamRequest),
-          carried: carriedFrom(request),
+          // These are Anthropic request headers, not general connection
+          // metadata. A translated Chat Completions request must not claim an
+          // Anthropic protocol version to its OpenAI-compatible target.
+          carried: compatibility ? {} : carriedFrom(request),
           anthropic: !compatibility && anthropicDialect(path),
         };
         // A price is not an answer, so asking one proves nothing about whether
