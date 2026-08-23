@@ -8,6 +8,14 @@ import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 
+const valueTag = (value) => Object.prototype.toString.call(value);
+const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
+const requiredLoopbackOrigin = (server, label) => {
+  const address = server.address();
+  if (valueTag(address) !== "[object Object]" || !Number.isInteger(address.port)) throw new Error(`${label} did not bind`);
+  return `http://127.0.0.1:${address.port}`;
+};
+
 const root = new URL("..", import.meta.url).pathname;
 const staging = mkdtempSync(join(tmpdir(), "ec-c2-protocol-integration-"));
 const data = join(staging, "data");
@@ -24,8 +32,8 @@ if (modelAuthPath !== undefined && !existsSync(modelAuthPath)) throw new Error("
 if (modelKeyPath !== undefined && modelAuthPath !== undefined) throw new Error("choose only one live model credential source");
 const modelKey = modelKeyPath === undefined
   ? modelAuthPath === undefined ? undefined : (() => {
-    const key = JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key;
-    if (typeof key !== "string" || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
+    const key = optionalText(JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key);
+    if (key === undefined || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
     return key.trim();
   })()
   : readFileSync(modelKeyPath, "utf8").trim();
@@ -58,9 +66,7 @@ const custom = createServer((request, response) => {
   response.writeHead(404); response.end();
 });
 await new Promise((resolve, reject) => { custom.once("error", reject); custom.listen({ host: "127.0.0.1", port: 0 }, resolve); });
-const customAddress = custom.address();
-if (customAddress === null || typeof customAddress === "string") throw new Error("portable custom-manifest source did not bind");
-customOrigin = `http://127.0.0.1:${customAddress.port}`;
+customOrigin = requiredLoopbackOrigin(custom, "portable custom-manifest source");
 
 const sources = [
   { protocol: "openapi", evidenceProtocol: "openapi31", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", count: 1221 },
@@ -94,8 +100,12 @@ const catalogueTargetFor = (label, operationKey, input = {}) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
     const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, (SELECT MAX(highest) FROM (SELECT COALESCE(MAX(revision), 0) AS highest FROM model_connections WHERE lifecycle_state <> 'staging' UNION ALL SELECT COALESCE(MAX(revision), 0) AS highest FROM tool_connections WHERE lifecycle_state <> 'staging')) AS authority_revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1" + (operationKey === undefined ? " ORDER BY tool_catalogue.operation_key LIMIT 1" : " AND tool_catalogue.operation_key = ?")).get(...(operationKey === undefined ? [label] : [label, operationKey]));
-    if (row === undefined || typeof row.connection_id !== "string" || typeof row.connection_generation !== "number" || typeof row.operation_key !== "string" || typeof row.authority_revision !== "number") throw new Error(`no ready catalogue target for ${label}`);
-    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: row.connection_id, connectionGeneration: row.connection_generation, resourceKind: "tool", operationKey: row.operation_key }, catalogueRevision: row.authority_revision, input };
+    const connectionId = optionalText(row?.connection_id);
+    const operationKeyValue = optionalText(row?.operation_key);
+    const connectionGeneration = row?.connection_generation;
+    const authorityRevision = row?.authority_revision;
+    if (connectionId === undefined || operationKeyValue === undefined || !Number.isSafeInteger(connectionGeneration) || !Number.isSafeInteger(authorityRevision)) throw new Error(`no ready catalogue target for ${label}`);
+    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration, resourceKind: "tool", operationKey: operationKeyValue }, catalogueRevision: authorityRevision, input };
   } finally { database.close(); }
 };
 const piCatalogueCommand = async (tool, prompt) => {
@@ -134,12 +144,12 @@ try {
   await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`} document.getElementById("model-review").click(); })()`);
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");
   await observer.cdp.evaluate("document.getElementById('model-approve').click()");
-  await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"); if (typeof message === "string" && message.includes("Connected.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(message); return false; }, "Desktop could not connect the local model", 90_000);
+  await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent")); if (message?.includes("Connected.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message); return false; }, "Desktop could not connect the local model", 90_000);
   const addSource = async (source) => {
     await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("tool-protocol", ${JSON.stringify(source.protocol)}); set("tool-source", ${JSON.stringify(source.source)}); set("tool-name", ${JSON.stringify(source.label)}); set("tool-credential-kind", "none"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("tool-review").click(); })()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-plan')?.hidden === false") === true, `Desktop did not review ${source.label}`);
     await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
-    await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"); if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
+    await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")); if (message?.includes("Connected. Your agents can use these tools.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, expected_operation_count: source.count } });
   };
   await addSource(sources[0]);
@@ -148,7 +158,7 @@ try {
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]')?.click()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `Desktop did not render the ${displayName} review`);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
-    await eventually(async () => { const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"); if (typeof message === "string" && message.includes(`${displayName} is connected.`)) return true; if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+    await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
   };
   if (requestedAgents.includes("pi")) await attach("pi", "Pi");
@@ -236,7 +246,9 @@ try {
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
   const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
-  console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
+  const output = { ...result };
+  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
+  console.log(JSON.stringify(output));
 } catch (error) {
   // Preserve only the bounded failure classification. Successful transcripts
   // are already recorded above; this never copies a model prompt, credential,

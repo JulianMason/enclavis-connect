@@ -7,6 +7,14 @@ import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 
+const valueTag = (value) => Object.prototype.toString.call(value);
+const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
+const requiredLoopbackOrigin = (server, label) => {
+  const address = server.address();
+  if (valueTag(address) !== "[object Object]" || !Number.isInteger(address.port)) throw new Error(`${label} did not bind`);
+  return `http://127.0.0.1:${address.port}`;
+};
+
 const root = new URL("..", import.meta.url).pathname;
 const staging = mkdtempSync(join(tmpdir(), "ec-revision-outage-"));
 const data = join(staging, "data");
@@ -23,8 +31,8 @@ if (modelAuthPath !== undefined && !existsSync(modelAuthPath)) throw new Error("
 if (modelKeyPath !== undefined && modelAuthPath !== undefined) throw new Error("choose only one live model credential source");
 const modelKey = modelKeyPath === undefined
   ? modelAuthPath === undefined ? undefined : (() => {
-    const key = JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key;
-    if (typeof key !== "string" || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
+    const key = optionalText(JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key);
+    if (key === undefined || key.trim().length === 0) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE has no OpenCode Zen key");
     return key.trim();
   })()
   : readFileSync(modelKeyPath, "utf8").trim();
@@ -73,9 +81,7 @@ const upstream = createServer((request, response) => {
   response.writeHead(404); response.end();
 });
 await new Promise((resolve, reject) => { upstream.once("error", reject); upstream.listen({ host: "127.0.0.1", port: 0 }, resolve); });
-const address = upstream.address();
-if (address === null || typeof address === "string") throw new Error("revision smoke source did not bind");
-const origin = `http://127.0.0.1:${address.port}`;
+const origin = requiredLoopbackOrigin(upstream, "revision smoke source");
 
 let daemonError = "";
 const startDaemon = () => {
@@ -120,7 +126,7 @@ const mcpTool = async (grant, id, name, arguments_) => {
   if (!response.ok) throw new Error(`agent-facing MCP ${name} returned ${response.status}: ${(await response.text()).slice(0, 500)}`);
   const body = await response.json();
   const structured = body?.result?.structuredContent;
-  if (typeof structured !== "object" || structured === null) throw new Error(`agent-facing MCP ${name} had no structured result: ${JSON.stringify(body).slice(0, 500)}`);
+  if (valueTag(structured) !== "[object Object]") throw new Error(`agent-facing MCP ${name} had no structured result: ${JSON.stringify(body).slice(0, 500)}`);
   return structured;
 };
 const grantForPi = async () => controlJson("/v1/control/grants?agent=pi", "POST");
@@ -141,9 +147,9 @@ try {
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");
   await observer.cdp.evaluate("document.getElementById('model-approve').click()");
   await eventually(async () => {
-    const message = await observer.cdp.evaluate("document.getElementById('model-message')?.textContent");
-    if (typeof message === "string" && message.includes("Connected.")) return true;
-    if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
+    const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"));
+    if (message?.includes("Connected.")) return true;
+    if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
     return false;
   }, "Desktop could not connect the local model", 90_000);
   await observer.cdp.evaluate(`(() => {
@@ -155,9 +161,9 @@ try {
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-plan')?.hidden === false") === true, "Desktop did not render the source review");
   await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
   await eventually(async () => {
-    const message = await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent");
-    if (typeof message === "string" && message.includes("Connected. Your agents can use these tools.")) return true;
-    if (typeof message === "string" && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+    const message = optionalText(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"));
+    if (message?.includes("Connected. Your agents can use these tools.")) return true;
+    if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
     return false;
   }, "Desktop could not connect the revision source", 90_000);
   await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=attach]') !== null") === true, "Pi was not available to attach");
@@ -165,15 +171,15 @@ try {
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not render the Pi review");
   await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
   await eventually(async () => {
-    const message = await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent");
-    if (typeof message === "string" && message.includes("Pi is connected.")) return true;
-    if (typeof message === "string" && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+    const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
+    if (message?.includes("Pi is connected.")) return true;
+    if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
     return false;
   }, "Pi did not complete its model and source-tool canaries", 420_000);
 
   const initialGrant = await grantForPi();
   const initialSearch = await mcpTool(initialGrant, 1, "search", { resourceKind: "tool" });
-  if (initialSearch.status !== "ready" || typeof initialSearch.nextCursor !== "string" || !Array.isArray(initialSearch.items) || initialSearch.items.length !== 50) throw new Error(`initial search did not return a revision-bound cursor: ${JSON.stringify(initialSearch).slice(0, 500)}`);
+  if (initialSearch.status !== "ready" || optionalText(initialSearch.nextCursor) === undefined || !Array.isArray(initialSearch.items) || initialSearch.items.length !== 50) throw new Error(`initial search did not return a revision-bound cursor: ${JSON.stringify(initialSearch).slice(0, 500)}`);
   const staleCursor = initialSearch.nextCursor;
   const staleTarget = { address: initialSearch.items[0]?.address, catalogueRevision: initialSearch.authorityRevision, input: {}, clientRequestId: "revision-outage-stale" };
   if (staleTarget.address === undefined || !Number.isSafeInteger(staleTarget.catalogueRevision)) throw new Error("initial search did not carry an invocation target");
@@ -199,7 +205,7 @@ try {
 
   phase = "unavailable";
   await restartDaemon("packaged daemon did not restart for source outage");
-  const unavailable = await eventually(async () => {
+  await eventually(async () => {
     const status = await controlJson("/v1/control/status");
     return status.product?.connections?.status === "degraded" && status.product?.catalogue?.status === "degraded" && status.product?.catalogue?.toolCount === 1 ? status : undefined;
   }, "outage did not retain the last complete source while marking it unavailable");
@@ -211,7 +217,9 @@ try {
   evidence?.record({ leg: "revision_outage", source: "upstream", command: "Dynamic source became unavailable after a completed revision", stdout: { network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true, retained_operation_key: "after_0" } });
   const result = { schema: "RevisionOutageBrowserSmokeV1", status: "pass", browser: "Chrome CDP", source: "dynamic OpenAPI 3.1 source", initial_operation_count: 51, changed_operation_count: 1, original_revision: originalRevision, changed_revision: changed.product.catalogue.authorityRevision, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true, attached_agent: "Pi", local_model: modelName };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
-  console.log(JSON.stringify({ ...result, ...(evidenceResult === undefined ? {} : { partial_raw_evidence: evidenceResult }) }));
+  const output = { ...result };
+  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
+  console.log(JSON.stringify(output));
 } catch (error) {
   if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
   throw error;
