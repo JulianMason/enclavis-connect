@@ -7,7 +7,7 @@ import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { assertCleanTrackedTree } from "./release-source.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const version = "0.1.0-c3.9";
+const version = "0.1.0-c3.10";
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const appSidecar = join(app, "Contents/MacOS/connectd");
 const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavis Connect_${version}_aarch64.dmg`);
