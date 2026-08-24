@@ -105,10 +105,11 @@ const reproduceC1State = async ({ socket }) => {
   const observer = await launchChromeObserver({ headless: true });
   try {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
+    await waitFor("Desktop source presets", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), (count) => count > 0);
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {
       await observer.cdp.evaluate(`(() => {
-        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); };
+        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; };
         set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
       })()`);
       await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
@@ -123,7 +124,7 @@ const reproduceC1State = async ({ socket }) => {
     page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.tool.name))) {
       await observer.cdp.evaluate(`(() => {
-        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing tool field"); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); };
+        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing tool field"); input.value = value; };
         set("tool-source", ${JSON.stringify(config.tool.source)}); set("tool-name", ${JSON.stringify(config.tool.name)}); document.getElementById("tool-review")?.click();
       })()`);
       await waitFor("C1 tool review", () => pageState(observer), (value) => value.toolPlan === true);
