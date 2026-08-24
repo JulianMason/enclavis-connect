@@ -46,6 +46,35 @@ const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : op
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const boundedMilliseconds = (name, fallback) => {
+  const value = Number(process.env[name] ?? fallback);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
+  return value;
+};
+const protocolPhaseTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_PHASE_TIMEOUT_MS", 180_000);
+const protocolJourneyTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_JOURNEY_TIMEOUT_MS", 900_000);
+const progress = (journey, tool, phase, extra = {}) => {
+  const value = { protocol: journey.protocol, source: journey.source.label, tool, phase, ...extra };
+  evidence?.record({ leg: "agent_protocol_progress", source: "runner", command: `C2 ${journey.protocol} ${tool} ${phase}`, stdout: value });
+  return value;
+};
+const withBound = async (work, journey, tool, phase, timeoutMs) => {
+  progress(journey, tool, phase, { state: "started" });
+  let timer;
+  try {
+    const result = await Promise.race([
+      work,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`C2 protocol journey timed out: protocol=${journey.protocol}; source=${journey.source.label}; tool=${tool}; phase=${phase}; timeout_ms=${timeoutMs}`)), timeoutMs); timer.unref(); }),
+    ]);
+    progress(journey, tool, phase, { state: "completed" });
+    return result;
+  } catch (error) {
+    progress(journey, tool, phase, { state: "failed", failure: error instanceof Error ? error.message.slice(0, 512) : "phase failed" });
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+};
 const eventually = async (operation, message, timeoutMs = 30_000) => {
   const deadline = Date.now() + timeoutMs;
   let latest;
@@ -118,7 +147,7 @@ const piCatalogueCommand = async (tool, prompt) => {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timer); action(value); } };
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} session within three minutes`)); }, 180_000);
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} session within ${protocolPhaseTimeoutMs}ms`)); }, protocolPhaseTimeoutMs);
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
@@ -177,6 +206,7 @@ try {
     { protocol: "custom", source: sources[7], operationKey: "c2.readiness", input: {} },
   ];
   for (const journey of journeys) {
+    const journeyDeadline = Date.now() + protocolJourneyTimeoutMs;
     const run = async (tool, prompt) => {
       // A completion that did not call the requested local tool has not
       // reached Connect, so retrying it cannot repeat an upstream effect. This
@@ -187,7 +217,9 @@ try {
       let attempts = 0;
       for (; attempts < 3; attempts += 1) {
         try {
-          transcript = await piCatalogueCommand(tool, prompt);
+          const remaining = journeyDeadline - Date.now();
+          if (remaining <= 0) throw new Error(`C2 protocol journey timed out: protocol=${journey.protocol}; source=${journey.source.label}; tool=${tool}; phase=before-agent-turn; timeout_ms=${protocolJourneyTimeoutMs}`);
+          transcript = await withBound(piCatalogueCommand(tool, prompt), journey, tool, "agent-turn", Math.min(protocolPhaseTimeoutMs, remaining));
         } catch (error) {
           // The failed process has no sealed raw transcript. Record the
           // bounded, non-sensitive context needed to distinguish a provider
