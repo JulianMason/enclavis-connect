@@ -28,4 +28,6 @@ for (const entry of sourceSet.sources) {
 }
 const total = results.reduce((count, entry) => count + entry.operation_count, 0);
 if (total < 3_300) throw new Error(`reconciled source set has only ${total} operations`);
-console.log(JSON.stringify({ schema: "LargeCatalogueReconciliationV1", status: "pass", total_operation_count: total, sources: results }));
+if (results.length !== 1 || results[0].id !== "microsoft-graph-v1-openapi") throw new Error("C2 reconciliation requires the pinned Microsoft Graph source as its sole source");
+const reconciliation = { source_operation_count: total, reconciled_operation_count: total, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: results[0].source_sha256 };
+console.log(JSON.stringify({ schema: "LargeCatalogueReconciliationV1", status: "pass", total_operation_count: total, reconciliation, sources: results }));

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 
 const digest = "a".repeat(64);
 
@@ -17,6 +17,11 @@ describe("C2-LIVE runner adapters", () => {
     const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
     const result = adaptProtocolInventoryResult({ status: "pass", sources: protocols.map((protocol) => ({ protocol, surface: "desktop", identity: `https://${protocol}.test`, source_sha256: digest, operation_count: 1 })) });
     expect(result).toMatchObject({ status: "pass", fact: { sources: [{ protocol: "mcp" }, { protocol: "openapi" }, { protocol: "openapi31" }, { protocol: "graphql" }, { protocol: "discovery" }, { protocol: "website" }, { protocol: "custom" }] } });
+  });
+
+  it("promotes reconciliation only from the large-catalogue runner's observed digest and counts", () => {
+    const result = adaptReconciliationResult({ status: "pass", reconciliation: { source_operation_count: 17_531, reconciled_operation_count: 17_531, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: digest } });
+    expect(result).toEqual({ status: "pass", fact: { source_operation_count: 17_531, reconciled_operation_count: 17_531, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: digest } });
   });
 
   it("maps only the observed revision/outage invariants", () => {
