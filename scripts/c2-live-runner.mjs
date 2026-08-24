@@ -20,6 +20,8 @@ const isRecord = (value) => tag(value) === "[object Object]";
 const isString = (value) => tag(value) === "[object String]";
 const assert = (condition, message) => { if (!condition) throw new Error(`C2-LIVE runner ${message}`); };
 
+class RunnerOutputError extends Error {}
+
 const parseCommand = (value, leg) => {
   if (value === undefined) return undefined;
   let parsed;
@@ -28,7 +30,7 @@ const parseCommand = (value, leg) => {
   return parsed;
 };
 
-const parseResult = (stdout, leg) => {
+const parseResultUnchecked = (stdout, leg) => {
   const line = stdout.trim().split("\n").reverse().find((candidate) => candidate.trim().length > 0);
   assert(line !== undefined, `${leg} runner returned no JSON result`);
   let result;
@@ -39,12 +41,18 @@ const parseResult = (stdout, leg) => {
   return result;
 };
 
+const parseResult = (stdout, leg) => {
+  try { return parseResultUnchecked(stdout, leg); }
+  catch (error) { throw new RunnerOutputError(error instanceof Error ? error.message : `${leg} runner returned an invalid result`); }
+};
+
 export const defaultExecute = async ({ command, env, leg, timeoutMs }) => {
   const [file, ...args] = command;
   try {
     const result = await execFileAsync(file, args, { cwd: env.C2_LIVE_REPOSITORY_ROOT, env, timeout: timeoutMs, maxBuffer: 512 * 1024 });
     return parseResult(result.stdout, leg);
   } catch (error) {
+    if (error instanceof RunnerOutputError) throw error;
     if (error?.code === "ETIMEDOUT") throw new Error(`${leg} runner exceeded ${timeoutMs}ms`);
     const stderr = isString(error?.stderr) ? error.stderr.trim().slice(-512) : "";
     throw new Error(`${leg} runner failed${stderr.length === 0 ? "" : `: ${stderr}`}`);

@@ -49,4 +49,13 @@ describe("C2-LIVE journey orchestrator", () => {
     expect(result).toMatchObject({ status: "blocked", blocked_leg: "protocol_inventory" });
     expect(legs).toEqual(["preflight:passed", "upgrade:passed", "protocol_inventory:blocked"]);
   });
+
+  it("preserves the exact output-contract reason when a runner passes without a fact", async () => {
+    await expect(defaultExecute({
+      command: [process.execPath, "-e", "console.log(JSON.stringify({status:'pass'}))"],
+      env: { C2_LIVE_REPOSITORY_ROOT: process.cwd() },
+      leg: "upgrade",
+      timeoutMs: 5_000,
+    })).rejects.toThrow("upgrade runner passed without an observed fact");
+  });
 });
