@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { execFileSync } from "node:child_process";
 import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 
 const digest = "a".repeat(64);
@@ -14,6 +15,15 @@ describe("C2-LIVE runner adapters", () => {
 
   it("maps only the observed revision/outage invariants", () => {
     expect(adaptRevisionOutageResult({ status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true })).toEqual({ status: "pass", fact: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true } });
+  });
+
+  it("provides a single-result executable for c2-live-runner command slots", () => {
+    const output = execFileSync(process.execPath, ["scripts/c2-live-adapters.mjs", "revision_outage"], {
+      cwd: new URL("../..", import.meta.url).pathname,
+      input: JSON.stringify({ status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true }),
+      encoding: "utf8",
+    });
+    expect(JSON.parse(output)).toMatchObject({ status: "pass", fact: { real_source_revision_changed: true } });
   });
 
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {

@@ -60,19 +60,23 @@ export const adaptRevisionOutageResult = (result) => {
 const rawRecords = ({ rawEvidenceRoot, runId, leg }) => {
   if (!string(rawEvidenceRoot) || !string(runId)) return [];
   const runRoot = join(rawEvidenceRoot, runId);
-  if (!existsSync(runRoot)) return [];
-  const manifests = readdirSync(join(runRoot, "partial"), { withFileTypes: true }).filter((entry) => entry.name.endsWith(".manifest.json"));
-  const records = [];
-  for (const manifestEntry of manifests) {
-    const manifest = JSON.parse(readFileSync(join(runRoot, "partial", manifestEntry.name), "utf8"));
-    for (const path of manifest.evidence_files ?? []) {
-      const witness = path.path?.includes("witness") ? JSON.parse(readFileSync(join(runRoot, path.path), "utf8")) : undefined;
-      if (witness?.leg !== leg) continue;
-      const transcript = JSON.parse(readFileSync(join(runRoot, witness.transcript_path), "utf8"));
-      records.push({ witness, transcript, value: JSON.parse(transcript.stdout) });
+  if (!existsSync(runRoot) || !existsSync(join(runRoot, "partial"))) return [];
+  try {
+    const manifests = readdirSync(join(runRoot, "partial"), { withFileTypes: true }).filter((entry) => entry.name.endsWith(".manifest.json"));
+    const records = [];
+    for (const manifestEntry of manifests) {
+      const manifest = JSON.parse(readFileSync(join(runRoot, "partial", manifestEntry.name), "utf8"));
+      for (const path of manifest.evidence_files ?? []) {
+        const witness = path.path?.includes("witness") ? JSON.parse(readFileSync(join(runRoot, path.path), "utf8")) : undefined;
+        if (witness?.leg !== leg) continue;
+        const transcript = JSON.parse(readFileSync(join(runRoot, witness.transcript_path), "utf8"));
+        records.push({ witness, transcript, value: JSON.parse(transcript.stdout) });
+      }
     }
+    return records;
+  } catch {
+    return [];
   }
-  return records;
 };
 
 export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
@@ -93,3 +97,18 @@ export const adaptC2LegResult = (leg, result, context = {}) => ({
   revision_outage: adaptRevisionOutageResult,
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
 }[leg]?.(result) ?? blocked(`no concrete adapter is implemented for ${leg}`));
+
+const parseResultText = (text) => {
+  const line = text.trim().split("\n").reverse().find((candidate) => candidate.trim().length > 0);
+  if (line === undefined) return undefined;
+  try { return JSON.parse(line); } catch { return undefined; }
+};
+
+/** Adapter CLI: consume one existing runner's stdout and emit one C2-LIVE result. */
+if (process.argv[1] === new URL(import.meta.url).pathname) {
+  const leg = process.argv[2];
+  const input = process.argv[3] === undefined ? readFileSync(0, "utf8") : readFileSync(process.argv[3], "utf8");
+  const result = leg === "artifact_lifecycle" ? undefined : parseResultText(input);
+  const adapted = adaptC2LegResult(leg, result, { rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, runId: process.env.C2_LIVE_RUN_ID });
+  process.stdout.write(`${JSON.stringify(adapted)}\n`);
+}
