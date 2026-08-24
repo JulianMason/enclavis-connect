@@ -220,7 +220,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   // that identity for credential custody while every Connect-owned file and
   // agent home remains inside this isolated staging root.
   const environment = packagedUpgradeEnvironment({ staging });
-  const data = environment.ENCLAVIS_CONNECT_DATA_DIR; const socket = environment.ENCLAVIS_CONNECT_SOCKET;
+  const socket = environment.ENCLAVIS_CONNECT_SOCKET;
   let desktopProcess;
   let activeCli;
   let activeSidecar;
