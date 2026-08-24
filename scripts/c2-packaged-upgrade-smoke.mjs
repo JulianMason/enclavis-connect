@@ -68,7 +68,7 @@ const installRelease = async ({ release, label, staging, environment }) => {
   const appSidecar = join(application, "Contents", "MacOS", "connectd"); const desktop = join(application, "Contents", "MacOS", "enclavis-connect-desktop");
   assert(existsSync(appSidecar) && digest(appSidecar) === release.daemon_sidecar_sha256, `${label} DMG sidecar is not inventory-bound`);
   assert(existsSync(desktop) && digest(desktop) === release.app_executable_sha256, `${label} Desktop executable is not inventory-bound`);
-  return { cli, application, desktop };
+  return { cli, application, desktop, sidecar: appSidecar };
 };
 
 const observeDesktop = async ({ socket, environment: _environment }) => {
@@ -100,13 +100,15 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   const releases = verifyPhysicalUpgradeBindings({ c1ArtifactRoot, c1Inventory, c2ArtifactRoot, c2Inventory });
   if (validatePreflight !== undefined) validatePreflight();
   const staging = await mkdtemp(join(tmpdir(), "ec-c2-packaged-upgrade-"));
-  const data = join(staging, "Library", "Application Support", "Enclavis Connect"); const socket = join(staging, "connectd.sock"); const environment = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+  const data = join(staging, "Library", "Application Support", "Enclavis Connect"); const socket = join(staging, "connectd.sock"); const launchLabel = `com.enclavis.connect.c2-upgrade.${process.pid}`; const environment = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
   let desktopProcess;
   let activeCli;
+  let activeSidecar;
   const start = async (release, label) => {
     const installed = await installRelease({ release, label, staging, environment });
     activeCli = installed.cli;
-    desktopProcess = spawnOwnedChild(installed.desktop, [], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], label: `${label} packaged Desktop` });
+    activeSidecar = installed.sidecar;
+    desktopProcess = spawnOwnedChild(installed.desktop, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], label: `${label} packaged Desktop` });
     const status = await cliStatus(socket, installed.cli, environment);
     return { status, installed };
   };
@@ -114,6 +116,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const c1 = await start(releases.c1, "c1");
     assert(c1.status.database?.owner === "connectd", "C1 did not own the fresh durable state");
     await waitForStopped({ socket, cli: c1.installed.cli, environment });
+    await runOwnedCommand(c1.installed.cli, ["uninstall", "--preserve"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, label: "C1 remove its owned launch service while preserving state" });
     await terminateOwnedChild(desktopProcess, { label: "C1 packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); desktopProcess = undefined;
     assert(canStartC2AfterC1({ c1Stopped: true, socketExists: existsSync(socket) }) === true, "C1 socket remained after the owned Desktop process stopped");
     const c2 = await start(releases.c2, "c2");
@@ -121,6 +124,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const observation = await observeDesktop({ socket, environment });
     return { status: "pass", c2_live_claim: true, journey: { ...observation, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
   } finally {
+    if (activeSidecar !== undefined) await runOwnedCommand(activeSidecar, ["lifecycle", "uninstall", "--remove"], { cwd: staging, env: environment, stdio: "ignore", timeoutMs: 20_000, label: "C2 remove its owned launch service and disposable state" }).catch(() => undefined);
     if (activeCli !== undefined) { try { execFileSync(activeCli, ["stop"], { cwd: staging, env: environment, encoding: "utf8", timeout: 15_000, stdio: "ignore" }); } catch { /* cleanup remains bounded and owned below */ } }
     if (desktopProcess !== undefined) await terminateOwnedChild(desktopProcess, { label: "C2 packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }).catch(() => undefined);
     rmSync(staging, { recursive: true, force: true, maxRetries: 4, retryDelay: 100 });
