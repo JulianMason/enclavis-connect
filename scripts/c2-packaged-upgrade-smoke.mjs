@@ -86,10 +86,6 @@ const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({
   toolPlan: document.querySelector("#tool-plan")?.hidden === false,
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`).then((value) => JSON.parse(value));
-const typeIn = async (observer, id, value) => {
-  await observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.focus()`);
-  await observer.cdp.send("Input.insertText", { text: value });
-};
 const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
   while (Date.now() < deadline) {
@@ -111,20 +107,32 @@ const reproduceC1State = async ({ socket }) => {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {
-      await typeIn(observer, "model-provider", config.model.provider); await typeIn(observer, "model-endpoint", config.model.endpoint); await typeIn(observer, "model-name", config.model.name); if (key !== undefined) await typeIn(observer, "model-key", key);
-      await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
+      await observer.cdp.evaluate(`(() => {
+        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); };
+        set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
+      })()`);
       await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
-      page = await waitFor("C1 model connection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)) && !value.modelMessage.startsWith("Saving"));
+      await waitFor("C1 model connection", () => pageState(observer), (value) => {
+        if (value.modelMessage.length > 0 && !value.modelMessage.startsWith("Saving") && !value.modelMessage.startsWith("Connected.")) throw new Error(`C1 model connection failed: ${value.modelMessage}`);
+        return value.modelMessage.startsWith("Connected.");
+      });
+      page = await waitFor("C1 model projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)));
       assert(!page.modelMessage || page.sources.some((row) => row.includes(config.model.name)), `C1 model connection failed: ${page.modelMessage}`);
     }
     page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.tool.name))) {
-      await typeIn(observer, "tool-source", config.tool.source); await typeIn(observer, "tool-name", config.tool.name);
-      await observer.cdp.evaluate('document.getElementById("tool-review")?.click()');
+      await observer.cdp.evaluate(`(() => {
+        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing tool field"); input.value = value; input.dispatchEvent(new Event("input", { bubbles: true })); input.dispatchEvent(new Event("change", { bubbles: true })); };
+        set("tool-source", ${JSON.stringify(config.tool.source)}); set("tool-name", ${JSON.stringify(config.tool.name)}); document.getElementById("tool-review")?.click();
+      })()`);
       await waitFor("C1 tool review", () => pageState(observer), (value) => value.toolPlan === true);
       await observer.cdp.evaluate('document.getElementById("tool-approve")?.click()');
-      page = await waitFor("C1 tool connection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.tool.name)) && !value.toolMessage.startsWith("Saving"));
+      await waitFor("C1 tool connection", () => pageState(observer), (value) => {
+        if (value.toolMessage.length > 0 && !value.toolMessage.startsWith("Saving") && !value.toolMessage.startsWith("Connected.")) throw new Error(`C1 tool connection failed: ${value.toolMessage}`);
+        return value.toolMessage.startsWith("Connected.");
+      });
+      page = await waitFor("C1 tool projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.tool.name)));
       assert(!page.toolMessage || page.sources.some((row) => row.includes(config.tool.name)), `C1 tool connection failed: ${page.toolMessage}`);
     }
     page = await pageState(observer);
