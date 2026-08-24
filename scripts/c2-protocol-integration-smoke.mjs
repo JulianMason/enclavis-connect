@@ -1,11 +1,11 @@
 import { createServer } from "node:http";
-import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
+import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 
@@ -47,18 +47,6 @@ const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : op
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
-const sourceBytesDigest = async (source) => {
-  const request = source.protocol === "mcp" ? {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "enclavis-c2-proof", version: "1" } } }),
-  } : { method: "GET", headers: { accept: "*/*" } };
-  const response = await fetch(source.source, { ...request, redirect: "follow", signal: AbortSignal.timeout(30_000) });
-  if (!response.ok) throw new Error(`${source.label} source observation returned HTTP ${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength === 0) throw new Error(`${source.label} source observation returned no bytes`);
-  return createHash("sha256").update(bytes).digest("hex");
-};
 const observeSourceIdentity = async (source) => {
   source.identity = source.source;
   source.source_sha256 = await sourceBytesDigest(source);
