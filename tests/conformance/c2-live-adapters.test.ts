@@ -70,6 +70,14 @@ describe("C2-LIVE runner adapters", () => {
     expect(adaptOAuthLifecycleResult({ status: "pass", system_browser: true }, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
   });
 
+  it("returns a bounded blocked result for missing OAuth config through the real leg boundary", () => {
+    const environment = { ...process.env };
+    delete environment.C2_LIVE_OAUTH_PROVIDER;
+    delete environment.C2_LIVE_OAUTH_CLIENT_ID;
+    const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "oauth_lifecycle", "--", process.execPath, "scripts/c2-oauth-lifecycle-leg.mjs"], { cwd: new URL("../..", import.meta.url).pathname, env: environment, encoding: "utf8" });
+    expect(JSON.parse(output)).toEqual({ status: "blocked", reason: "external OAuth lifecycle requires C2_LIVE_OAUTH_PROVIDER=google-oauth-v2 or microsoft-graph-v1" });
+  });
+
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
     expect(adaptC2LegResult("oauth_lifecycle", { status: "pass" })).toMatchObject({ status: "blocked" });
     expect(adaptC2LegResult("agent_protocols", { status: "pass" })).toMatchObject({ status: "blocked" });

@@ -58,6 +58,7 @@ export const adaptRevisionOutageResult = (result) => {
 };
 
 export const adaptOAuthLifecycleResult = (result, context) => {
+  if (record(result) && result.status === "blocked" && string(result.reason)) return blocked(result.reason);
   if (!record(result) || result.status !== "pass" || result.system_browser !== true || result.authorized !== true || result.daemon_restarted_before_refresh !== true || result.refreshed !== true || result.disconnected !== true || result.agents_reauthorized !== false || !string(result.provider_profile) || !string(result.provider) || !string(result.authorization_origin) || !string(result.token_origin)) return blocked("OAuth runner did not return a complete external system-browser authorization, refresh, and disconnect observation");
   const observations = rawRecords({ ...context, leg: "oauth_lifecycle" });
   if (!observations.some(({ witness }) => witness.source === "desktop" && witness.leg === "oauth_lifecycle") || !observations.some(({ witness }) => witness.source === "upstream" && witness.leg === "oauth_lifecycle")) return blocked("OAuth runner did not seal both Desktop authorization/disconnect and upstream refresh observations");
