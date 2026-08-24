@@ -9,7 +9,7 @@ import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 const agentId = "cursor-cli";
 const displayName = "Cursor CLI";
 const ownName = "enclavis-connect";
-const bearer = `Bearer \${${connectTokenEnvName}}`;
+const bearer = `Bearer \${env:${connectTokenEnvName}}`;
 const provedFrom = [2026, 5, 5] as const;
 const provedBelow = [2027, 0, 0] as const;
 
@@ -60,8 +60,8 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
-  const compileManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
-    if (surface.toolUrl === undefined) return undefined;
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+    if (!installation.supported || surface.toolUrl === undefined) return undefined;
     const held = parse(source); if (held === undefined) return undefined;
     const servers = held.mcpServers ?? {}; const existing = servers[ownName];
     if (existing !== undefined && !matches(existing, surface)) return undefined;

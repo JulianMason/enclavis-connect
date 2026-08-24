@@ -21,11 +21,12 @@ describe("Cursor CLI adapter", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-cursor-adapter-")); roots.push(root); mkdirSync(join(root, ".cursor")); const config = join(root, ".cursor", "mcp.json");
     const original = JSON.stringify({ mcpServers: { existing: { type: "http", url: "https://example.test/mcp" } } }); writeFileSync(config, original);
     const adapter = createCursorAdapter({ configPath: config }); const result = adapter.compileManagedFragment(installation(root), original, surface);
-    expect(result?.bytes).toContain('"enclavis-connect"'); expect(result?.bytes).toContain("${ENCLAVIS_CONNECT_TOKEN}"); expect(adapter.compileManagedFragment(installation(root), undefined, { ...surface, toolUrl: undefined })).toBeUndefined();
+    expect(result?.bytes).toContain('"enclavis-connect"'); expect(result?.bytes).toContain("${env:ENCLAVIS_CONNECT_TOKEN}"); expect(adapter.compileManagedFragment(installation(root), undefined, { ...surface, toolUrl: undefined })).toBeUndefined();
     await adapter.applyManagedFragment(installation(root), result?.bytes, original);
     expect(JSON.parse(readFileSync(config, "utf8")).mcpServers.existing.url).toBe("https://example.test/mcp");
     expect(adapter.holdsConnect(await adapter.readSource(installation(root)), surface.modelOrigin)).toBe(true);
-    expect(adapter.removeManagedFragment(installation(root), result?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: undefined })).toMatchObject({ bytes: undefined });
+    expect(adapter.removeManagedFragment(installation(root), result?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: original })).toMatchObject({ bytes: original });
+    expect(adapter.compileManagedFragment({ ...installation(root), supported: false }, original, surface)).toBeUndefined();
   });
 
   it("reports model canary as unsupported instead of inventing a provider route", async () => {
