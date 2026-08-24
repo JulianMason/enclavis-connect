@@ -6,7 +6,7 @@
  * no database is created or seeded by this runner.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,15 +71,76 @@ const installRelease = async ({ release, label, staging, environment }) => {
   return { cli, application, desktop, sidecar: appSidecar };
 };
 
-const observeDesktop = async ({ socket, environment: _environment }) => {
-  const ticket = JSON.parse((await requestText({ label: "C2 packaged upgrade browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
-  assert(string(ticket.origin) && string(ticket.ticket), "Desktop did not issue a public browser ticket");
+export const c1StateConfigFromEnvironment = (environment = process.env) => {
+  const model = { endpoint: environment.C2_LIVE_MODEL_ENDPOINT, provider: environment.C2_LIVE_MODEL_PROVIDER, name: environment.C2_LIVE_MODEL_NAME, keyPath: environment.C2_LIVE_MODEL_KEY_FILE };
+  const tool = { source: environment.C2_LIVE_TOOL_SOURCE, name: environment.C2_LIVE_TOOL_NAME ?? "C1 upgrade tools" };
+  assert(string(model.endpoint) && model.endpoint.length > 0 && string(model.provider) && model.provider.length > 0 && string(model.name) && model.name.length > 0, "C1 state reproduction requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+  assert(string(tool.source) && /^https?:\/\//.test(tool.source), "C1 state reproduction requires an explicit C2_LIVE_TOOL_SOURCE URL");
+  return { model, tool };
+};
+
+const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({
+  sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()),
+  modelPlan: document.querySelector("#model-plan")?.hidden === false,
+  modelMessage: document.querySelector("#model-message")?.textContent ?? "",
+  toolPlan: document.querySelector("#tool-plan")?.hidden === false,
+  toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
+})`).then((value) => JSON.parse(value));
+const typeIn = async (observer, id, value) => {
+  await observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.focus()`);
+  await observer.cdp.send("Input.insertText", { text: value });
+};
+const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
+  const deadline = Date.now() + timeoutMs; let latest;
+  while (Date.now() < deadline) {
+    latest = await read();
+    if (predicate(latest)) return latest;
+    await sleep(100);
+  }
+  throw new Error(`${label} did not settle`);
+};
+
+const reproduceC1State = async ({ socket }) => {
+  const config = c1StateConfigFromEnvironment();
+  const key = config.model.keyPath === undefined ? undefined : readFileSync(config.model.keyPath, "utf8").trim();
+  if (config.model.keyPath !== undefined) assert(key.length > 0, "C1 state reproduction model credential is empty");
+  const ticket = JSON.parse((await requestText({ label: "C1 state reproduction browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
+  assert(string(ticket.origin) && string(ticket.ticket), "C1 state reproduction could not obtain a browser ticket");
   const observer = await launchChromeObserver({ headless: true });
   try {
-    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
-    const projection = await observer.cdp.evaluate("document.body.innerText");
-    assert(string(projection) && projection.includes("Connections"), "public Desktop did not render its Connections surface");
-    return { browser: "Chrome CDP", public_desktop_observed: true, connections_surface: true, ticket_redeemed: true };
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
+    let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
+    if (!page.sources.some((row) => row.includes(config.model.name))) {
+      await typeIn(observer, "model-provider", config.model.provider); await typeIn(observer, "model-endpoint", config.model.endpoint); await typeIn(observer, "model-name", config.model.name); if (key !== undefined) await typeIn(observer, "model-key", key);
+      await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
+      await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
+      await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
+      page = await waitFor("C1 model connection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)) && !value.modelMessage.startsWith("Saving"));
+      assert(!page.modelMessage || page.sources.some((row) => row.includes(config.model.name)), `C1 model connection failed: ${page.modelMessage}`);
+    }
+    page = await pageState(observer);
+    if (!page.sources.some((row) => row.includes(config.tool.name))) {
+      await typeIn(observer, "tool-source", config.tool.source); await typeIn(observer, "tool-name", config.tool.name);
+      await observer.cdp.evaluate('document.getElementById("tool-review")?.click()');
+      await waitFor("C1 tool review", () => pageState(observer), (value) => value.toolPlan === true);
+      await observer.cdp.evaluate('document.getElementById("tool-approve")?.click()');
+      page = await waitFor("C1 tool connection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.tool.name)) && !value.toolMessage.startsWith("Saving"));
+      assert(!page.toolMessage || page.sources.some((row) => row.includes(config.tool.name)), `C1 tool connection failed: ${page.toolMessage}`);
+    }
+    page = await pageState(observer);
+    assert(page.sources.some((row) => row.includes(config.model.name)), "C1 Desktop did not show the connected model");
+    assert(page.sources.some((row) => row.includes(config.tool.name)), "C1 Desktop did not show the connected tool source");
+    return { model: true, tool: true, model_name: config.model.name, tool_name: config.tool.name, surface: "desktop", public_actions: true };
+  } finally { await observer.close(); }
+};
+
+const verifyRetainedC1State = async ({ socket, expected }) => {
+  const ticket = JSON.parse((await requestText({ label: "C2 retained-state browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
+  const observer = await launchChromeObserver({ headless: true });
+  try {
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
+    const page = await waitFor("C2 retained connection projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(expected.model_name)) && value.sources.some((row) => row.includes(expected.tool_name)));
+    return { model: true, tool: true, model_name: expected.model_name, tool_name: expected.tool_name, surface: "desktop", retained_after_upgrade: true, sources: page.sources.filter((row) => row.includes(expected.model_name) || row.includes(expected.tool_name)) };
   } finally { await observer.close(); }
 };
 
@@ -116,14 +177,15 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   try {
     const c1 = await start(releases.c1, "c1");
     assert(c1.status.database?.owner === "connectd", "C1 did not own the fresh durable state");
+    const c1State = await reproduceC1State({ socket });
     await waitForStopped({ socket, cli: c1.installed.cli, environment });
     await runOwnedCommand(c1.installed.cli, ["uninstall", "--preserve"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, label: "C1 remove its owned launch service while preserving state" });
     await terminateOwnedChild(desktopProcess, { label: "C1 packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); desktopProcess = undefined;
     assert(canStartC2AfterC1({ c1Stopped: true, socketExists: existsSync(socket) }) === true, "C1 socket remained after the owned Desktop process stopped");
     const c2 = await start(releases.c2, "c2");
     assert(c2.status.database?.owner === "connectd", "C2 did not reopen the C1 durable state");
-    const observation = await observeDesktop({ socket, environment });
-    return { status: "pass", c2_live_claim: true, journey: { ...observation, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
+    const observation = await verifyRetainedC1State({ socket, expected: c1State });
+    return { status: "pass", c2_live_claim: true, journey: { ...observation, c1_state_reproduced: c1State, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
   } finally {
     if (activeSidecar !== undefined) await runOwnedCommand(activeSidecar, ["lifecycle", "uninstall", "--remove"], { cwd: staging, env: environment, stdio: "ignore", timeoutMs: 20_000, label: "C2 remove its owned launch service and disposable state" }).catch(() => undefined);
     if (activeCli !== undefined) { try { execFileSync(activeCli, ["stop"], { cwd: staging, env: environment, encoding: "utf8", timeout: 15_000, stdio: "ignore" }); } catch { /* cleanup remains bounded and owned below */ } }

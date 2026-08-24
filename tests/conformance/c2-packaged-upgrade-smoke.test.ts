@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { canStartC2AfterC1, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+import { canStartC2AfterC1, c1StateConfigFromEnvironment, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
 
 const sha = "a".repeat(64);
 const artifactSha = createHash("sha256").update("artifact").digest("hex");
@@ -34,5 +34,11 @@ describe("physical C2 packaged upgrade smoke", () => {
   it("does not allow C2 to start while the C1 daemon remains reachable", () => {
     expect(canStartC2AfterC1({ c1Stopped: false, socketExists: true })).toBe(false);
     expect(canStartC2AfterC1({ c1Stopped: true, socketExists: false })).toBe(true);
+  });
+
+  it("requires explicit direct model and harmless tool-source configuration for C1 replay", () => {
+    expect(() => c1StateConfigFromEnvironment({})).toThrow(/requires C2_LIVE_MODEL_ENDPOINT/);
+    expect(() => c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "file:///tmp/not-a-live-source" })).toThrow(/requires an explicit C2_LIVE_TOOL_SOURCE URL/);
+    expect(c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "https://tools.example/mcp" })).toMatchObject({ model: { endpoint: "https://model.example" }, tool: { source: "https://tools.example/mcp" } });
   });
 });
