@@ -12,6 +12,10 @@ const ownName = "enclavis-connect";
 const bearer = `Bearer \${env:${connectTokenEnvName}}`;
 const provedFrom = [2026, 5, 5] as const;
 const provedBelow = [2027, 0, 0] as const;
+const canaryError = (value: string, secret: string): string => value.trim().slice(-1_000)
+  .replaceAll(secret, "[redacted]")
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:api[_-]?key|token)\s*[=:]\s*)[^\s"']+/gi, "$1[redacted]");
 
 export interface CursorAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
@@ -85,14 +89,18 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     if (kind === "model") return { ran: false, detail: "Cursor CLI has no documented Connect-owned model-provider surface; model attachment is unsupported" };
     if (request.surface.toolInvocation === undefined) return { ran: false, detail: "Cursor CLI tool canary requires a qualified tool invocation" };
     return await new Promise((resolve) => {
-      let done = false; let stdout = "";
+      let done = false; let stdout = ""; let stderr = "";
       const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
       const prompt = `Use the attached Cursor MCP tool named mcp__${ownName}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`;
-      const child = spawn(request.installation.binaryPath, ["-p", "--output-format", "text", prompt], { cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(dirname(request.installation.configPath)), TMPDIR: tmpdir(), [connectTokenEnvName]: request.grantToken } });
+      const child = spawn(request.installation.binaryPath, ["-p", "--output-format", "text", prompt], { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(dirname(request.installation.configPath)), TMPDIR: tmpdir(), [connectTokenEnvName]: request.grantToken } });
       const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
       child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
+      child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
       child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-      child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+      child.on("close", (code) => {
+        const detail = canaryError(stderr, request.grantToken);
+        finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})${detail.length === 0 ? "" : `: ${detail}`}` });
+      });
     });
   };
   return { agentId, displayName, capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
