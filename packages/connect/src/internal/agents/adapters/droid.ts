@@ -124,7 +124,10 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     mkdirSync(dirname(canaryMcp), { recursive: true });
     if (kind === "tool" && request.surface.toolUrl !== undefined) writeFileSync(canaryMcp, `${JSON.stringify({ mcpServers: { [ownServer]: { type: "http", url: request.surface.toolUrl, headers: { Authorization: bearer }, disabled: false } } }, null, 2)}\n`, { mode: 0o600 });
     let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); rmSync(cwd, { recursive: true, force: true }); resolve(value); } };
-    const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Droid MCP tool named ${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.` : "Reply with the single word ok.";
+    // Droid exposes remote MCP tools using the documented `mcp__<server>__<tool>`
+    // identity. Keep the explicit name in the canary prompt so the model can
+    // select the attached server instead of treating the tool as prose.
+    const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Droid MCP tool named mcp__${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.` : "Reply with the single word ok.";
     let stderr = ""; const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "ignore", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();

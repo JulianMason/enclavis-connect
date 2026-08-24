@@ -58,8 +58,8 @@ describe("Droid adapter", () => {
     }
   });
 
-  it("uses an isolated project MCP overlay for a tool canary", async () => {
-    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nset -eu\ntest -f \"$PWD/.factory/mcp.json\"\ngrep -F enclavis-connect \"$PWD/.factory/mcp.json\" >/dev/null\ngrep -F '${ENCLAVIS_CONNECT_TOKEN}' \"$PWD/.factory/mcp.json\" >/dev/null\ntest -n \"$ENCLAVIS_CONNECT_TOKEN\"\n"); chmodSync(binary, 0o755);
+  it("uses an isolated project MCP overlay and Droid's canonical tool identity for a tool canary", async () => {
+    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nset -eu\ntest -f \"$PWD/.factory/mcp.json\"\ngrep -F enclavis-connect \"$PWD/.factory/mcp.json\" >/dev/null\ngrep -F '${ENCLAVIS_CONNECT_TOKEN}' \"$PWD/.factory/mcp.json\" >/dev/null\ntest -n \"$ENCLAVIS_CONNECT_TOKEN\"\nprintf '%s\\n' \"$*\" | grep -F 'named mcp__enclavis-connect__invoke' >/dev/null\nprintf '%s\\n' \"$*\" | grep -Fv 'named enclavis-connect__invoke' >/dev/null\n"); chmodSync(binary, 0o755);
     const adapter = createDroidAdapter({ settingsPath: f.settings, mcpPath: f.mcp });
     const report = await adapter.runCanary?.({ installation: { ...f.installation, binaryPath: binary }, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "test", connectionGeneration: 1, resourceKind: "tool", operationKey: "read" }, catalogueRevision: 1, input: {} } }, grantToken: "test-pass", budgetMs: 5_000 }, "tool");
     expect(report).toMatchObject({ ran: true });
