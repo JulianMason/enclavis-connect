@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { matrixVerdict, requiredC3Agents } from "../../scripts/c3-packaged-matrix-smoke.mjs";
+import { applyCanaryResult, matrixVerdict, requiredC3Agents } from "../../scripts/c3-packaged-matrix-smoke.mjs";
 
 describe("C3 packaged starter-agent matrix admission", () => {
   it("requires every planned starter agent", () => {
@@ -23,6 +23,14 @@ describe("C3 packaged starter-agent matrix admission", () => {
     expect(matrixVerdict(requiredC3Agents.map((agentId) => ({ agentId, status: "pass" })))).toBe("pass");
     expect(matrixVerdict([{ agentId: "pi", status: "pass" }, { agentId: "deepseek-harness", status: "blocked" }])).toBe("blocked");
     expect(matrixVerdict([{ agentId: "pi", status: "pass" }, { agentId: "codex", status: "failed" }])).toBe("failed");
+  });
+
+  it("preserves a packaged canary's explicit blocked result", () => {
+    const agents = [{ agentId: "codex", displayName: "Codex", status: "available" }, { agentId: "cursor-cli", displayName: "Cursor CLI", status: "available" }];
+    expect(applyCanaryResult(agents, { status: "blocked", reason: "model credentials are unavailable" })).toEqual([
+      { agentId: "codex", displayName: "Codex", status: "blocked", reason: "model credentials are unavailable" },
+      { agentId: "cursor-cli", displayName: "Cursor CLI", status: "blocked", reason: "model credentials are unavailable" },
+    ]);
   });
 
   it("blocks before any package work when an accepted C2 proof is absent", () => {

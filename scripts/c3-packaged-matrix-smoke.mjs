@@ -83,6 +83,12 @@ const detectAgents = async () => {
 };
 
 const c3Flag = { "codex": "C3_LIVE_CODEX", "claude-code": "C3_LIVE_CLAUDE", "pi": "C2_LIVE_PI", "opencode": "C2_LIVE_OPENCODE", "hermes": "C3_LIVE_HERMES", "grok-build": "C3_LIVE_GROK", "kimi-code": "C3_LIVE_KIMI", "kilo-code": "C3_LIVE_KILO", "cursor-cli": "C3_LIVE_CURSOR", "droid": "C3_LIVE_DROID" };
+export const applyCanaryResult = (agents, result) => {
+  if (result?.status === "blocked") return agents.map((agent) => agent.status === "available" ? { ...agent, status: "blocked", reason: result.reason ?? "packaged C3 canary was blocked" } : agent);
+  if (result?.status !== "pass") return agents.map((agent) => agent.status === "available" ? { ...agent, status: "failed", reason: "the packaged C3 agent canary did not complete" } : agent);
+  const attached = new Set(result.attached_agents ?? []);
+  return agents.map((agent) => agent.status !== "available" ? agent : attached.has(agent.displayName) || attached.has(agent.agentId) ? { ...agent, status: "pass", model_canary: agent.agentId !== "cursor-cli", tool_canary: true } : { ...agent, status: "failed", reason: "the packaged C3 canary did not report this agent attached" });
+};
 const runAgentCanaries = (agents, sidecar) => {
   const available = agents.filter((agent) => agent.status === "available");
   if (available.length === 0) return agents;
@@ -97,8 +103,7 @@ const runAgentCanaries = (agents, sidecar) => {
   catch { return agents.map((agent) => agent.status === "available" ? { ...agent, status: "failed", reason: "the packaged C3 agent canary journey did not complete" } : agent); }
   const line = output.trim().split("\n").reverse().find((value) => value.trim().length > 0); let result;
   try { result = JSON.parse(line ?? "{}"); } catch { return agents.map((agent) => agent.status === "available" ? { ...agent, status: "failed", reason: "the packaged C3 agent canary returned invalid JSON" } : agent); }
-  const attached = new Set(result?.attached_agents ?? []);
-  return agents.map((agent) => agent.status !== "available" ? agent : attached.has(agent.displayName) || attached.has(agent.agentId) ? { ...agent, status: "pass", model_canary: agent.agentId !== "cursor-cli", tool_canary: true } : { ...agent, status: "failed", reason: "the packaged C3 canary did not report this agent attached" });
+  return applyCanaryResult(agents, result);
 };
 
 export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2InventoryPath, c3InventoryPath, c3ArtifactRoot, staging = join(tmpdir(), `enclavis-c3-matrix-${process.pid}`) }) => {
