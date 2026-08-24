@@ -10,6 +10,7 @@ import type {
   AgentPlanV1,
   AgentQueryV1,
   AgentResultV1,
+  ReadyAgentPlanV1,
   AgentSnapshotV1,
   AgentSummaryV1,
   PackageManifestV1,
@@ -198,7 +199,7 @@ const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResu
 
 /** Which canary failed, said the way the owner is told. */
 const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>
-  model === "pass" && tool === "fail" ? "mcp_canary_failed" : model !== "pass" && tool === "fail" ? "both_canaries_failed" : "model_canary_failed";
+  (model === "pass" || model === "skipped") && tool === "fail" ? "mcp_canary_failed" : model === "fail" && tool === "fail" ? "both_canaries_failed" : "model_canary_failed";
 
 export const createLocalAgentAccess = ({
   database,
@@ -227,6 +228,7 @@ export const createLocalAgentAccess = ({
   // snapshot already shows the agent detached.
   const answered = new Map<string, AgentResultV1>();
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
+  const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
   type Discovery =
     | { readonly status: "pending"; readonly work: Promise<void> }
     | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined }
@@ -329,7 +331,7 @@ export const createLocalAgentAccess = ({
   * environment when it runs, so a configuration file Connect writes grants
   * nothing to anyone who copies it.
   */
-  const surfaceNow = (withTools: boolean): ConnectSurfaceV1 | "model_selection_required" | undefined => {
+  const surfaceNow = (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
     const models = listCatalogueModels(database);
     const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
     // A connection label can intentionally name one advertised model. Honour
@@ -344,10 +346,11 @@ export const createLocalAgentAccess = ({
     // The agent calls Connect's stable `invoke`; the source operation stays an
     // address argument, so catalogue breadth never changes its MCP vocabulary.
     const selectedTool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined; const tool = selectedTool?.tool;
-    if (model === undefined) return models.length > 1 ? "model_selection_required" : undefined;
+    if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
     if (withTools && tool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
+    if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
     if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
     return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
   };
@@ -595,7 +598,7 @@ export const createLocalAgentAccess = ({
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
-      if (row?.lifecycleState === "attached") summary = { ...summary, toolsAttached: row.toolCanary === "pass" };
+      if (row?.lifecycleState === "attached") summary = { ...summary, modelAttached: row.modelCanary === "pass", toolsAttached: row.toolCanary === "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
       agents.push(summary);
     }
     return { agents, degraded, stale };
@@ -612,15 +615,15 @@ export const createLocalAgentAccess = ({
       // are already recorded is a rollback that could not put the file back:
       // the record is deliberately still open, and saying it was rolled back
       // would claim the owner's file is something it is not.
-      return row.modelCanary === "pending" && row.toolCanary === "pending" ? undefined : rejectedResult(planId, "apply_failed");
+      return (row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending" ? undefined : rejectedResult(planId, "apply_failed");
     }
     if (row.lifecycleState === "attached") {
-      return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass" } };
+      return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" } };
     }
     // A released row whose canaries both passed was a real attachment that has
     // since been detached or repaired. It was never rolled back, so the plan
     // that made it is answered for what it is now: a generation that is gone.
-    if (row.modelCanary === "pass" && (row.toolCanary === "pass" || row.toolCanary === "skipped")) return rejectedResult(planId, "generation_conflict");
+    if ((row.modelCanary === "pass" || row.modelCanary === "skipped") && (row.toolCanary === "pass" || row.toolCanary === "skipped")) return rejectedResult(planId, "generation_conflict");
     return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest };
   };
 
@@ -652,6 +655,9 @@ export const createLocalAgentAccess = ({
     // drift there is nothing to repair, and rewriting it would be a change the
     // owner did not ask for.
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
+    const adapterCapabilities = capabilities(adapter);
+    if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
+    if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };
 
     const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
     if (command.kind === "detach") {
@@ -691,7 +697,7 @@ export const createLocalAgentAccess = ({
     }
     // A model-first plan intentionally omits tools. It still runs a real model
     // canary; tool absence is recorded as `not_configured`, never as a pass.
-    const surface = surfaceNow(command.kind !== "attach_model");
+    const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
     const fragment = adapter.compileManagedFragment(installation, modelOnlyUpgrade ? live.restoreBytes : source, surface);
@@ -751,7 +757,7 @@ export const createLocalAgentAccess = ({
         changeSummary,
       }));
       pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
-      return {
+      const readyPlan: ReadyAgentPlanV1 = {
         schema: "AgentPlanV1",
         planId,
         status: "ready",
@@ -763,6 +769,9 @@ export const createLocalAgentAccess = ({
         expectedSourceDigest: outcome.expectedSourceDigest,
         changeSummary,
       };
+      return command.kind === "attach" && byId.get(command.agentId)?.capabilities?.model === false
+        ? { ...readyPlan, attachmentMode: "mcp_only" as const }
+        : readyPlan;
     }) as AgentAccess["prepare"],
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
@@ -854,7 +863,7 @@ export const createLocalAgentAccess = ({
             managedDigest: sourceDigest(plan.bytes),
             restoreDigest: plan.expectedSourceDigest,
             restoreBytes: plan.restoreBytes,
-            modelCanary: "pending",
+            modelCanary: capabilities(adapter).model ? "pending" : "skipped",
             toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
             planId,
             planDigest: plan.planDigest,
@@ -865,7 +874,7 @@ export const createLocalAgentAccess = ({
           }
           catch { return rejectedResult(planId, "generation_conflict"); }
 
-          let model: CanaryOutcomeV1 = "pending";
+          let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           try {
             // The surface is the one the owner's plan was composed against. The
@@ -889,15 +898,15 @@ export const createLocalAgentAccess = ({
               try { return await proves(adapter, { installation, surface, grantToken: grant.token, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
               finally { witness.forget(grant.token); grants.revoke(grant.token); }
             };
-            model = await prove("model", surface.modelKey);
+            if (capabilities(adapter).model) model = await prove("model", surface.modelKey);
             if (surface.toolKey !== undefined) tool = await proveToolCanary(() => prove("tool", surface.toolKey!), surface.toolCanaryRetrySafe === true);
           } catch {
-            model = model === "pass" ? "pass" : "fail";
+            model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
 
           let holds = false;
-          if (model === "pass" && (tool === "pass" || tool === "skipped")) {
+          if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
             // The file is read once more before anything is called attached. An
             // agent that rewrote it while proving itself would leave the owner
             // told they are attached through a file that no longer says so.
@@ -915,10 +924,10 @@ export const createLocalAgentAccess = ({
               const restore = plan.command.kind === "repair"
                 ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
                 : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
-              settleStagedAttachment(database, row.attachmentId, tool, {
+              settleStagedAttachment(database, row.attachmentId, model, tool, {
                 ...restore,
               }, at.toISOString());
-              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass" } };
+              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : "model_and_tools" } };
             }
           }
 
@@ -942,7 +951,7 @@ export const createLocalAgentAccess = ({
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
           grants.revokeFor(plan.command.agentId);
-          if (!holds && model === "pass" && (tool === "pass" || tool === "skipped")) {
+          if (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
             const changed = rejectedResult(planId, "generation_conflict");
             refused.set(planId, changed);
             return changed;

@@ -47,6 +47,7 @@ export const createDeepSeekHarnessAdapter = (options: DeepSeekHarnessAdapterOpti
   return {
     agentId,
     displayName,
+    capabilities: { model: false, tools: false },
     detect,
     readSource,
     compileManagedFragment: unsupported,

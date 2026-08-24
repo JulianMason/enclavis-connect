@@ -29,6 +29,12 @@ export interface AgentInstallationV1 {
   readonly supported: boolean;
 }
 
+/** Capabilities an adapter has actually certified for this agent surface. */
+export interface AgentCapabilitiesV1 {
+  readonly model: boolean;
+  readonly tools: boolean;
+}
+
 /**
  * The one address every attached agent is given.
  *
@@ -160,6 +166,8 @@ export type AgentLaunchEnvironmentV1 = Readonly<Record<string, string>>;
 export interface AgentAdapter {
   readonly agentId: string;
   readonly displayName: string;
+  /** Omitted means the historical model-and-tools contract. */
+  readonly capabilities?: AgentCapabilitiesV1;
   detect(): Promise<AgentInstallationV1 | undefined>;
   /** The bytes at the configuration source, or nothing when there is no file. */
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;

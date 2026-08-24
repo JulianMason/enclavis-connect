@@ -176,8 +176,8 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
 
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. */
-export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {
-  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = 'pass', tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, tool, at, attachmentId).changes;
+export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, model: "pass" | "skipped", tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, model, tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
 };
 

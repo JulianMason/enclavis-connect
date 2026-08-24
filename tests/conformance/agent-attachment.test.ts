@@ -83,6 +83,7 @@ interface FakeAgent extends AgentAdapter {
   version: string;
   supported: boolean;
   style: CanaryStyle;
+  capabilities: { readonly model: boolean; readonly tools: boolean };
   /**
    * Writes only the first half of the fragment, as a daemon stopped between two
    * of its own writes would leave it. A real agent keeps its settings and its
@@ -107,6 +108,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     displayName: "Test agent",
     version: "1.4.0",
     supported: true,
+    capabilities: { model: true, tools: true },
     style,
     landsHalf: false,
     lastPass: undefined,
@@ -295,7 +297,7 @@ describe("the one attachment transition", () => {
       database.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(invocationId, "attachment-1", "request-1", "{\"schema\":\"ResourceAddressV1\"}", 1, "a".repeat(64), "dispatching", "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
       database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
-      expect(migrateOwnerDatabase(database, 13)).toBe(26);
+      expect(migrateOwnerDatabase(database, 13)).toBe(27);
       expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
       expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get(invocationId)).toEqual({ attachment_id: "attachment-1" });
       expect(database.prepare("SELECT operation_key, delivery_recipe, app_artifact_id FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}', app_artifact_id: null });
@@ -321,7 +323,7 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 1, lastGeneration: 1 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
   });
 
   it("attaches a real model surface before any MCP source is chosen, without inventing a tool pass", async () => {
@@ -336,6 +338,17 @@ describe("the one attachment transition", () => {
     expect(written).toContain('model = "small"');
     expect(written).not.toContain("tool_url");
     expect(written).not.toContain("tool_invocation");
+  });
+
+  it("attaches a certified MCP-only agent without running or claiming a model canary", async () => {
+    const stage = await world();
+    stage.adapter.capabilities = { model: false, tools: true };
+    const connect = stage.access();
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    expect(plan).toMatchObject({ attachmentMode: "mcp_only" });
+    const result = await connect.apply(plan.planId, approval(plan));
+    expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "not_configured", mcpToolCanary: "pass", attachmentMode: "mcp_only" } });
+    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ attached: true, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only" }] });
   });
 
   it("upgrades one model-only attachment to tools with a new proved generation", async () => {
@@ -671,7 +684,7 @@ describe("the one attachment transition", () => {
     expect(written).toContain(managedMarker);
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolsAttached: true, generation: 2, lastGeneration: 2 }]);
+    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 2, lastGeneration: 2 }]);
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
     // A successful repair now owns the owner's current drifted file as its

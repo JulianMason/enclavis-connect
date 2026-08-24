@@ -95,5 +95,5 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
     });
   };
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
+  return { agentId, displayName, capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
 };
