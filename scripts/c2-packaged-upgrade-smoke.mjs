@@ -8,7 +8,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnOwnedChild, terminateOwnedChild, runOwnedCommand } from "./bounded-io.mjs";
 import { digest, inventoryArtifactPath, readInventory } from "./c1-live-state.mjs";
@@ -39,6 +39,13 @@ export const verifyPhysicalUpgradeBindings = ({ c1ArtifactRoot, c1Inventory, c2A
 };
 
 export const canStartC2AfterC1 = ({ c1Stopped, socketExists }) => c1Stopped === true && socketExists === false;
+export const packagedUpgradeEnvironment = ({ staging, userHome = homedir(), inherited = process.env }) => ({
+  ...inherited,
+  HOME: userHome,
+  ENCLAVIS_CONNECT_DATA_DIR: join(staging, "Library", "Application Support", "Enclavis Connect"),
+  ENCLAVIS_CONNECT_SOCKET: join(staging, "connectd.sock"),
+  ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.c2-upgrade-${process.pid}`,
+});
 
 const cliStatus = async (socket, cli, environment) => {
   const deadline = Date.now() + 60_000;
@@ -209,7 +216,11 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   const releases = verifyPhysicalUpgradeBindings({ c1ArtifactRoot, c1Inventory, c2ArtifactRoot, c2Inventory });
   if (validatePreflight !== undefined) validatePreflight();
   const staging = await mkdtemp(join(tmpdir(), "ec-c2-packaged-upgrade-"));
-  const data = join(staging, "Library", "Application Support", "Enclavis Connect"); const socket = join(staging, "connectd.sock"); const launchLabel = `com.enclavis.connect.test.c2-upgrade-${process.pid}`; const environment = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
+  // macOS Keychain belongs to the logged-in user, not a disposable HOME. Keep
+  // that identity for credential custody while every Connect-owned file and
+  // agent home remains inside this isolated staging root.
+  const environment = packagedUpgradeEnvironment({ staging });
+  const data = environment.ENCLAVIS_CONNECT_DATA_DIR; const socket = environment.ENCLAVIS_CONNECT_SOCKET;
   let desktopProcess;
   let activeCli;
   let activeSidecar;

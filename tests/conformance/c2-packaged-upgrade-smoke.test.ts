@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { canStartC2AfterC1, c1StateConfigFromEnvironment, hasPopulatedPresetCatalogue, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+import { canStartC2AfterC1, c1StateConfigFromEnvironment, hasPopulatedPresetCatalogue, packagedUpgradeEnvironment, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
 
 const sha = "a".repeat(64);
 const artifactSha = createHash("sha256").update("artifact").digest("hex");
@@ -52,5 +52,12 @@ describe("physical C2 packaged upgrade smoke", () => {
     expect(hasPopulatedPresetCatalogue(1)).toBe(false);
     expect(hasPopulatedPresetCatalogue(86)).toBe(false);
     expect(hasPopulatedPresetCatalogue(87)).toBe(true);
+  });
+
+  it("keeps the login HOME for Keychain while isolating Connect data", () => {
+    const environment = packagedUpgradeEnvironment({ staging: "/tmp/c2-staging", userHome: "/Users/tester", inherited: { PATH: "/bin" } });
+    expect(environment.HOME).toBe("/Users/tester");
+    expect(environment.ENCLAVIS_CONNECT_DATA_DIR).toBe("/tmp/c2-staging/Library/Application Support/Enclavis Connect");
+    expect(environment.ENCLAVIS_CONNECT_SOCKET).toBe("/tmp/c2-staging/connectd.sock");
   });
 });
