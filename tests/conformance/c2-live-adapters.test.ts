@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+
+const digest = "a".repeat(64);
+
+describe("C2-LIVE runner adapters", () => {
+  it("does not promote the existing package smoke, which explicitly is not C2 upgrade proof", () => {
+    expect(adaptUpgradeResult({ status: "pass", c2_live_claim: false, journey: {} })).toMatchObject({ status: "blocked" });
+  });
+
+  it("requires sealed source identities and content digests before protocol promotion", () => {
+    expect(adaptProtocolInventoryResult({ status: "pass", sources: [{ protocol: "mcp", surface: "desktop", identity: "https://example.test", operation_count: 1 }] })).toMatchObject({ status: "blocked" });
+  });
+
+  it("maps only the observed revision/outage invariants", () => {
+    expect(adaptRevisionOutageResult({ status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true })).toEqual({ status: "pass", fact: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true } });
+  });
+
+  it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
+    expect(adaptC2LegResult("oauth_lifecycle", { status: "pass" })).toMatchObject({ status: "blocked" });
+    expect(adaptC2LegResult("agent_protocols", { status: "pass" })).toMatchObject({ status: "blocked" });
+    expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: "/tmp/missing-c2-evidence", runId: "adapter-test" })).toMatchObject({ status: "blocked" });
+  });
+
+  it("promotes artifact lifecycle only from all four raw agent observations", async () => {
+    const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const root = await mkdtemp("/tmp/c2-adapter-"); const run = join(root, "adapter-test");
+    await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "evidence", "oauth"), { recursive: true }); await mkdir(join(run, "raw", "oauth"), { recursive: true });
+    const values = [{ action: "create", sha256: digest }, { action: "update", sha256: "b".repeat(64) }, { action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { action: "delete", lifecycle_state: "tombstoned" }];
+    const evidenceFiles: Array<{ path: string }> = [];
+    for (const [index, value] of values.entries()) {
+      const raw = `raw/oauth/${String(index).padStart(3, "0")}-artifact.json`; const witnessPath = `evidence/oauth/${String(index).padStart(3, "0")}-artifact-witness.json`;
+      const transcriptPath = join(run, raw); const witnessAbsolute = join(run, witnessPath);
+      const transcript = { schema: "C2RawTranscriptV1", command: "Pi observed artifact lifecycle", stdout: JSON.stringify(value) };
+      const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", transcript_path: raw };
+      evidenceFiles.push({ path: raw }, { path: witnessPath });
+      await writeFile(transcriptPath, JSON.stringify(transcript)); await writeFile(witnessAbsolute, JSON.stringify(witness));
+    }
+    await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
+    expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: root, runId: "adapter-test" })).toMatchObject({ status: "pass", fact: { first_sha256: digest, second_sha256: "b".repeat(64), daemon_restarted_before_replay: true } });
+  });
+});

@@ -1,0 +1,95 @@
+/**
+ * Boundary adapters for existing C2 browser runners.
+ *
+ * An adapter is deliberately fail-closed: a runner which did not observe the
+ * fact (or did not seal the identity needed by the C2 proof) returns blocked.
+ * These functions never infer a live fact from a label, URL, or expected
+ * operation count.
+ */
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const record = (value) => Object.prototype.toString.call(value) === "[object Object]";
+const string = (value) => Object.prototype.toString.call(value) === "[object String]";
+const digest = (value) => string(value) && /^[0-9a-f]{64}$/.test(value);
+const blocked = (reason) => ({ status: "blocked", reason });
+const pass = (fact) => ({ status: "pass", fact });
+const requiredProtocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+
+export const adaptUpgradeResult = (result) => {
+  if (!record(result) || result.status !== "pass") return blocked("packaged Desktop upgrade runner did not return a passing observation");
+  const journey = result.journey;
+  if (result.c2_live_claim !== true || journey?.from_c1_artifact !== true || journey?.to_c2_artifact !== true || journey?.surface !== "desktop" || journey?.seeded_development_data !== false) {
+    return blocked("the packaged browser runner is not a physical C1-to-C2 upgrade proof; run the explicit packaged upgrade journey");
+  }
+  return pass({ from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false });
+};
+
+const sourceFact = (source) => record(source) && string(source.protocol) && source.surface === "desktop" && string(source.identity) && source.identity.length > 0 && digest(source.source_sha256) && Number.isSafeInteger(source.operation_count) && source.operation_count > 0 ? {
+  protocol: source.protocol,
+  surface: "desktop",
+  identity: source.identity,
+  source_sha256: source.source_sha256,
+  operation_count: source.operation_count,
+} : undefined;
+
+export const adaptProtocolInventoryResult = (result) => {
+  if (!record(result) || result.status !== "pass" || !Array.isArray(result.sources)) return blocked("protocol runner did not return an observed source inventory");
+  const sources = requiredProtocols.map((protocol) => sourceFact(result.sources.find((source) => source?.protocol === protocol)));
+  if (sources.some((source) => source === undefined)) return blocked("protocol runner did not seal a source identity and content digest for every required protocol");
+  return pass({ sources });
+};
+
+export const adaptReconciliationResult = (result) => {
+  if (!record(result) || result.status !== "pass") return blocked("reconciliation runner did not return a passing observation");
+  const fact = result.reconciliation;
+  if (!record(fact)) return blocked("reconciliation runner did not return a sealed reconciliation fact");
+  const required = ["source_operation_count", "reconciled_operation_count", "unclassified_operation_count", "silently_dropped_operation_count"];
+  if (!required.every((key) => Number.isSafeInteger(fact[key])) || !digest(fact.source_sha256)) return blocked("reconciliation observation lacks the source content digest required for C2 proof");
+  return pass({ ...fact });
+};
+
+export const adaptRevisionOutageResult = (result) => {
+  if (!record(result) || result.status !== "pass") return blocked("revision/outage runner did not return a passing observation");
+  const keys = ["stale_cursor_rejected", "stale_invocation_rejected", "network_interrupted", "source_unavailable", "last_complete_revision_retained"];
+  if (result.real_source_revision_changed !== true && result.changed_revision === undefined) return blocked("revision/outage runner did not observe a changed source revision");
+  if (!keys.every((key) => result[key] === true)) return blocked("revision/outage runner did not observe every stale-work and outage invariant");
+  return pass({ real_source_revision_changed: true, ...Object.fromEntries(keys.map((key) => [key, true])) });
+};
+
+const rawRecords = ({ rawEvidenceRoot, runId, leg }) => {
+  if (!string(rawEvidenceRoot) || !string(runId)) return [];
+  const runRoot = join(rawEvidenceRoot, runId);
+  if (!existsSync(runRoot)) return [];
+  const manifests = readdirSync(join(runRoot, "partial"), { withFileTypes: true }).filter((entry) => entry.name.endsWith(".manifest.json"));
+  const records = [];
+  for (const manifestEntry of manifests) {
+    const manifest = JSON.parse(readFileSync(join(runRoot, "partial", manifestEntry.name), "utf8"));
+    for (const path of manifest.evidence_files ?? []) {
+      const witness = path.path?.includes("witness") ? JSON.parse(readFileSync(join(runRoot, path.path), "utf8")) : undefined;
+      if (witness?.leg !== leg) continue;
+      const transcript = JSON.parse(readFileSync(join(runRoot, witness.transcript_path), "utf8"));
+      records.push({ witness, transcript, value: JSON.parse(transcript.stdout) });
+    }
+  }
+  return records;
+};
+
+export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
+  const observations = rawRecords({ rawEvidenceRoot, runId, leg: "artifact_lifecycle" });
+  const byAction = Object.fromEntries(observations.map((entry) => [entry.value?.action, entry]));
+  const create = byAction.create?.value; const update = byAction.update?.value; const show = byAction.show?.value; const remove = byAction.delete?.value;
+  if (!create || !update || !show || !remove) return blocked("artifact lifecycle evidence does not contain create, update, replay, and tombstone observations");
+  if (!digest(create.sha256) || !digest(update.sha256) || create.sha256 === update.sha256 || show.sha256 !== update.sha256 || remove.lifecycle_state !== "tombstoned") return blocked("artifact lifecycle observations are incomplete or do not preserve immutable bytes");
+  const agent = observations.find((entry) => string(entry.transcript.command) && entry.transcript.command.startsWith("Pi ")) === undefined ? undefined : "Pi";
+  if (agent === undefined) return blocked("artifact lifecycle evidence does not identify the exercising agent");
+  return pass({ agent, first_sha256: create.sha256, second_sha256: update.sha256, created: true, updated: true, daemon_restarted_before_replay: show.daemon_restarted === true, replayed_same_bytes: show.sha256 === update.sha256, tombstoned: true });
+};
+
+export const adaptC2LegResult = (leg, result, context = {}) => ({
+  upgrade: adaptUpgradeResult,
+  protocol_inventory: adaptProtocolInventoryResult,
+  reconciliation: adaptReconciliationResult,
+  revision_outage: adaptRevisionOutageResult,
+  artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
+}[leg]?.(result) ?? blocked(`no concrete adapter is implemented for ${leg}`));
