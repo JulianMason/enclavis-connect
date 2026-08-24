@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { canStartC2AfterC1, c1StateConfigFromEnvironment, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+import { canStartC2AfterC1, c1StateConfigFromEnvironment, hasPopulatedPresetCatalogue, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
 
 const sha = "a".repeat(64);
 const artifactSha = createHash("sha256").update("artifact").digest("hex");
@@ -46,5 +46,11 @@ describe("physical C2 packaged upgrade smoke", () => {
     const diagnostic = sanitizeReviewDiagnostic({ preset_option_count: 87, model_fields: { provider_present: true, endpoint_present: true, name_present: true, key_present: true, key: "owner-secret" }, review_disabled: false, plan_hidden: true, message: "Saving this change…" });
     expect(diagnostic).toEqual({ preset_option_count: 87, model_fields: { provider_present: true, endpoint_present: true, name_present: true, key_present: true }, review_disabled: false, plan_hidden: true, message: "Saving this change…" });
     expect(JSON.stringify(diagnostic)).not.toContain("owner-secret");
+  });
+
+  it("does not treat the blank preset option as a loaded catalogue", () => {
+    expect(hasPopulatedPresetCatalogue(1)).toBe(false);
+    expect(hasPopulatedPresetCatalogue(86)).toBe(false);
+    expect(hasPopulatedPresetCatalogue(87)).toBe(true);
   });
 });

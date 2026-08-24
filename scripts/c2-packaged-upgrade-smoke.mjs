@@ -126,6 +126,7 @@ const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
   }
   throw new Error(`${label} did not settle`);
 };
+export const hasPopulatedPresetCatalogue = (count) => count === 87;
 
 const reproduceC1State = async ({ socket }) => {
   const config = c1StateConfigFromEnvironment();
@@ -136,7 +137,7 @@ const reproduceC1State = async ({ socket }) => {
   const observer = await launchChromeObserver({ headless: true });
   try {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
-    await waitFor("Desktop source presets", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), (count) => count > 0);
+    await waitFor("Desktop source presets", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), hasPopulatedPresetCatalogue);
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {
       const beforeReview = await reviewDiagnostic(observer);
