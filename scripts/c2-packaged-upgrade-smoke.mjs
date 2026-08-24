@@ -100,7 +100,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   const releases = verifyPhysicalUpgradeBindings({ c1ArtifactRoot, c1Inventory, c2ArtifactRoot, c2Inventory });
   if (validatePreflight !== undefined) validatePreflight();
   const staging = await mkdtemp(join(tmpdir(), "ec-c2-packaged-upgrade-"));
-  const data = join(staging, "Library", "Application Support", "Enclavis Connect"); const socket = join(staging, "connectd.sock"); const launchLabel = `com.enclavis.connect.c2-upgrade.${process.pid}`; const environment = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
+  const data = join(staging, "Library", "Application Support", "Enclavis Connect"); const socket = join(staging, "connectd.sock"); const launchLabel = `com.enclavis.connect.test.c2-upgrade-${process.pid}`; const environment = { ...process.env, HOME: staging, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
   let desktopProcess;
   let activeCli;
   let activeSidecar;
