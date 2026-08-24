@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
 
 const digest = "a".repeat(64);
 
@@ -47,6 +48,12 @@ describe("C2-LIVE runner adapters", () => {
     const raw = { status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } };
     const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(raw))})`], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
     expect(JSON.parse(output)).toEqual({ status: "pass", fact: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } });
+  });
+
+  it("wires the artifact leg to the real Pi browser smoke with isolated-run flags", () => {
+    expect(artifactLifecycleRunnerCommand[0]).toBe(process.execPath);
+    expect(artifactLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
+    expect(artifactLifecycleEnvironment({ C2_LIVE_PI: "0", C2_LIVE_PI_ARTIFACTS: "0", C2_LIVE_MODEL_NAME: "direct-model" })).toMatchObject({ C2_LIVE_PI: "1", C2_LIVE_PI_ARTIFACTS: "1", C2_LIVE_MODEL_NAME: "direct-model" });
   });
 
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
