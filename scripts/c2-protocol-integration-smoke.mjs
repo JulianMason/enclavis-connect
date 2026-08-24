@@ -1,4 +1,5 @@
 import { createServer } from "node:http";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -46,6 +47,24 @@ const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : op
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const sourceBytesDigest = async (source) => {
+  const request = source.protocol === "mcp" ? {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "enclavis-c2-proof", version: "1" } } }),
+  } : { method: "GET", headers: { accept: "*/*" } };
+  const response = await fetch(source.source, { ...request, redirect: "follow", signal: AbortSignal.timeout(30_000) });
+  if (!response.ok) throw new Error(`${source.label} source observation returned HTTP ${response.status}`);
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  if (bytes.byteLength === 0) throw new Error(`${source.label} source observation returned no bytes`);
+  return createHash("sha256").update(bytes).digest("hex");
+};
+const observeSourceIdentity = async (source) => {
+  source.identity = source.source;
+  source.source_sha256 = await sourceBytesDigest(source);
+  source.operation_count = source.count;
+  if (!/^[0-9a-f]{64}$/.test(source.source_sha256) || !Number.isSafeInteger(source.operation_count) || source.operation_count <= 0) throw new Error(`${source.label} source identity observation was incomplete`);
+};
 const boundedMilliseconds = (name, fallback) => {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
@@ -137,6 +156,14 @@ const catalogueTargetFor = (label, operationKey, input = {}) => {
     return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration, resourceKind: "tool", operationKey: operationKeyValue }, catalogueRevision: authorityRevision, input };
   } finally { database.close(); }
 };
+const catalogueCountFor = (label) => {
+  const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+  try {
+    const row = database.prepare("SELECT COUNT(*) AS count FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1").get(label);
+    if (!Number.isSafeInteger(row?.count) || row.count <= 0) throw new Error(`no catalogue operations observed for ${label}`);
+    return row.count;
+  } finally { database.close(); }
+};
 const piCatalogueCommand = async (tool, prompt) => {
   const grant = await controlJson("/v1/control/grants?agent=pi", "POST");
   return await new Promise((resolve, reject) => {
@@ -175,11 +202,14 @@ try {
   await observer.cdp.evaluate("document.getElementById('model-approve').click()");
   await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent")); if (message?.includes("Connected.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message); return false; }, "Desktop could not connect the local model", 90_000);
   const addSource = async (source) => {
+    await observeSourceIdentity(source);
     await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("tool-protocol", ${JSON.stringify(source.protocol)}); set("tool-source", ${JSON.stringify(source.source)}); set("tool-name", ${JSON.stringify(source.label)}); set("tool-credential-kind", "none"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("tool-review").click(); })()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-plan')?.hidden === false") === true, `Desktop did not review ${source.label}`);
     await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
     await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")); if (message?.includes("Connected. Your agents can use these tools.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
-    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, expected_operation_count: source.count } });
+    source.operation_count = catalogueCountFor(source.label);
+    if (source.operation_count !== source.count) throw new Error(`${source.label} Desktop catalogue count ${source.operation_count} differed from the observed source count ${source.count}`);
+    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, identity: source.identity, source_sha256: source.source_sha256, expected_operation_count: source.count, operation_count: source.operation_count } });
   };
   await addSource(sources[0]);
   const attach = async (agentId, displayName) => {
@@ -278,7 +308,7 @@ try {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, count }) => ({ protocol: evidenceProtocol ?? protocol, label, operation_count: count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   const output = { ...result };
   if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;

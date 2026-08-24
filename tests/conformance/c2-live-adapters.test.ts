@@ -13,6 +13,12 @@ describe("C2-LIVE runner adapters", () => {
     expect(adaptProtocolInventoryResult({ status: "pass", sources: [{ protocol: "mcp", surface: "desktop", identity: "https://example.test", operation_count: 1 }] })).toMatchObject({ status: "blocked" });
   });
 
+  it("promotes protocol inventory only from seven sealed live source observations", () => {
+    const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+    const result = adaptProtocolInventoryResult({ status: "pass", sources: protocols.map((protocol) => ({ protocol, surface: "desktop", identity: `https://${protocol}.test`, source_sha256: digest, operation_count: 1 })) });
+    expect(result).toMatchObject({ status: "pass", fact: { sources: [{ protocol: "mcp" }, { protocol: "openapi" }, { protocol: "openapi31" }, { protocol: "graphql" }, { protocol: "discovery" }, { protocol: "website" }, { protocol: "custom" }] } });
+  });
+
   it("maps only the observed revision/outage invariants", () => {
     expect(adaptRevisionOutageResult({ status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true })).toEqual({ status: "pass", fact: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true } });
   });
