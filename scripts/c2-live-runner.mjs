@@ -39,7 +39,7 @@ const parseResult = (stdout, leg) => {
   return result;
 };
 
-const defaultExecute = async ({ command, env, leg, timeoutMs }) => {
+export const defaultExecute = async ({ command, env, leg, timeoutMs }) => {
   const [file, ...args] = command;
   try {
     const result = await execFileAsync(file, args, { cwd: env.C2_LIVE_REPOSITORY_ROOT, env, timeout: timeoutMs, maxBuffer: 512 * 1024 });

@@ -26,6 +26,12 @@ describe("C2-LIVE runner adapters", () => {
     expect(JSON.parse(output)).toMatchObject({ status: "pass", fact: { real_source_revision_changed: true } });
   });
 
+  it("adapts a raw physical upgrade runner through the executable leg wrapper", () => {
+    const raw = { status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } };
+    const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(raw))})`], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    expect(JSON.parse(output)).toEqual({ status: "pass", fact: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } });
+  });
+
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
     expect(adaptC2LegResult("oauth_lifecycle", { status: "pass" })).toMatchObject({ status: "blocked" });
     expect(adaptC2LegResult("agent_protocols", { status: "pass" })).toMatchObject({ status: "blocked" });
