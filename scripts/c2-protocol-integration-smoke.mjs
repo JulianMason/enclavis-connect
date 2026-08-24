@@ -55,7 +55,7 @@ const protocolPhaseTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_PHASE_TIMEO
 const protocolJourneyTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_JOURNEY_TIMEOUT_MS", 900_000);
 const progress = (journey, tool, phase, extra = {}) => {
   const value = { protocol: journey.protocol, source: journey.source.label, tool, phase, ...extra };
-  evidence?.record({ leg: "agent_protocol_progress", source: "runner", command: `C2 ${journey.protocol} ${tool} ${phase}`, stdout: value });
+  evidence?.record({ leg: "agent_protocol_progress", source: "system", command: `C2 ${journey.protocol} ${tool} ${phase}`, stdout: value });
   return value;
 };
 const withBound = async (work, journey, tool, phase, timeoutMs) => {
