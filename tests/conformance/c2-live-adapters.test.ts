@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
 
 const digest = "a".repeat(64);
@@ -56,6 +57,11 @@ describe("C2-LIVE runner adapters", () => {
     expect(artifactLifecycleEnvironment({ C2_LIVE_PI: "0", C2_LIVE_PI_ARTIFACTS: "0", C2_LIVE_MODEL_NAME: "direct-model" })).toMatchObject({ C2_LIVE_PI: "1", C2_LIVE_PI_ARTIFACTS: "1", C2_LIVE_MODEL_NAME: "direct-model" });
   });
 
+  it("wires both agent legs to one protocol journey and does not rerun it", () => {
+    expect(protocolAgentRunnerCommand("pi_opencode")).toEqual([process.execPath, expect.stringMatching(/c2-protocol-agent-leg\.mjs$/), "pi_opencode"]);
+    expect(protocolAgentRunnerCommand("agent_protocols")).toEqual([process.execPath, expect.stringMatching(/c2-protocol-agent-leg\.mjs$/), "agent_protocols"]);
+  });
+
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
     expect(adaptC2LegResult("oauth_lifecycle", { status: "pass" })).toMatchObject({ status: "blocked" });
     expect(adaptC2LegResult("agent_protocols", { status: "pass" })).toMatchObject({ status: "blocked" });
@@ -79,5 +85,30 @@ describe("C2-LIVE runner adapters", () => {
     }
     await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
     expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: root, runId: "adapter-test" })).toMatchObject({ status: "pass", fact: { first_sha256: digest, second_sha256: "b".repeat(64), daemon_restarted_before_replay: true } });
+  });
+
+  it("promotes agent canaries and protocol journeys only from the shared raw manifest", async () => {
+    const { mkdtemp, mkdir, writeFile } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+    const root = await mkdtemp("/tmp/c2-agent-adapter-"); const run = join(root, "agent-test");
+    await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "raw", "protocol-integration"), { recursive: true }); await mkdir(join(run, "evidence", "protocol-integration"), { recursive: true });
+    const evidenceFiles: Array<{ path: string }> = [];
+    const records: Array<{ leg: string; source: string; command: string; value: unknown }> = [];
+    for (const agent of ["Pi", "OpenCode"]) {
+      records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
+      records.push({ leg: "pi_opencode", source: "agent", command: `${agent} completed canaries`, value: { agent, model_exchange: true, tool_invocation: true } });
+    }
+    for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, transcript: tool === "enclavis_connect_invoke" ? '\\"status\\":\\"completed\\"' : tool } });
+    for (const [index, record] of records.entries()) {
+      const raw = `raw/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}.json`; const witnessPath = `evidence/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}-witness.json`;
+      const transcript = { schema: "C2RawTranscriptV1", command: record.command, stdout: JSON.stringify(record.value) };
+      const witness = { schema: "C2RawWitnessV1", leg: record.leg, source: record.source, transcript_path: raw };
+      await writeFile(join(run, raw), JSON.stringify(transcript)); await writeFile(join(run, witnessPath), JSON.stringify(witness)); evidenceFiles.push({ path: raw }, { path: witnessPath });
+    }
+    await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
+    expect(adaptPiOpenCodeEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi" }, { name: "opencode" }] } });
+    const protocolResult = adaptAgentProtocolsEvidence({ rawEvidenceRoot: root, runId: "agent-test" });
+    expect(protocolResult).toMatchObject({ status: "pass" });
+    expect(protocolResult.fact?.protocols).toEqual(expect.arrayContaining([expect.objectContaining({ protocol: "mcp", search: true, describe: true, invoke: true }), expect.objectContaining({ protocol: "openapi", search: true, describe: true, invoke: true })]));
   });
 });

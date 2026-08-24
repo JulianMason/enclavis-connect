@@ -57,6 +57,37 @@ export const adaptRevisionOutageResult = (result) => {
   return pass({ real_source_revision_changed: true, ...Object.fromEntries(keys.map((key) => [key, true])) });
 };
 
+const protocolAgentRecords = ({ rawEvidenceRoot, runId, leg }) => rawRecords({ rawEvidenceRoot, runId, leg })
+  .filter(({ witness, transcript, value }) => witness.source === "agent" && string(transcript.command) && transcript.command.startsWith("Pi ") && record(value) && string(value.protocol) && string(value.tool));
+
+export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
+  const observations = protocolAgentRecords({ rawEvidenceRoot, runId, leg: "agent_protocols" });
+  const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+  const facts = protocols.map((protocol) => {
+    const entries = observations.filter(({ value }) => value.protocol === protocol);
+    const actions = new Map(entries.map((entry) => [entry.value.tool, entry]));
+    const search = actions.get("enclavis_connect_search");
+    const describe = actions.get("enclavis_connect_describe");
+    const invoke = actions.get("enclavis_connect_invoke");
+    const completed = string(invoke?.value.transcript) && invoke.value.transcript.includes('\\"status\\":\\"completed\\"');
+    if (search === undefined || describe === undefined || invoke === undefined || completed !== true) return undefined;
+    return { protocol, search: true, describe: true, invoke: true, agent: "Pi", witness: invoke.witness.transcript_path };
+  });
+  if (facts.some((fact) => fact === undefined)) return blocked("agent protocol evidence does not contain completed Pi search, describe, and invoke journeys for every protocol");
+  return pass({ protocols: facts });
+};
+
+export const adaptPiOpenCodeEvidence = ({ rawEvidenceRoot, runId }) => {
+  const observations = rawRecords({ rawEvidenceRoot, runId, leg: "pi_opencode" });
+  const agents = ["Pi", "OpenCode"].map((agent) => {
+    const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && Array.isArray(value.canaries) && value.canaries.includes("model") && value.canaries.includes("GitHub OpenAPI 3.1 tool"));
+    const attached = observations.find(({ witness, value }) => witness.source === "agent" && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true);
+    return desktop !== undefined && attached !== undefined ? { name: agent.toLowerCase(), model_exchange: true, tool_invocation: true } : undefined;
+  });
+  if (agents.some((agent) => agent === undefined)) return blocked("Pi/OpenCode evidence does not contain Desktop and agent canaries for both agents");
+  return pass({ agents, codex_config_rewritten: false, claude_config_rewritten: false });
+};
+
 const rawRecords = ({ rawEvidenceRoot, runId, leg }) => {
   if (!string(rawEvidenceRoot) || !string(runId)) return [];
   const runRoot = join(rawEvidenceRoot, runId);
@@ -96,6 +127,8 @@ export const adaptC2LegResult = (leg, result, context = {}) => ({
   reconciliation: adaptReconciliationResult,
   revision_outage: adaptRevisionOutageResult,
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
+  agent_protocols: () => adaptAgentProtocolsEvidence(context),
+  pi_opencode: () => adaptPiOpenCodeEvidence(context),
 }[leg]?.(result) ?? blocked(`no concrete adapter is implemented for ${leg}`));
 
 const parseResultText = (text) => {
