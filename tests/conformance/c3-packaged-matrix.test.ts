@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { applyCanaryResult, matrixVerdict, requiredC3Agents } from "../../scripts/c3-packaged-matrix-smoke.mjs";
+import { applyCanaryResult, c3ReplayConfig, matrixVerdict, packagedDesktopExecutable, requiredC3Agents } from "../../scripts/c3-packaged-matrix-smoke.mjs";
 
 describe("C3 packaged starter-agent matrix admission", () => {
   it("requires every planned starter agent", () => {
@@ -37,5 +37,15 @@ describe("C3 packaged starter-agent matrix admission", () => {
     const output = execFileSync(process.execPath, ["scripts/c3-packaged-matrix-smoke.mjs"], { encoding: "utf8" });
     expect(JSON.parse(output)).toMatchObject({ status: "blocked", c3_live_claim: false });
     expect(JSON.parse(output).reason).toContain("C3 requires --c2-proof-root");
+  });
+
+  it("requires explicit, network-addressable C2 replay inputs", () => {
+    expect(() => c3ReplayConfig({})).toThrow("C3 C2-state replay requires");
+    expect(() => c3ReplayConfig({ C2_LIVE_MODEL_ENDPOINT: "https://example.test", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "model", C2_LIVE_TOOL_SOURCE: "httpx://example.test/mcp" })).toThrow("HTTP(S)");
+    expect(c3ReplayConfig({ C2_LIVE_MODEL_ENDPOINT: "https://example.test", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "model", C2_LIVE_TOOL_SOURCE: "https://example.test/mcp" })).toMatchObject({ model: { provider: "opencode", name: "model" }, tool: { source: "https://example.test/mcp" } });
+  });
+
+  it("binds Desktop observation to the exact packaged executable", () => {
+    expect(packagedDesktopExecutable("/tmp/c3-app/Enclavis Connect.app")).toBe("/tmp/c3-app/Enclavis Connect.app/Contents/MacOS/enclavis-connect-desktop");
   });
 });

@@ -11,6 +11,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, rmSync } f
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnOwnedChild, terminateOwnedChild, requestText } from "./bounded-io.mjs";
+import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const requiredAgents = ["pi", "hermes", "claude-code", "codex", "opencode", "grok-build", "kimi-code", "kilo-code", "cursor-cli", "droid", "deepseek-harness"];
@@ -61,6 +63,70 @@ const copyDmgApp = (dmg, destination) => {
 const statusFrom = (cli, environment) => { try { return JSON.parse(execFileSync(cli, ["status"], { cwd: environment.HOME, env: environment, encoding: "utf8", timeout: 30_000 })); } catch { return undefined; } };
 const waitHealthy = async (cli, environment, label) => { const deadline = Date.now() + 60_000; while (Date.now() < deadline) { const status = statusFrom(cli, environment); if (status?.database?.owner === "connectd" && status.product?.daemon?.status === "healthy") return status; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} daemon did not become healthy`); };
 const stopOwned = (cli, environment) => { execFileSync(cli, ["stop"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 }); };
+const waitFor = async (label, read, predicate, timeoutMs = 120_000) => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await read(); if (predicate(value)) return value; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} did not settle`); };
+const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({ sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()), modelPlan: document.querySelector("#model-plan")?.hidden === false, toolPlan: document.querySelector("#tool-plan")?.hidden === false, modelMessage: document.querySelector("#model-message")?.textContent ?? "", toolMessage: document.querySelector("#tool-message")?.textContent ?? "" })`).then((value) => JSON.parse(value));
+export const c3ReplayConfig = (environment = process.env) => {
+  const model = { endpoint: environment.C2_LIVE_MODEL_ENDPOINT, provider: environment.C2_LIVE_MODEL_PROVIDER, name: environment.C2_LIVE_MODEL_NAME, keyPath: environment.C2_LIVE_MODEL_KEY_FILE };
+  const tool = { source: environment.C2_LIVE_TOOL_SOURCE, name: environment.C2_LIVE_TOOL_NAME ?? "C2 upgrade tools" };
+  if (!model.endpoint || !model.provider || !model.name || !tool.source?.startsWith("http")) throw new Error("C3 C2-state replay requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, C2_LIVE_MODEL_NAME, and C2_LIVE_TOOL_SOURCE");
+  if (!/^https?:\/\//.test(tool.source)) throw new Error("C3 C2-state replay tool source must use HTTP(S)");
+  return { model, tool };
+};
+const replayConfig = () => {
+  const { model, tool } = c3ReplayConfig();
+  const key = model.keyPath === undefined ? undefined : readFileSync(model.keyPath, "utf8").trim();
+  if (model.keyPath !== undefined && !key) throw new Error("C3 C2-state replay model credential is empty");
+  return { model, tool, key };
+};
+const fill = (observer, fields) => observer.cdp.evaluate(`(() => { const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing Desktop field"); input.value = value; }; ${Object.entries(fields).map(([id, value]) => `set(${JSON.stringify(id)}, ${JSON.stringify(value)});`).join(" ")} })()`);
+const replayC2State = async (socket) => {
+  const config = replayConfig();
+  const ticket = JSON.parse((await requestText({ label: "C3 C2-state browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
+  const observer = await launchChromeObserver({ headless: true });
+  try {
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
+    await waitFor("C2 preset catalogue", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), (count) => count === 87);
+    let page = await pageState(observer);
+    if (!page.sources.some((row) => row.includes(config.model.name))) {
+      const modelFields = { "model-provider": config.model.provider, "model-endpoint": config.model.endpoint, "model-name": config.model.name };
+      if (config.key !== undefined) modelFields["model-key"] = config.key;
+      await fill(observer, modelFields);
+      await observer.cdp.evaluate("document.getElementById('model-review')?.click()");
+      await waitFor("C2 model review", () => pageState(observer), (value) => value.modelPlan);
+      await observer.cdp.evaluate("document.getElementById('model-approve')?.click()");
+      await waitFor("C2 model connection", () => pageState(observer), (value) => { if (value.modelMessage && !value.modelMessage.startsWith("Saving") && !value.modelMessage.startsWith("Connected.")) throw new Error(`C2 model connection failed: ${value.modelMessage}`); return value.modelMessage.startsWith("Connected."); });
+      await waitFor("C2 model projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)));
+    }
+    page = await pageState(observer);
+    if (!page.sources.some((row) => row.includes(config.tool.name))) {
+      await fill(observer, { "tool-source": config.tool.source, "tool-name": config.tool.name });
+      await observer.cdp.evaluate("document.getElementById('tool-review')?.click()");
+      await waitFor("C2 tool review", () => pageState(observer), (value) => value.toolPlan);
+      await observer.cdp.evaluate("document.getElementById('tool-approve')?.click()");
+      await waitFor("C2 tool connection", () => pageState(observer), (value) => { if (value.toolMessage && !value.toolMessage.startsWith("Saving") && !value.toolMessage.startsWith("Connected.")) throw new Error(`C2 tool connection failed: ${value.toolMessage}`); return value.toolMessage.startsWith("Connected."); });
+      await waitFor("C2 tool projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.tool.name)));
+    }
+    page = await pageState(observer);
+    if (!page.sources.some((row) => row.includes(config.model.name)) || !page.sources.some((row) => row.includes(config.tool.name))) throw new Error("C2 public state did not contain both configured connections");
+    return { model_name: config.model.name, tool_name: config.tool.name, surface: "desktop", public_actions: true };
+  } finally { await observer.close(); }
+};
+const verifyC3State = async (socket, expected) => {
+  const ticket = JSON.parse((await requestText({ label: "C3 retained-state browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
+  const observer = await launchChromeObserver({ headless: true });
+  try { await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]); const page = await waitFor("C3 retained state", () => pageState(observer), (value) => value.sources.some((row) => row.includes(expected.model_name)) && value.sources.some((row) => row.includes(expected.tool_name))); return { ...expected, retained_after_upgrade: true, surface: "desktop", sources: page.sources.filter((row) => row.includes(expected.model_name) || row.includes(expected.tool_name)) }; }
+  finally { await observer.close(); }
+};
+export const packagedDesktopExecutable = (application) => join(application, "Contents", "MacOS", "enclavis-connect-desktop");
+const launchPackagedDesktop = (application, environment) => {
+  const executable = packagedDesktopExecutable(application);
+  if (!existsSync(executable)) throw new Error("C3 DMG Desktop executable is missing");
+  return spawnOwnedChild(executable, ["-ApplePersistenceIgnoreState", "YES"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], label: "C3 exact packaged Desktop" });
+};
+const observePackagedDesktop = async (desktop) => {
+  await waitFor("C3 packaged Desktop process", () => desktop.exitCode, (exitCode) => exitCode === null, 5_000);
+  return { pid: desktop.pid, process_alive: true };
+};
 
 const physicalUpgrade = async ({ predecessor, candidate, staging }) => {
   const c2 = installPackage(predecessor.npm, join(staging, "c2-install"), "C2"); const c3 = installPackage(candidate.npm, join(staging, "c3-install"), "C3");
@@ -69,7 +135,8 @@ const physicalUpgrade = async ({ predecessor, candidate, staging }) => {
   mkdirSync(environment.ENCLAVIS_CONNECT_DATA_DIR, { recursive: true, mode: 0o700 });
   execFileSync(c2.cli, ["start"], { cwd: environment.HOME, env: environment, timeout: 45_000 });
   const c2Status = await waitHealthy(c2.cli, environment, "C2");
-  return { c2, c3, environment, c2_status: c2Status };
+  const c2State = await replayC2State(environment.ENCLAVIS_CONNECT_SOCKET);
+  return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
 };
 
 const detectAgents = async () => {
@@ -112,14 +179,18 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
   const candidate = verifyInventory(c3InventoryPath, c3ArtifactRoot, "C3", commit);
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   let upgraded;
+  let desktop;
   try {
     upgraded = await physicalUpgrade({ predecessor, candidate, staging });
     stopOwned(upgraded.c2.cli, upgraded.environment);
     execFileSync(upgraded.c3.cli, ["start"], { cwd: upgraded.environment.HOME, env: upgraded.environment, timeout: 45_000, stdio: ["ignore", "pipe", "pipe"] });
     upgraded.c3_status = await waitHealthy(upgraded.c3.cli, upgraded.environment, "C3");
+    desktop = launchPackagedDesktop(upgraded.c3_application, upgraded.environment);
+    const desktopObservation = await observePackagedDesktop(desktop);
+    const retained = await verifyC3State(upgraded.environment.ENCLAVIS_CONNECT_SOCKET, upgraded.c2_state);
     const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar);
-    return { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner }, agents };
-  } finally { try { if (upgraded?.c3) stopOwned(upgraded.c3.cli, upgraded.environment); } catch {} rmSync(staging, { recursive: true, force: true }); }
+    return { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
+  } finally { try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch {} try { if (upgraded?.c3) stopOwned(upgraded.c3.cli, upgraded.environment); } catch {} rmSync(staging, { recursive: true, force: true }); }
 };
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
