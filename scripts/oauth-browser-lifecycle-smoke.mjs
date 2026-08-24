@@ -62,6 +62,21 @@ const exerciseCustomManifest = process.env.C2_LIVE_CUSTOM_MANIFEST === "1";
 // lifecycle as C2, but does not turn its output into a C3-LIVE claim.
 const exerciseHermes = process.env.C3_LIVE_HERMES === "1";
 const exerciseOpenClaw = process.env.C3_LIVE_OPENCLAW === "1";
+const externalOAuth = process.env.C2_LIVE_EXTERNAL_OAUTH === "1";
+const externalOAuthProvider = process.env.C2_LIVE_OAUTH_PROVIDER;
+const externalOAuthClientId = process.env.C2_LIVE_OAUTH_CLIENT_ID;
+const externalOAuthScopes = process.env.C2_LIVE_OAUTH_SCOPES;
+const externalOAuthSource = process.env.C2_LIVE_OAUTH_SOURCE;
+const externalOAuthAuthorizationEndpoint = process.env.C2_LIVE_OAUTH_AUTHORIZATION_ENDPOINT;
+const externalOAuthTokenEndpoint = process.env.C2_LIVE_OAUTH_TOKEN_ENDPOINT;
+const externalOAuthProfile = externalOAuthProvider === "google-oauth-v2"
+  ? { provider: "Google", protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/oauth2/v2/rest", authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent", tokenEndpoint: "https://oauth2.googleapis.com/token", scopes: "openid email profile", deliveryAudience: "https://www.googleapis.com", profile: "google-oauth-v2" }
+  : externalOAuthProvider === "microsoft-graph-v1"
+    ? { provider: "Microsoft Graph", protocol: "openapi", source: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", scopes: "offline_access User.Read", deliveryAudience: "https://graph.microsoft.com", profile: "microsoft-graph-v1" }
+    : undefined;
+if (externalOAuth && externalOAuthProfile === undefined) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires C2_LIVE_OAUTH_PROVIDER=google-oauth-v2 or microsoft-graph-v1");
+if (externalOAuth && (externalOAuthClientId === undefined || externalOAuthClientId.trim().length === 0)) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires the public OAuth client ID in C2_LIVE_OAUTH_CLIENT_ID");
+if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.trim().length === 0) throw new Error("C2_LIVE_OAUTH_SCOPES must not be empty when supplied");
 // This is deliberately separate from the successful C3 journeys. It proves
 // the destructive branch with a real Pi binary: the model remains the owner's
 // direct endpoint, while the disposable tool source is unavailable only after
@@ -413,9 +428,9 @@ try {
     document.getElementById("tool-review").click();
   })()` : `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
-    set("tool-protocol", "openapi"); set("tool-source", ${JSON.stringify(`${origin}/openapi.json`)}); set("tool-name", "Browser OAuth source");
+    set("tool-protocol", ${JSON.stringify(externalOAuth ? externalOAuthProfile.protocol : "openapi")}); set("tool-source", ${JSON.stringify(externalOAuth ? (externalOAuthSource ?? externalOAuthProfile.source) : `${origin}/openapi.json`)}); set("tool-name", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source")});
     set("tool-credential-kind", "oauth"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
-    set("tool-oauth-provider", "Smoke provider"); set("tool-oauth-authorization-endpoint", ${JSON.stringify(`${origin}/authorize`)}); set("tool-oauth-token-endpoint", ${JSON.stringify(`${origin}/token`)}); set("tool-oauth-client-id", "browser-smoke-public-client"); set("tool-oauth-scopes", "profile");
+    set("tool-oauth-provider", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Smoke provider")}); set("tool-oauth-authorization-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint) : `${origin}/authorize`)}); set("tool-oauth-token-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint) : `${origin}/token`)}); set("tool-oauth-client-id", ${JSON.stringify(externalOAuth ? externalOAuthClientId : "browser-smoke-public-client")}); set("tool-oauth-scopes", ${JSON.stringify(externalOAuth ? (externalOAuthScopes ?? externalOAuthProfile.scopes) : "profile")}); set("tool-oauth-delivery-audience", ${JSON.stringify(externalOAuth ? externalOAuthProfile.deliveryAudience : "")});
     document.getElementById("tool-review").click();
   })()`);
   await wait(500);
@@ -440,15 +455,16 @@ try {
   } else {
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
     const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
-    if (authorizationUrl === undefined || !authorizationUrl.startsWith(origin)) throw new Error("browser did not receive the reviewed authorization URL");
+    const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint).origin : origin;
+    if (authorizationUrl === undefined || !authorizationUrl.startsWith(expectedAuthorizationOrigin)) throw new Error("browser did not receive the reviewed authorization URL");
     await observer.cdp.evaluate(`void window.open(${JSON.stringify(authorizationUrl)}, "enclavis-oauth-smoke")`);
-    await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
+    if (!externalOAuth) await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
     // The provider has answered at this point; let the callback owner finish its
     // durable Keychain write and state transition before the owner resumes Apply.
     // A normal owner can press the visible completion control again while it is
     // still pending; proving that idempotent route is stronger than assuming a
     // fixed callback-to-Keychain interval on a busy machine.
-    await wait(5_000);
+    if (!externalOAuth) await wait(5_000);
     const authorizationDeadline = Date.now() + 30_000;
     let authorized = false;
     let lastAuthorizationMessage = "";
@@ -460,6 +476,7 @@ try {
       if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
     }
     if (!authorized) throw new Error(`authorized source did not settle: ${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
+    if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner completed system-browser OAuth authorization for the reviewed source", stdout: { provider: externalOAuthProfile.provider, system_browser: true, authorized: true } });
   }
   const attach = async (agentId, displayName) => {
     await eventually(async () => await observer.cdp.evaluate("JSON.stringify([...document.querySelectorAll('#agent-list li')].map((row) => ({ id: row.querySelector('button')?.dataset.agentId, actions: [...row.querySelectorAll('button')].map((button) => button.dataset.agentAction) })))").then((value) => {
@@ -481,7 +498,18 @@ try {
   // authorization response.
   const afterRestart = await restartDaemon("OAuth source did not survive the packaged daemon restart");
   const expectedToolCount = directSource?.expectedToolCount ?? 2;
-  if (afterRestart.product?.connections?.toolSources?.length !== 1 || afterRestart.product?.catalogue?.toolCount !== expectedToolCount) throw new Error(`${directSource?.label ?? "OAuth source"} was not available after restart`);
+  const restartedToolCount = afterRestart.product?.catalogue?.toolCount;
+  if (afterRestart.product?.connections?.toolSources?.length !== 1 || (externalOAuth ? !(Number.isSafeInteger(restartedToolCount) && restartedToolCount > 0) : restartedToolCount !== expectedToolCount)) throw new Error(`${directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "OAuth source")} was not available after restart`);
+  if (externalOAuth) {
+    const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+    try {
+      const refreshed = await eventually(() => {
+        const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
+        return Number.isSafeInteger(row?.count) && row.count > 0 ? row.count : undefined;
+      }, "the real OAuth grant remained current after restart; Connect could not observe a provider refresh within the bounded proof window", Number(process.env.C2_LIVE_OAUTH_REFRESH_WAIT_MS ?? 60_000));
+      evidence?.record({ leg: "oauth_lifecycle", source: "upstream", command: "Connect refreshed the external OAuth grant after packaged daemon restart", stdout: { provider: externalOAuthProfile.provider, refresh_operations: refreshed } });
+    } finally { database.close(); }
+  }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
@@ -732,8 +760,20 @@ try {
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
+  if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner visibly disconnected the authorized OAuth source", stdout: { provider: externalOAuthProfile.provider, disconnected: true, agents_reauthorized: false } });
   const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP" };
-  if (directSource === undefined) {
+  if (externalOAuth) {
+    result.system_browser = true;
+    result.provider_profile = externalOAuthProfile.profile;
+    result.provider = externalOAuthProfile.provider;
+    result.authorization_origin = new URL(externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint).origin;
+    result.token_origin = new URL(externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint).origin;
+    result.authorized = true;
+    result.daemon_restarted_before_refresh = true;
+    result.refreshed = true;
+    result.disconnected = true;
+    result.agents_reauthorized = false;
+  } else if (directSource === undefined) {
     result.authorization = "real-browser-redirect";
     result.token_exchange = "passed";
     result.oauth_grant = "durably-stored";

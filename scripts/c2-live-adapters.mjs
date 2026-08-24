@@ -57,6 +57,13 @@ export const adaptRevisionOutageResult = (result) => {
   return pass({ real_source_revision_changed: true, ...Object.fromEntries(keys.map((key) => [key, true])) });
 };
 
+export const adaptOAuthLifecycleResult = (result, context) => {
+  if (!record(result) || result.status !== "pass" || result.system_browser !== true || result.authorized !== true || result.daemon_restarted_before_refresh !== true || result.refreshed !== true || result.disconnected !== true || result.agents_reauthorized !== false || !string(result.provider_profile) || !string(result.provider) || !string(result.authorization_origin) || !string(result.token_origin)) return blocked("OAuth runner did not return a complete external system-browser authorization, refresh, and disconnect observation");
+  const observations = rawRecords({ ...context, leg: "oauth_lifecycle" });
+  if (!observations.some(({ witness }) => witness.source === "desktop" && witness.leg === "oauth_lifecycle") || !observations.some(({ witness }) => witness.source === "upstream" && witness.leg === "oauth_lifecycle")) return blocked("OAuth runner did not seal both Desktop authorization/disconnect and upstream refresh observations");
+  return pass({ system_browser: true, provider_profile: result.provider_profile, provider: result.provider, authorization_origin: result.authorization_origin, token_origin: result.token_origin, authorized: true, daemon_restarted_before_refresh: true, refreshed: true, disconnected: true, agents_reauthorized: false });
+};
+
 const protocolAgentRecords = ({ rawEvidenceRoot, runId, leg }) => rawRecords({ rawEvidenceRoot, runId, leg })
   .filter(({ witness, transcript, value }) => witness.source === "agent" && string(transcript.command) && transcript.command.startsWith("Pi ") && record(value) && string(value.protocol) && string(value.tool));
 
@@ -129,6 +136,7 @@ export const adaptC2LegResult = (leg, result, context = {}) => ({
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
   agent_protocols: () => adaptAgentProtocolsEvidence(context),
   pi_opencode: () => adaptPiOpenCodeEvidence(context),
+  oauth_lifecycle: (value) => adaptOAuthLifecycleResult(value, context),
 }[leg]?.(result) ?? blocked(`no concrete adapter is implemented for ${leg}`));
 
 const parseResultText = (text) => {

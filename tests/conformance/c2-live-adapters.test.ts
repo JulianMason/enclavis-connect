@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
+import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
 
 const digest = "a".repeat(64);
@@ -60,6 +61,13 @@ describe("C2-LIVE runner adapters", () => {
   it("wires both agent legs to one protocol journey and does not rerun it", () => {
     expect(protocolAgentRunnerCommand("pi_opencode")).toEqual([process.execPath, expect.stringMatching(/c2-protocol-agent-leg\.mjs$/), "pi_opencode"]);
     expect(protocolAgentRunnerCommand("agent_protocols")).toEqual([process.execPath, expect.stringMatching(/c2-protocol-agent-leg\.mjs$/), "agent_protocols"]);
+  });
+
+  it("requires explicit external OAuth inputs and routes the OAuth leg through the real browser smoke", () => {
+    expect(oauthLifecycleRunnerCommand[0]).toBe(process.execPath);
+    expect(oauthLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
+    expect(oauthLifecycleEnvironment({ C2_LIVE_OAUTH_CLIENT_ID: "public-client" })).toMatchObject({ C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_OAUTH_CLIENT_ID: "public-client" });
+    expect(adaptOAuthLifecycleResult({ status: "pass", system_browser: true }, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
   });
 
   it("keeps OAuth and unsupported legs blocked rather than inventing adapters", () => {
