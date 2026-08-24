@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryReportV1, CanaryRequestV1, ConnectSurfaceV1, ManagedRemovalOptionsV1, ManagedRemovalV1 } from "../agent-adapter.js";
+import type { AgentAdapter, AgentInstallationV1, CanaryKindV1, CanaryReportV1, CanaryRequestV1, ManagedRemovalOptionsV1, ManagedRemovalV1 } from "../agent-adapter.js";
 import { ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile } from "./owned-file.js";
 
