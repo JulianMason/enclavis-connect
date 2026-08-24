@@ -9,6 +9,7 @@ import { createGrokAdapter } from "./grok.js";
 import { createKimiAdapter } from "./kimi.js";
 import { createKiloAdapter } from "./kilo.js";
 import { createDroidAdapter } from "./droid.js";
+import { createDeepSeekHarnessAdapter } from "./deepseek-harness.js";
 
 /**
  * Every agent Connect knows how to attach.
@@ -16,4 +17,4 @@ import { createDroidAdapter } from "./droid.js";
  * An agent absent from this list is not an agent Connect refuses. It is one
  * Connect has never run, and it stays out until it has been.
  */
-export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter(), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter(), createKiloAdapter(), createDroidAdapter()];
+export const createAgentAdapters = (): readonly AgentAdapter[] => [createCodexAdapter(), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter(), createKiloAdapter(), createDroidAdapter(), createDeepSeekHarnessAdapter()];
