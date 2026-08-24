@@ -28,6 +28,12 @@ describe("C2-LIVE runner adapters", () => {
     expect(adaptRevisionOutageResult({ status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true })).toEqual({ status: "pass", fact: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true } });
   });
 
+  it("adapts the revision/outage browser runner through the concrete leg wrapper", () => {
+    const raw = { schema: "RevisionOutageBrowserSmokeV1", status: "pass", real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true };
+    const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "revision_outage", "--", process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(raw))})`], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    expect(JSON.parse(output)).toEqual({ status: "pass", fact: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true } });
+  });
+
   it("provides a single-result executable for c2-live-runner command slots", () => {
     const output = execFileSync(process.execPath, ["scripts/c2-live-adapters.mjs", "revision_outage"], {
       cwd: new URL("../..", import.meta.url).pathname,

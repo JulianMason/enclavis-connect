@@ -201,7 +201,7 @@ try {
   const beforeStaleInvocation = upstreamCalls;
   const staleInvocation = await mcpTool(changedGrant, 3, "invoke", staleTarget);
   if (staleInvocation.status !== "failed" || staleInvocation.reason !== "stale_address" || upstreamCalls !== beforeStaleInvocation) throw new Error(`a stale invocation reached the changed source: ${JSON.stringify(staleInvocation).slice(0, 500)}`);
-  evidence?.record({ leg: "revision_outage", source: "desktop", command: "Packaged Desktop observed an atomically changed OpenAPI catalogue", stdout: { initial_operation_count: 51, changed_operation_count: 1, original_revision: originalRevision, changed_revision: changed.product.catalogue.authorityRevision, stale_cursor_rejected: true, stale_invocation_rejected: true } });
+  evidence?.record({ leg: "revision_outage", source: "desktop", command: "Packaged Desktop observed an atomically changed OpenAPI catalogue", stdout: { initial_operation_count: 51, changed_operation_count: 1, original_revision: originalRevision, changed_revision: changed.product.catalogue.authorityRevision, real_source_revision_changed: changed.product.catalogue.authorityRevision > originalRevision, stale_cursor_rejected: true, stale_invocation_rejected: true } });
 
   phase = "unavailable";
   await restartDaemon("packaged daemon did not restart for source outage");
@@ -215,7 +215,7 @@ try {
   const retained = await mcpTool(unavailableGrant, 4, "search", { resourceKind: "tool" });
   if (retained.status !== "degraded" || !Array.isArray(retained.items) || retained.items.length !== 1 || retained.items[0]?.address?.operationKey !== "after_0") throw new Error(`outage did not retain the last complete changed catalogue: ${JSON.stringify(retained).slice(0, 500)}`);
   evidence?.record({ leg: "revision_outage", source: "upstream", command: "Dynamic source became unavailable after a completed revision", stdout: { network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true, retained_operation_key: "after_0" } });
-  const result = { schema: "RevisionOutageBrowserSmokeV1", status: "pass", browser: "Chrome CDP", source: "dynamic OpenAPI 3.1 source", initial_operation_count: 51, changed_operation_count: 1, original_revision: originalRevision, changed_revision: changed.product.catalogue.authorityRevision, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true, attached_agent: "Pi", local_model: modelName };
+  const result = { schema: "RevisionOutageBrowserSmokeV1", status: "pass", browser: "Chrome CDP", source: "dynamic OpenAPI 3.1 source", initial_operation_count: 51, changed_operation_count: 1, original_revision: originalRevision, changed_revision: changed.product.catalogue.authorityRevision, real_source_revision_changed: changed.product.catalogue.authorityRevision > originalRevision, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true, attached_agent: "Pi", local_model: modelName };
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   const output = { ...result };
   if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
