@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { canStartC2AfterC1, c1StateConfigFromEnvironment, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+import { canStartC2AfterC1, c1StateConfigFromEnvironment, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
 
 const sha = "a".repeat(64);
 const artifactSha = createHash("sha256").update("artifact").digest("hex");
@@ -40,5 +40,11 @@ describe("physical C2 packaged upgrade smoke", () => {
     expect(() => c1StateConfigFromEnvironment({})).toThrow(/requires C2_LIVE_MODEL_ENDPOINT/);
     expect(() => c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "file:///tmp/not-a-live-source" })).toThrow(/requires an explicit C2_LIVE_TOOL_SOURCE URL/);
     expect(c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "https://tools.example/mcp" })).toMatchObject({ model: { endpoint: "https://model.example" }, tool: { source: "https://tools.example/mcp" } });
+  });
+
+  it("keeps review diagnostics bounded and never includes the model key", () => {
+    const diagnostic = sanitizeReviewDiagnostic({ preset_option_count: 87, model_fields: { provider_present: true, endpoint_present: true, name_present: true, key_present: true, key: "owner-secret" }, review_disabled: false, plan_hidden: true, message: "Saving this change…" });
+    expect(diagnostic).toEqual({ preset_option_count: 87, model_fields: { provider_present: true, endpoint_present: true, name_present: true, key_present: true }, review_disabled: false, plan_hidden: true, message: "Saving this change…" });
+    expect(JSON.stringify(diagnostic)).not.toContain("owner-secret");
   });
 });

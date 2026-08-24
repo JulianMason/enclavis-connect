@@ -86,6 +86,37 @@ const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({
   toolPlan: document.querySelector("#tool-plan")?.hidden === false,
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`).then((value) => JSON.parse(value));
+export const sanitizeReviewDiagnostic = (value) => ({
+  preset_option_count: Number.isSafeInteger(value?.preset_option_count) ? value.preset_option_count : 0,
+  model_fields: {
+    provider_present: value?.model_fields?.provider_present === true,
+    endpoint_present: value?.model_fields?.endpoint_present === true,
+    name_present: value?.model_fields?.name_present === true,
+    key_present: value?.model_fields?.key_present === true,
+  },
+  review_disabled: value?.review_disabled === true,
+  plan_hidden: value?.plan_hidden === true,
+  message: string(value?.message) ? value.message.slice(0, 256) : "",
+});
+const reviewDiagnostic = async (observer) => sanitizeReviewDiagnostic(JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
+  preset_option_count: document.getElementById("tool-preset")?.options.length ?? 0,
+  model_fields: {
+    provider_present: (document.getElementById("model-provider")?.value ?? "").length > 0,
+    endpoint_present: (document.getElementById("model-endpoint")?.value ?? "").length > 0,
+    name_present: (document.getElementById("model-name")?.value ?? "").length > 0,
+    key_present: (document.getElementById("model-key")?.value ?? "").length > 0,
+  },
+  review_disabled: document.getElementById("model-review")?.disabled === true,
+  plan_hidden: document.getElementById("model-plan")?.hidden !== false,
+  message: document.getElementById("model-message")?.textContent ?? ""
+})`)));
+const daemonDiagnostic = async (socket) => {
+  try {
+    const response = await requestText({ label: "C1 model review diagnostic status", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/status", method: "GET" } });
+    const value = JSON.parse(response.body);
+    return { status_code: response.status, database_owner: value.database?.owner, daemon_status: value.product?.daemon?.status };
+  } catch (error) { return { status_code: 0, error: error instanceof Error ? error.message.slice(0, 160) : "status unavailable" }; }
+};
 const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
   while (Date.now() < deadline) {
@@ -108,11 +139,18 @@ const reproduceC1State = async ({ socket }) => {
     await waitFor("Desktop source presets", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), (count) => count > 0);
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {
-      await observer.cdp.evaluate(`(() => {
-        const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; };
-        set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
-      })()`);
-      await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
+      const beforeReview = await reviewDiagnostic(observer);
+      try {
+        await observer.cdp.evaluate(`(() => {
+          const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; };
+          set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
+        })()`);
+        await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
+      } catch (error) {
+        const afterReview = await reviewDiagnostic(observer);
+        const daemon = await daemonDiagnostic(socket);
+        throw new Error(`${error instanceof Error ? error.message : "C1 model review failed"}; review_diagnostic=${JSON.stringify({ before: beforeReview, after: afterReview, daemon })}`);
+      }
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
       await waitFor("C1 model connection", () => pageState(observer), (value) => {
         if (value.modelMessage.length > 0 && !value.modelMessage.startsWith("Saving") && !value.modelMessage.startsWith("Connected.")) throw new Error(`C1 model connection failed: ${value.modelMessage}`);
