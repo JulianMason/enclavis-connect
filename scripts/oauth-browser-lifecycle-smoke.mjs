@@ -73,6 +73,9 @@ const exerciseGrok = process.env.C3_LIVE_GROK === "1";
 const exerciseKimi = process.env.C3_LIVE_KIMI === "1";
 const exerciseKilo = process.env.C3_LIVE_KILO === "1";
 const exerciseDroid = process.env.C3_LIVE_DROID === "1";
+// Cursor CLI is an MCP-only starter agent. Its live proof must not require a
+// model connection; AgentAccess records the model canary as not_configured.
+const exerciseCursor = process.env.C3_LIVE_CURSOR === "1";
 // This is deliberately separate from the successful C3 journeys. It proves
 // the destructive branch with a real Pi binary: the model remains the owner's
 // direct endpoint, while the disposable tool source is unavailable only after
@@ -86,7 +89,10 @@ const directToolInput = process.env.C2_LIVE_DIRECT_TOOL_INPUT === undefined
 const customManifestSource = process.env.C2_LIVE_CUSTOM_MANIFEST_SOURCE;
 const directScenarioCount = [exerciseOpenApi30, exerciseOpenApi31, exerciseGraphql, exerciseMcp, exerciseWebsite, exerciseGoogleDiscovery, exerciseCustomManifest, exercisePiApproval].filter(Boolean).length;
 const exerciseDirectSource = directScenarioCount === 1;
-const exerciseAgents = exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw || exerciseGrok || exerciseKimi || exerciseKilo || exerciseDroid;
+const exerciseAgents = exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw || exerciseGrok || exerciseKimi || exerciseKilo || exerciseDroid || exerciseCursor;
+const exerciseModelAgents = exerciseAgents && !exerciseCursor
+  ? true
+  : exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw || exerciseGrok || exerciseKimi || exerciseKilo || exerciseDroid;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
@@ -124,8 +130,8 @@ if (exerciseC3FailureIsolation && !(exerciseCodex && exerciseClaude && exerciseO
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
 const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
 const localModelName = process.env.C2_LIVE_MODEL_NAME;
-if (exerciseAgents && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("attached-agent live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
-if (exerciseAgents && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
+if (exerciseModelAgents && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("model-attached live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+if (exerciseModelAgents && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
 // The live journey takes an optional path rather than a secret environment
 // value.  This keeps the credential out of process listings, evidence and
 // command transcripts; Desktop carries it once into Connect's credential
@@ -227,7 +233,7 @@ const resumeProvider = async () => {
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
@@ -404,7 +410,7 @@ try {
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
-  if (exerciseAgents) {
+  if (exerciseModelAgents) {
     await observer.cdp.evaluate(`(() => {
       const set = (id, value) => { document.getElementById(id).value = value; };
       set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
@@ -532,6 +538,7 @@ try {
   if (exerciseKimi) await attach("kimi-code", "Kimi Code");
   if (exerciseKilo) await attach("kilo-code", "Kilo Code");
   if (exerciseDroid) await attach("droid", "Droid");
+  if (exerciseCursor) await attach("cursor-cli", "Cursor CLI");
   let c3FailureIsolation;
   if (exerciseC3FailureIsolation) {
     const killed = await killPiDuringModelWork();
@@ -777,7 +784,8 @@ try {
     if (exerciseKimi) attachedAgents.push("Kimi Code");
     if (exerciseKilo) attachedAgents.push("Kilo Code");
     if (exerciseDroid) attachedAgents.push("Droid");
-    result.local_model = localModelName;
+    if (exerciseCursor) attachedAgents.push("Cursor CLI");
+    if (exerciseModelAgents) result.local_model = localModelName;
     result.attached_agents = attachedAgents;
     if (directSource === undefined) result.oauth_tool_invocation = "passed";
     else result.agent_tool_invocation = "passed";
