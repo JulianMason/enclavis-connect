@@ -1,6 +1,6 @@
 {
   "name": "@enclavis/desktop",
-  "version": "0.1.0-c3.10",
+  "version": "0.1.0-c3.11",
   "private": true,
   "scripts": {
     "build": "node ../../scripts/build-desktop.mjs"
