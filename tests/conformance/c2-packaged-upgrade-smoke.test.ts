@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { canStartC2AfterC1, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+
+const sha = "a".repeat(64);
+const artifactSha = createHash("sha256").update("artifact").digest("hex");
+const inventory = (suffix: string) => ({
+  artifact_set_sha256: suffix === "c1" ? sha : "b".repeat(64),
+  daemon_sidecar_sha256: suffix === "c1" ? "c".repeat(64) : "d".repeat(64),
+  app_executable_sha256: "e".repeat(64),
+  ui_build_sha256: "f".repeat(64),
+  artifacts: [{ relative_path: `artifacts/${suffix}.tgz`, sha256: artifactSha }, { relative_path: `artifacts/${suffix}.dmg`, sha256: artifactSha }],
+});
+
+describe("physical C2 packaged upgrade smoke", () => {
+  it("binds both exact npm and DMG files to distinct release inventories", async () => {
+    const c1Root = await mkdtemp("/tmp/c2-c1-"); const c2Root = await mkdtemp("/tmp/c2-c2-");
+    for (const [root, suffix] of [[c1Root, "c1"], [c2Root, "c2"]] as const) {
+      await mkdir(join(root, "artifacts"));
+      await writeFile(join(root, "artifacts", `${suffix}.tgz`), "artifact"); await writeFile(join(root, "artifacts", `${suffix}.dmg`), "artifact");
+    }
+    expect(verifyPhysicalUpgradeBindings({ c1ArtifactRoot: c1Root, c1Inventory: inventory("c1"), c2ArtifactRoot: c2Root, c2Inventory: inventory("c2") })).toMatchObject({ c1: { artifact_set_sha256: sha }, c2: { artifact_set_sha256: "b".repeat(64) } });
+  });
+
+  it("refuses equal artifact sets before any Desktop process can start", async () => {
+    const root = await mkdtemp("/tmp/c2-equal-"); await mkdir(join(root, "artifacts"));
+    await writeFile(join(root, "artifacts", "c1.tgz"), "artifact"); await writeFile(join(root, "artifacts", "c1.dmg"), "artifact");
+    const same = inventory("c1");
+    expect(() => verifyPhysicalUpgradeBindings({ c1ArtifactRoot: root, c1Inventory: same, c2ArtifactRoot: root, c2Inventory: same })).toThrow(/identical/);
+  });
+
+  it("does not allow C2 to start while the C1 daemon remains reachable", () => {
+    expect(canStartC2AfterC1({ c1Stopped: false, socketExists: true })).toBe(false);
+    expect(canStartC2AfterC1({ c1Stopped: true, socketExists: false })).toBe(true);
+  });
+});
