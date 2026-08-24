@@ -44,7 +44,7 @@ const cliStatus = async (socket, cli, environment) => {
   const deadline = Date.now() + 60_000;
   while (Date.now() < deadline) {
     try {
-      const answer = JSON.parse(execFileSync(cli, ["status"], { cwd: environment.HOME, env: environment, encoding: "utf8", timeout: 5_000 }));
+      const answer = JSON.parse(execFileSync(cli, ["status"], { cwd: environment.HOME, env: environment, encoding: "utf8", timeout: 5_000, stdio: ["ignore", "pipe", "ignore"] }));
       if (answer.database?.owner === "connectd" && answer.product?.daemon?.status === "healthy") return answer;
     } catch { /* daemon is still starting */ }
     await sleep(100);
@@ -108,8 +108,9 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const installed = await installRelease({ release, label, staging, environment });
     activeCli = installed.cli;
     activeSidecar = installed.sidecar;
-    desktopProcess = spawnOwnedChild(installed.desktop, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], label: `${label} packaged Desktop` });
+    await runOwnedCommand(installed.cli, ["start"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 45_000, label: `${label} start exact installed CLI launch service` });
     const status = await cliStatus(socket, installed.cli, environment);
+    desktopProcess = spawnOwnedChild(installed.desktop, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], label: `${label} packaged Desktop` });
     return { status, installed };
   };
   try {
