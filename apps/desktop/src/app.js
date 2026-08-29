@@ -187,7 +187,7 @@ const workbenchStatus = document.querySelector("#workbench-status");
 const workbenchOpen = document.querySelector("#workbench-open");
 const workbenchProjectionSignature = (workbench) => workbench === undefined ? undefined : JSON.stringify([workbench.status, workbench.reason, workbench.compatibleAgentIds]);
 const workbenchResultText = (result) => {
-  if (result.status === "focused" || result.status === "fresh_start" || result.status === "resumed") return "Codex Workbench opened.";
+  if (result.status === "focused") return "Codex Workbench focused.";
   if (result.reason === "unsupported_host") return "Workbench requires the native desktop host.";
   return `Workbench unavailable: ${result.reason ?? "open_outcome_unknown"}`;
 };

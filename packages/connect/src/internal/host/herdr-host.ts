@@ -21,7 +21,7 @@ export type HerdrOpenReason =
   | "unsupported_host";
 
 export type HerdrOpenOutcome =
-  | { readonly status: "focused" | "fresh_start" | "resumed"; readonly paneId: string }
+  | { readonly status: "focused"; readonly paneId: string }
   | { readonly status: "unavailable" | "unsupported" | "unknown"; readonly reason: HerdrOpenReason };
 
 export interface WorkbenchFolderHandleV1 { readonly handle: string; }
@@ -66,14 +66,19 @@ const decodePanes = (value: unknown): readonly Pane[] | undefined => {
   const panes = value.result.snapshot.panes.map(decodePane);
   return panes.every((pane): pane is Pane => pane !== undefined) ? panes : undefined;
 };
-const canonicalFolder = async (path: string): Promise<string | undefined> => {
+type FolderIdentity = { readonly path: string; readonly device: number; readonly inode: number };
+const canonicalFolder = async (path: string): Promise<FolderIdentity | undefined> => {
   if (!isAbsolute(path)) return undefined;
-  try { const canonical = await realpath(path); return (await stat(canonical)).isDirectory() ? canonical : undefined; } catch { return undefined; }
+  try {
+    const canonical = await realpath(path);
+    const details = await stat(canonical);
+    return details.isDirectory() ? { path: canonical, device: details.dev, inode: details.ino } : undefined;
+  } catch { return undefined; }
 };
 
-/** Herdr is observed, never started. Folder handles bind the selected inode to one open. */
+/** Herdr is observed, never started. Folder handles bind the selected directory identity to one open. */
 export const createHerdrHost = (): HerdrHost => {
-  const folders = new Map<string, { readonly path: string; readonly expiresAt: number }>();
+  const folders = new Map<string, { readonly folder: FolderIdentity; readonly expiresAt: number }>();
   const sweep = (): void => { const now = Date.now(); for (const [handle, folder] of folders) if (folder.expiresAt <= now) folders.delete(handle); };
   const host: HerdrHost = {
     snapshot: async () => {
@@ -88,7 +93,7 @@ export const createHerdrHost = (): HerdrHost => {
       const canonical = await canonicalFolder(path);
       if (canonical === undefined) return undefined;
       const handle = randomUUID();
-      folders.set(handle, { path: canonical, expiresAt: Date.now() + 60_000 });
+      folders.set(handle, { folder: canonical, expiresAt: Date.now() + 60_000 });
       return { handle };
     },
     openAgentPane: async (agentId, folder) => {
@@ -97,8 +102,8 @@ export const createHerdrHost = (): HerdrHost => {
       const selected = folders.get(folder.handle);
       folders.delete(folder.handle);
       if (selected === undefined || selected.expiresAt <= Date.now()) return unavailable("folder_missing_or_replaced");
-      const current = await canonicalFolder(selected.path);
-      if (current !== selected.path) return unavailable("folder_missing_or_replaced");
+      const current = await canonicalFolder(selected.folder.path);
+      if (current === undefined || current.device !== selected.folder.device || current.inode !== selected.folder.inode) return unavailable("folder_missing_or_replaced");
       const status = await observeServer();
       if (status === undefined || !status.running) return unavailable("herdr_incompatible");
       if (!compatibleServer(status)) return unavailable("herdr_protocol_unsupported");
@@ -108,7 +113,8 @@ export const createHerdrHost = (): HerdrHost => {
       const matches: Pane[] = [];
       for (const pane of panes) {
         if (pane.agent !== "codex" && pane.displayAgent !== "codex" || pane.cwd === undefined) continue;
-        if (await canonicalFolder(pane.cwd) === current) matches.push(pane);
+        const paneFolder = await canonicalFolder(pane.cwd);
+        if (paneFolder?.device === current.device && paneFolder.inode === current.inode) matches.push(pane);
       }
       if (matches.length !== 1) return unavailable(matches.length === 0 ? "agent_not_running" : "open_outcome_unknown");
       try {
