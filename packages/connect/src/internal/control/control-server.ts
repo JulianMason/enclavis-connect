@@ -20,7 +20,7 @@ import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
 import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { Packages } from "../../packages/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
-import { handleWorkbenchFolder, handleWorkbenchIdentity, handleWorkbenchOpen } from "./workbench-commands.js";
+import { handleWorkbenchFolder, handleWorkbenchOpen } from "./workbench-commands.js";
 
 /**
  * Answers one command on this socket.
@@ -277,10 +277,6 @@ export const startControlServer = async ({
     }
     if (req.method === "POST" && req.url === "/v1/control/workbench/open") {
       void answerCommand(req, res, (raw) => handleWorkbenchOpen(herdr, raw, "desktop-window"), "invalid_workbench_open");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/workbench/identity") {
-      void answerCommand(req, res, (raw) => handleWorkbenchIdentity(herdr, raw, "desktop-window"), "invalid_workbench_identity");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

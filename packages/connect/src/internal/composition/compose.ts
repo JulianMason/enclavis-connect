@@ -96,7 +96,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
   const packages: Packages = createLocalPackages({ database: database.database, agentAccess });
-  // Workbench is deliberately fail-closed until the C1 attachment leaf is available.
+  // Workbench observes the user's running Herdr session and remains fail-closed
+  // when its pinned version or protocol is not available.
   const herdr = createHerdrHost();
   const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr);
   let browser: BrowserServer | undefined;

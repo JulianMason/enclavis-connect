@@ -461,7 +461,7 @@ pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read" | "/v1/control/workbench/folder" | "/v1/control/workbench/open" | "/v1/control/workbench/identity") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read" | "/v1/control/workbench/folder" | "/v1/control/workbench/open") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -506,8 +506,8 @@ async fn workbench_control_request(request: Vec<u8>) -> Result<serde_json::Value
 }
 
 /// Native Workbench commands enter through the same authenticated daemon socket
-/// as every other Desktop mutation. The current daemon host remains fail-closed
-/// until a certified Herdr attachment leaf is available.
+/// as every other Desktop mutation. The host only focuses an already-running
+/// compatible Herdr pane; it never starts Herdr or an agent.
 #[tauri::command]
 async fn connect_workbench_open_agent_pane(app: AppHandle, agent_id: String) -> Result<serde_json::Value, String> {
     #[cfg(not(target_os = "macos"))]

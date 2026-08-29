@@ -146,6 +146,7 @@ let refreshCount = 0;
 let workbenchProjectionKey;
 let explicitWorkbenchResult;
 let workbenchReady = false;
+let workbenchOpening = false;
 const refresh = async () => {
   let frameStatus;
   let projection;
@@ -193,23 +194,23 @@ const workbenchResultText = (result) => {
 const showWorkbenchResult = (result) => { if (workbenchStatus) workbenchStatus.textContent = workbenchResultText(result); };
 const reflectWorkbench = (workbench, preserveExplicit = false) => {
   if (!workbenchStatus || !workbenchOpen) return;
-  if (preserveExplicit && explicitWorkbenchResult !== undefined) { workbenchReady = false; workbenchOpen.disabled = true; showWorkbenchResult(explicitWorkbenchResult); return; }
+  if (preserveExplicit && explicitWorkbenchResult !== undefined) { showWorkbenchResult(explicitWorkbenchResult); workbenchOpen.disabled = workbenchOpening; return; }
   const nextKey = workbenchProjectionSignature(workbench);
   if (nextKey !== undefined && workbenchProjectionKey !== undefined && nextKey !== workbenchProjectionKey) explicitWorkbenchResult = undefined;
   if (nextKey !== undefined) workbenchProjectionKey = nextKey;
-  if (explicitWorkbenchResult !== undefined) { workbenchReady = false; workbenchOpen.disabled = true; showWorkbenchResult(explicitWorkbenchResult); return; }
+  if (explicitWorkbenchResult !== undefined) { showWorkbenchResult(explicitWorkbenchResult); workbenchOpen.disabled = workbenchOpening; return; }
   const ready = workbench?.status === "ready" && Array.isArray(workbench.compatibleAgentIds) && workbench.compatibleAgentIds.includes("codex");
   workbenchReady = ready;
-  workbenchOpen.disabled = !ready;
+  workbenchOpen.disabled = !ready || workbenchOpening;
   workbenchStatus.textContent = ready ? "Codex Workbench is available. The folder picker is required for each open." : workbench?.reason === "herdr_protocol_unsupported" ? "Workbench is unavailable: the running Herdr server does not speak the pinned protocol." : "Workbench is unavailable on this host.";
 };
 workbenchOpen?.addEventListener("click", () => {
   if (!workbenchReady) return;
+  workbenchOpening = true;
   workbenchOpen.disabled = true;
-  workbenchReady = false;
   explicitWorkbenchResult = { status: "pending" };
   showWorkbenchResult(explicitWorkbenchResult);
-  void host.openAgentPane("codex").then((result) => { explicitWorkbenchResult = result; showWorkbenchResult(result); }).catch((error) => { explicitWorkbenchResult = { status: "unknown", reason: failureText(error) }; showWorkbenchResult(explicitWorkbenchResult); }).finally(() => refreshController.reconcile());
+  void host.openAgentPane("codex").then((result) => { explicitWorkbenchResult = result; showWorkbenchResult(result); }).catch((error) => { explicitWorkbenchResult = { status: "unknown", reason: failureText(error) }; showWorkbenchResult(explicitWorkbenchResult); }).finally(() => { workbenchOpening = false; refreshController.reconcile(); });
 });
 document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping connectd…"));
 document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing connectd; keeping local data…", "Remove connectd? The application itself stays in Applications and local data will be kept."));

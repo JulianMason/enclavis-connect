@@ -1,4 +1,4 @@
-import { issueWorkbenchFolder, type HerdrHost } from "../host/herdr-host.js";
+import type { HerdrHost } from "../host/herdr-host.js";
 import { isAbsolute } from "node:path";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -32,15 +32,6 @@ export const handleWorkbenchFolder = async (herdr: HerdrHost | undefined, raw: s
   if (herdr === undefined) return json(503, { error: "herdr_unavailable" });
   const value = parse(raw);
   if (value === undefined || !closed(value, ["path"]) || !text(value.path) || !isAbsolute(value.path)) return json(400, { error: "invalid_workbench_folder" });
-  const handle = await issueWorkbenchFolder(herdr, value.path);
+  const handle = await herdr.issueFolder(value.path);
   return handle === undefined ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: "folder_missing_or_replaced" }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.handle });
-};
-
-export const handleWorkbenchIdentity = async (herdr: HerdrHost | undefined, raw: string, source: "desktop-window" | "desktop-browser"): Promise<CommandResponse> => {
-  if (source !== "desktop-window") return unsupported();
-  if (herdr === undefined) return json(503, { error: "herdr_unavailable" });
-  const value = parse(raw);
-  if (value === undefined || !closed(value, ["operationId", "status", "reason"]) || !text(value.operationId) || value.status !== "unavailable" || value.reason !== "executable_identity_unavailable") return json(400, { error: "invalid_workbench_identity" });
-  const outcome = await herdr.settleWorkbench(value.operationId, { status: "unavailable", reason: "executable_identity_unavailable" });
-  return json(200, { schema: "WorkbenchOpenResultV1", ...outcome });
 };
