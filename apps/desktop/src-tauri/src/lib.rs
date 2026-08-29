@@ -718,7 +718,14 @@ pub fn run() {
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
-                invoke_sidecar(&app.handle(), &["install"]).map_err(std::io::Error::other)?;
+                // A newer or otherwise foreign Connect database must not turn
+                // an ordinary desktop launch into an abort. The sidecar has
+                // already recorded its bounded refusal; leave the window up
+                // so the user can see the unavailable-owner state and choose
+                // an explicit lifecycle action without touching that data.
+                if let Err(error) = invoke_sidecar(&app.handle(), &["install"]) {
+                    eprintln!("connectd automatic install unavailable: {error}");
+                }
             }
             if let Some(action) = C0_LIFECYCLE_ACTION.get() {
                 let args = lifecycle_args(action).ok_or_else(|| std::io::Error::other("unsupported C0 lifecycle action"))?;
