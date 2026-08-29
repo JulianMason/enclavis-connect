@@ -32,10 +32,10 @@ export const recoverOAuthPlan = async (
   if (operation.status !== "authorization_pending" && operation.status !== "succeeded") return undefined;
   const state = readAuthorityState(database);
   const draft: ConnectionDraft = "provider" in row
-    ? { kind: "add_model", provider: row.provider, endpoint: row.endpoint, label: row.label }
+    ? { kind: "add_model", provider: row.provider, endpoint: row.endpoint, label: row.label, modelKey: row.modelKey, wireProfile: row.wireProfile }
     : { kind: "add_tool_source", protocol: row.protocol, source: row.source, label: row.label };
   const command: RedactedConnectionCommandV1 = "provider" in row
-    ? { kind: "add_model", provider: row.provider, endpoint: row.endpoint, label: row.label, credential: { kind: "oauth", provider: operation.provider } }
-    : { kind: "add_tool_source", protocol: row.protocol, source: row.source, label: row.label, credential: { kind: "oauth", provider: operation.provider, ...(oauthDeliveryAudience(row.accountLabel) === undefined ? {} : { deliveryAudience: oauthDeliveryAudience(row.accountLabel) }) } };
+    ? { kind: "add_model", provider: row.provider, endpoint: row.endpoint, label: row.label, modelKey: row.modelKey, wireProfile: row.wireProfile, credential: { kind: "oauth", provider: operation.provider, subscriptionProfile: operation.subscriptionProfile } }
+    : { kind: "add_tool_source", protocol: row.protocol, source: row.source, label: row.label, credential: { kind: "oauth", provider: operation.provider, subscriptionProfile: operation.subscriptionProfile, ...(oauthDeliveryAudience(row.accountLabel) === undefined ? {} : { deliveryAudience: oauthDeliveryAudience(row.accountLabel) }) } };
   return { command, draft, expectedSourceDigest: authorityDigest(state), expectedRevision: authorityRevision(state) };
 };

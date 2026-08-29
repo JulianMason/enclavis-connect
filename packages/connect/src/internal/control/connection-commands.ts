@@ -1,6 +1,8 @@
 import type { Connections } from "../../connections/index.js";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ToolProtocolV1 } from "../../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
+import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
+import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 
 /**
  * The one request-to-command boundary.
@@ -21,12 +23,25 @@ const invalid = (error: string): CommandResponse => json(400, { error });
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string";
+const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1 | undefined => {
+  if (value === undefined) return {};
+  if (!record(value)) return undefined;
+  const reserved = new Set(["response_type", "client_id", "redirect_uri", "scope", "state", "code_challenge", "code_challenge_method"]);
+  const entries = Object.entries(value);
+  if (entries.length > 8 || entries.some(([name, parameter]) => !/^[a-z][a-z0-9_]{0,63}$/.test(name) || reserved.has(name) || !text(parameter) || parameter.length === 0 || parameter.length > 128 || !/^[A-Za-z0-9._~:/ -]+$/.test(parameter))) return undefined;
+  return Object.fromEntries(entries) as OAuthAuthorizationParametersV1;
+};
 
 export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
-  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience))) return { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }) };
+  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile))) {
+    const parameters = authorizationParameters(value.authorizationParameters);
+    if (parameters === undefined) return undefined;
+    const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
+    return { ...credential, ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }) };
+  }
   return undefined;
 };
 
@@ -46,9 +61,13 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
       const credential = parseConnectionCredential(value.credential);
       if (!text(value.provider) || !text(value.endpoint) || credential === undefined) return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
-      return value.label === undefined
-        ? { kind: "add_model", provider: value.provider, endpoint: value.endpoint, credential }
-        : { kind: "add_model", provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
+      if (value.modelKey !== undefined && !text(value.modelKey)) return undefined;
+      const wireProfile = value.wireProfile === undefined ? undefined : text(value.wireProfile) ? parseModelWireProfile(value.wireProfile) : undefined;
+      if (value.wireProfile !== undefined && wireProfile === undefined) return undefined;
+      const base = value.label === undefined
+        ? { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, credential }
+        : { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
+      return { ...base, ...(value.modelKey === undefined ? {} : { modelKey: value.modelKey }), ...(wireProfile === undefined ? {} : { wireProfile }) };
     }
     case "add_tool_source": {
       const credential = parseConnectionCredential(value.credential);

@@ -35,6 +35,8 @@ describe("the OAuth callback listener", () => {
       complete: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: value.operationId, provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
     });
     try {
+      await callbacks.prepareProfile("generic_oauth");
+      await callbacks.releaseProfile("generic_oauth");
       expect(callbacks.origin).toMatch(/^http:\/\/localhost:\d+$/);
       const port = Number(new URL(callbacks.origin).port);
       await expect(getAtLoopback("127.0.0.1", port, "/oauth/callback?state=wrong-state&code=provider-code")).resolves.toMatchObject({ status: 400 });

@@ -231,7 +231,7 @@ describe("the connections panel", () => {
 
     expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({
       command: {
-        kind: "add_model", provider: "opencode-zen", endpoint: "https://opencode.ai/zen/v1", label: "x-preview-f-free", credential: { kind: "api_key", value: "owner-key" },
+        kind: "add_model", provider: "opencode-zen", endpoint: "https://opencode.ai/zen/v1", label: "x-preview-f-free", modelKey: "x-preview-f-free", credential: { kind: "api_key", value: "owner-key" },
       },
     });
     expect(nodes.get("#model-key")!.value).toBe("");
@@ -396,7 +396,9 @@ describe("the connections panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(nodes.get("#tool-authorization")!.hidden).toBe(false);
-    expect(nodes.get("#tool-authorization-link")!.href).toBe("https://accounts.example/authorize?state=redacted");
+    // The provider URL is held only in the event closure; the DOM carries a
+    // canonical inert target and can never leak OAuth state through markup.
+    expect(nodes.get("#tool-authorization-link")!.href).toBe("#");
     expect(nodes.get("#tool-message")!.textContent).toContain("system browser");
     expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(1);
 

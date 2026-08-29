@@ -4,7 +4,9 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
-import { readConnectionSecret } from "../credentials/connection-secret.js";
+import { readConnectionCredential } from "../credentials/connection-secret.js";
+import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
@@ -20,6 +22,7 @@ import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-t
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
+import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 /**
  * The endpoint an attached agent talks to.
  *
@@ -46,6 +49,7 @@ export interface ModelEndpoint {
 export interface ModelEndpointOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
+  readonly oauth?: OAuthOperations;
   readonly grants: GrantRegister;
   readonly catalogue: Catalogue;
   /** Immutable tool results, served only through this grant-bound endpoint. */
@@ -287,6 +291,10 @@ const relayedPaths: Readonly<Record<string, string>> = {
  * agent is told what it said.
  */
 const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
+const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
+  (connection.wireProfile !== "anthropic_api" && connection.subscriptionProfile !== "claude_subscription") || anthropicDialect(path);
+type SubscriptionKind = "codex" | "claude";
+const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
 /**
  * The headers an agent may have carried upstream, by name.
@@ -429,7 +437,7 @@ const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
     server.listen(port, "127.0.0.1");
   });
 
-export const startModelEndpoint = async ({ database, credentials, grants, catalogue, artifacts, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -459,7 +467,13 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
     const lease = grants.remainingMs(token);
     if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
-    const secret = await beforeDeadline(readConnectionSecret(credentials, connection), Math.min(credentialReadMs, lease), stale);
+    if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
+      if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable");
+      const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), stale);
+      if (maintained.status === "unavailable") throw new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable");
+    }
+    const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), stale);
+    const secret = credential.secret;
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
     const left = grants.remainingMs(token);
@@ -493,7 +507,8 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
-          ...(secret === undefined ? {} : call.anthropic ? { "x-api-key": secret } : { authorization: `Bearer ${secret}` }),
+          ...(secret === undefined ? {} : call.anthropic || connection.wireProfile === "anthropic_api" ? subscriptionKind(connection) === "claude" ? { authorization: `Bearer ${secret}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11", ...claudeOAuthIdentity, "x-claude-code-session-id": randomBytes(16).toString("hex"), "x-client-request-id": randomBytes(16).toString("hex") } : { "x-api-key": secret, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${secret}` }),
+          ...(subscriptionKind(connection) === "codex" ? { ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }), originator: "codex-tui", "user-agent": codexUserAgent } : {}),
         },
         body: call.body,
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
@@ -721,6 +736,7 @@ export const startModelEndpoint = async ({ database, credentials, grants, catalo
         const model = normalized.model;
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (!supportsConnectionDialect(connection, path)) { send(response, 400, failure("This model requires the Anthropic Messages dialect.", "unsupported_model_dialect")); return; }
         if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
         // An agent that walks away must not leave a call running upstream in
         // its name, so its going stops the call it started.

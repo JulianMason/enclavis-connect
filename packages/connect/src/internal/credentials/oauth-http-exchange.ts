@@ -4,6 +4,41 @@ import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operation
 /** An OAuth endpoint answered, so the request's effect is known even if it failed. */
 export class KnownOAuthExchangeFailure extends Error {}
 
+const maximumJwtLength = 16 * 1024;
+const maximumJwtPayloadLength = 8 * 1024;
+const maximumJwtJsonDepth = 16;
+const validAccountId = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 && value.length <= 512 && /^[A-Za-z0-9._:-]+$/.test(value) ? value : undefined;
+type JwtJsonValue = null | boolean | number | string | readonly JwtJsonValue[] | JwtJsonObject;
+interface JwtJsonObject { readonly [key: string]: JwtJsonValue | undefined }
+const isJwtJsonValue = (value: unknown, depth = 0): value is JwtJsonValue => {
+  if (depth > maximumJwtJsonDepth || value === null || typeof value === "string" || typeof value === "boolean") return depth <= maximumJwtJsonDepth;
+  if (typeof value === "number") return Number.isFinite(value);
+  if (Array.isArray(value)) return value.every((entry) => isJwtJsonValue(entry, depth + 1));
+  if (typeof value !== "object") return false;
+  return Object.values(value).every((entry) => isJwtJsonValue(entry, depth + 1));
+};
+const isJwtJsonObject = (value: JwtJsonValue): value is JwtJsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+const parseJwtPayload = (idToken: unknown): JwtJsonObject | undefined => {
+  if (typeof idToken !== "string" || idToken.length === 0 || idToken.length > maximumJwtLength) return undefined;
+  const parts = idToken.split(".");
+  const encoded = parts.length === 3 ? parts[1] : undefined;
+  if (!encoded || parts.some((part) => part.length === 0 || part.length > maximumJwtLength || !/^[A-Za-z0-9_-]+$/.test(part)) || encoded.length > maximumJwtPayloadLength || encoded.length % 4 === 1) return undefined;
+  try {
+    const payload = Buffer.from(encoded, "base64url");
+    if (payload.length > maximumJwtPayloadLength) return undefined;
+    const parsed: unknown = JSON.parse(payload.toString("utf8"));
+    if (!isJwtJsonValue(parsed) || !isJwtJsonObject(parsed)) return undefined;
+    return parsed;
+  } catch { return undefined; }
+};
+const codexAccountIdFromToken = (idToken: unknown): string | undefined => {
+  const payload = parseJwtPayload(idToken);
+  if (!payload) return undefined;
+  const namespaced = payload["https://api.openai.com/auth"];
+  const nested = isJwtJsonValue(namespaced) && isJwtJsonObject(namespaced) ? validAccountId(namespaced.chatgpt_account_id) : undefined;
+  return nested ?? validAccountId(payload["https://api.openai.com/auth.chatgpt_account_id"]);
+};
+
 /**
  * The one token-exchange transport used by Connections.  It has no automatic
  * refresh, redirect following or retry: the durable operation owner is the
@@ -15,14 +50,15 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const accessField = ["access", "_token"].join("");
   const refreshField = ["refresh", "_token"].join("");
   const refreshGrant = ["refresh", "_token"].join("");
+  const isClaude = request.subscriptionProfile === "claude_subscription";
   const form = request.kind === "authorization_code"
     ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
-    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, [refreshGrant]: request.refreshToken }).toString();
+    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-    body: form,
+    headers: isClaude ? { "content-type": "application/json", accept: "application/json, text/plain, */*" } : { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: isClaude ? JSON.stringify(request.kind === "authorization_code" ? { grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier, ...(request.state === undefined ? {} : { state: request.state }) } : { client_id: request.clientId, grant_type: refreshGrant, refresh_token: request.refreshToken, scope: "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload" }) : form,
     timeoutMs: 15_000,
     overallTimeoutMs: 30_000,
     maximumBytes: 128 * 1024,
@@ -36,9 +72,12 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const expiresAt = typeof body.expires_in === "number" && Number.isFinite(body.expires_in) && body.expires_in > 0 && body.expires_in <= 31_536_000
     ? new Date(Date.now() + body.expires_in * 1000).toISOString()
     : undefined;
-  return {
+  const grant: OAuthGrantMaterial = {
     accessToken,
     ...(typeof refreshToken === "string" && refreshToken.length > 0 ? { refreshToken } : {}),
     ...(expiresAt ? { expiresAt } : {}),
   };
+  if (request.subscriptionProfile !== "codex_subscription") return grant;
+  const accountId = validAccountId(body.account_id) ?? codexAccountIdFromToken(body.id_token);
+  return accountId === undefined ? grant : { ...grant, accountId };
 };

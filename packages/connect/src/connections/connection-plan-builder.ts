@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { normalizeOAuthSubscriptionProfile } from "../internal/credentials/oauth-profile.js";
 import { findModelConnectionByEndpoint, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
@@ -60,11 +61,14 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const endpoint = normalizedAddress(command.endpoint.trim());
     if (provider.length === 0 || provider.length > maximumProviderLength || endpoint === undefined) return { reason: "invalid_command" };
     const label = (command.label ?? defaultModelLabel(provider, endpoint)).trim();
-    if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [provider, endpoint, label, command.endpoint]) || command.credential.kind === "oauth" && command.credential.deliveryAudience !== undefined) return { reason: "invalid_command" };
+    const modelKey = command.modelKey?.trim();
+    const wireProfile: ModelWireProfile = command.wireProfile ?? "openai_compatible";
+    const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
+    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined)) return { reason: "invalid_command" };
     if (findModelConnectionByEndpoint(database, endpoint) !== undefined || listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
     return {
-      change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
-      command: { kind: "add_model", provider, endpoint, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider } : { kind: command.credential.kind } },
+      change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : {}) },
+      command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : { kind: command.credential.kind } },
       changes: [`add model connection ${label}`, `provider ${provider}`, `endpoint ${endpoint}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", "check the endpoint answers before saving anything"],
     };
   }
@@ -74,10 +78,12 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   const label = (command.label ?? defaultSourceLabel(source)).trim();
   if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
   const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
-  if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined)) return { reason: "invalid_command" };
+  const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
+  if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined || profile === undefined || profile !== "generic_oauth")) return { reason: "invalid_command" };
+  const credential = command.credential.kind === "oauth" ? { ...command.credential, subscriptionProfile: profile! } : command.credential;
   return {
-    change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: command.credential } : {}) },
-    command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }) } : { kind: command.credential.kind } },
+    change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: credential.kind === "oauth" ? "api_key" : credential.kind, secret, ...(credential.kind === "oauth" ? { oauth: credential } : {}) },
+    command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind } },
     changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
   };
 };

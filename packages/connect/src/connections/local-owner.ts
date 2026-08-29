@@ -9,6 +9,8 @@ import type {
   ConnectionQueryV1,
   ConnectionResultV1,
   ConnectionSnapshotV1,
+  PendingConnectionAuthorizationV1,
+  OAuthSubscriptionProfile,
   OwnerConfirmationV1,
   RedactedConnectionCommandV1,
   ResultRejectReasonV1,
@@ -16,7 +18,8 @@ import type {
 import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
-import { readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
+import { normalizeOAuthSubscriptionProfile } from "../internal/credentials/oauth-profile.js";
 import {
   clearModelConnectionCredential,
   deleteStagedModelConnection,
@@ -133,6 +136,8 @@ export interface LocalConnectionsOptions {
   readonly oauth?: OAuthOperations;
   /** Dedicated loopback callback address, never the authenticated Desktop UI origin. */
   readonly oauthRedirectUri?: string;
+  readonly prepareOAuthCallback?: (profile: OAuthSubscriptionProfile) => Promise<void>;
+  readonly releaseOAuthCallback?: (profile: OAuthSubscriptionProfile) => Promise<void>;
   readonly probe?: UpstreamProbe;
   readonly toolProbe?: ToolSourceProbe;
   /** Internal protocol adapters; Connections remains the only lifecycle owner. */
@@ -150,9 +155,11 @@ export interface LocalConnectionsOptions {
 const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
 
-const snapshotOf = (state: AuthorityState): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? EMPTY_CONNECTIONS : (() => {
+const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
+const snapshotOf = (state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
   const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models: state.models.map(modelSummary), toolSources: state.toolSources.map(toolSourceSummary), generation: authorityRevision(state) };
-  return state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
+  const snapshot = state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
+  return snapshotWithPending(snapshot, pendingAuthorizations);
 })();
 
 export const createLocalConnections = ({
@@ -160,6 +167,8 @@ export const createLocalConnections = ({
   credentials,
   oauth,
   oauthRedirectUri,
+  prepareOAuthCallback,
+  releaseOAuthCallback,
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
@@ -174,6 +183,7 @@ export const createLocalConnections = ({
   // A refusal has no durable effect, so it is remembered only for this run. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, ConnectionResultV1>();
+  const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
 
   const currentState = (): AuthorityState => readAuthorityState(database);
 
@@ -417,15 +427,18 @@ export const createLocalConnections = ({
     const staged = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
     if (staged?.lifecycleState === "staging" && isOAuthAccountLabel(staged.accountLabel) && oauth !== undefined) {
       const challenge = await oauth.challengeForConnection(staged.connectionId);
-      if (challenge !== undefined) return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+      if (challenge !== undefined) {
+        try { await prepareOAuthCallback?.(challenge.subscriptionProfile); } catch { return rejectedResult(planId, "apply_failed"); }
+        return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+      }
       const operation = await oauth.statusForConnection(staged.connectionId);
       if (operation.status !== "succeeded") return rejectedResult(planId, "apply_failed");
       const draft: ConnectionDraft = "provider" in staged
-        ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label }
+        ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label, modelKey: staged.modelKey, wireProfile: staged.wireProfile }
         : { kind: "add_tool_source", protocol: staged.protocol, source: staged.source, label: staged.label };
-      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel });
-      const secret = await readConnectionSecret(credentials, staged);
-      if (secret === undefined || !await write.verify(secret)) return rejectedResult(planId, "verification_failed");
+      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel, ...(draft.kind === "add_model" && "provider" in staged ? { subscriptionProfile: staged.subscriptionProfile, wireProfile: staged.wireProfile } : {}) });
+      const credential = await readConnectionCredential(credentials, staged);
+      if (credential.secret === undefined || !await write.verify(credential.secret, credential.accountId)) return rejectedResult(planId, "verification_failed");
       write.settle(at.toISOString());
       pending.delete(planId);
       const applied = write.appliedState(state);
@@ -445,6 +458,8 @@ export const createLocalConnections = ({
     const generation = 1;
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
+    const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
+    if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed");
     const write = connectionWrite(change.draft, {
       database,
       models: probe,
@@ -457,6 +472,8 @@ export const createLocalConnections = ({
       revision: nextAuthorityRevision(database),
       credentialKind: change.credentialKind,
       credentialLocator: locator?.account,
+      subscriptionProfile,
+      wireProfile: change.draft.kind === "add_model" ? change.draft.wireProfile : undefined,
       ...(change.oauth === undefined ? {} : { accountLabel: oauthAccountLabel(change.oauth.deliveryAudience) }),
     });
     // The row names the credential before the credential exists. Everything
@@ -464,23 +481,27 @@ export const createLocalConnections = ({
     // of what to remove.
     write.stage(stamp);
     if (change.oauth !== undefined) {
-      if (oauth === undefined || oauthRedirectUri === undefined || locator === undefined) {
+      if (oauth === undefined || oauthRedirectFor(subscriptionProfile).length === 0 || locator === undefined) {
         write.discard();
         return rejectedResult(planId, "apply_failed");
       }
       try {
+        await prepareOAuthCallback?.(subscriptionProfile);
         const challenge = await oauth.begin({
           connectionId,
           provider: change.oauth.provider,
+          subscriptionProfile,
           authorizationEndpoint: change.oauth.authorizationEndpoint,
           tokenEndpoint: change.oauth.tokenEndpoint,
           clientId: change.oauth.clientId,
           scopes: change.oauth.scopes,
-          redirectUri: oauthRedirectUri,
+          authorizationParameters: change.oauth.authorizationParameters,
+          redirectUri: oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
         });
         return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
       } catch {
+        if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(subscriptionProfile).catch(() => undefined);
         try { write.discard(); } catch { /* staging recovery owns a failed cleanup */ }
         return rejectedResult(planId, "apply_failed");
       }
@@ -490,8 +511,8 @@ export const createLocalConnections = ({
       if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
       // The upstream is asked, with the material as it was stored, before
       // the owner is told their agents can use it.
-      const stored = await readConnectionSecret(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
-      verified = (locator === undefined || stored !== undefined) && await write.verify(stored);
+      const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
+      verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
       if (verified) write.settle(stamp);
     } catch (error) {
       // A cleanup that itself fails is not discarded: the staging row stays,
@@ -577,7 +598,14 @@ export const createLocalConnections = ({
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();
       dropExpired(elapsedMs(), now().getTime());
-      return snapshotOf(currentState());
+      const pendingAuthorizations: PendingConnectionAuthorizationV1[] = [];
+      if (oauth !== undefined) for (const row of listStagedModelConnections(database)) {
+        if (!isOAuthAccountLabel(row.accountLabel)) continue;
+        const operation = await oauth.statusForConnection(row.connectionId);
+        if (operation.status !== "authorization_pending" && operation.status !== "succeeded") continue;
+        pendingAuthorizations.push({ schema: "PendingConnectionAuthorizationV1", connectionId: row.connectionId, provider: row.provider, label: row.label, planId: row.planId, planDigest: row.planDigest, state: operation.status === "succeeded" ? "authorized" : "authorization_pending" });
+      }
+      return snapshotOf(currentState(), pendingAuthorizations);
     },
 
     prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {

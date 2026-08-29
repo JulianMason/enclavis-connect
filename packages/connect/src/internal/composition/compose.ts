@@ -73,6 +73,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     credentials,
     oauth,
     oauthRedirectUri: `${oauthCallback.origin}/oauth/callback`,
+    prepareOAuthCallback: oauthCallback.prepareProfile,
+    releaseOAuthCallback: oauthCallback.releaseProfile,
     protocolRegistry,
     artifacts,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
@@ -103,7 +105,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    agent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.

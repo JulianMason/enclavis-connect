@@ -1,4 +1,5 @@
 import { createVisibleRefreshController } from "./refresh-controller.js";
+import { modelProviderProfile, modelProviderProfiles } from "./model-provider-directory.js";
 import { executorPresetDirectory } from "./preset-directory.js";
 import { render } from "./render.js";
 
@@ -142,6 +143,26 @@ const renderApprovals = (items = []) => {
     row.append(prompt, approve, deny); return row;
   }));
 };
+const renderModelRecovery = (items = []) => {
+  const box = document.querySelector("#model-recovery");
+  if (!box) return;
+  box.replaceChildren(); box.hidden = items.length === 0;
+  for (const item of items) {
+    const text = document.createElement("p"); text.textContent = `${item.state === "authorized" ? "Finish connecting" : "Continue sign-in"}: ${item.label} (${item.provider})`;
+    const button = document.createElement("button"); button.type = "button"; button.textContent = item.state === "authorized" ? "Finish connecting" : "Continue sign-in";
+    button.addEventListener("click", () => void (async () => {
+      button.disabled = true;
+      try {
+        const result = await host.applyConnection(item.planId, item.planDigest, "approve");
+        if (result.planId !== item.planId || (result.status === "applied" && result.planDigest !== item.planDigest) || (result.status === "authorization_pending" && result.planDigest !== item.planDigest)) throw new Error("Connect returned an answer for a different recovery plan");
+        if (result.status === "authorization_pending") await host.openAuthorization(result.authorizationUrl);
+        else if (result.status === "applied") { box.hidden = true; refreshController.reconcile(); }
+      } catch (error) { const message = document.createElement("p"); message.textContent = `Connect could not continue ${item.provider}: ${failureText(error)}`; box.append(message); }
+      finally { button.disabled = false; }
+    })());
+    box.append(text, button);
+  }
+};
 let refreshCount = 0;
 let workbenchProjectionKey;
 let explicitWorkbenchResult;
@@ -155,12 +176,14 @@ const refresh = async () => {
     projection = render(value);
     reflectWorkbench(value.product?.workbench);
     renderApprovals(value.pendingApprovals);
+    renderModelRecovery(value.product?.connections?.pendingAuthorizations ?? []);
     reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
     reflectWorkbench(undefined, true);
     renderApprovals([]);
+    renderModelRecovery([]);
     reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
     if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
@@ -219,7 +242,7 @@ document.addEventListener("visibilitychange", () => refreshController.handleVisi
 window.addEventListener("focus", () => refreshController.handleFocus());
 window.addEventListener("blur", () => refreshController.handleBlur());
 
-const value = (id) => document.querySelector(id).value;
+const value = (id) => document.querySelector(id)?.value ?? "";
 const failureText = (error) => (error instanceof Error ? error.message : String(error));
 const mcpAppForm = document.querySelector("#open-mcp-app");
 const mcpAppArtifactId = document.querySelector("#mcp-app-artifact-id");
@@ -481,13 +504,15 @@ const connectPanel = ({ name, draft, success, credential = () => {
   const authorizationComplete = document.querySelector(`#${name}-authorization-complete`);
   let pending;
   let answering = false;
+  let authorizationUrl;
 
   const clearPlan = () => {
     pending = undefined;
     planBox.hidden = true;
     changes.replaceChildren();
     if (authorization) authorization.hidden = true;
-    if (authorizationLink) authorizationLink.removeAttribute("href");
+    authorizationUrl = undefined;
+    if (authorizationLink) authorizationLink.href = "#";
   };
 
   const showPlan = (plan) => {
@@ -509,7 +534,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
         try {
         const plan = await host.prepareConnection({ ...draft(), credential: credential() });
         // connectd now holds the key for this one pending change, so the page drops it.
-        secret.value = "";
+        if (secret) secret.value = "";
         if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
         showPlan(plan);
@@ -533,13 +558,22 @@ const connectPanel = ({ name, draft, success, credential = () => {
     message.textContent = decision === "approve" ? "Saving this change…" : "Cancelling…";
     try {
       const result = await host.applyConnection(planId, planDigest, decision);
+      if (result.planId !== planId || (result.status === "authorization_pending" && result.planDigest !== planDigest) || (result.status === "applied" && result.planDigest !== planDigest)) {
+        message.textContent = "That answer was about a different change. Review this one again.";
+        return;
+      }
       if (result.status === "authorization_pending") {
+        const providerName = name === "model" ? value("#model-provider").trim() : "this provider";
         planBox.hidden = true;
         if (authorization && authorizationLink) {
-          authorizationLink.href = result.authorizationUrl;
+          authorizationUrl = result.authorizationUrl;
+          authorizationLink.href = "#";
+          authorizationLink.textContent = `Open ${providerName || "provider"} sign-in`;
+          const title = document.querySelector(`#${name}-authorization-title`);
+          if (title) title.textContent = `Sign in to finish connecting ${providerName || "your provider"}.`;
           authorization.hidden = false;
         }
-        message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
+        message.textContent = `Authorize ${providerName || "this provider"} in your system browser, then return here.`;
         return;
       }
       clearPlan();
@@ -552,6 +586,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
       if (result.status === "applied") {
         message.textContent = success;
         form.reset();
+        if (name === "model") window.dispatchEvent?.(new Event("enclavis-model-reset"));
         refreshController.reconcile();
         return;
       }
@@ -573,16 +608,44 @@ const connectPanel = ({ name, draft, success, credential = () => {
   authorizationComplete?.addEventListener("click", () => void decide("approve"));
   authorizationLink?.addEventListener("click", (event) => {
     event.preventDefault();
-    void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
+    if (!authorizationUrl) return;
+    void Promise.resolve(host.openAuthorization(authorizationUrl)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
   });
 };
 
 const named = (id) => { const name = value(id).trim(); return name ? { label: name } : {}; };
+const connectionCredential = (name) => {
+  const kind = value(`#${name}-credential-kind`);
+  if (!kind) { const key = value(`#${name}-key`); return key ? { kind: "api_key", value: key } : { kind: "none" }; }
+  if (kind === "api_key") { const key = value(`#${name}-key`); if (!key) throw new Error("Enter an API key before reviewing this connection."); return { kind, value: key }; }
+  if (kind !== "oauth") return { kind: "none" };
+  const provider = value(`#${name}-oauth-provider`).trim(); const authorizationEndpoint = value(`#${name}-oauth-authorization-endpoint`).trim(); const tokenEndpoint = value(`#${name}-oauth-token-endpoint`).trim(); const clientId = value(`#${name}-oauth-client-id`).trim();
+  const scopes = value(`#${name}-oauth-scopes`).split(/[\s,]+/).filter(Boolean);
+  if (!provider || !authorizationEndpoint || !tokenEndpoint || !clientId || scopes.length === 0) throw new Error("Choose a complete OAuth provider profile before reviewing this connection.");
+  const credential = { kind: "oauth", provider, authorizationEndpoint, tokenEndpoint, clientId, scopes, subscriptionProfile: value(`#${name}-oauth-profile`).trim() || "generic_oauth" };
+  const parameters = document.querySelector(`#${name}-oauth-fields`)?.dataset.authorizationParameters;
+  if (parameters) { try { const parsed = JSON.parse(parameters); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) credential.authorizationParameters = parsed; } catch { /* stale profile is ignored */ } }
+  return credential;
+};
+const reflectCredential = (name) => {
+  const kind = document.querySelector(`#${name}-credential-kind`);
+  const fields = [[document.querySelector(`#${name}-api-key-field`), "api_key"], [document.querySelector(`#${name}-oauth-fields`), "oauth"]];
+  const reflect = () => fields.forEach(([field, mode]) => { if (!field) return; const hidden = kind?.value !== mode; field.hidden = hidden; field.querySelectorAll("input, select, textarea").forEach((input) => { input.disabled = hidden; if (hidden && input.type !== "hidden") input.value = ""; }); });
+  kind?.addEventListener("change", reflect); reflect(); return reflect;
+};
+reflectCredential("model");
+reflectCredential("tool");
 
 connectPanel({
   name: "model",
-  draft: () => ({ kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim(), ...named("#model-name") }),
-  success: "Connected. Your agents can use this model.",
+  draft: () => {
+    const modelKey = value("#model-name").trim();
+    const base = modelKey ? { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim(), label: modelKey, modelKey } : { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim() };
+    const wireProfile = value("#model-wire-profile").trim();
+    return wireProfile && wireProfile !== "openai_compatible" ? { ...base, wireProfile } : base;
+  },
+  success: "Connected. The provider's current models are now available to your agents.",
+  credential: () => connectionCredential("model"),
 });
 
 connectPanel({
@@ -949,6 +1012,24 @@ const reflectAgentWork = agentPanel();
 const reflectPackageWork = packagePanel();
 // Every refresh rebuilds the rows, so both panels put back what they were
 // showing about work that is still going on.
+const modelProviderPicker = () => {
+  const options = document.querySelector("#model-provider-options"); const summary = document.querySelector("#model-provider-summary"); const advanced = document.querySelector("#model-advanced-fields"); const kind = document.querySelector("#model-credential-kind"); const authorization = document.querySelector("#model-authorization-field"); const oauthProfile = document.querySelector("#model-oauth-profile"); const oauthFields = document.querySelector("#model-oauth-fields"); const wireProfile = document.querySelector("#model-wire-profile"); const provider = document.querySelector("#model-provider"); const endpoint = document.querySelector("#model-endpoint");
+  if (!options || !summary || !advanced || !kind || !authorization || !oauthProfile || !oauthFields || !wireProfile || !provider || !endpoint) return;
+  const custom = { id: "custom", label: "Custom endpoint", description: "Use another OpenAI-compatible endpoint" }; const profiles = [...modelProviderProfiles, custom]; let active;
+  const set = (selector, next) => { const field = document.querySelector(selector); if (field) field.value = next ?? ""; };
+  const clearSecrets = () => ["#model-key", "#model-oauth-provider", "#model-oauth-authorization-endpoint", "#model-oauth-token-endpoint", "#model-oauth-client-id", "#model-oauth-scopes"].forEach((selector) => set(selector, ""));
+  const apply = (profile) => {
+    active = profile.id; const customMode = profile.id === custom.id; advanced.hidden = !customMode; provider.disabled = !customMode; endpoint.disabled = !customMode; advanced.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = !customMode; }); clearSecrets(); wireProfile.value = profile.wireProfile ?? "openai_compatible";
+    if (customMode) { set("#model-provider", ""); set("#model-endpoint", ""); set("#model-name", ""); kind.value = "api_key"; oauthProfile.value = "generic_oauth"; delete oauthFields.dataset.authorizationParameters; }
+    else { set("#model-provider", profile.provider); set("#model-endpoint", profile.endpoint); set("#model-name", ""); kind.value = profile.credentialKind; oauthProfile.value = profile.oauth?.subscriptionProfile ?? "generic_oauth"; if (profile.oauth) { set("#model-oauth-provider", profile.provider); set("#model-oauth-authorization-endpoint", profile.oauth.authorizationEndpoint); set("#model-oauth-token-endpoint", profile.oauth.tokenEndpoint); set("#model-oauth-client-id", profile.oauth.clientId); set("#model-oauth-scopes", profile.oauth.scopes); oauthFields.dataset.authorizationParameters = JSON.stringify(profile.oauth.authorizationParameters); } }
+    kind.dispatchEvent(new Event("change", { bubbles: true })); summary.textContent = customMode ? "Enter the provider name and endpoint below; model IDs are discovered after approval." : `${profile.label}: ${profile.description}. Model IDs are discovered after approval.`;
+  };
+  for (const profile of profiles) { const label = document.createElement("label"); label.className = "model-provider-option"; const input = document.createElement("input"); input.type = "radio"; input.name = "model-provider-choice"; input.value = profile.id; input.checked = profile.id === "codex_subscription"; input.addEventListener("change", () => apply(profile)); const copy = document.createElement("span"); copy.className = "model-provider-copy"; copy.append(Object.assign(document.createElement("strong"), { textContent: profile.label }), Object.assign(document.createElement("small"), { textContent: profile.description })); label.append(input, copy); options.append(label); }
+  kind.addEventListener("change", () => { oauthFields.hidden = active !== custom.id || kind.value !== "oauth"; });
+  window.addEventListener("enclavis-model-reset", () => apply(modelProviderProfile("codex_subscription"))); apply(modelProviderProfile("codex_subscription"));
+};
+modelProviderPicker();
+
 const reflectPanels = () => { reflectConnectionWork(); reflectAgentWork(); reflectPackageWork(); };
 
 for (const actionLink of document.querySelectorAll?.(".home-action[data-package-state]") ?? []) actionLink.addEventListener("click", () => {

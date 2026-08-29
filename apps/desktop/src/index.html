@@ -47,13 +47,14 @@
       </section>
       <section class="connect-model" aria-label="Connect a model">
         <h2>Connect a model</h2>
-        <p class="hint">Point Connect at an OpenAI compatible endpoint. Your key is kept in the macOS keychain on this machine. Connect shows you the exact change before anything is saved.</p>
+        <p class="hint">Choose a provider. Connect discovers the models that provider actually offers, checks the connection, and stores credentials only in the macOS keychain.</p>
         <form id="add-model" autocomplete="off">
-          <label>Provider<input id="model-provider" type="text" required="" placeholder="openai" maxlength="64"></label>
-          <label>Endpoint<input id="model-endpoint" type="text" required="" placeholder="https://api.openai.com/v1" maxlength="2048"></label>
-          <label>Name<span class="optional">optional</span><input id="model-name" type="text" maxlength="128" aria-describedby="model-name-hint"></label>
-          <span id="model-name-hint" class="hint">If this endpoint offers several models, enter the exact model ID here to choose the one agents will use.</span>
-          <label>API key<span class="optional">optional</span><input id="model-key" type="password" maxlength="4096"></label>
+          <fieldset class="model-provider-picker"><legend>Choose a provider</legend><div id="model-provider-options" class="model-provider-options" role="radiogroup" aria-label="Model providers"></div><p id="model-provider-summary" class="hint">Pick a provider to continue.</p></fieldset>
+          <label id="model-authorization-field">How will you connect?<select id="model-credential-kind"><option value="api_key">Use an API key</option><option value="oauth">Use my subscription</option><option value="none">No credential (local model)</option></select></label>
+          <label id="model-api-key-field" hidden="">API key<input id="model-key" type="password" maxlength="4096" autocomplete="off" placeholder="Paste your provider key"></label>
+          <fieldset id="model-oauth-fields" hidden=""><legend>Subscription authorization</legend><label>Provider profile<select id="model-oauth-profile"><option value="generic_oauth">Custom OAuth</option><option value="codex_subscription">ChatGPT / Codex subscription</option><option value="claude_subscription">Claude subscription</option></select></label><label>Provider<input id="model-oauth-provider" type="text" maxlength="128" autocomplete="off"></label><label>Authorization endpoint<input id="model-oauth-authorization-endpoint" type="url" maxlength="2048" autocomplete="off"></label><label>Token endpoint<input id="model-oauth-token-endpoint" type="url" maxlength="2048" autocomplete="off"></label><label>Client ID<input id="model-oauth-client-id" type="text" maxlength="512" autocomplete="off"></label><label>Scopes<input id="model-oauth-scopes" type="text" maxlength="2048" autocomplete="off"></label><p class="hint">Connect opens the provider's normal browser sign-in, then stores the resulting subscription grant in Keychain.</p></fieldset>
+          <fieldset id="model-advanced-fields" hidden=""><legend>Custom / advanced connection</legend><p class="hint">For a provider not listed above, enter its OpenAI-compatible endpoint. Connect discovers available model IDs; pinning one here is optional.</p><label>Provider<input id="model-provider" type="text" required="" placeholder="Provider name" maxlength="64"></label><label>Endpoint<input id="model-endpoint" type="url" required="" placeholder="https://api.example.com/v1" maxlength="2048"></label><label>Pin one model<span class="optional">optional</span><input id="model-name" type="text" maxlength="128" aria-describedby="model-name-hint" placeholder="Leave blank to discover models"></label><span id="model-name-hint" class="hint">Leave this blank to use the provider's discovered catalogue.</span></fieldset>
+          <input id="model-wire-profile" type="hidden" value="openai_compatible">
           <button id="model-review" type="submit" class="primary">Review this change</button>
         </form>
         <div id="model-plan" class="plan" hidden="">
@@ -64,7 +65,9 @@
             <button id="model-cancel" type="button">Cancel</button>
           </div>
         </div>
+        <div id="model-authorization" class="plan" hidden=""><p id="model-authorization-title" class="plan-title">Sign in to finish connecting your provider.</p><p class="hint">Connect opens the provider's normal sign-in page in your browser. Your grant stays in this Mac's keychain.</p><div class="plan-actions"><a id="model-authorization-link" class="primary" href="#">Open provider sign-in</a><button id="model-authorization-complete" type="button">I've signed in</button></div></div>
         <p id="model-message" class="hint" role="status"></p>
+        <div id="model-recovery" class="plan" hidden></div>
       </section>
       <section class="connections packages-panel" id="packages-panel" aria-label="Packages">
         <h2>Enable Skills or install a Package</h2>

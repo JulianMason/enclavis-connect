@@ -45,11 +45,14 @@ describe("durable local OAuth operations", () => {
         clientId: "public-client-id",
         redirectUri: "http://127.0.0.1:46321/oauth/callback",
         scopes: ["calendar.readonly"],
+        authorizationParameters: { prompt: "login", organization: "true" },
       });
       expect(challenge.status).toBe("authorization_pending");
       const url = new URL(challenge.authorizationUrl);
       const state = url.searchParams.get("state");
       expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(url.searchParams.get("prompt")).toBe("login");
+      expect(url.searchParams.get("organization")).toBe("true");
       expect(state).toBeTruthy();
       const stored = JSON.stringify(database.database.prepare("SELECT * FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId));
       expect(stored).not.toContain("access-secret");

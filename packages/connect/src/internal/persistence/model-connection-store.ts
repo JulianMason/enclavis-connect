@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionModelSummaryV1, ResourceSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionModelSummaryV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
+import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
+import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 
 /**
  * The typed reader and writer for `model_connections`.
@@ -13,12 +15,15 @@ export interface ModelConnectionRow {
   readonly provider: string;
   readonly endpoint: string;
   readonly label: string;
+  readonly modelKey: string | undefined;
   readonly enabled: boolean;
   readonly generation: number;
   readonly lifecycleState: "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
   readonly credentialKind: "api_key" | "none";
   readonly credentialLocator: string | undefined;
   readonly accountLabel: string | undefined;
+  readonly subscriptionProfile: OAuthSubscriptionProfile;
+  readonly wireProfile: ModelWireProfile;
   readonly planId: string;
   readonly planDigest: string;
   /** The authority revision this row was written at. Unique and always increasing. */
@@ -30,12 +35,15 @@ interface RawRow {
   readonly provider: string;
   readonly endpoint: string;
   readonly label: string;
+  readonly model_key: string | null;
   readonly enabled: number;
   readonly generation: number;
   readonly lifecycle_state: string;
   readonly credential_kind: string;
   readonly credential_locator: string | null;
   readonly account_label: string | null;
+  readonly subscription_profile: string;
+  readonly wire_profile: string;
   readonly plan_id: string;
   readonly plan_digest: string;
   readonly revision: number;
@@ -46,18 +54,21 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   provider: raw.provider,
   endpoint: raw.endpoint,
   label: raw.label,
+  modelKey: raw.model_key ?? undefined,
   enabled: raw.enabled === 1,
   generation: Number(raw.generation),
   lifecycleState: raw.lifecycle_state as ModelConnectionRow["lifecycleState"],
   credentialKind: raw.credential_kind as ModelConnectionRow["credentialKind"],
   credentialLocator: raw.credential_locator ?? undefined,
   accountLabel: raw.account_label ?? undefined,
+  subscriptionProfile: isOAuthSubscriptionProfile(raw.subscription_profile) ? raw.subscription_profile : "generic_oauth",
+  wireProfile: parseModelWireProfile(raw.wire_profile) ?? "openai_compatible",
   planId: raw.plan_id,
   planDigest: raw.plan_digest,
   revision: Number(raw.revision),
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, revision";
+const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, revision";
 
 /**
  * The rows that are connections.
@@ -121,18 +132,21 @@ export const insertStagedModelConnection = (db: DatabaseSync, row: ModelConnecti
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused a model connection generation outside the safe integer range");
   if (!Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error("connectd refused a model connection revision outside the safe integer range");
   db.prepare(
-    "INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, revision, created_at, updated_at)"
-    + " VALUES (?, 'local', ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, revision, created_at, updated_at)"
+    + " VALUES (?, 'local', ?, ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.connectionId,
     row.provider,
     row.endpoint,
     row.label,
+    row.modelKey ?? null,
     row.enabled ? 1 : 0,
     row.generation,
     row.credentialKind,
     row.credentialLocator ?? null,
     row.accountLabel ?? null,
+    row.subscriptionProfile ?? "generic_oauth",
+    row.wireProfile ?? "openai_compatible",
     row.planId,
     row.planDigest,
     row.revision,

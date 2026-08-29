@@ -20,7 +20,7 @@ await build({
       build.onLoad({ filter: /ui-assets\.generated\.ts$/ }, () => {
         const source = join(root, "apps/desktop/src");
         const quote = (name) => JSON.stringify(readFileSync(join(source, name), "utf8"));
-        return { contents: `export const uiAssets = { index: ${quote("index.html")}, app: ${quote("app.js")}, presetDirectory: ${quote("preset-directory.js")}, render: ${quote("render.js")}, styles: ${quote("styles.css")}, refreshController: ${quote("refresh-controller.js")} };`, loader: "js" };
+        return { contents: `export const uiAssets = { index: ${quote("index.html")}, app: ${quote("app.js")}, presetDirectory: ${quote("preset-directory.js")}, render: ${quote("render.js")}, styles: ${quote("styles.css")}, refreshController: ${quote("refresh-controller.js")}, modelProviderDirectory: ${quote("model-provider-directory.js")}, oauthPublicClients: ${quote("oauth-public-clients.js")} };`, loader: "js" };
       });
     },
   }],

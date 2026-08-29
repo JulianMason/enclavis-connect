@@ -12,12 +12,13 @@ import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/ups
  * below runs against a server on loopback rather than against a stub, because a
  * stub cannot show what the shipped runtime does to a real socket.
  */
-interface Upstream { readonly origin: string; readonly requests: Array<{ path: string; authorization: string; userAgent: string }>; close(): Promise<void> }
+interface ProbeRequest { readonly path: string; readonly authorization: string; readonly userAgent: string; readonly accountId: string; readonly originator: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly xApiKey: string; readonly claudeIdentity: string }
+interface Upstream { readonly origin: string; readonly requests: ProbeRequest[]; close(): Promise<void> }
 
 const upstream = async (respond: (path: string) => { status: number; body: string; headers?: Record<string, string> }): Promise<Upstream> => {
-  const requests: Array<{ path: string; authorization: string; userAgent: string }> = [];
+  const requests: ProbeRequest[] = [];
   const server: Server = createServer((request, response) => {
-    requests.push({ path: String(request.url), authorization: String(request.headers.authorization ?? ""), userAgent: String(request.headers["user-agent"] ?? "") });
+    requests.push({ path: String(request.url), authorization: String(request.headers.authorization ?? ""), userAgent: String(request.headers["user-agent"] ?? ""), accountId: String(request.headers["chatgpt-account-id"] ?? ""), originator: String(request.headers.originator ?? ""), anthropicVersion: String(request.headers["anthropic-version"] ?? ""), anthropicBeta: String(request.headers["anthropic-beta"] ?? ""), xApiKey: String(request.headers["x-api-key"] ?? ""), claudeIdentity: String(request.headers["anthropic-dangerous-direct-browser-access"] ?? "") });
     const answer = respond(String(request.url));
     response.writeHead(answer.status, { "content-type": "application/json", ...(answer.headers ?? {}) });
     response.end(answer.body);
@@ -35,7 +36,21 @@ describe("the outbound model check", () => {
     const server = await upstream(() => ({ status: 200, body: modelList }));
     try {
       await expect(createHttpUpstreamProbe().listModels(`${server.origin}/v1`, "probe-key")).resolves.toEqual(["qwen2.5:7b-instruct"]);
-      expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key", userAgent: "Enclavis-Connect/0.1" }]);
+      expect(server.requests).toEqual([{ path: "/v1/models", authorization: "Bearer probe-key", userAgent: "Enclavis-Connect/0.1", accountId: "", originator: "", anthropicVersion: "", anthropicBeta: "", xApiKey: "", claudeIdentity: "" }]);
+    } finally { await server.close(); }
+  });
+
+  it("uses the subscription dialect and account binding on provider probes", async () => {
+    const server = await upstream((path) => path.includes("client_version")
+      ? { status: 200, body: JSON.stringify({ models: [{ slug: "gpt-5-codex" }] }) }
+      : { status: 200, body: modelList });
+    const probe = createHttpUpstreamProbe();
+    try {
+      await expect(probe.listModels(`${server.origin}/v1`, "codex-token", { credentialKind: "api_key", subscriptionProfile: "codex_subscription", accountId: "acct-123" })).resolves.toEqual(["gpt-5-codex"]);
+      expect(server.requests[0]).toMatchObject({ path: "/v1/models?client_version=0.146.0", authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
+      expect(server.requests[0]?.userAgent).toContain("codex-tui/0.146.0");
+      await expect(probe.listModels(`${server.origin}/v1`, "claude-token", { credentialKind: "api_key", subscriptionProfile: "claude_subscription" })).resolves.toEqual(["qwen2.5:7b-instruct"]);
+      expect(server.requests[1]).toMatchObject({ path: "/v1/models", authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true" });
     } finally { await server.close(); }
   });
 

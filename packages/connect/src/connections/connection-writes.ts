@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { ToolProtocolV1 } from "../contracts/types.js";
+import type { ModelWireProfile, OAuthSubscriptionProfile, ToolProtocolV1 } from "../contracts/types.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import {
   clearModelConnectionCredential,
@@ -70,7 +70,7 @@ export const authorityDigest = (state: AuthorityState): string =>
   createHash("sha256").update(JSON.stringify([
     state.models.map((row) => [
       row.connectionId, row.provider, row.endpoint, row.label, row.enabled,
-      row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null,
+      row.generation, row.revision, row.lifecycleState, row.credentialKind, row.credentialLocator ?? null, row.modelKey ?? null, row.subscriptionProfile, row.wireProfile,
     ]),
     state.toolSources.map((row) => [
       row.connectionId, row.protocol, row.source, row.label, row.enabled,
@@ -96,14 +96,14 @@ const echoesCredential = (persisted: string, secret: string | undefined): boolea
   secret !== undefined && secret.length >= 8 && persisted.includes(secret);
 
 export type ConnectionDraft =
-  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label: string }
+  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label: string };
 
 export interface ConnectionWrite {
   /** Names the credential that is about to exist. Everything after this is recoverable. */
   stage(at: string): void;
   /** Asks the upstream, with the material as it was stored. */
-  verify(secret: string | undefined): Promise<boolean>;
+  verify(secret: string | undefined, accountId?: string): Promise<boolean>;
   settle(at: string): void;
   /** Removes the unfinished write. */
   discard(): void;
@@ -124,6 +124,8 @@ export interface ConnectionWriteOptions {
   readonly credentialLocator: string | undefined;
   /** Safe marker for the owner of a non-key credential at this opaque locator. */
   readonly accountLabel?: string;
+  readonly subscriptionProfile?: OAuthSubscriptionProfile;
+  readonly wireProfile?: ModelWireProfile;
   /** The one immutable owner for source-provided MCP App resources. */
   readonly artifacts?: ArtifactStore;
 }
@@ -140,6 +142,9 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
     credentialKind: options.credentialKind,
     credentialLocator: options.credentialLocator,
     accountLabel: options.accountLabel,
+    modelKey: draft.modelKey,
+    subscriptionProfile: options.subscriptionProfile ?? "generic_oauth",
+    wireProfile: options.wireProfile ?? draft.wireProfile ?? "openai_compatible",
     planId: options.planId,
     planDigest: options.planDigest,
     revision: options.revision,
@@ -147,8 +152,8 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
   let served: readonly string[] | undefined;
   return {
     stage: (at) => insertStagedModelConnection(options.database, row, at),
-    verify: async (secret) => {
-      const listed = await options.models.listModels(draft.endpoint, secret);
+    verify: async (secret, accountId) => {
+      const listed = await options.models.listModels(draft.endpoint, secret, { credentialKind: options.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile });
       if (listed === undefined) return false;
       // An endpoint that serves nothing is not a connection the owner can use,
       // and Connect would tell them their agents can use it.

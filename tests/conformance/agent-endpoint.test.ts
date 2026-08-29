@@ -10,10 +10,13 @@ import { credentialLocator, type CredentialStore } from "../../packages/connect/
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createHttpOAuthExchange } from "../../packages/connect/src/internal/credentials/oauth-http-exchange.js";
 import { agentToolNames } from "../../packages/connect/src/internal/agents/mcp-resource.js";
 import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
+import type { OAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
+import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../packages/connect/src/contracts/types.js";
 
 /**
  * The endpoint an attached agent talks to, against a real upstream on loopback.
@@ -23,7 +26,7 @@ import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
  * matters here, that a streamed answer reaches the agent while it is still
  * being written, so the upstream below is a real server that writes slowly.
  */
-interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly body: string }
+interface Seen { readonly path: string; readonly authorization: string; readonly anthropicVersion: string; readonly anthropicBeta: string; readonly accountId: string; readonly originator: string; readonly userAgent: string; readonly claudeIdentity: string; readonly xApiKey: string; readonly body: string }
 interface Upstream { readonly origin: string; readonly seen: Seen[]; close(): Promise<void> }
 
 const upstream = async (answer: (response: ServerResponse, seen: Seen) => void): Promise<Upstream> => {
@@ -37,6 +40,11 @@ const upstream = async (answer: (response: ServerResponse, seen: Seen) => void):
         authorization: String(request.headers.authorization ?? ""),
         anthropicVersion: String(request.headers["anthropic-version"] ?? ""),
         anthropicBeta: String(request.headers["anthropic-beta"] ?? ""),
+        accountId: String(request.headers["chatgpt-account-id"] ?? ""),
+        originator: String(request.headers.originator ?? ""),
+        userAgent: String(request.headers["user-agent"] ?? ""),
+        claudeIdentity: String(request.headers["anthropic-dangerous-direct-browser-access"] ?? ""),
+        xApiKey: String(request.headers["x-api-key"] ?? ""),
         body: text,
       };
       seen.push(call);
@@ -58,24 +66,26 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 /** A daemon with one connected model, its catalogue and its stored key. */
-const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string, provider = "test") => {
+interface DaemonModelOptions { readonly credentialValue?: string; readonly accountLabel?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile; readonly wireProfile?: ModelWireProfile; readonly oauth?: OAuthOperations }
+const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string, provider = "test", modelOptions: DaemonModelOptions = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "connect-agent-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
   const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
   cleanup.push(() => owner.close());
   const connectionId = "connection-1";
-  const locator = credentialLocator(connectionId, "api_key", 1);
+  const credentialKind = "api_key" as const;
+  const locator = credentialLocator(connectionId, modelOptions.accountLabel === "oauth" ? "oauth_grant" : credentialKind, 1);
   const at = new Date(0).toISOString();
   insertStagedModelConnection(owner.database, {
     connectionId, provider, endpoint, label: "Test models", enabled: true, generation: 1,
-    lifecycleState: "staging", credentialKind: "api_key", credentialLocator: locator.account,
-    accountLabel: undefined, planId: "plan-1", planDigest: "d".repeat(64), revision: 1,
+    lifecycleState: "staging", credentialKind, credentialLocator: locator.account,
+    accountLabel: modelOptions.accountLabel, subscriptionProfile: modelOptions.subscriptionProfile, wireProfile: modelOptions.wireProfile, planId: "plan-1", planDigest: "d".repeat(64), revision: 1,
   }, at);
   replaceCatalogueModels(owner.database, connectionId, [{ connectionId, connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
   settleStagedModelConnection(owner.database, connectionId, at);
   const credentials: CredentialStore = {
     put: async () => undefined,
-    read: async (asked) => (asked.account === locator.account ? secret : undefined),
+    read: async (asked) => (asked.account === locator.account ? modelOptions.credentialValue ?? secret : undefined),
     present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
@@ -83,7 +93,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
   const catalogue = {} as Catalogue;
   let grants = createGrantRegister(now);
-  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(addressFile === undefined ? {} : { addressFile }) });
+  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
   let endpointServer = await start();
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.
@@ -169,6 +179,39 @@ describe("the endpoint an agent talks to", () => {
     expect(server.seen[0]?.authorization).toBe(`Bearer ${secret}`);
     // The pass the agent held is not what went upstream.
     expect(server.seen[0]?.authorization).not.toContain(grant.token);
+  });
+
+  it("maintains a Codex subscription and sends its account-bound wire headers", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const tokenServer: Server = createServer((_request, response) => {
+      const idToken = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-123" } })).toString("base64url"), "test-signature"].join(".");
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ access_token: "codex-token", id_token: idToken }));
+    });
+    await new Promise<void>((resolve) => tokenServer.listen(0, "127.0.0.1", resolve));
+    cleanup.push(() => new Promise<void>((resolve) => tokenServer.close(() => resolve())));
+    const tokenAddress = tokenServer.address();
+    if (tokenAddress === null || typeof tokenAddress === "string") throw new Error("token server did not bind");
+    const exchanged = await createHttpOAuthExchange()({ kind: "authorization_code", subscriptionProfile: "codex_subscription", tokenEndpoint: `http://127.0.0.1:${tokenAddress.port}/token`, clientId: "client", redirectUri: "http://127.0.0.1/callback", code: "code", codeVerifier: "verifier" });
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify(exchanged), oauth });
+    const grant = connect.grants.issue();
+    const response = await fetch(`${connect.origin}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(ask) });
+    expect(response.status).toBe(200);
+    expect(server.seen[0]).toMatchObject({ authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
+    expect(server.seen[0]?.userAgent).toContain("codex-tui/0.146.0");
+    expect(server.seen[0]?.path).toBe("/v1/chat/completions");
+  });
+
+  it("maintains a Claude subscription and sends OAuth Bearer identity, not x-api-key", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "Claude", { accountLabel: "oauth", subscriptionProfile: "claude_subscription", credentialValue: JSON.stringify({ accessToken: "claude-token" }), oauth });
+    const grant = connect.grants.issue();
+    const response = await fetch(`${connect.origin}/v1/messages`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}`, "anthropic-version": "2023-06-01" }, body: JSON.stringify({ model: "small", max_tokens: 10, messages: [{ role: "user", content: [{ type: "text", text: "hello" }] }] }) });
+    expect(response.status).toBe(200);
+    expect(server.seen[0]).toMatchObject({ authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true", xApiKey: "" });
   });
 
   it("names only the models the owner connected", async () => {

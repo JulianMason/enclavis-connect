@@ -18,19 +18,28 @@ export interface ResourceAddressV1 {
  * only on the way in, is moved straight into the OS credential store, and never
  * reaches a plan, a snapshot, a database row, a log line or a UI.
  */
+/** Optional non-secret provider-specific authorization query parameters. */
+export type OAuthAuthorizationParametersV1 = Readonly<Record<string, string>>;
+
+/** Closed profile for provider-native OAuth subscription transport. */
+export type OAuthSubscriptionProfile = "codex_subscription" | "claude_subscription" | "generic_oauth";
+
+/** Closed profile for provider-native model API transport. */
+export type ModelWireProfile = "openai_compatible" | "anthropic_api";
+
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
-  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string }
+  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
   | { readonly kind: "none" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
 
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
-export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string };
+export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
 
 export type ConnectionCommandV1 =
-  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
+  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
@@ -39,7 +48,7 @@ export type ConnectionCommandV1 =
 
 /** The command as a plan records it. Structurally unable to hold credential material. */
 export type RedactedConnectionCommandV1 =
-  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
+  | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" }>;
 
@@ -223,6 +232,7 @@ export interface EmptyConnectionSnapshotV1 {
   readonly models: readonly [];
   readonly toolSources: readonly [];
   readonly generation: 0;
+  readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
 }
 export interface AvailableConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -231,6 +241,7 @@ export interface AvailableConnectionSnapshotV1 {
   readonly models: readonly ConnectionModelSummaryV1[];
   readonly toolSources: readonly ToolSourceSummaryV1[];
   readonly generation: number;
+  readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
 }
 export interface DegradedConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -240,8 +251,11 @@ export interface DegradedConnectionSnapshotV1 {
   readonly toolSources: readonly ToolSourceSummaryV1[];
   readonly generation: number;
   readonly degradation: "source_unavailable" | "verification_required" | "stale_projection";
+  readonly pendingAuthorizations?: readonly PendingConnectionAuthorizationV1[];
 }
 export type ConnectionSnapshotV1 = EmptyConnectionSnapshotV1 | AvailableConnectionSnapshotV1 | DegradedConnectionSnapshotV1;
+
+export interface PendingConnectionAuthorizationV1 { readonly schema: "PendingConnectionAuthorizationV1"; readonly connectionId: string; readonly provider: string; readonly label: string; readonly planId: string; readonly planDigest: string; readonly state: "authorization_pending" | "authorized"; }
 
 export interface ResourceSummaryV1 {
   readonly address: ResourceAddressV1;
