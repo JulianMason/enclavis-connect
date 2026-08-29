@@ -471,6 +471,15 @@ fn connect_status() -> Result<serde_json::Value, String> {
     control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
 }
 
+/// Native Workbench boundary.  The browser host is intentionally unable to
+/// launch a coding agent, and this candidate remains unavailable until C1
+/// supplies the certified Herdr attachment leaf.  Keeping the command here
+/// makes that boundary explicit without inventing a PATH or session fallback.
+#[tauri::command]
+fn connect_workbench_open_agent_pane(_agent_id: String) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unavailable", "reason": "herdr_protocol_unsupported" }))
+}
+
 /// How long the window waits on one command. It is what the daemon holds itself
 /// to, not a guess: the daemon gives each of the two agent checks three minutes
 /// of its own, and it gives up on a change that has waited more than half a
@@ -670,7 +679,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_workbench_open_agent_pane, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

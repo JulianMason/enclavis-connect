@@ -44,9 +44,12 @@ export const validateApprovalResume = (input: unknown, invocationId: string, con
 
 /** Runtime boundary validation for JSON/control responses. */
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
-  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages)) return false;
+  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages) || !record(input.workbench)) return false;
   const projection = input as unknown as ProductProjectionV1;
-  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents) || projection.packages.schema !== "PackageSnapshotV1" || !Array.isArray(projection.packages.packages)) return false;
+  if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents) || projection.packages.schema !== "PackageSnapshotV1" || !Array.isArray(projection.packages.packages) || projection.workbench.schema !== "WorkbenchSnapshotV1" || projection.workbench.desktopOnly !== true) return false;
+  if (projection.workbench.status === "ready" && (!Array.isArray(projection.workbench.compatibleAgentIds) || !projection.workbench.compatibleAgentIds.every((agentId) => typeof agentId === "string" && agentId.length > 0))) return false;
+  if (projection.workbench.status === "unavailable" && !["herdr_not_installed", "herdr_incompatible", "herdr_protocol_unsupported"].includes(projection.workbench.reason)) return false;
+  if (projection.workbench.status !== "ready" && projection.workbench.status !== "unavailable") return false;
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";
   const agentsEmpty = projection.agentAccess.status === "empty";

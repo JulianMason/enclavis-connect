@@ -30,12 +30,14 @@ import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
+import { createHerdrHost, type HerdrHost } from "../host/herdr-host.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
   readonly catalogue: Catalogue;
   readonly agentAccess: AgentAccess;
   readonly packages: Packages;
+  readonly herdr: HerdrHost;
   readonly projection: ProductProjection;
   readonly database: OwnerDatabase;
   readonly control: ControlServer;
@@ -94,7 +96,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
   const packages: Packages = createLocalPackages({ database: database.database, agentAccess });
-  const projection = createProductProjection(connections, catalogue, agentAccess, packages);
+  // Workbench is deliberately fail-closed until the C1 attachment leaf is available.
+  const herdr = createHerdrHost();
+  const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
@@ -109,7 +113,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await agentAccess.recover();
     await packages.reconcile?.();
     browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts, packages);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, agentIds: adapters.map((adapter) => adapter.agentId) });
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
@@ -124,6 +128,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     catalogue,
     agentAccess,
     packages,
+    herdr,
     projection,
     database,
     control,

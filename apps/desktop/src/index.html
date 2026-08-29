@@ -179,6 +179,12 @@
         </div>
         <p id="agent-message" class="hint" role="status"></p>
       </section>
+      <section class="connections" id="workbench-panel" aria-label="Workbench">
+        <h2>Workbench</h2>
+        <p class="hint">Open a connected coding agent in its own focused pane. Connect offers this only when the exact Herdr and agent contract is available.</p>
+        <p id="workbench-status" class="hint" role="status">Checking Workbench compatibility…</p>
+        <button id="workbench-open" type="button" class="primary" disabled>Choose a folder and open Codex</button>
+      </section>
       <div class="lifecycle-actions" aria-label="Connect daemon lifecycle">
         <button id="stop" type="button">Stop connectd</button>
         <button id="uninstall-preserve" type="button">Remove connectd, keep data</button>

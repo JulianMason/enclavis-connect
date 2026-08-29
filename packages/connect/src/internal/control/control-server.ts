@@ -19,6 +19,8 @@ import { handleInvocationResume } from "./invocation-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
 import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { Packages } from "../../packages/index.js";
+import type { HerdrHost } from "../host/herdr-host.js";
+import { handleWorkbenchFolder, handleWorkbenchIdentity, handleWorkbenchOpen } from "./workbench-commands.js";
 
 /**
  * Answers one command on this socket.
@@ -93,6 +95,8 @@ export interface ControlServerParts {
   readonly catalogue?: Catalogue;
   /** Optional for narrow control-server fixtures; production always supplies it. */
   readonly packages?: Packages;
+  /** Optional in narrow fixtures; production supplies the fail-closed Herdr seam. */
+  readonly herdr?: HerdrHost;
   /**
    * The agents this daemon knows how to attach.
    *
@@ -116,6 +120,7 @@ export const startControlServer = async ({
   grants,
   catalogue,
   packages,
+  herdr,
   agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
@@ -264,6 +269,18 @@ export const startControlServer = async ({
     if (req.method === "POST" && req.url === "/v1/control/package-recipes/prepare") {
       if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
       void answerCommand(req, res, (raw) => handlePackageRecipePrepare(packages, connections, raw), "invalid_package_recipe_request");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/workbench/folder") {
+      void answerCommand(req, res, (raw) => handleWorkbenchFolder(herdr, raw, "desktop-window"), "invalid_workbench_folder");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/workbench/open") {
+      void answerCommand(req, res, (raw) => handleWorkbenchOpen(herdr, raw, "desktop-window"), "invalid_workbench_open");
+      return;
+    }
+    if (req.method === "POST" && req.url === "/v1/control/workbench/identity") {
+      void answerCommand(req, res, (raw) => handleWorkbenchIdentity(herdr, raw, "desktop-window"), "invalid_workbench_identity");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

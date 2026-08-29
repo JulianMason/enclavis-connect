@@ -351,7 +351,7 @@ export interface DegradedAgentSnapshotV1 {
 export type AgentSnapshotV1 = EmptyAgentSnapshotV1 | AvailableAgentSnapshotV1 | DegradedAgentSnapshotV1;
 
 export interface PlanChangeSummaryV1 { readonly redactedChanges: readonly string[] }
-export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "not_authorized" | "source_changed" | "model_selection_required";
+export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured";
 export type PlanExpiredReasonV1 = "expired";
 
 export interface ReadyConnectionPlanV1 {
@@ -443,7 +443,21 @@ export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 export type ProductDaemonV1 =
   | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain" }
   | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery" };
-export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1 }
+/** Workbench reports only the certified Connect × Herdr compatibility boundary. */
+export interface WorkbenchUnavailableSnapshotV1 {
+  readonly schema: "WorkbenchSnapshotV1";
+  readonly status: "unavailable";
+  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported";
+  readonly desktopOnly: true;
+}
+export interface WorkbenchReadySnapshotV1 {
+  readonly schema: "WorkbenchSnapshotV1";
+  readonly status: "ready";
+  readonly desktopOnly: true;
+  readonly compatibleAgentIds: readonly string[];
+}
+export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchReadySnapshotV1;
+export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
 export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" }; readonly pendingApprovals: readonly PendingInvocationApprovalV1[] }
 

@@ -4,6 +4,7 @@ import type {
   ConnectionSnapshotV1,
   PackageSnapshotV1,
   ProductProjectionV1,
+  WorkbenchSnapshotV1,
 } from "./types.js";
 
 export const EMPTY_CONNECTIONS: ConnectionSnapshotV1 = {
@@ -31,6 +32,8 @@ export const EMPTY_AGENTS: AgentSnapshotV1 = {
   agents: [],
 };
 export const EMPTY_PACKAGES: PackageSnapshotV1 = { schema: "PackageSnapshotV1", packages: [] };
+/** Herdr is inspected only when the owner explicitly opens Workbench. */
+export const EMPTY_WORKBENCH: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_protocol_unsupported", desktopOnly: true };
 
 export const emptyProductProjection = (): ProductProjectionV1 => ({
   schema: "ProductProjectionV1",
@@ -43,4 +46,5 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   catalogue: EMPTY_CATALOGUE,
   agentAccess: EMPTY_AGENTS,
   packages: EMPTY_PACKAGES,
+  workbench: EMPTY_WORKBENCH,
 });

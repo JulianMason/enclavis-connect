@@ -67,6 +67,7 @@ export type {
   PackageResultV1,
   AppliedPackageResultV1,
   RejectedPackageResultV1,
+  WorkbenchSnapshotV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";

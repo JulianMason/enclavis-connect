@@ -71,6 +71,7 @@ const browserHost = async () => {
   return {
     status: () => call("/v1/ui/status", { method: "POST" }),
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
+    openAgentPane: async () => ({ schema: "WorkbenchOpenResultV1", status: "unsupported", reason: "unsupported_host" }),
     prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
     preparePackageRecipe: (command) => post("/v1/ui/package-recipes/prepare", command),
     applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
@@ -96,6 +97,7 @@ const host = invoke
   ? {
       status: () => invoke("connect_status"),
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
+      openAgentPane: (agentId) => invoke("connect_workbench_open_agent_pane", { agentId }),
       prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
       preparePackageRecipe: (command) => invoke("connect_package_recipe_prepare", { command }),
       applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
@@ -141,17 +143,22 @@ const renderApprovals = (items = []) => {
   }));
 };
 let refreshCount = 0;
+let workbenchProjectionKey;
+let explicitWorkbenchResult;
+let workbenchReady = false;
 const refresh = async () => {
   let frameStatus;
   let projection;
   try {
     const value = await host.status();
     projection = render(value);
+    reflectWorkbench(value.product?.workbench);
     renderApprovals(value.pendingApprovals);
     reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
+    reflectWorkbench(undefined, true);
     renderApprovals([]);
     reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
@@ -174,6 +181,35 @@ const action = async (name, message, confirmation) => {
 const refreshController = createVisibleRefreshController({
   refresh,
   isActive: () => document.visibilityState === "visible" && document.hasFocus(),
+});
+const workbenchStatus = document.querySelector("#workbench-status");
+const workbenchOpen = document.querySelector("#workbench-open");
+const workbenchProjectionSignature = (workbench) => workbench === undefined ? undefined : JSON.stringify([workbench.status, workbench.reason, workbench.compatibleAgentIds]);
+const workbenchResultText = (result) => {
+  if (result.status === "focused" || result.status === "fresh_start" || result.status === "resumed") return "Codex Workbench opened.";
+  if (result.reason === "unsupported_host") return "Workbench requires the native desktop host.";
+  return `Workbench unavailable: ${result.reason ?? "open_outcome_unknown"}`;
+};
+const showWorkbenchResult = (result) => { if (workbenchStatus) workbenchStatus.textContent = workbenchResultText(result); };
+const reflectWorkbench = (workbench, preserveExplicit = false) => {
+  if (!workbenchStatus || !workbenchOpen) return;
+  if (preserveExplicit && explicitWorkbenchResult !== undefined) { workbenchReady = false; workbenchOpen.disabled = true; showWorkbenchResult(explicitWorkbenchResult); return; }
+  const nextKey = workbenchProjectionSignature(workbench);
+  if (nextKey !== undefined && workbenchProjectionKey !== undefined && nextKey !== workbenchProjectionKey) explicitWorkbenchResult = undefined;
+  if (nextKey !== undefined) workbenchProjectionKey = nextKey;
+  if (explicitWorkbenchResult !== undefined) { workbenchReady = false; workbenchOpen.disabled = true; showWorkbenchResult(explicitWorkbenchResult); return; }
+  const ready = workbench?.status === "ready" && Array.isArray(workbench.compatibleAgentIds) && workbench.compatibleAgentIds.includes("codex");
+  workbenchReady = ready;
+  workbenchOpen.disabled = !ready;
+  workbenchStatus.textContent = ready ? "Codex Workbench is available. The folder picker is required for each open." : workbench?.reason === "herdr_protocol_unsupported" ? "Workbench is unavailable: the running Herdr server does not speak the pinned protocol." : "Workbench is unavailable on this host.";
+};
+workbenchOpen?.addEventListener("click", () => {
+  if (!workbenchReady) return;
+  workbenchOpen.disabled = true;
+  workbenchReady = false;
+  explicitWorkbenchResult = { status: "pending" };
+  showWorkbenchResult(explicitWorkbenchResult);
+  void host.openAgentPane("codex").then((result) => { explicitWorkbenchResult = result; showWorkbenchResult(result); }).catch((error) => { explicitWorkbenchResult = { status: "unknown", reason: failureText(error) }; showWorkbenchResult(explicitWorkbenchResult); }).finally(() => refreshController.reconcile());
 });
 document.querySelector("#stop").addEventListener("click", () => void action("stop", "Stopping connectd…"));
 document.querySelector("#uninstall-preserve").addEventListener("click", () => void action("uninstall-preserve", "Removing connectd; keeping local data…", "Remove connectd? The application itself stays in Applications and local data will be kept."));

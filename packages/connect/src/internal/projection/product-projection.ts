@@ -3,6 +3,7 @@ import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
 import type { CatalogueSnapshotV1, ProductProjectionV1 } from "../../contracts/types.js";
 import type { Packages } from "../../packages/index.js";
+import type { HerdrHost } from "../host/herdr-host.js";
 
 export interface ProductProjection {
   snapshot(): Promise<ProductProjectionV1>;
@@ -28,14 +29,16 @@ export const createProductProjection = (
   catalogue: Catalogue,
   agentAccess: AgentAccess,
   packages: Packages,
+  herdr: HerdrHost,
 ): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot] = await Promise.all([
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench] = await Promise.all([
       connections.snapshot({ authorityId: "local" }),
       catalogue.search({ resourceKind: "model" }),
       catalogue.search({ resourceKind: "tool" }),
       agentAccess.snapshot({}),
       packages.snapshot(),
+      herdr.snapshot(),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded";
     // An agent that is only installed is a fact about this machine, not
@@ -51,6 +54,7 @@ export const createProductProjection = (
       catalogue: catalogueSnapshot(modelPage, toolPage),
       agentAccess: agentSnapshot,
       packages: packageSnapshot,
+      workbench,
     };
   },
 });
