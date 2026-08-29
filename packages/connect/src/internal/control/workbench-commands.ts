@@ -2,16 +2,19 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import { isAbsolute } from "node:path";
 import type { CommandResponse } from "./connection-commands.js";
 
-type JsonObject = Record<string, unknown>;
-const object = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
-const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | JsonObject;
+interface JsonObject { readonly [key: string]: JsonValue | undefined }
+// SAFETY: the object tag is checked before the JSON value crosses this decoder boundary.
+const object = (value: JsonValue): JsonObject | undefined => Object.prototype.toString.call(value) === "[object Object]" ? value as JsonObject : undefined;
+const text = (value: JsonValue | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 const closed = (value: JsonObject, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
 const json = (status: number, value: JsonObject): CommandResponse => ({ status, body: `${JSON.stringify(value)}\n` });
 const unsupported = (): CommandResponse => json(200, { schema: "WorkbenchOpenResultV1", status: "unsupported", reason: "unsupported_host" });
 const parse = (raw: string): JsonObject | undefined => {
   try {
-    const value: unknown = JSON.parse(raw);
-    return object(value) ? value : undefined;
+    // SAFETY: JSON.parse produces only the closed JsonValue grammar above.
+    const value = JSON.parse(raw) as JsonValue;
+    return object(value);
   } catch {
     return undefined;
   }
@@ -22,8 +25,10 @@ export const handleWorkbenchOpen = async (herdr: HerdrHost | undefined, raw: str
   if (source !== "desktop-window") return unsupported();
   if (herdr === undefined) return json(503, { error: "herdr_unavailable" });
   const value = parse(raw);
-  if (value === undefined || !closed(value, ["agentId", "handle"]) || !text(value.agentId) || !text(value.handle)) return json(400, { error: "invalid_workbench_open" });
-  const outcome = await herdr.openAgentPane(value.agentId, { handle: value.handle });
+  const agentId = text(value?.agentId);
+  const handle = text(value?.handle);
+  if (value === undefined || !closed(value, ["agentId", "handle"]) || agentId === undefined || handle === undefined) return json(400, { error: "invalid_workbench_open" });
+  const outcome = await herdr.openAgentPane(agentId, { handle });
   return json(200, { schema: "WorkbenchOpenResultV1", ...outcome });
 };
 
@@ -31,7 +36,8 @@ export const handleWorkbenchFolder = async (herdr: HerdrHost | undefined, raw: s
   if (source !== "desktop-window") return unsupported();
   if (herdr === undefined) return json(503, { error: "herdr_unavailable" });
   const value = parse(raw);
-  if (value === undefined || !closed(value, ["path"]) || !text(value.path) || !isAbsolute(value.path)) return json(400, { error: "invalid_workbench_folder" });
-  const handle = await herdr.issueFolder(value.path);
+  const path = text(value?.path);
+  if (value === undefined || !closed(value, ["path"]) || path === undefined || !isAbsolute(path)) return json(400, { error: "invalid_workbench_folder" });
+  const handle = await herdr.issueFolder(path);
   return handle === undefined ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: "folder_missing_or_replaced" }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.handle });
 };

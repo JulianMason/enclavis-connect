@@ -37,18 +37,29 @@ const HERDR_PATH = "/opt/homebrew/bin/herdr";
 const HERDR_VERSION = "0.8.2";
 const HERDR_PROTOCOL = 20;
 const execFileAsync = promisify(execFile);
-type JsonObject = Record<string, unknown>;
-const object = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
-const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const safeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);
+type JsonValue = string | number | boolean | null | readonly JsonValue[] | JsonObject;
+interface JsonObject { readonly [key: string]: JsonValue | undefined }
+// SAFETY: the object tag is checked before the JSON value crosses this decoder boundary.
+const object = (value: JsonValue | undefined): JsonObject | undefined => Object.prototype.toString.call(value) === "[object Object]" ? value as JsonObject : undefined;
+const text = (value: JsonValue | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
+const booleanValue = (value: JsonValue | undefined): boolean | undefined => value === true || value === false ? value : undefined;
+const safeInteger = (value: JsonValue | undefined): number | undefined => Number.isSafeInteger(value) ? Number(value) : undefined;
 const only = (value: JsonObject, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
 const unavailable = (reason: HerdrOpenReason): HerdrOpenOutcome => ({ status: "unavailable", reason });
-const runHerdr = async (args: readonly string[]): Promise<unknown> => JSON.parse((await execFileAsync(HERDR_PATH, [...args], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" })).stdout);
+const runHerdr = async (args: readonly string[]): Promise<JsonValue> => {
+  // SAFETY: JSON.parse produces only the closed JsonValue grammar above.
+  return JSON.parse((await execFileAsync(HERDR_PATH, [...args], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" })).stdout) as JsonValue;
+};
 
 type ServerStatus = { readonly running: boolean; readonly version: string; readonly protocol: number; readonly compatible: boolean };
-const decodeServerStatus = (value: unknown): ServerStatus | undefined => {
-  if (!object(value) || !only(value, ["status", "running", "version", "protocol", "capabilities", "compatible", "socket", "session", "restart_needed"]) || typeof value.running !== "boolean" || !text(value.version) || !safeInteger(value.protocol) || typeof value.compatible !== "boolean") return undefined;
-  return { running: value.running, version: value.version, protocol: value.protocol, compatible: value.compatible };
+const decodeServerStatus = (value: JsonValue): ServerStatus | undefined => {
+  const record = object(value);
+  const running = booleanValue(record?.running);
+  const version = text(record?.version);
+  const protocol = safeInteger(record?.protocol);
+  const compatible = booleanValue(record?.compatible);
+  if (record === undefined || !only(record, ["status", "running", "version", "protocol", "capabilities", "compatible", "socket", "session", "restart_needed"]) || running === undefined || version === undefined || protocol === undefined || compatible === undefined) return undefined;
+  return { running, version, protocol, compatible };
 };
 const observeServer = async (): Promise<ServerStatus | undefined> => {
   try { return decodeServerStatus(await runHerdr(["status", "server", "--json"])); } catch { return undefined; }
@@ -59,13 +70,24 @@ const installed = async (): Promise<boolean> => {
 const compatibleServer = (status: ServerStatus | undefined): boolean => status?.running === true && status.version === HERDR_VERSION && status.protocol === HERDR_PROTOCOL && status.compatible === true;
 
 type Pane = { readonly paneId: string; readonly agent?: string; readonly displayAgent?: string; readonly cwd?: string; readonly focused: boolean };
-const decodePane = (value: unknown): Pane | undefined => {
-  if (!object(value) || !only(value, ["pane_id", "terminal_id", "workspace_id", "tab_id", "focused", "cwd", "foreground_cwd", "label", "agent", "title", "terminal_title", "terminal_title_stripped", "display_agent", "agent_status", "state_labels", "tokens", "agent_session", "scroll", "revision"]) || !text(value.pane_id) || typeof value.focused !== "boolean" || (value.cwd !== undefined && value.cwd !== null && !text(value.cwd)) || (value.agent !== undefined && value.agent !== null && !text(value.agent)) || (value.display_agent !== undefined && value.display_agent !== null && !text(value.display_agent))) return undefined;
-  return { paneId: value.pane_id, agent: text(value.agent) ? value.agent.toLowerCase() : undefined, displayAgent: text(value.display_agent) ? value.display_agent.toLowerCase() : undefined, cwd: text(value.cwd) ? value.cwd : undefined, focused: value.focused };
+const optionalText = (value: JsonValue | undefined): string | undefined => value === undefined || value === null ? undefined : text(value);
+const optionalTextValid = (value: JsonValue | undefined): boolean => value === undefined || value === null || text(value) !== undefined;
+const decodePane = (value: JsonValue): Pane | undefined => {
+  const record = object(value);
+  const paneId = text(record?.pane_id);
+  const focused = booleanValue(record?.focused);
+  const agent = optionalText(record?.agent);
+  const displayAgent = optionalText(record?.display_agent);
+  const cwd = optionalText(record?.cwd);
+  if (record === undefined || !only(record, ["pane_id", "terminal_id", "workspace_id", "tab_id", "focused", "cwd", "foreground_cwd", "label", "agent", "title", "terminal_title", "terminal_title_stripped", "display_agent", "agent_status", "state_labels", "tokens", "agent_session", "scroll", "revision"]) || paneId === undefined || focused === undefined || !optionalTextValid(record.cwd) || !optionalTextValid(record.agent) || !optionalTextValid(record.display_agent)) return undefined;
+  return { paneId, agent: agent?.toLowerCase(), displayAgent: displayAgent?.toLowerCase(), cwd, focused };
 };
-const decodePanes = (value: unknown): readonly Pane[] | undefined => {
-  if (!object(value) || value.id !== "cli:api:snapshot" || !object(value.result) || value.result.type !== "session_snapshot" || !object(value.result.snapshot) || !Array.isArray(value.result.snapshot.panes)) return undefined;
-  const panes = value.result.snapshot.panes.map(decodePane);
+const decodePanes = (value: JsonValue): readonly Pane[] | undefined => {
+  const envelope = object(value);
+  const result = object(envelope?.result);
+  const snapshot = object(result?.snapshot);
+  if (text(envelope?.id) !== "cli:api:snapshot" || text(result?.type) !== "session_snapshot" || snapshot === undefined || !Array.isArray(snapshot.panes)) return undefined;
+  const panes = snapshot.panes.map(decodePane);
   return panes.every((pane): pane is Pane => pane !== undefined) ? panes : undefined;
 };
 type FolderIdentity = { readonly path: string; readonly device: number; readonly inode: number };
