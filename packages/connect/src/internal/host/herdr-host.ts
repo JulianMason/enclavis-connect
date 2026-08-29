@@ -40,13 +40,14 @@ const execFileAsync = promisify(execFile);
 type JsonObject = Record<string, unknown>;
 const object = (value: unknown): value is JsonObject => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const safeInteger = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value);
 const only = (value: JsonObject, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
 const unavailable = (reason: HerdrOpenReason): HerdrOpenOutcome => ({ status: "unavailable", reason });
 const runHerdr = async (args: readonly string[]): Promise<unknown> => JSON.parse((await execFileAsync(HERDR_PATH, [...args], { timeout: 5_000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" })).stdout);
 
 type ServerStatus = { readonly running: boolean; readonly version: string; readonly protocol: number; readonly compatible: boolean };
 const decodeServerStatus = (value: unknown): ServerStatus | undefined => {
-  if (!object(value) || !only(value, ["status", "running", "version", "protocol", "capabilities", "compatible", "socket", "session", "restart_needed"]) || typeof value.running !== "boolean" || !text(value.version) || !Number.isSafeInteger(value.protocol) || typeof value.compatible !== "boolean") return undefined;
+  if (!object(value) || !only(value, ["status", "running", "version", "protocol", "capabilities", "compatible", "socket", "session", "restart_needed"]) || typeof value.running !== "boolean" || !text(value.version) || !safeInteger(value.protocol) || typeof value.compatible !== "boolean") return undefined;
   return { running: value.running, version: value.version, protocol: value.protocol, compatible: value.compatible };
 };
 const observeServer = async (): Promise<ServerStatus | undefined> => {
