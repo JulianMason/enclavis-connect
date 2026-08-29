@@ -4,17 +4,16 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
-import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 const agentId = "grok-build";
 const displayName = "Grok Build";
 const ownName = "enclavis-connect";
-// The currently documented CLI line is 0.2.x. The 0.1 early-access line is
-// deliberately left unsupported until its shipped binary is exercised.
-const provedFrom = [0, 2, 0] as const;
-const provedBelow = [0, 3, 0] as const;
+// The shipped 1.x CLI retains the documented config.toml custom-model and
+// MCP contracts. Pre-1.0 releases were early access and remain unsupported.
+const provedFrom = [1, 0, 0] as const;
+const provedBelow = [2, 0, 0] as const;
 const modelTable = `model.${ownName}`;
 const mcpTable = `mcp_servers.${ownName}`;
 
@@ -27,6 +26,22 @@ const ours = {
     { name: mcpTable, keys: ["url", "headers", "tool_timeout_sec"] },
   ],
 } as const;
+
+// Grok Build 1.0.5 creates this one agent-owned default when it first starts
+// from a fresh config. It is not Connect's setting, even when Grok places it
+// just before Connect's closing marker. Accept it only in this exact shape,
+// and put it back outside Connect's block on detach.
+const grokMarketplaceDefault = "default_skills_installs_purged";
+const canaryOwned = {
+  ...ours,
+  tables: [...ours.tables, { name: "marketplace", keys: [grokMarketplaceDefault] }],
+} as const;
+
+const marketplaceBlock = (source: string | undefined): string | undefined => {
+  if (source === undefined) return undefined;
+  const match = /\[marketplace\]\n(default_skills_installs_purged\s*=\s*true\n?)/.exec(source);
+  return match === null ? undefined : `[marketplace]\n${match[1]}`;
+};
 
 /**
  * Grok Build's documented user config is TOML at `$GROK_HOME/config.toml`.
@@ -86,8 +101,11 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const bytes = stripTomlFragment(source, ours);
-    if (bytes === undefined) return undefined;
+    const stripped = stripTomlFragment(source, canaryOwned);
+    if (stripped === undefined) return undefined;
+    const retainedMarketplace = marketplaceBlock(stripped);
+    const addedByGrok = retainedMarketplace === undefined ? marketplaceBlock(source) : undefined;
+    const bytes = addedByGrok === undefined ? stripped : `${stripped}${stripped.length === 0 || stripped.endsWith("\n") ? "" : "\n"}${addedByGrok}`;
     return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Grok Build's enclavis-connect model and MCP server."] };
   };
 
@@ -104,6 +122,12 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     return model !== undefined && baseUrl !== undefined && envKey === tomlString(connectTokenEnvName)
       && tomlUrlAtOrigin(baseUrl, `${modelOrigin}/v1`)
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && headers?.includes(`\${${connectTokenEnvName}}`) === true));
+  };
+  const holdsConnectAfterCanary = (source: string | undefined, modelOrigin: string): boolean => {
+    const marketplace = source === undefined ? undefined : tomlValueAt(source, `marketplace.${grokMarketplaceDefault}`);
+    return holdsConnect(source, modelOrigin)
+      && stripTomlFragment(source, canaryOwned) !== undefined
+      && (marketplace === undefined || marketplace === "true");
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
@@ -133,5 +157,5 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     } finally { rmSync(workDir, { recursive: true, force: true }); }
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, holdsConnectAfterCanary, launchArguments, runCanary };
 };

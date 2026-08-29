@@ -32,6 +32,14 @@
       "license": "Apache-2.0",
       "used_for": ["agent config-location/transformation conformance corpus"],
       "rejected": ["runtime/writer authority", "unattended fallback", "raw writes"]
+    },
+    {
+      "name": "DeepSeek Harness",
+      "repository": "https://github.com/deepseek-ai/deepseek-harness",
+      "commit": "b150a551b8d465e31e418e1b2eaf5e79bbb7d28e",
+      "license": "MIT",
+      "used_for": ["deep replaceable-module architecture", "custom provider and streamable HTTP MCP configuration conformance"],
+      "rejected": ["runtime import", "UI copy", "credential custody", "policy ownership"]
     }
   ]
 }

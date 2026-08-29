@@ -27,7 +27,7 @@ const sidecarPath = (): string => {
   throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
 };
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c2.0";
+const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c3.2";
 // GUI services do not inherit an interactive shell's PATH. These are the
 // ordinary user, Homebrew, and system locations in which the supported native
 // agents are installed; no caller-controlled search path is persisted.

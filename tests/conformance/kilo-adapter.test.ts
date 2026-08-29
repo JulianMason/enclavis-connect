@@ -10,8 +10,8 @@ const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43129", token
 const roots: string[] = [];
 const fixture = () => {
   const root = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-test-")); roots.push(root);
-  const binary = join(root, "kilo"); writeFileSync(binary, "#!/bin/sh\nprintf '1.0.0\\n'\n"); chmodSync(binary, 0o755);
-  const installation = { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "1.0.0", configPath: join(root, "kilo.json"), supported: true } satisfies AgentInstallationV1;
+  const binary = join(root, "kilo"); writeFileSync(binary, "#!/bin/sh\nprintf '7.4.23\\n'\n"); chmodSync(binary, 0o755);
+  const installation = { agentId: "kilo-code", displayName: "Kilo Code", binaryPath: binary, binaryVersion: "7.4.23", configPath: join(root, "kilo.json"), supported: true } satisfies AgentInstallationV1;
   return { root, installation };
 };
 afterEach(() => { while (roots.length > 0) rmSync(roots.pop()!, { recursive: true, force: true }); });
@@ -48,9 +48,9 @@ describe("Kilo Code adapter", () => {
     expect(adapter.removeManagedFragment(installation, compiled?.bytes, { fileExistedBefore: true, sourceMatchesManaged: true, restoreBytes: before })).toMatchObject({ bytes: before });
   });
 
-  it("detects only a documented 1.x binary", async () => {
+  it("detects the current documented Kilo 7.x binary", async () => {
     const { root, installation } = fixture();
     const adapter = createKiloAdapter({ searchPath: root, home: root });
-    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kilo-code", binaryPath: installation.binaryPath, binaryVersion: "1.0.0", supported: true });
+    await expect(adapter.detect()).resolves.toMatchObject({ agentId: "kilo-code", binaryPath: installation.binaryPath, binaryVersion: "7.4.23", supported: true });
   });
 });

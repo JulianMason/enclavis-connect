@@ -10,11 +10,11 @@ const agentId = "kimi-code";
 const displayName = "Kimi Code";
 const ownName = "enclavis-connect";
 const modelMetadata = "x-enclavis-connect";
-// Kimi Code's official release currently documents the 1.49.x line. The
-// binary is still checked at attach time; this is a format bound, not a claim
-// that an unrun binary is certified.
-const provedFrom = [1, 49, 0] as const;
-const provedBelow = [2, 0, 0] as const;
+// Kimi Code's current 0.34.x release documents both mcp.json and the
+// launch-only KIMI_MODEL_* provider. A future major stays fail-closed until
+// its files and invocation contract have been exercised.
+const provedFrom = [0, 34, 0] as const;
+const provedBelow = [1, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
 export interface KimiAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
@@ -132,11 +132,11 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
-    const model = modelFrom(parse(source)); return model === undefined ? undefined : ["--model", model, ...supplied];
+    return modelFrom(parse(source)) === undefined ? undefined : supplied;
   };
   const launchEnvironment = ({ source, modelOrigin, grantToken }: { readonly source: string | undefined; readonly modelOrigin: string; readonly grantToken: string }): Record<string, string> | undefined => {
     const model = modelFrom(parse(source)); if (model === undefined) return undefined;
-    return { KIMI_MODEL_NAME: model, KIMI_MODEL_API_KEY: grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${modelOrigin}/v1` };
+    return { KIMI_MODEL_NAME: model, KIMI_MODEL_API_KEY: grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${modelOrigin}/v1`, KIMI_MODEL_CAPABILITIES: "always_thinking,tool_use" };
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
     let done = false; let stdout = "";
@@ -146,8 +146,8 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
       : "Reply with the single word ok.";
     // Kimi's documented prompt mode is already non-interactive/auto-approved;
     // `--prompt` and `--yolo` are explicitly mutually exclusive.
-    const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json", "--model", request.surface.modelKey], {
-      cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KIMI_CODE_HOME: dirname(request.installation.configPath), KIMI_MODEL_NAME: request.surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${request.surface.modelOrigin}/v1` },
+    const child = spawn(request.installation.binaryPath, ["--prompt", prompt, "--output-format", "stream-json"], {
+      cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KIMI_CODE_HOME: dirname(request.installation.configPath), KIMI_MODEL_NAME: request.surface.modelKey, KIMI_MODEL_API_KEY: request.grantToken, KIMI_MODEL_PROVIDER_TYPE: "openai", KIMI_MODEL_BASE_URL: `${request.surface.modelOrigin}/v1`, KIMI_MODEL_CAPABILITIES: "always_thinking,tool_use", [connectTokenEnvName]: request.grantToken },
     });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });

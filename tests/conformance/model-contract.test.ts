@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
-import { chatToResponses, needsChatCompatibility } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
+import { chatToResponse, chatToResponses, needsChatCompatibility } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {
@@ -63,6 +63,21 @@ describe("the internal model compatibility contract", () => {
     const events = normalizeSseEvents(chatToResponses(stream, { model: "opencode" }));
     expect(events.some((event) => event.kind === "data" && event.event === "response.completed")).toBe(false);
     expect(events.find((event) => event.kind === "data" && event.event === "response.failed")?.payload.response).toMatchObject({ status: "failed", error: { code: "invalid_tool_call" } });
+  });
+
+  it("emits a complete Responses usage shape when a Chat provider omits usage", () => {
+    const stream = [
+      'data: {"id":"chatcmpl_usage","created":1,"choices":[{"index":0,"delta":{"content":"ok"}}]}',
+      "data: [DONE]",
+      "",
+    ].join("\n\n");
+    expect(chatToResponse(stream, { model: "opencode" }).usage).toEqual({
+      input_tokens: 0,
+      input_tokens_details: { cached_tokens: 0 },
+      output_tokens: 0,
+      output_tokens_details: { reasoning_tokens: 0 },
+      total_tokens: 0,
+    });
   });
 
   it("preserves text and a tool call from separate chat choices as separate output items", () => {

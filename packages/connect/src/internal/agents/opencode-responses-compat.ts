@@ -35,7 +35,15 @@ const responseContent = (value: WireValue | undefined): string => {
  * choice as the end.  This mirrors CLIProxyAPI's stream fixtures without
  * importing its translator/runtime.
  */
-const responseUsage = (chunks: readonly WireObject[]): WireObject | undefined => {
+const emptyResponseUsage = (): WireObject => ({
+  input_tokens: 0,
+  input_tokens_details: { cached_tokens: 0 },
+  output_tokens: 0,
+  output_tokens_details: { reasoning_tokens: 0 },
+  total_tokens: 0,
+});
+
+const responseUsage = (chunks: readonly WireObject[]): WireObject => {
   for (let index = chunks.length - 1; index >= 0; index -= 1) {
     const usage = chunks[index]?.usage;
     if (!isWireObject(usage)) continue;
@@ -44,9 +52,19 @@ const responseUsage = (chunks: readonly WireObject[]): WireObject | undefined =>
     const output = value.completion_tokens;
     const total = value.total_tokens;
     if (![input, output, total].every((count) => isWireNumber(count) && Number.isSafeInteger(count) && count >= 0)) continue;
-    return { input_tokens: input, output_tokens: output, total_tokens: total };
+    const inputDetails = isWireObject(value.prompt_tokens_details) ? value.prompt_tokens_details : {};
+    const outputDetails = isWireObject(value.completion_tokens_details) ? value.completion_tokens_details : {};
+    const cached = inputDetails.cached_tokens;
+    const reasoning = outputDetails.reasoning_tokens;
+    return {
+      input_tokens: input,
+      input_tokens_details: { cached_tokens: isWireNumber(cached) && cached >= 0 ? cached : 0 },
+      output_tokens: output,
+      output_tokens_details: { reasoning_tokens: isWireNumber(reasoning) && reasoning >= 0 ? reasoning : 0 },
+      total_tokens: total,
+    };
   }
-  return undefined;
+  return emptyResponseUsage();
 };
 
 const wireDataChunks = (body: string): WireObject[] => normalizeSseEvents(body).flatMap((event) => {
@@ -356,7 +374,7 @@ export const chatToResponses = (body: string, asked: WireObject): string => {
   const event = (type: string, value: WireObject): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
   const base: WireObject = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] };
   const usage = responseUsage(chunks);
-  const completedMetadata = usage === undefined ? {} : { usage };
+  const completedMetadata = { usage };
   let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
   // Chat Completions promises a terminal [DONE].  An EOF after partial chunks,
   // or an upstream error event, is not a completed inference. Reporting it as
