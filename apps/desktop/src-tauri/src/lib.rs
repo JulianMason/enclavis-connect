@@ -24,7 +24,7 @@ use objc2::{AnyThread, MainThreadMarker};
 #[cfg(target_os = "macos")]
 use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSOpenPanel, NSModalResponseOK};
 #[cfg(target_os = "macos")]
 use objc2_foundation::{NSData, NSError};
 #[cfg(target_os = "macos")]
@@ -461,7 +461,7 @@ pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String
 /// Builds the POST for a command path. The body can carry an API key on its way
 /// to the daemon, so it is never written to a log, a title or an error string.
 pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read") { return Err("unsupported connectd command path".to_string()); }
+    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read" | "/v1/control/workbench/folder" | "/v1/control/workbench/open" | "/v1/control/workbench/identity") { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
@@ -471,13 +471,60 @@ fn connect_status() -> Result<serde_json::Value, String> {
     control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
 }
 
-/// Native Workbench boundary.  The browser host is intentionally unable to
-/// launch a coding agent, and this candidate remains unavailable until C1
-/// supplies the certified Herdr attachment leaf.  Keeping the command here
-/// makes that boundary explicit without inventing a PATH or session fallback.
+#[cfg(target_os = "macos")]
+async fn choose_workbench_folder(app: &AppHandle) -> Result<Option<String>, String> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        let result = (|| {
+            let marker = MainThreadMarker::new().ok_or_else(|| "native_folder_picker_unavailable".to_string())?;
+            let panel = NSOpenPanel::openPanel(marker);
+            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(false);
+            panel.setAllowsMultipleSelection(false);
+            panel.setResolvesAliases(true);
+            if panel.runModal() != NSModalResponseOK { return Ok(None); }
+            let url = panel.URLs().firstObject().ok_or_else(|| "native_folder_picker_unavailable".to_string())?;
+            Ok(url.path().map(|path| path.to_string()))
+        })();
+        let _ = sender.send(result);
+    }).map_err(|error| error.to_string())?;
+    tokio::time::timeout(Duration::from_secs(60), receiver)
+        .await
+        .map_err(|_| "native_folder_picker_unavailable".to_string())?
+        .map_err(|_| "native_folder_picker_unavailable".to_string())?
+}
+
+#[cfg(not(target_os = "macos"))]
+fn connect_workbench_unsupported() -> serde_json::Value {
+    serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unsupported", "reason": "unsupported_host" })
+}
+
+async fn workbench_control_request(request: Vec<u8>) -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || control_request_within(&request, COMMAND_TIMEOUT))
+        .await
+        .map_err(|error| format!("Workbench control request worker failed: {error}"))?
+}
+
+/// Native Workbench commands enter through the same authenticated daemon socket
+/// as every other Desktop mutation. The current daemon host remains fail-closed
+/// until a certified Herdr attachment leaf is available.
 #[tauri::command]
-fn connect_workbench_open_agent_pane(_agent_id: String) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unavailable", "reason": "herdr_protocol_unsupported" }))
+async fn connect_workbench_open_agent_pane(app: AppHandle, agent_id: String) -> Result<serde_json::Value, String> {
+    #[cfg(not(target_os = "macos"))]
+    { let _ = agent_id; return Ok(connect_workbench_unsupported()); }
+    #[cfg(target_os = "macos")]
+    {
+        let folder = match choose_workbench_folder(&app).await? {
+            Some(folder) => folder,
+            None => return Ok(serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unavailable", "reason": "folder_not_selected" })),
+        };
+        let folder_body = serde_json::json!({ "path": folder }).to_string();
+        let folder_result = workbench_control_request(control_post_request("/v1/control/workbench/folder", &folder_body)?).await?;
+        if folder_result.get("status").and_then(serde_json::Value::as_str) != Some("ready") { return Ok(folder_result); }
+        let handle = folder_result.get("handle").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Workbench folder handle".to_string())?;
+        let open_body = serde_json::json!({ "agentId": agent_id, "handle": handle }).to_string();
+        workbench_control_request(control_post_request("/v1/control/workbench/open", &open_body)?).await
+    }
 }
 
 /// How long the window waits on one command. It is what the daemon holds itself
