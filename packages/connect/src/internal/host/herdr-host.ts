@@ -16,6 +16,7 @@ export type HerdrOpenReason =
   | "herdr_incompatible"
   | "herdr_protocol_unsupported"
   | "agent_not_running"
+  | "folder_missing_or_replaced"
   | "open_outcome_unknown"
   | "native_session_incompatible"
   | "unsupported_host";
