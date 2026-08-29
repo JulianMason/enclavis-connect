@@ -41,7 +41,11 @@ type JsonValue = string | number | boolean | null | readonly JsonValue[] | JsonO
 interface JsonObject { readonly [key: string]: JsonValue | undefined }
 // SAFETY: the object tag is checked before the JSON value crosses this decoder boundary.
 const object = (value: JsonValue | undefined): JsonObject | undefined => Object.prototype.toString.call(value) === "[object Object]" ? value as JsonObject : undefined;
-const text = (value: JsonValue | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
+const text = (value: JsonValue | undefined): string | undefined => {
+  if (Object.prototype.toString.call(value) !== "[object String]") return undefined;
+  const decoded = String(value);
+  return decoded.length > 0 ? decoded : undefined;
+};
 const booleanValue = (value: JsonValue | undefined): boolean | undefined => value === true || value === false ? value : undefined;
 const safeInteger = (value: JsonValue | undefined): number | undefined => Number.isSafeInteger(value) ? Number(value) : undefined;
 const only = (value: JsonObject, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));
