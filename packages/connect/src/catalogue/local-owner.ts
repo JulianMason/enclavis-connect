@@ -1,4 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import * as AjvModule from "ajv";
 import type { DatabaseSync } from "node:sqlite";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
@@ -136,13 +137,13 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
 };
 
 const prepareInput = (input: Readonly<Record<string, unknown>>, schema: string): string | undefined => {
-  const contract = parsedSchema(schema);
-  const properties = contract.properties;
-  if (contract.type !== "object" || typeof properties !== "object" || properties === null || Array.isArray(properties)) return undefined;
-  const required = Array.isArray(contract.required) ? contract.required.filter((key): key is string => typeof key === "string") : [];
-  if (required.some((key) => !(key in input))) return "the tool input is missing a required argument";
-  if (contract.additionalProperties === false && Object.keys(input).some((key) => !(key in properties))) return "the tool input contains an undeclared argument";
-  return undefined;
+  try {
+    const contract = parsedSchema(schema);
+    if (contract.type !== "object") return "the tool input schema is not an object schema";
+    const Constructor = AjvModule.default as unknown as new (options: { allErrors: boolean; strict: boolean }) => { compile(value: Readonly<Record<string, unknown>>): (input: unknown) => boolean };
+    const validate = new Constructor({ allErrors: false, strict: false }).compile(contract);
+    return validate(input) ? undefined : "the tool input does not match the declared schema";
+  } catch { return "the tool input schema could not be validated"; }
 };
 
 interface FrozenPolicyContextV1 {
