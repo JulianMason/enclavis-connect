@@ -9,14 +9,15 @@ export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
   join(dataDirectory(), "connectd.sock");
 
-// Status includes the caller-visible catalogue.  It can legitimately contain
-// thousands of operations, so its bounded read window is longer than a small
-// grant or browser-ticket exchange.
+// Status includes the caller-visible catalogue. It uses the same finite Product
+// Control query as Desktop and browser callers; only the bootstrap ticket and
+// agent-grant endpoints remain transport-specific.
 export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_000): Promise<ControlStatusV1> =>
   new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error: Error): void => { if (settled) return; settled = true; req.destroy(); reject(error); };
-    const req = request({ socketPath, path: "/v1/control/status", method: "GET", timeout: timeoutMs }, (res) => {
+    const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
+    const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (chunk: string) => { body += chunk; if (body.length > 1_048_576) fail(new Error("connectd status response exceeded 1 MiB")); });
@@ -38,7 +39,7 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
     });
     req.setTimeout(timeoutMs, () => fail(new Error(`connectd status timed out after ${timeoutMs}ms`)));
     req.on("error", () => fail(new Error("connectd is not answering. Start it, then try again.")));
-    req.end();
+    req.end(envelope);
   });
 
 export const requestBrowserTicket = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<{ origin: string } & IssuedBrowserTicket> => new Promise((resolve, reject) => {

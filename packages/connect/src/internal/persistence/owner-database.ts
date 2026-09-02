@@ -27,9 +27,10 @@ const sqliteErrorCode = (error: Error): string | undefined => {
   const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
   return Object.prototype.toString.call(code) === "[object String]" ? String(code) : undefined;
 };
-const classifyExistingSchema = (db: DatabaseSync, version: number): void => {
-  if (version < 1) return;
-  if (classifyOwnerSchema(db, version) === "unknown") throw new Error(`connectd refused unknown schema lineage before metadata mutation (user_version=${version})`);
+const classifyExistingSchema = (db: DatabaseSync, version: number): ReturnType<typeof classifyOwnerSchema> => {
+  const lineage = classifyOwnerSchema(db, version);
+  if (lineage === "unknown") throw new Error(`connectd refused unknown schema lineage before metadata mutation (user_version=${version})`);
+  return lineage;
 };
 export const plannedTableNames = [
   "model_connections",
@@ -118,13 +119,15 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
   const emptyBefore = existed && statSync(path).size === 0 && versionBefore === 0 && schemaObjectsBefore === 0;
   const schemaBearingVersionZero = existed && versionBefore === 0 && schemaObjectsBefore !== 0;
   const ownedBefore = applicationIdBefore === applicationId || (applicationIdBefore === 0 && emptyBefore);
-  if (existed && (!ownedBefore || schemaBearingVersionZero || versionBefore < 0 || versionBefore > latestSchemaVersion || foreignTablesBefore.length !== 0)) {
+  if (existed && (!ownedBefore || schemaBearingVersionZero || versionBefore < 0 || versionBefore > latestSchemaVersion)) {
     db.close();
     throw new Error(`connectd refused existing foreign database before metadata mutation (application_id=${applicationIdBefore}, user_version=${versionBefore}, tables=${foreignTablesBefore.join(",") || "none"})`);
   }
-  if (existed) {
+  let lineage: ReturnType<typeof classifyOwnerSchema> | undefined;
+  if (existed && versionBefore >= 1) {
     try {
-      classifyExistingSchema(db, versionBefore);
+      lineage = classifyExistingSchema(db, versionBefore);
+      if (foreignTablesBefore.length !== 0 && lineage === "c2") throw new Error(`connectd database contains tables outside the planned migration chain: ${foreignTablesBefore.join(", ")}`);
     } catch (error) {
       db.close();
       throw error;
