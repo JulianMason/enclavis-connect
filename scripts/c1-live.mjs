@@ -22,6 +22,8 @@ const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT;
 const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE;
 const modelProvider = process.env.C1_LIVE_MODEL_PROVIDER;
 const modelName = process.env.C1_LIVE_MODEL_NAME;
+const modelAuth = process.env.C1_LIVE_MODEL_AUTH ?? "api_key";
+const modelOAuthProfile = process.env.C1_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription";
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
 const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
 const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
@@ -70,6 +72,7 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   catalogue: document.querySelector("#catalogue")?.textContent ?? "",
   sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()),
   modelPlan: document.querySelector("#model-plan")?.hidden === false,
+  modelAuthorization: document.querySelector("#model-authorization")?.hidden === false,
   modelMessage: document.querySelector("#model-message")?.textContent ?? "",
   toolPlan: document.querySelector("#tool-plan")?.hidden === false,
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
@@ -193,7 +196,9 @@ const install = async () => {
 
 const modelConnection = async () => {
   if (!modelEndpoint || !modelProvider || !modelName) fail("requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME; C1_LIVE_MODEL_KEY_FILE is optional for a keyless local model");
+  if (modelAuth !== "api_key" && modelAuth !== "oauth") fail("C1_LIVE_MODEL_AUTH must be api_key or oauth");
   if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
+  if (modelAuth === "oauth" && modelKeyPath !== undefined) fail("C1 subscription mode cannot use an API-key credential file");
   const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
   if (key !== undefined && key.length === 0) fail("C1 model credential is empty");
   return useDesktop(async (observer) => {
@@ -201,14 +206,28 @@ const modelConnection = async () => {
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
     if (!before.sources.some((row) => row.includes(modelName))) {
       await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName);
-      if (key !== undefined) await typeIn(observer, "model-key", key);
+      if (modelAuth === "api_key" && key !== undefined) await typeIn(observer, "model-key", key);
+      if (modelAuth === "oauth") {
+        await observer.cdp.evaluate(`(() => { const profile = ${JSON.stringify(modelOAuthProfile)}; const label = profile === "claude_subscription" ? "Claude" : "ChatGPT / Codex"; const card = [...document.querySelectorAll("#model-provider-options button")].find((button) => button.textContent?.includes(label)); card?.click(); const kind = document.querySelector("#model-credential-kind"); if (kind) { kind.value = "oauth"; kind.dispatchEvent(new Event("change", { bubbles: true })); } })()`);
+        await typeIn(observer, "model-name", modelName);
+      }
       await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
-      await until("Desktop model connection", () => connectionPage(observer).then((page) => {
-        if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes(modelName))) fail(`Desktop model connection failed: ${page.modelMessage}`);
-        return page.sources.some((row) => row.includes(modelName)) && !page.modelMessage.startsWith("Saving") ? page : undefined;
-      }), 90_000);
+      if (modelAuth === "oauth") {
+        await until("Desktop model authorization surface", () => connectionPage(observer).then((page) => page.modelAuthorization ? page : undefined), 90_000);
+        await observer.cdp.evaluate('document.getElementById("model-authorization-link")?.click()');
+        await until("Desktop subscription authorization", async () => {
+          const page = await connectionPage(observer);
+          if (page.sources.some((row) => row.includes(modelName))) return page;
+          if (!page.modelAuthorization) return undefined;
+          await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
+          return undefined;
+        }, 10 * 60_000, 2_000);
+      } else await until("Desktop model connection", () => connectionPage(observer).then((page) => {
+          if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes(modelName))) fail(`Desktop model connection failed: ${page.modelMessage}`);
+          return page.sources.some((row) => row.includes(modelName)) && !page.modelMessage.startsWith("Saving") ? page : undefined;
+        }), 90_000);
     }
     const after = await connectionPage(observer);
     if (!after.sources.some((row) => row.includes(modelName))) fail("Desktop did not show the connected model");

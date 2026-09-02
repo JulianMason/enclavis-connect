@@ -65,6 +65,14 @@
           </div>
         </div>
         <p id="model-message" class="hint" role="status"></p>
+        <div id="model-authorization" class="plan" hidden="">
+          <p class="plan-title">Finish authorization in your system browser.</p>
+          <p class="hint">When the provider says authorization is complete, return here and let Connect finish checking this model.</p>
+          <div class="plan-actions">
+            <a id="model-authorization-link" class="button primary" target="_blank" rel="noopener noreferrer">Open provider sign-in</a>
+            <button id="model-authorization-complete" type="button">I finished authorizing</button>
+          </div>
+        </div>
       </section>
       <section class="connections packages-panel" id="packages-panel" aria-label="Packages">
         <h2>Enable Skills or install a Package</h2>
