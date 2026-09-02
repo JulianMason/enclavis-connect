@@ -66,6 +66,8 @@ try {
   packageRoot = join(staging, "package");
   cli = join(packageRoot, "dist/public/cli.js");
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
+  const runtimeVersion = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version;
+  if (typeof runtimeVersion !== "string" || runtimeVersion.length === 0 || runtimeVersion === "." || runtimeVersion === ".." || /[\\/\0]/.test(runtimeVersion)) throw new Error("extracted npm package runtime version must be a safe non-empty path segment");
   if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256) throw new Error("extracted npm daemon sidecar differs from inventory");
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
   const concurrentInstallRounds = 5;
@@ -82,7 +84,7 @@ try {
   const launchAgent = join(home, `Library/LaunchAgents/${launchLabel}.plist`);
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
-  const stableSidecar = join(data, "runtime/0.1.0-c0.0/connectd-macos-arm64");
+  const stableSidecar = join(data, "runtime", runtimeVersion, "connectd-macos-arm64");
    if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes(`<key>HOME</key><string>${home}</string>`) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, install-time HOME, and conditional crash-only KeepAlive");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;
