@@ -46,4 +46,19 @@ describe("C2 raw evidence recorder", () => {
       expect(upstreamManifest.witness_paths).toEqual([upstreamWitness]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  it("projects raw observations to typed proof fields before writing", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-boundary-"));
+    try {
+      const evidence = openC2RawEvidence({ root, producer: "test" });
+      evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, reason: "secret", source: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
+      const result = evidence.finish({ runnerStatus: "pass", summary: { authorized: true, reason: "secret" } });
+      const rawPath = join(result.path, "raw/000-oauth_lifecycle.json");
+      const raw = JSON.parse(readFileSync(rawPath, "utf8"));
+      expect(raw.command).toBe("record-oauth_lifecycle");
+      expect(raw.stderr).toBe("");
+      expect(raw.stdout).toBe(JSON.stringify({ provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, token_sha256: "a".repeat(64) }));
+      expect(JSON.stringify(raw)).not.toContain("secret");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });

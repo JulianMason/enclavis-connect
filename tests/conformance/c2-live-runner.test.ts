@@ -58,4 +58,14 @@ describe("C2-LIVE journey orchestrator", () => {
       timeoutMs: 5_000,
     })).rejects.toThrow("upgrade runner passed without an observed fact");
   });
+
+  it("settles execution failures with a stable reason and never rethrows the source error", async () => {
+    const legs: Array<{ name: string; status: string; fact: { [key: string]: string | boolean } }> = [];
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw",
+      commands: { upgrade: ["upgrade"] }, admit: () => state, record: (entry) => { legs.push(entry); return state; }, execute: async () => { throw new Error("secret https://private.invalid"); },
+    });
+    expect(result).toEqual({ status: "failed", runId: "runner-test", settled_leg: "upgrade", reason: "RUNNER_EXECUTION_FAILED" });
+    expect(legs.at(-1)?.fact).toEqual({ reason: "RUNNER_EXECUTION_FAILED" });
+  });
 });

@@ -197,7 +197,7 @@ export const runOwnedCommand = (file, args = [], options = {}) => {
   });
 };
 
-const requestText = ({ label, timeoutMs, requestOptions, body }) => {
+const requestText = ({ label, timeoutMs, requestOptions, body, maxBuffer = 256 * 1024 }) => {
   const controller = new AbortController();
   let req;
   const operation = new Promise((resolve, reject) => {
@@ -208,7 +208,10 @@ const requestText = ({ label, timeoutMs, requestOptions, body }) => {
     req = request({ ...requestOptions, agent: false, signal: controller.signal }, (response) => {
       let value = "";
       response.setEncoding("utf8");
-      response.on("data", (chunk) => { value += chunk; });
+      response.on("data", (chunk) => {
+        value += chunk;
+        if (value.length > maxBuffer) { req.destroy(); reject(new Error("bounded HTTP response exceeded its limit")); }
+      });
       response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value }));
       response.on("error", reject);
     });

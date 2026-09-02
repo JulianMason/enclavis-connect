@@ -7,6 +7,10 @@ const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 ];
+const boundedText = (limit) => {
+  let value = "";
+  return { append: (chunk) => { value += String(chunk); if (value.length > limit) value = value.slice(-limit); }, text: () => value };
+};
 
 const getJson = (port, path) => requestJson({ port, path, timeoutMs: 2_000 });
 
@@ -45,7 +49,7 @@ export class CdpConnection {
           if (!pending) return;
           this.#pending.delete(message.id);
           clearTimeout(pending.timer);
-          if (message.error) pending.reject(new Error(`CDP ${pending.method} failed: ${message.error.message}`)); else pending.resolve(message.result);
+          if (message.error) pending.reject(new Error("CDP request failed")); else pending.resolve(message.result);
         } else this.#events.get(message.method)?.forEach((listener) => listener(message.params));
       } catch (error) {
         this.#fail(new Error("Chrome DevTools Protocol message handling failed", { cause: error }));
@@ -71,6 +75,7 @@ export class CdpConnection {
 
   send(method, params = {}, timeoutMs = this.#requestTimeoutMs) {
     if (this.#closed || !this.#socket) return Promise.reject(new Error(`CDP ${method} cannot send on a closed WebSocket`));
+    if (this.#pending.size >= 256) return Promise.reject(new Error("CDP pending request limit reached"));
     const id = this.#nextId++;
     const operation = new Promise((resolve, reject) => {
       this.#pending.set(id, { method, resolve, reject });
@@ -81,7 +86,7 @@ export class CdpConnection {
 
   async evaluate(expression, awaitPromise = true) {
     const result = await this.send("Runtime.evaluate", { expression, awaitPromise, returnByValue: true, userGesture: true });
-    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? "Chrome page evaluation failed");
+    if (result.exceptionDetails) throw new Error("Chrome page evaluation failed");
     return result.result?.value;
   }
 
@@ -96,7 +101,7 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
     try { last = await predicate(); if (last) return last; } catch (error) { lastError = error; }
     await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
-  throw new Error(`Chrome observer timed out: ${String(last).slice(0, 500)}`, { cause: lastError });
+  throw new Error("Chrome observer timed out", { cause: lastError });
 };
 
 const ownedChildStartIdentity = async (pid) => {
@@ -111,13 +116,13 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
   const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
-  let stderr = "";
+  const stderr = boundedText(64 * 1024);
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => { stderr += chunk; });
+  child.stderr.on("data", (chunk) => { stderr.append(chunk); });
   let cdp;
   let startIdentity;
   try {
-    const port = await waitFor(() => Number(stderr.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
+    const port = await waitFor(() => Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
     const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
     startIdentity = await ownedChildStartIdentity(child.pid);
@@ -133,52 +138,65 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   }
   const lifecycleEvents = [];
   const targetDetachments = [];
+  const rememberLifecycle = (value) => { if (lifecycleEvents.length < 256) lifecycleEvents.push(value); };
+  const rememberDetachment = (value) => { if (targetDetachments.length < 128) targetDetachments.push(value); };
   const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0, completedRequestCount: 0, completedGeneration: 0 };
   const statusResponses = [];
+  const rememberStatusResponse = (value) => { if (statusResponses.length < 256) statusResponses.push(value); };
   const statusRequestIds = new Map();
   let nextGeneration = 0;
   const completeStatusResponse = (response) => {
     requestTrace.completedRequestCount += 1;
     requestTrace.completedGeneration = Math.max(requestTrace.completedGeneration, response.generation);
   };
-  cdp.on("Page.lifecycleEvent", (event) => lifecycleEvents.push({ name: event.name, timestamp: event.timestamp }));
-  cdp.on("Target.detachedFromTarget", (event) => targetDetachments.push({ sessionId: event.sessionId, targetId: event.targetId }));
+  cdp.on("Page.lifecycleEvent", (event) => { try { rememberLifecycle({ name: event.name, timestamp: event.timestamp }); } catch {} });
+  cdp.on("Target.detachedFromTarget", (event) => { try { rememberDetachment({ sessionId: event.sessionId, targetId: event.targetId }); } catch {} });
   cdp.on("Network.requestWillBeSent", (event) => {
-    if (!event.request.url.endsWith("/v1/ui/status")) return;
-    const response = { requestId: event.requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
-    statusRequestIds.set(event.requestId, response);
-    statusResponses.push(response);
-    requestTrace.status += 1;
-    requestTrace.inFlight += 1;
-    requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight);
+    try {
+      if (typeof event.request?.url !== "string" || !event.request.url.endsWith("/v1/ui/status") || typeof event.requestId !== "string") return;
+      const response = { requestId: event.requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
+      if (statusRequestIds.size >= 256) return;
+      statusRequestIds.set(event.requestId, response);
+      rememberStatusResponse(response);
+      requestTrace.status += 1;
+      requestTrace.inFlight += 1;
+      requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight);
+    } catch {}
   });
   cdp.on("Network.responseReceived", (event) => {
-    const response = statusRequestIds.get(event.requestId);
-    if (response) response.httpStatus = event.response.status;
+    try { const response = statusRequestIds.get(event.requestId); if (response && Number.isSafeInteger(event.response?.status)) response.httpStatus = event.response.status; } catch {}
   });
   cdp.on("Network.loadingFinished", async (event) => {
-    const response = statusRequestIds.get(event.requestId);
-    if (!response) return;
-    statusRequestIds.delete(event.requestId);
-    requestTrace.inFlight -= 1;
-    response.outcome = "finished";
+    let response;
     try {
+      response = statusRequestIds.get(event.requestId);
+      if (!response) return;
+      statusRequestIds.delete(event.requestId);
+      requestTrace.inFlight -= 1;
+      response.outcome = "finished";
       if (response.httpStatus !== 200) throw new Error(`HTTP status ${response.httpStatus ?? "missing"}`);
       const body = await cdp.send("Network.getResponseBody", { requestId: event.requestId });
+      if (typeof body?.body !== "string" || body.body.length > 128 * 1024) throw new Error("CDP status body exceeded its limit");
       response.body = JSON.parse(body.body);
-    } catch (error) {
-      response.probeError = error instanceof Error ? error.message : String(error);
+    } catch {
+      if (!response) return;
+      response.probeError = "CDP_STATUS_PROBE_FAILED";
+      response.outcome = "finished";
+      completeStatusResponse(response);
+      return;
     }
     completeStatusResponse(response);
   });
   cdp.on("Network.loadingFailed", (event) => {
-    const response = statusRequestIds.get(event.requestId);
-    if (!response) return;
-    statusRequestIds.delete(event.requestId);
-    requestTrace.inFlight -= 1;
-    response.outcome = "failed";
-    response.probeError = `Network.loadingFailed: ${event.errorText ?? "unknown error"}`;
-    completeStatusResponse(response);
+    try {
+      const response = statusRequestIds.get(event.requestId);
+      if (!response) return;
+      statusRequestIds.delete(event.requestId);
+      requestTrace.inFlight -= 1;
+      response.outcome = "failed";
+      response.probeError = "CDP_STATUS_REQUEST_FAILED";
+      completeStatusResponse(response);
+    } catch {}
   });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {

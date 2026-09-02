@@ -11,6 +11,29 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const tag = (value) => Object.prototype.toString.call(value);
 const isString = (value) => tag(value) === "[object String]";
 const isRecord = (value) => tag(value) === "[object Object]";
+const proofKey = /^(?:clean_state|c1_live_accepted|predecessor_artifact_set_sha256|from_c1_artifact|to_c2_artifact|surface|seeded_development_data|sources|protocol|identity|source_sha256|operation_count|expected_operation_count|source_operation_count|reconciled_operation_count|unclassified_operation_count|silently_dropped_operation_count|protocols|search|describe|invoke|agent|witness|real_source_revision_changed|stale_cursor_rejected|stale_invocation_rejected|network_interrupted|source_unavailable|last_complete_revision_retained|agents|name|model_exchange|tool_invocation|codex_config_rewritten|claude_config_rewritten|provider_profile|provider|system_browser|authorized|daemon_restarted_before_refresh|refreshed|disconnected|agents_reauthorized|first_sha256|second_sha256|created|updated|daemon_restarted_before_replay|replayed_same_bytes|tombstoned|action|artifact_id|prior_artifact_id|version|lifecycle_state|tombstone_version|schema|status|reason)$/;
+const secretKey = /(?:error|message|stderr|stdout|transcript|source_url|configured_source|endpoint|path|command|prompt|request|response|config|stack|cause|diagnostic)/i;
+const digestKey = /(?:sha256|digest)$/i;
+const projectFact = (value, key = "") => {
+  if (secretKey.test(key)) return undefined;
+  if (key === "reason") return isString(value) ? "PROOF_REASON" : undefined;
+  if (digestKey.test(key)) return isString(value) && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
+  if (Array.isArray(value)) return value.slice(0, 32).map((entry) => projectFact(entry, key)).filter((entry) => entry !== undefined);
+  if (isRecord(value)) return Object.fromEntries(Object.entries(value).slice(0, 64).flatMap(([name, entry]) => {
+    if (!proofKey.test(name)) return [];
+    const projected = projectFact(entry, name);
+    return projected === undefined ? [] : [[name, projected]];
+  }));
+  if (typeof value === "boolean") return value;
+  if (Number.isSafeInteger(value) && value >= 0) return value;
+  if (isString(value) && proofKey.test(key) && value.length <= 128 && !/[\r\n]/.test(value)) {
+    if (key === "identity" && /^(?:https?|file):\/\//i.test(value)) return "pinned-source";
+    if (key === "witness") return "witness-present";
+    return value;
+  }
+  return undefined;
+};
+const projectProofFact = (value) => projectFact(value) ?? {};
 
 const pathsFor = (directory) => ({ run_root: directory, evidence: join(directory, "evidence") });
 const statePath = (stateRoot, runId) => join(stateRoot, runId, "state.json");
@@ -99,9 +122,9 @@ export const recordC2Leg = ({ stateRoot, runId, name, status, fact }) => {
   const root = canonicalStateRoot(stateRoot); const state = loadC2State(root, runId); const index = c2Legs.indexOf(name);
   assert(state.legs[name].status === "pending", `C2 runner leg is already settled: ${name}`);
   assert(c2Legs.slice(0, index).every((leg) => state.legs[leg].status === "passed"), `C2 runner cannot settle ${name} before its predecessors`);
-  const evidence = `${JSON.stringify(fact, null, 2)}\n`; const evidencePath = join(state.paths.evidence, `${name}.json`);
+  const projectedFact = projectProofFact(fact); const evidence = `${JSON.stringify(projectedFact, null, 2)}\n`; const evidencePath = join(state.paths.evidence, `${name}.json`);
   mkdirSync(state.paths.evidence, { recursive: true, mode: 0o700 });
   writeFileSync(evidencePath, evidence, { mode: 0o600, flag: "wx" });
-  state.legs[name] = { status, evidence_path: evidencePath, evidence_sha256: digest(evidence), fact, settled_at: timestamp() };
+  state.legs[name] = { status, evidence_path: evidencePath, evidence_sha256: digest(evidence), fact: projectedFact, settled_at: timestamp() };
   return writeState(statePath(root, runId), state);
 };

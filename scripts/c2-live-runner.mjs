@@ -75,58 +75,58 @@ export const runC2Live = async ({
   record = recordC2Leg,
   execute = defaultExecute,
 }) => {
-  assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
-  const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
-  record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
-  const deadline = Date.now() + timeoutMs;
-  for (const leg of commandLegs) {
-    const command = commands[leg];
-    if (!Array.isArray(command) || command.length === 0) {
-      const reason = leg === "oauth_lifecycle"
-        ? "external Google/Microsoft system-browser OAuth runner is not configured"
-        : `real ${leg} runner is not configured`;
-      record({ stateRoot, runId, name: leg, status: "blocked", fact: { reason } });
-      return { status: "blocked", runId, blocked_leg: leg, reason };
+  try {
+    assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
+    const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
+    record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
+    const deadline = Date.now() + timeoutMs;
+    for (const leg of commandLegs) {
+      const command = commands[leg];
+      if (!Array.isArray(command) || command.length === 0) {
+        const reason = leg === "oauth_lifecycle"
+          ? "external Google/Microsoft system-browser OAuth runner is not configured"
+          : `real ${leg} runner is not configured`;
+        record({ stateRoot, runId, name: leg, status: "blocked", fact: { reason } });
+        return { status: "blocked", runId, blocked_leg: leg, reason };
+      }
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new Error(`C2-LIVE runner overall timeout before ${leg}`);
+      const env = {
+        ...process.env,
+        C2_LIVE_REPOSITORY_ROOT: repositoryRoot,
+        C2_LIVE_STATE_ROOT: stateRoot,
+        C2_LIVE_RUN_ID: runId,
+        C2_LIVE_EVIDENCE_DIR: rawEvidenceRoot,
+        C2_LIVE_C1_PROOF_ROOT: c1ProofRoot,
+        C2_LIVE_C1_ARTIFACT_ROOT: c1ArtifactRoot,
+        C2_LIVE_C2_INVENTORY_PATH: c2InventoryPath,
+        C2_LIVE_C2_ARTIFACT_ROOT: c2ArtifactRoot,
+      };
+      let result;
+      try { result = await execute({ command, env, leg, timeoutMs: remaining }); }
+      catch {
+        record({ stateRoot, runId, name: leg, status: "failed", fact: { reason: "RUNNER_EXECUTION_FAILED" } });
+        return { status: "failed", runId, settled_leg: leg, reason: "RUNNER_EXECUTION_FAILED" };
+      }
+      if (result.status === "pass") record({ stateRoot, runId, name: leg, status: "passed", fact: result.fact });
+      else { record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" } }); return { status: result.status, runId, settled_leg: leg, reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" }; }
     }
-    const remaining = deadline - Date.now();
-    if (remaining <= 0) throw new Error(`C2-LIVE runner overall timeout before ${leg}`);
-    const env = {
-      ...process.env,
-      C2_LIVE_REPOSITORY_ROOT: repositoryRoot,
-      C2_LIVE_STATE_ROOT: stateRoot,
-      C2_LIVE_RUN_ID: runId,
-      C2_LIVE_EVIDENCE_DIR: rawEvidenceRoot,
-      C2_LIVE_C1_PROOF_ROOT: c1ProofRoot,
-      C2_LIVE_C1_ARTIFACT_ROOT: c1ArtifactRoot,
-      C2_LIVE_C2_INVENTORY_PATH: c2InventoryPath,
-      C2_LIVE_C2_ARTIFACT_ROOT: c2ArtifactRoot,
-    };
-    let result;
-    try { result = await execute({ command, env, leg, timeoutMs: remaining }); }
-    catch (error) {
-      const reason = error instanceof Error ? error.message : `${leg} runner failed`;
-      record({ stateRoot, runId, name: leg, status: "failed", fact: { reason } });
-      throw error;
-    }
-    if (result.status === "pass") record({ stateRoot, runId, name: leg, status: "passed", fact: result.fact });
-    else { record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.reason } }); return { status: result.status, runId, settled_leg: leg, reason: result.reason }; }
+    return { status: "pass", runId };
+  } catch {
+    return { status: "failed", runId, reason: "RUNNER_BOUNDARY_FAILURE" };
   }
-  return { status: "pass", runId };
 };
 
 export const commandFromEnvironment = (leg) => parseCommand(process.env[`C2_LIVE_${leg.toUpperCase()}_COMMAND`], leg);
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
-  const commands = Object.fromEntries(commandLegs.map((leg) => [leg, commandFromEnvironment(leg)]));
-  const result = await runC2Live({
-    stateRoot: process.env.C2_LIVE_STATE_ROOT,
-    runId: process.env.C2_LIVE_RUN_ID,
-    c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT,
-    c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT,
-    c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH,
-    c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT,
-    rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR,
-    commands,
-  });
+  let result;
+  try {
+    const commands = Object.fromEntries(commandLegs.map((leg) => [leg, commandFromEnvironment(leg)]));
+    result = await runC2Live({ stateRoot: process.env.C2_LIVE_STATE_ROOT, runId: process.env.C2_LIVE_RUN_ID, c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT, c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT, c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH, c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT, rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, commands });
+  } catch {
+    result = { status: "failed", reason: "RUNNER_TERMINAL_FAILURE" };
+  }
   process.stdout.write(`${JSON.stringify(result)}\n`);
+  if (result.status === "failed") process.exitCode = 1;
 }

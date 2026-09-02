@@ -9,6 +9,17 @@ import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
+const main = async () => {
+let observer;
+let daemon;
+let provider;
+let providerRunning = false;
+let evidence;
+let evidenceFinalized = false;
+let releaseBinding = { error: "daemon release binding unavailable" };
+let liveStage = "initialization";
+let staging;
+try {
 const root = new URL("..", import.meta.url).pathname;
 const daemonBinary = process.env.C3_LIVE_DAEMON_PATH ?? join(root, "artifacts/connectd-macos-arm64");
 const releaseInventoryPath = process.env.C3_LIVE_RELEASE_INVENTORY ?? join(root, "artifacts/release-inventory.json");
@@ -32,7 +43,7 @@ const opencodeTextParts = (transcript) => transcript.split("\n").flatMap((line) 
     return [];
   }
 });
-const staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
+staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
@@ -174,14 +185,13 @@ const localModelKey = localModelKeyPath === undefined
 if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" };
 if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "oauth-browser"; }
-const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
-let evidenceFinalized = false;
-const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
+evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
+const finalizeEvidence = (value) => { const result = evidence?.finish(value); evidenceFinalized = true; return result; };
 const digestFile = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inventoryDigest = (value) => createHash("sha256").update(JSON.stringify({ schema: value.schema, platform: value.platform, source_commit: value.source_commit, release_status: value.release_status, signing: value.signing, notarization: value.notarization, resource_profile_sha256: value.resource_profile_sha256, artifacts: value.artifacts, app_executable_sha256: value.app_executable_sha256, daemon_sidecar_sha256: value.daemon_sidecar_sha256, ui_build_sha256: value.ui_build_sha256, sizes: value.sizes })).digest("hex");
 const redactedDaemonPath = daemonBinary.startsWith(root) ? relative(root, daemonBinary) : `[external]/${daemonBinary.split("/").at(-1)}`;
 let observedBinding;
-const releaseBinding = (() => {
+releaseBinding = (() => {
   try {
     const inventory = requireJsonObject(readFileSync(releaseInventoryPath, "utf8"), "release inventory");
     const daemonDigest = digestFile(daemonBinary);
@@ -198,27 +208,32 @@ const releaseBinding = (() => {
     if (daemonDigest !== expectedDigest) throw new Error("daemon executable digest differs from current release inventory");
     return binding;
   } catch (error) {
-    return { ...(observedBinding ?? { daemon_path: redactedDaemonPath }), error: error instanceof Error ? error.message : "daemon release binding failed" };
+    return { ...(observedBinding ?? { daemon_path: redactedDaemonPath }), error: "daemon release binding failed" };
   }
 })();
-let liveStage = "runtime_binding";
-const safeError = (error, limit = 512) => String(error instanceof Error ? error.message : error)
-  .replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]")
-  .replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]")
-  .replace(/([?&](?:code|state|access_token|refresh_token|token|key)=)[^&#\s]+/gi, "$1[redacted-secret]")
-  .replace(/\b((?:code|state|access_token|refresh_token|token|key))=([^\s&]+)/gi, (_match, name) => `${name}=[redacted-secret]`)
-  .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [redacted-secret]")
-  .replace(/\b(?:api[_-]?key|secret|password)\s*[:=]\s*[^\s,;]+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[redacted-secret]`)
-  .replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]")
-  .replace(/\s+/g, " ").trim().slice(0, limit);
-const daemonDiagnostic = (limit = 2_000) => safeError(daemonError.slice(-limit));
+liveStage = "runtime_binding";
+const stableDiagnostic = () => "DETAILS_REDACTED";
+const boundedCollector = (limit) => {
+  let value = "";
+  let truncated = false;
+  return {
+    append(chunk) {
+      const text = String(chunk);
+      value += text;
+      if (value.length > limit) { value = value.slice(-limit); truncated = true; }
+    },
+    text: () => value,
+    wasTruncated: () => truncated,
+  };
+};
+const daemonDiagnostic = () => stableDiagnostic();
 const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
   const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
-  let stderr = "";
+  const stderr = boundedCollector(1_000);
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => { if (stderr.length < 1_000) stderr += chunk.slice(0, 1_000 - stderr.length); });
-  child.once("error", (error) => reject(new Error(`external authorization browser failed to launch: ${error.message}`)));
-  child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`external authorization browser exited with code ${String(code)}${stderr.trim() ? `: ${safeError(stderr, 1_000)}` : ""}`)));
+  child.stderr.on("data", (chunk) => { stderr.append(chunk); });
+  child.once("error", () => reject(new Error("external authorization browser failed to launch")));
+  child.once("close", (code) => code === 0 ? resolve() : reject(new Error("external authorization browser exited unsuccessfully")));
 });
 let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
@@ -229,8 +244,10 @@ let tokenSeen = false;
 let refreshSeen = false;
 let protectedSourceCalls = 0;
 let approvedWriteCalls = 0;
-const provider = createServer((request, response) => {
-  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+provider = createServer((request, response) => {
+  try {
+    let url;
+    try { url = new URL(request.url ?? "/", "http://127.0.0.1"); } catch { response.writeHead(400); response.end(); return; }
   if (url.pathname === "/authorize") {
     authorizationSeen = url.searchParams.get("response_type") === "code" && Boolean(url.searchParams.get("state")) && Boolean(url.searchParams.get("code_challenge"));
     const redirect = new URL(url.searchParams.get("redirect_uri") ?? "http://127.0.0.1:1");
@@ -239,8 +256,10 @@ const provider = createServer((request, response) => {
     response.writeHead(302, { location: redirect.toString(), "cache-control": "no-store" }); response.end(); return;
   }
   if (url.pathname === "/token" && request.method === "POST") {
-    const body = []; request.on("data", (chunk) => body.push(chunk)); request.on("end", () => {
-      const form = Buffer.concat(body).toString("utf8");
+    const body = boundedCollector(64 * 1024);
+    request.on("data", (chunk) => { try { body.append(chunk); } catch { request.destroy(); } });
+    request.on("end", () => { try {
+      const form = body.text();
       tokenSeen = form.includes("grant_type=authorization_code");
       if (form.includes("grant_type=refresh_token") && form.includes(encodeURIComponent(refreshToken))) {
         refreshSeen = true;
@@ -250,11 +269,8 @@ const provider = createServer((request, response) => {
       }
       if (!tokenSeen) { response.writeHead(400, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify({ error: "unsupported_grant_type" })); return; }
       response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-      // The grant must be expired when the restarted daemon first dispatches,
-      // so this proof can distinguish durable refresh from merely persisting a
-      // still-current access token.
       response.end(JSON.stringify({ [accessField]: accessToken, [refreshField]: refreshToken, expires_in: 1, token_type: "Bearer" }));
-    }); return;
+    } catch { if (!response.writableEnded) { response.writeHead(500); response.end(); } } }); return;
   }
   if (url.pathname === "/openapi.json") {
     response.writeHead(200, { "content-type": "application/json" });
@@ -263,28 +279,31 @@ const provider = createServer((request, response) => {
   if (url.pathname === "/whoami") { const authorized = exercisePiApproval || request.headers.authorization === `Bearer ${accessToken}`; if (authorized) protectedSourceCalls += 1; response.writeHead(authorized ? 200 : 401, { "content-type": "application/json" }); response.end(JSON.stringify({ ok: authorized })); return; }
   if (url.pathname === "/write" && request.method === "POST") {
     const authorized = request.headers.authorization === `Bearer ${accessToken}`;
-    const chunks = []; request.on("data", (chunk) => chunks.push(chunk)); request.on("end", () => {
-      const input = Buffer.concat(chunks).toString("utf8");
+    const chunks = boundedCollector(64 * 1024);
+    request.on("data", (chunk) => { try { chunks.append(chunk); } catch { request.destroy(); } });
+    request.on("end", () => { try {
+      const input = chunks.text();
       const valid = input.includes("approval-visible-write");
       const permitted = exercisePiApproval || authorized;
       if (permitted && valid) approvedWriteCalls += 1;
       response.writeHead(permitted && valid ? 200 : 400, { "content-type": "application/json" });
       response.end(JSON.stringify({ accepted: permitted && valid, deliveryCount: approvedWriteCalls }));
-    }); return;
+    } catch { if (!response.writableEnded) { response.writeHead(500); response.end(); } } }); return;
   }
-  response.writeHead(404); response.end();
+    response.writeHead(404); response.end();
+  } catch { if (!response.writableEnded) { response.writeHead(500); response.end(); } }
 });
 await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: 0 }, resolve); });
 const providerAddress = provider.address();
 const providerPort = numberValue(providerAddress?.port);
 if (providerPort === undefined || !Number.isSafeInteger(providerPort)) throw new Error("OAuth smoke provider did not bind");
 const origin = `http://127.0.0.1:${providerPort}`;
-let providerRunning = true;
+providerRunning = true;
 const stopProvider = async () => {
   if (!providerRunning) return;
   await new Promise((resolve, reject) => provider.close((error) => {
     if (error === undefined) resolve();
-    else reject(error);
+    else reject(new Error("OAuth smoke provider did not close"));
   }));
   providerRunning = false;
 };
@@ -294,18 +313,17 @@ const resumeProvider = async () => {
   providerRunning = true;
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
-let daemonError = "";
+const daemonError = boundedCollector(16 * 1024);
 const startDaemon = () => {
   const child = spawn(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
-  child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
+  child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError.append(chunk); });
   return child;
 };
-let daemon;
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const eventually = async (operation, message, timeoutMs = 20_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
   while (Date.now() < deadline) { try { latest = await operation(); if (latest) return latest; } catch (error) { latest = error; } await wait(100); }
-  throw new Error(`${message}: ${safeError(latest)}`);
+  throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
 const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const rowsForLabel = (label) => {
@@ -352,7 +370,7 @@ const piArtifactCommand = async (tool, prompt) => {
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} artifact session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
   });
 };
 const piCatalogueCommand = async (tool, prompt) => {
@@ -368,7 +386,7 @@ const piCatalogueCommand = async (tool, prompt) => {
     const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} catalogue session within three minutes`)); }, 180_000);
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} catalogue session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
   });
 };
 const killPiDuringModelWork = async () => {
@@ -412,7 +430,7 @@ const openCodeHumanCommand = async () => {
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("OpenCode would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
   });
 };
 const hermesHumanCommand = async () => {
@@ -430,7 +448,7 @@ const hermesHumanCommand = async () => {
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("Hermes would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
   });
 };
 const openClawHumanCommand = async () => {
@@ -453,7 +471,7 @@ const openClawHumanCommand = async () => {
     // packaged proof runner open until its outer timeout.  The CLI's `exit`
     // status is the public contract here; stdout/stderr have already been
     // captured up to that point, and the runner owns no OpenClaw child to reap.
-    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
+    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -466,11 +484,9 @@ const restartDaemon = async (message) => {
     return response.status === 200 ? JSON.parse(response.body) : undefined;
   }, message);
 };
-let observer;
-try {
   if (releaseBinding.error !== undefined) {
     liveStage = "runtime_binding";
-    throw new Error(releaseBinding.error);
+    throw new Error("daemon release binding failed");
   }
   liveStage = "provider_ready";
   daemon = startDaemon();
@@ -479,25 +495,30 @@ try {
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
   const agentPrepareResponses = [];
+  const rememberPrepareResponse = (value) => { if (agentPrepareResponses.length < 128) agentPrepareResponses.push(value); };
   const agentPrepareRequests = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
-    if (event.request.url.endsWith("/v1/ui/agents/prepare")) agentPrepareRequests.set(event.requestId, {});
+    try {
+      if (typeof event.request?.url === "string" && typeof event.requestId === "string" && event.request.url.endsWith("/v1/ui/agents/prepare") && agentPrepareRequests.size < 128) agentPrepareRequests.set(event.requestId, {});
+    } catch {}
   });
   observer.cdp.on("Network.responseReceived", (event) => {
-    const request = agentPrepareRequests.get(event.requestId);
-    if (request) request.status = event.response.status;
+    try {
+      const request = agentPrepareRequests.get(event.requestId);
+      if (request && Number.isSafeInteger(event.response?.status)) request.status = event.response.status;
+    } catch {}
   });
   observer.cdp.on("Network.loadingFinished", async (event) => {
-    const request = agentPrepareRequests.get(event.requestId);
-    if (!request) return;
-    agentPrepareRequests.delete(event.requestId);
     try {
+      const request = agentPrepareRequests.get(event.requestId);
+      if (!request) return;
+      agentPrepareRequests.delete(event.requestId);
       const body = JSON.parse((await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body);
-      agentPrepareResponses.push({ status: request.status, schema: textValue(body.schema), planStatus: textValue(body.status), reason: textValue(body.reason), commandKind: textValue(body.command?.kind), agentId: textValue(body.command?.agentId) });
-    } catch (error) { agentPrepareResponses.push({ status: request.status, requestError: String(error instanceof Error ? error.message : error).slice(0, 240) }); }
+      rememberPrepareResponse({ status: request.status, schema: textValue(body.schema), planStatus: textValue(body.status), commandKind: textValue(body.command?.kind), agentId: textValue(body.command?.agentId), plan_observed: true });
+    } catch { rememberPrepareResponse({ plan_observed: false, truncated: true }); }
   });
   observer.cdp.on("Network.loadingFailed", (event) => {
-    if (agentPrepareRequests.delete(event.requestId)) agentPrepareResponses.push({ requestError: `Network.loadingFailed: ${String(event.errorText ?? "unknown error").slice(0, 240)}` });
+    try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false, truncated: true }); } catch {}
   });
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
@@ -631,7 +652,7 @@ try {
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
-      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(answers))}; transcript=${safeError(transcript.slice(0, 4_096))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(answers))}; transcript=${stableDiagnostic(transcript.slice(0, 4_096))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
     }
   }
   if (exercisePi) {
@@ -642,12 +663,12 @@ try {
   if (exerciseHermes) {
     await attach("hermes", "Hermes");
     const humanSession = await hermesHumanCommand();
-    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(humanSession.output))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseOpenClaw) {
     await attach("openclaw", "OpenClaw");
     const humanSession = await openClawHumanCommand();
-    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(humanSession.output))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseGrok) await attach("grok-build", "Grok Build");
   if (exerciseKimi) await attach("kimi-code", "Kimi Code");
@@ -742,8 +763,8 @@ try {
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
-      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${safeError(transcript.slice(-4_096))}`);
-      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript: safeError(transcript, 8_192) } });
+      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${stableDiagnostic(transcript.slice(-4_096))}`);
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript: stableDiagnostic(transcript, 8_192) } });
     }
   }
   if (exercisePiCodeMode) {
@@ -760,14 +781,14 @@ try {
       return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${safeError(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
-    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript: safeError(transcript, 8_192) } });
+    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
+    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript: stableDiagnostic(transcript, 8_192) } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
     const beforeWrite = approvedWriteCalls;
     const transcript = await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: { body: { message: "approval-visible-write" } } })}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${safeError(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
     if (approvedWriteCalls !== beforeWrite) throw new Error("the protected write reached its source before the Desktop owner approved it");
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-list')?.textContent?.includes('Allow write from Desktop approval fixture?')") === true, "Desktop did not render Pi's pending write approval");
     await observer.cdp.evaluate("document.querySelector('#approval-list button.primary')?.click()");
@@ -777,7 +798,7 @@ try {
     if (approvedWriteCalls !== beforeWrite + 1) throw new Error("Desktop approval repeated the external write");
     const pending = JSON.parse((await control("/v1/control/status")).body).pendingApprovals;
     if (!Array.isArray(pending) || pending.length !== 0) throw new Error("the approved Pi write remained pending after Desktop resume");
-    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript: safeError(transcript, 8_192), external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
+    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript: stableDiagnostic(transcript, 8_192), external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
@@ -946,26 +967,41 @@ try {
   const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
   const output = { ...result };
   if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
-  console.log(JSON.stringify(output));
-} catch (error) {
+  return output;
+} catch {
   const diagnostics = observer === undefined ? undefined : {
-    browser_exit_code: observer.child.exitCode,
-    browser_signal: observer.child.signalCode,
-    detached_targets: observer.targetDetachments,
-    status_requests: observer.requestTrace,
+    browser_exit_code: Number.isSafeInteger(observer.child.exitCode) ? observer.child.exitCode : null,
+    browser_signal: typeof observer.child.signalCode === "string" ? observer.child.signalCode : null,
+    detached_target_count: Array.isArray(observer.targetDetachments) ? observer.targetDetachments.length : 0,
+    status_request_count: Array.isArray(observer.requestTrace) ? observer.requestTrace.length : 0,
   };
-  const failure = { live_stage: liveStage, error: safeError(error), daemon_binding: { ...releaseBinding, error: releaseBinding.error === undefined ? undefined : safeError(releaseBinding.error) }, daemon_stderr: safeError(daemonError.slice(-2_000)) || undefined, diagnostics };
+  const failure = { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", daemon_binding_verified: releaseBinding.error === undefined, diagnostics };
   if (!evidenceFinalized) {
-    evidence?.record({ leg: "runner_failure", source: "system", command: "record bounded runner failure", stdout: failure });
-    finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed", ...failure } });
+    try { evidence?.record({ leg: "runner_failure", source: "system", command: "record bounded runner failure", stdout: failure }); } catch {}
+    try { finalizeEvidence({ runnerStatus: "fail", summary: failure }); } catch {}
   }
-  throw error;
+  return { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" };
 } finally {
-  await observer?.close().catch(() => undefined);
-  daemon?.kill("SIGTERM");
-  if (daemon?.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon?.exitCode === null) daemon.kill("SIGKILL");
-  provider.closeAllConnections();
-  if (providerRunning) await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]);
-  rmSync(staging, { recursive: true, force: true });
+  try {
+    if (evidence !== undefined && !evidenceFinalized) {
+      evidence.finish({ runnerStatus: "fail", summary: { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" } });
+      evidenceFinalized = true;
+    }
+  } catch {}
+  try { await observer?.close().catch(() => undefined); } catch {}
+  try {
+    daemon?.kill("SIGTERM");
+    if (daemon?.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
+    if (daemon?.exitCode === null) daemon.kill("SIGKILL");
+  } catch {}
+  try { provider.closeAllConnections(); } catch {}
+  try { if (providerRunning) await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]); } catch {}
+  try { if (staging !== undefined) rmSync(staging, { recursive: true, force: true }); } catch {}
+}
+};
+
+if (process.argv[1] === new URL(import.meta.url).pathname) {
+  const result = await main().catch(() => ({ schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: "terminal", reason: "SMOKE_TERMINAL_FAILURE" }));
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+  if (result.status === "failed") process.exitCode = 1;
 }
