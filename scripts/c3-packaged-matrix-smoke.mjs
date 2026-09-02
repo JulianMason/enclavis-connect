@@ -168,7 +168,8 @@ const detectAgents = (status) => {
   return requiredAgents.map((agentId) => {
     const agent = observed.find((entry) => entry?.agentId === agentId);
     if (!agent?.installed) return { agentId, displayName: agent?.displayName, status: "blocked", reason: "binary is not installed" };
-    return { agentId, displayName: agent.displayName, binaryVersion: agent.binaryVersion ?? "unknown", certification: agent.certification ?? agent.installationCapability, status: "available" };
+    if (agent.supported !== true || agent.certified !== true || typeof agent.binaryVersion !== "string" || agent.binaryVersion.length === 0) return { agentId, displayName: agent.displayName, binaryVersion: agent.binaryVersion, status: "blocked", reason: "installed binary is outside the certified adapter range" };
+    return { agentId, displayName: agent.displayName, binaryVersion: agent.binaryVersion, status: "available" };
   });
 };
 

@@ -718,6 +718,9 @@ export const createLocalAgentAccess = ({
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
+        binaryVersion: installation?.binaryVersion,
+        supported: installation?.supported,
+        certified: installation?.supported === true,
         // An existing attachment remains actionable while a new process probe
         // is in flight. Never turn a known connected agent into a false
         // "missing" state during daemon startup.

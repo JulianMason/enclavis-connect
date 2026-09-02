@@ -423,6 +423,10 @@ export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueS
 export interface AgentSummaryV1 {
   readonly agentId: string;
   readonly displayName: string;
+  /** Version and adapter certification observed by the daemon's public discovery owner. */
+  readonly binaryVersion?: string;
+  readonly supported?: boolean;
+  readonly certified?: boolean;
   /** Connect is still checking whether this agent is installed on this machine. */
   readonly detecting?: boolean;
   readonly installed: boolean;
