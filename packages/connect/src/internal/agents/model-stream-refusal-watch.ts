@@ -21,3 +21,49 @@ export const createModelStreamRefusalWatch = () => {
     refused: (): boolean => refused,
   };
 };
+
+/**
+ * Watches a native Responses stream until its protocol terminal event.
+ *
+ * This is deliberately separate from the broad refusal watcher: direct
+ * Responses succeeds only on response.completed. A socket ending, or an
+ * arbitrary terminal-looking payload, is not completion.
+ */
+export const createResponsesOutcomeWatch = () => {
+  let pending = "";
+  let outcome: "completed" | "refused" | undefined;
+
+  const inspect = (block: string): void => {
+    let declared: string | undefined;
+    const data: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) declared = line.slice(6).trim();
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    const names = data.flatMap((value) => {
+      try {
+        const parsed = JSON.parse(value) as { type?: unknown };
+        return typeof parsed.type === "string" ? [parsed.type] : [];
+      } catch { return [] as string[]; }
+    });
+    const name = names.find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error") ?? declared;
+    if (name === "response.completed") outcome = "completed";
+    else if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") outcome = "refused";
+  };
+
+  return {
+    read: (bytes: Buffer): void => {
+      if (outcome !== undefined) return;
+      pending = `${pending}${bytes.toString("utf8")}`.replace(/\r\n/g, "\n");
+      const frames = pending.split("\n\n");
+      pending = frames.pop() ?? "";
+      for (const frame of frames) {
+        inspect(frame);
+        if (outcome !== undefined) break;
+      }
+    },
+    done: (): boolean => outcome !== undefined,
+    succeeded: (): boolean => outcome === "completed",
+    refused: (): boolean => outcome === "refused",
+  };
+};

@@ -21,7 +21,7 @@ import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-reso
 import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
-import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
+import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
@@ -544,6 +544,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     const guard = createStreamGuard(secret);
     let fault: string | undefined;
     let streamed = false;
+    const responsesOutcome = relay !== undefined && call.path === "/responses" ? createResponsesOutcomeWatch() : undefined;
     let answer;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
@@ -613,6 +614,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // minutes later.
             if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
+            responsesOutcome?.read(bytes);
+            if (responsesOutcome?.refused() === true) { fault = "responses"; stop.abort(); return true; }
             return relay.chunk(bytes);
           },
           drain: relay.drain,
@@ -620,7 +623,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // so nothing is gained by waiting for a close that may never come.
           // Responses must still deliver its terminal event and [DONE] trailer
           // to the agent before the upstream read is closed.
-          done: () => relay.done?.() ?? (call.path === "/responses" ? false : guard.complete()),
+          done: () => responsesOutcome?.done() ?? relay.done?.() ?? guard.complete(),
         },
       } satisfies Omit<OutboundRequest, "complete">;
       const outbound: OutboundRequest = bufferedSse
@@ -631,6 +634,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant");
       if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
       if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe");
+      if (fault === "responses") throw new EndpointRefusal(502, "The model Responses stream reported a failure.", "upstream_rejected");
       throw error;
     } finally {
       clearInterval(watch);
@@ -642,6 +646,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // A stream that stops early and closes tidily reads as a whole answer, so
     // the end has to be said, not merely reached.
     if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
+    if (responsesOutcome !== undefined && !responsesOutcome.succeeded()) throw new EndpointRefusal(502, "The model Responses stream did not complete.", "upstream_incomplete");
     return answer;
   };
 
