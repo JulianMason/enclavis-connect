@@ -535,7 +535,7 @@ const restartDaemon = async (message) => {
   const agentPrepareRequests = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
     try {
-      if (typeof event.request?.url === "string" && typeof event.requestId === "string" && event.request.url.endsWith("/v1/ui/agents/prepare") && agentPrepareRequests.size < 128) agentPrepareRequests.set(event.requestId, {});
+      if (typeof event.request?.url === "string" && typeof event.requestId === "string" && event.request.url.endsWith("/v1/ui/action") && agentPrepareRequests.size < 128) agentPrepareRequests.set(event.requestId, {});
     } catch {}
   });
   observer.cdp.on("Network.responseReceived", (event) => {

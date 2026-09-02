@@ -13,6 +13,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
+import type { ProductState } from "./product-state.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
@@ -89,6 +90,7 @@ export interface ControlServerParts {
   /** Optional for narrow control-server fixtures; production always supplies it. */
   readonly toolkits?: Toolkits;
   readonly herdr?: HerdrHost;
+  readonly productState?: ProductState;
   /**
    * The agents this daemon knows how to attach.
    *
@@ -114,6 +116,7 @@ export const startControlServer = async ({
   packages,
   toolkits,
   herdr,
+  productState,
   agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
@@ -125,6 +128,7 @@ export const startControlServer = async ({
     packages,
     toolkits,
     herdr,
+    productState,
   });
   /**
    * Whether a pass may be issued for the agent this request names.
@@ -238,6 +242,8 @@ export const startControlServer = async ({
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
+      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window"), "invalid_control_envelope"); return; }
+      if (!["/v1/control/invocations/resume", "/v1/control/apps/open", "/v1/control/apps/read", "/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window"), "invalid_control_command");
       return;

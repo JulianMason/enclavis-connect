@@ -134,10 +134,10 @@ describe("the browser transport of the agent command boundary", () => {
   it("carries a command from the page and says where the owner answered", async () => {
     const { access, asked } = stub();
     const { browser, token } = await opened(access);
-    const prepared = await call(browser.origin, "/v1/ui/agents/prepare", token, { kind: "attach", agentId: "claude-code" }, 5_000);
+    const prepared = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "claude-code" } }, 5_000);
     expect(prepared.status).toBe(200);
     expect(JSON.parse(prepared.body)).toStrictEqual(plan);
-    const answered = await call(browser.origin, "/v1/ui/agents/apply", token, { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" }, 5_000);
+    const answered = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 5_000);
     expect(JSON.parse(answered.body)).toStrictEqual(applied);
     expect((asked[1]?.value as { readonly confirmation: OwnerConfirmationV1 }).confirmation.confirmationContext).toBe("desktop-browser");
   });
@@ -145,8 +145,8 @@ describe("the browser transport of the agent command boundary", () => {
   it("will not open the agent surface to a page without a session", async () => {
     const { access } = stub();
     const { browser } = await opened(access);
-    expect((await call(browser.origin, "/v1/ui/agents/prepare", undefined, { kind: "attach", agentId: "claude-code" }, 5_000)).status).toBe(401);
-    expect((await call(browser.origin, "/v1/ui/agents/apply", undefined, { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" }, 5_000)).status).toBe(401);
+    expect((await call(browser.origin, "/v1/ui/action", undefined, { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "claude-code" } }, 5_000)).status).toBe(401);
+    expect((await call(browser.origin, "/v1/ui/action", undefined, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 5_000)).status).toBe(401);
   });
 
   it("keeps the connection while attaching takes longer than an ordinary exchange", async () => {
@@ -155,7 +155,7 @@ describe("the browser transport of the agent command boundary", () => {
     // the daemon is still working and can never say what happened.
     const { access } = stub({ delayMs: 7_000 });
     const { browser, token } = await opened(access);
-    const answered = await call(browser.origin, "/v1/ui/agents/apply", token, { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" }, 30_000);
+    const answered = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } }, 30_000);
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.body)).toStrictEqual(applied);
   }, 40_000);
@@ -174,7 +174,7 @@ describe("the browser transport of the agent command boundary", () => {
     cleanup.push(() => browser.close());
     const ticket = browser.issueTicket();
     const token = JSON.parse((await call(browser.origin, "/v1/ui/session", ticket.ticket, {}, 5_000)).body).token as string;
-    const answered = await call(browser.origin, "/v1/ui/connections/prepare", token, { kind: "add_model", provider: "openai", endpoint: "https://127.0.0.1:1/v1", credential: { kind: "none" } }, 30_000);
+    const answered = await call(browser.origin, "/v1/ui/action", token, { schema: "connect.control.v1", actionId: "connections.add", operation: "prepare", input: { kind: "add_model", provider: "openai", endpoint: "https://127.0.0.1:1/v1", credential: { kind: "none" } } }, 30_000);
     expect(answered.status).toBe(200);
     expect(JSON.parse(answered.body).reason).toBe("unsupported_in_c0");
   }, 40_000);
@@ -213,13 +213,13 @@ describe("the owner socket transport of the agent command boundary", () => {
       apply: async () => { throw new Error("settings could not be read"); },
     } as unknown as AgentAccess;
     const socketPath = await socketed(broken);
-    const refused = await overSocket(socketPath, "/v1/control/agents/prepare", { kind: "remove", agentId: "codex" });
+    const refused = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "remove", agentId: "codex" } });
     expect(refused.status).toBe(400);
     expect(JSON.parse(refused.body).error).toBe("invalid_agent_command");
-    const broke = await overSocket(socketPath, "/v1/control/agents/prepare", { kind: "attach", agentId: "codex" });
+    const broke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "codex" } });
     expect(broke.status).toBe(500);
     expect(JSON.parse(broke.body).error).toBe("internal_error");
-    const applyBroke = await overSocket(socketPath, "/v1/control/agents/apply", { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" });
+    const applyBroke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId: "plan-1", planDigest: "a".repeat(64), decision: "approve" } });
     expect(applyBroke.status).toBe(500);
     expect(JSON.parse(applyBroke.body).error).toBe("internal_error");
   });

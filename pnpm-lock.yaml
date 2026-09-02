@@ -88,6 +88,8 @@ importers:
         specifier: 4.0.9
         version: 4.0.9
 
+  packages/connect-sdk: {}
+
 packages:
 
   '@babel/code-frame@7.29.7':

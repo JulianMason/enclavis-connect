@@ -61,8 +61,9 @@ const parseRule = (value: ToolkitControlValue | undefined): ToolkitRuleV1 | unde
  * The transport copies only the fields that belong to the command. The owner
  * remains the single authority for limits, identifiers, generations and state.
  */
-export const parseToolkitCommand = (value: ToolkitControlValue | undefined): ToolkitCommandV1 | undefined => {
-  const source = controlObject(value);
+export const parseToolkitCommand = (value: unknown): ToolkitCommandV1 | undefined => {
+  // SAFETY: the parser accepts only JSON control values; controlObject performs the plain-object boundary check.
+  const source = controlObject(value as ToolkitControlValue | undefined);
   if (source === undefined) return undefined;
   const toolkitId = controlText(source.toolkitId);
   if (source.kind === "delete") return toolkitId !== undefined && positiveInteger(source.generation)

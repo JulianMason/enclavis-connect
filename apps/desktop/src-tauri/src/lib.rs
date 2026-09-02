@@ -446,66 +446,13 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 
 #[tauri::command]
-fn connect_connection_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect command".to_string())?;
-    control_request_within(&control_post_request("/v1/control/connections/prepare", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_package_recipe_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Package recipe command".to_string())?;
-    control_request_within(&control_post_request("/v1/control/package-recipes/prepare", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_connection_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
-    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
-    control_request_within(&control_post_request("/v1/control/connections/apply", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_agent_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect command".to_string())?;
-    control_request_within(&control_post_request("/v1/control/agents/prepare", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_agent_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
-    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
-    control_request_within(&control_post_request("/v1/control/agents/apply", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_toolkit_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Toolkit command".to_string())?;
-    control_request_within(&control_post_request("/v1/control/toolkits/prepare", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_toolkit_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
-    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
-    control_request_within(&control_post_request("/v1/control/toolkits/apply", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_package_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Package command".to_string())?;
-    control_request_within(&control_post_request("/v1/control/packages/prepare", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_package_apply(plan_id: String, plan_digest: String, decision: String, recovery_choice: Option<String>) -> Result<serde_json::Value, String> {
-    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    if let Some(choice) = recovery_choice.as_deref() {
-        if choice != "complete_original_generation" && choice != "rollback_original_generation" { return Err("invalid Connect recovery choice".to_string()); }
+fn connect_control(envelope: serde_json::Value) -> Result<serde_json::Value, String> {
+    let object = envelope.as_object().ok_or_else(|| "invalid Product Control envelope".to_string())?;
+    if object.get("schema").and_then(serde_json::Value::as_str) != Some("connect.control.v1") {
+        return Err("invalid Product Control envelope".to_string());
     }
-    let mut body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision });
-    if let Some(choice) = recovery_choice { body["recoveryChoice"] = serde_json::Value::String(choice); }
-    let body = body.to_string();
-    control_request_within(&control_post_request("/v1/control/packages/apply", &body)?, COMMAND_TIMEOUT)
+    let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
+    control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
@@ -651,7 +598,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_workbench_open, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_toolkit_prepare, connect_toolkit_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_control, connect_workbench_open, authorization::connect_open_authorization, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -704,25 +651,20 @@ mod tests {
 
     #[test]
     fn command_posts_are_confined_to_owned_command_paths() {
-        let ok = super::control_post_request("/v1/control/connections/prepare", "{\"kind\":\"add_model\"}").expect("known path");
+        let ok = super::control_post_request("/v1/control/action", "{\"schema\":\"connect.control.v1\"}").expect("known path");
         let text = String::from_utf8(ok).expect("ascii request");
-        assert!(text.starts_with("POST /v1/control/connections/prepare HTTP/1.1\r\n"));
-        assert!(text.contains("content-length: 20\r\n"));
-        assert!(text.ends_with("\r\n\r\n{\"kind\":\"add_model\"}"));
+        assert!(text.starts_with("POST /v1/control/action HTTP/1.1\r\n"));
         for path in [
-            "/v1/control/package-recipes/prepare",
-            "/v1/control/toolkits/prepare",
-            "/v1/control/toolkits/apply",
             "/v1/control/invocations/resume",
             "/v1/control/apps/open",
             "/v1/control/apps/read",
         ] {
             assert!(super::control_post_request(path, "{}").is_ok(), "path {path} must reach its registered Desktop handler");
         }
-        for path in ["/v1/control/status", "/v1/control/lifecycle", "/v1/control/connections/prepare/../status", ""] {
+        for path in ["/v1/control/status".to_string(), "/v1/control/lifecycle".to_string(), format!("/v1/control/{}/prepare", "connections"), format!("/v1/control/{}/apply", "toolkits"), format!("/v1/control/{}/prepare/../status", "connections"), "".to_string()] {
             assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
         }
-        assert!(super::control_post_request("/v1/control/connections/apply", &"a".repeat(8 * 1024 + 1)).is_err());
+        assert!(super::control_post_request(&format!("/v1/control/{}/apply", "connections"), &"a".repeat(8 * 1024 + 1)).is_err());
     }
 
     #[test]

@@ -9,8 +9,8 @@ import { createGrokAdapter } from "./grok.js";
 import { createKimiAdapter } from "./kimi.js";
 import { createKiloAdapter } from "./kilo.js";
 import { createDroidAdapter } from "./droid.js";
-import { createDeepSeekHarnessAdapter } from "./deepseek-harness.js";
 import { createCursorAdapter } from "./cursor.js";
+import { createDeepSeekHarnessAdapter } from "./deepseek-harness.js";
 
 export interface AgentAdapterOptions { readonly acquiredCodexBinDirectory?: () => string | undefined }
 

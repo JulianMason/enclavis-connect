@@ -144,7 +144,7 @@ modelServer.on("request", (request) => {
 });
 const mcpServer = createServer((request, response) => { let body = ""; request.on("data", (chunk) => { body += chunk; }); request.on("end", () => { const value = body.length === 0 ? {} : JSON.parse(body); if (value.method) mcpCalls.push(value.method); response.setHeader("content-type", "application/json"); response.setHeader("mcp-session-id", "browser-proof-session"); if (value.id === undefined) { response.statusCode = 202; response.end(); return; } const result = value.method === "initialize" ? { protocolVersion: "2025-06-18", capabilities: {}, serverInfo: { name: "Browser MCP", version: "1" } } : value.method === "tools/list" ? { tools: [{ name: "ping", title: "Ping", description: "Browser proof", inputSchema: { type: "object", properties: {} }, annotations: { readOnlyHint: true } }] } : { content: [{ type: "text", text: "pong" }], isError: false }; response.end(JSON.stringify({ jsonrpc: "2.0", id: value.id, result })); }); });
  mcpServer.on("connection", (socket) => { mcpSockets.add(socket); socket.once("close", () => mcpSockets.delete(socket)); });
-const postModel = async (port) => { const plan = await requestUnix("/v1/control/connections/prepare", "POST", { kind: "add_model", provider: "opencode", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" }); return requestUnix("/v1/control/connections/apply", "POST", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" }); };
+const postModel = async (port) => { const plan = await requestUnix("/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "connections.add", operation: "prepare", input: { kind: "add_model", provider: "opencode", endpoint: `http://127.0.0.1:${port}/v1`, credential: { kind: "none" }, label: "Browser proof model" } }); return requestUnix("/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "connections.add", operation: "commit", input: { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" } }); };
 const proof = { schema: "C2BrowserPackageImplementationProofV1", status: "pass", c2_live_claim: false, journey: {} };
 const closeOwnedServer = async (server, sockets) => {
   for (const socket of sockets) socket.destroy();
@@ -267,7 +267,7 @@ try {
   const piToolCanary = await upgradeAgentTools("pi");
   const openCodeToolCanary = await upgradeAgentTools("opencode");
   writeFileSync(join(skill, "SKILL.md"), "---\nname: skill-enabled\ndescription: Browser Package Skill proof, revision two\n---\n# Browser package proof, revision two\n");
-  const packageUpdate = await requestUnix("/v1/control/packages/prepare", "POST", { kind: "update", packageId: "browser.external", revision: 1, source: { kind: "external_descriptor", descriptorPath: descriptor }, label: "Browser External Package v2", license: "MIT" });
+  const packageUpdate = await requestUnix("/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: { kind: "update", packageId: "browser.external", revision: 1, source: { kind: "external_descriptor", descriptorPath: descriptor }, label: "Browser External Package v2", license: "MIT" } });
   if (packageUpdate.status !== "ready") throw new Error("Package update did not produce a reviewed generation");
   const nativeParents = [...new Set(Object.values(nativeSkillRoots).map((path) => join(path, "..")))];
   const updatedProjection = () => Object.values(nativeSkillRoots).find((path) => existsSync(join(path, "SKILL.md")) && readFileSync(join(path, "SKILL.md"), "utf8").includes("revision two"));
@@ -281,7 +281,7 @@ try {
   const crashPoll = setInterval(crashDaemonAfterProjection, 25);
   const daemonExit = new Promise((resolve) => daemon.once("exit", resolve));
   let packageUpdateResult;
-  try { packageUpdateResult = await requestUnix("/v1/control/packages/apply", "POST", { planId: packageUpdate.planId, planDigest: packageUpdate.planDigest, decision: "approve" }); } catch { /* the owned daemon is intentionally killed after its atomic write */ }
+  try { packageUpdateResult = await requestUnix("/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: { planId: packageUpdate.planId, planDigest: packageUpdate.planDigest, decision: "approve" } }); } catch { /* the owned daemon is intentionally killed after its atomic write */ }
   await Promise.race([daemonExit, wait(5_000)]);
   clearInterval(crashPoll);
   for (const watcher of crashWatchers) watcher.close();

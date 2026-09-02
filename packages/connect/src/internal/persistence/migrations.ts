@@ -38,6 +38,14 @@ CREATE TABLE attachments_v43 (
   CHECK (lifecycle_state <> 'attached' OR (model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped')))
 ) STRICT`.trim();
 
+const productStateGenerationsTable = `CREATE TABLE product_state_generations (
+  authority_id TEXT NOT NULL CHECK (length(authority_id) BETWEEN 1 AND 128),
+  generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  state_json TEXT NOT NULL CHECK (length(state_json) BETWEEN 2 AND 262144),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (authority_id, generation)
+) STRICT`;
+
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
   {
@@ -388,6 +396,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE INDEX tool_canary_candidates_selection ON tool_canary_candidates (candidate_priority, connection_id, connection_generation, operation_key)",
     ],
   },
+  { version: 48, statements: [productStateGenerationsTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -979,6 +988,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 45, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 46, tables: currentTablesWithCanaryCandidates, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 47, tables: currentTablesWithCanaryCandidatesSourceBinding, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 48, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

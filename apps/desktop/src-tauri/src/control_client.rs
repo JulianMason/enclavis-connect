@@ -32,11 +32,7 @@ pub(crate) fn answer(response: &str) -> Result<serde_json::Value, String> {
 /// Builds an allowlisted command request without retaining a command body.
 pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
     if !matches!(path,
-        "/v1/control/connections/prepare" | "/v1/control/connections/apply" |
-        "/v1/control/package-recipes/prepare" |
-        "/v1/control/agents/prepare" | "/v1/control/agents/apply" |
-        "/v1/control/toolkits/prepare" | "/v1/control/toolkits/apply" |
-        "/v1/control/packages/prepare" | "/v1/control/packages/apply" |
+        "/v1/control/action" |
         "/v1/control/invocations/resume" |
         "/v1/control/apps/open" | "/v1/control/apps/read" |
         "/v1/control/workbench/folder" | "/v1/control/workbench/open",

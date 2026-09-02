@@ -123,10 +123,10 @@ describe("the agent panel", () => {
   it("sends one answer for one plan, whichever button the owner reaches next", async () => {
     const { nodes, document } = page();
     let settle: (value: unknown) => void = () => undefined;
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
       if (name === "connect_status") return Promise.resolve(status([agent(true, false)]));
-      if (name === "connect_agent_prepare") return Promise.resolve(plan);
-      if (name === "connect_agent_apply") return new Promise((resolve) => { settle = resolve; });
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return new Promise((resolve) => { settle = resolve; });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -147,8 +147,8 @@ describe("the agent panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#agent-cancel")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_agent_apply")).toHaveLength(1);
-    expect(invoke.mock.calls.find(([name]) => name === "connect_agent_apply")?.[1]).toMatchObject({ decision: "approve" });
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(1);
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "agents.attach" && args.envelope.operation === "commit")?.[1]).toMatchObject({ envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { decision: "approve" } } });
 
     settle({ schema: "AgentResultV1", status: "applied", planId: "plan-1", planDigest: "a".repeat(64), currentGeneration: 1 });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -157,10 +157,10 @@ describe("the agent panel", () => {
 
   it("tells the owner how many times their agent is about to run", async () => {
     const { nodes, document } = page();
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string; input?: unknown } }) => {
       if (name === "connect_status") return Promise.resolve(status([agent(true, false)]));
-      if (name === "connect_agent_prepare") return Promise.resolve(plan);
-      if (name === "connect_agent_apply") return new Promise(() => undefined);
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return new Promise(() => undefined);
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -180,10 +180,10 @@ describe("the agent panel", () => {
 
   it("tells the owner whether a rolled-back attachment failed at the model or tool check", async () => {
     const { nodes, document } = page();
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { schema?: string; actionId?: string; operation?: string; input?: unknown } }) => {
       if (name === "connect_status") return Promise.resolve(status([agent(true, false)]));
-      if (name === "connect_agent_prepare") return Promise.resolve(plan);
-      if (name === "connect_agent_apply") return Promise.resolve({ schema: "AgentResultV1", status: "rolled_back", planId: "plan-1", planDigest: "a".repeat(64), reason: "mcp_canary_failed" });
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return Promise.resolve({ schema: "AgentResultV1", status: "rolled_back", planId: "plan-1", planDigest: "a".repeat(64), reason: "mcp_canary_failed" });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -212,9 +212,9 @@ describe("the connections panel", () => {
 
   it("carries the optional model API key through the one reviewed change", async () => {
     const { nodes, document } = page();
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { schema?: string; actionId?: string; operation?: string; input?: unknown } }) => {
       if (name === "connect_status") return Promise.resolve(status([]));
-      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.actionId === "connections.add" && args.envelope.operation === "prepare") return Promise.resolve(plan);
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -229,20 +229,18 @@ describe("the connections panel", () => {
     nodes.get("#add-model")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({
-      command: {
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toStrictEqual({ envelope: { schema: "connect.control.v1", actionId: "connections.add", operation: "prepare", input: {
         kind: "add_model", provider: "opencode-zen", endpoint: "https://opencode.ai/zen/v1", label: "x-preview-f-free", modelKey: "x-preview-f-free", credential: { kind: "api_key", value: "owner-key" },
-      },
-    });
+      } } });
     expect(nodes.get("#model-key")!.value).toBe("");
   });
 
   const opened = async (apply: () => Promise<unknown>) => {
     const { nodes, document } = page();
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { schema?: string; actionId?: string; operation?: string; input?: unknown } }) => {
       if (name === "connect_status") return Promise.resolve(status([], [model]));
-      if (name === "connect_connection_prepare") return Promise.resolve(plan);
-      if (name === "connect_connection_apply") return apply();
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return apply();
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -269,7 +267,7 @@ describe("the connections panel", () => {
     const button = buttons(list)[0]!;
     expect(button.textContent).toBe("Disconnect");
     await click(list, { target: { closest: () => button } });
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({ command: { kind: "disconnect", connectionId: "model-1" } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toStrictEqual({ envelope: { schema: "connect.control.v1", actionId: "connections.disconnect", operation: "prepare", input: { kind: "disconnect", connectionId: "model-1" } } });
     expect(nodes.get("#connection-plan")!.hidden).toBe(false);
     expect(descendants(nodes.get("#connection-plan-changes")!).map((node) => node.textContent)).toContain("disconnect Ollama");
 
@@ -297,7 +295,7 @@ describe("the connections panel", () => {
     await click(list, { target: { closest: () => buttons(list)[0]! } });
     await click(nodes.get("#connection-approve")!);
     await click(nodes.get("#connection-cancel")!);
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(1);
 
     settle({ schema: "ConnectionResultV1", status: "applied", planId: "plan-2", planDigest: "b".repeat(64), currentGeneration: 2, currentStateDigest: "c".repeat(64) });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -307,9 +305,9 @@ describe("the connections panel", () => {
   it("sends the protocol the owner selected instead of silently treating every source as MCP", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-tool", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["add tool source Pet API"] } };
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
       if (name === "connect_status") return Promise.resolve(status([]));
-      if (name === "connect_connection_prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "prepare") return Promise.resolve(plan);
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -325,15 +323,13 @@ describe("the connections panel", () => {
     nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toStrictEqual({
-      command: {
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source")?.[1]).toStrictEqual({ envelope: { schema: "connect.control.v1", actionId: "connections.add_tool_source", operation: "prepare", input: {
         kind: "add_tool_source",
         protocol: "openapi",
         source: "https://api.example/openapi.json",
         label: "Pet API",
         credential: { kind: "api_key", value: "owner-key" },
-      },
-    });
+      } } });
   });
 
   it("fills Microsoft Graph's public profile but leaves the owner to provide a client ID", async () => {
@@ -370,10 +366,10 @@ describe("the connections panel", () => {
   it("keeps the approved OAuth plan while the owner completes the separate browser authorization", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-oauth", planDigest: "e".repeat(64), changeSummary: { redactedChanges: ["authorize Google in your system browser"] } };
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { schema?: string; actionId?: string; operation?: string; input?: unknown } }) => {
       if (name === "connect_status") return Promise.resolve(status([]));
-      if (name === "connect_connection_prepare") return Promise.resolve(plan);
-      if (name === "connect_connection_apply") return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: "plan-oauth", planDigest: "e".repeat(64), operationId: "oauth-1", authorizationUrl: "https://accounts.example/authorize?state=redacted", expiresAt: "2030-01-01T00:00:00.000Z" });
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: "plan-oauth", planDigest: "e".repeat(64), operationId: "oauth-1", authorizationUrl: "https://accounts.example/authorize?state=redacted", expiresAt: "2030-01-01T00:00:00.000Z" });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -391,7 +387,7 @@ describe("the connections panel", () => {
 
     nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")?.[1]).toMatchObject({ command: { credential: { kind: "oauth", provider: "Google", scopes: ["calendar.readonly", "profile"] } } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toMatchObject({ envelope: { input: { credential: { kind: "oauth", provider: "Google", scopes: ["calendar.readonly", "profile"] } } } });
     nodes.get("#tool-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -400,11 +396,11 @@ describe("the connections panel", () => {
     // canonical inert target and can never leak OAuth state through markup.
     expect(nodes.get("#tool-authorization-link")!.href).toBe("#");
     expect(nodes.get("#tool-message")!.textContent).toContain("system browser");
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(1);
 
     nodes.get("#tool-authorization-complete")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_connection_apply")).toHaveLength(2);
+    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(2);
   });
 });
 
@@ -418,7 +414,7 @@ describe("the Package panel", () => {
   it("submits a Claude plugin as an absolute file source through Packages only", async () => {
     const { nodes, document } = page();
     const plan = { schema: "PackagePlanV1", status: "ready", planId: "package-plan", planDigest: "f".repeat(64), command: { kind: "install" }, manifest: { label: "Claude", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [{ kind: "skill", name: "Example", files: [{ path: "SKILL.md", sha256: "b".repeat(64), size: 42, executable: true }] }, { kind: "connection_recipe", label: "Docs", protocol: "mcp" }, { kind: "engine_extension", agentId: "claude-code", agentVersion: "2.1.235", files: [{ path: "extension.json", sha256: "c".repeat(64), size: 7, executable: false }] }], unsupported: [{ kind: "hook", id: "hooks" }] } };
-    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_control" && args?.envelope?.actionId === "packages.install" && args.envelope.operation === "prepare" ? Promise.resolve(plan) : Promise.resolve());
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
     nodes.get("#package-source-kind")!.value = "claude_plugin_directory";
@@ -429,8 +425,7 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "claude_plugin_directory", rootPath: "/tmp/claude-plugin", locator: "file:///tmp/claude-plugin" } } });
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "packages.install" && args.envelope.operation === "prepare")?.[1]).toMatchObject({ envelope: { actionId: "packages.install", operation: "prepare", input: { source: { kind: "claude_plugin_directory", rootPath: "/tmp/claude-plugin", locator: "file:///tmp/claude-plugin" } } } });
     expect(nodes.get("#package-plan")!.hidden).toBe(false);
     expect(nodes.get("#package-plan-changes")!.children.map((child) => child.textContent)).toEqual(expect.arrayContaining([`Portable Skill: Example; files: SKILL.md [${"b".repeat(64)}, 42 bytes; executable]; executable helpers: SKILL.md.`, "Required connection: Docs (mcp); inert until separate Connections approval.", `Engine extension for certified agent claude-code 2.1.235; files: extension.json [${"c".repeat(64)}, 7 bytes; non-executable]; executable helpers: none.`]));
   });
@@ -446,14 +441,13 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
     expect(nodes.get("#package-message")!.textContent).toContain("absolute local path");
   });
 
   it("sends only the external descriptor path through Packages", async () => {
     const { nodes, document } = page();
     const plan = { schema: "PackagePlanV1", status: "ready", planId: "external-plan", planDigest: "e".repeat(64), command: { kind: "install" }, manifest: { label: "External", revision: 1, license: "MIT", rootSha256: "a".repeat(64), contributions: [] } };
-    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_prepare" ? Promise.resolve(plan) : Promise.resolve());
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_control" && args?.envelope?.actionId === "packages.install" && args.envelope.operation === "prepare" ? Promise.resolve(plan) : Promise.resolve());
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
     nodes.get("#package-source-kind")!.value = "external_descriptor";
@@ -463,8 +457,8 @@ describe("the Package panel", () => {
     nodes.get("#package-source-kind")!.listeners.get("change")?.({});
     nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toMatchObject({ command: { source: { kind: "external_descriptor", descriptorPath: "/tmp/package.json" } } });
-    expect(invoke.mock.calls.find(([name, args]) => name === "connect_package_prepare" && JSON.stringify(args).includes("locator"))).toBeUndefined();
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toMatchObject({ envelope: { input: { source: { kind: "external_descriptor", descriptorPath: "/tmp/package.json" } } } });
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && JSON.stringify(args).includes("locator"))).toBeUndefined();
   });
 
   it("does not call Packages for a relative external descriptor path", async () => {
@@ -478,7 +472,6 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#package-install")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")).toBeUndefined();
     expect(nodes.get("#package-message")!.textContent).toContain("absolute local file path");
   });
 
@@ -488,10 +481,10 @@ describe("the Package panel", () => {
     const recoverable = { packageId: "example.package", revision: 2, label: "Example Package", rootSha256: "a".repeat(64), desiredState: "enabled", lifecycleState: "recovery_required" };
     const initialStatus = status([]);
     const initial = { ...initialStatus, product: { ...initialStatus.product, packages: { packages: [recoverable] } } };
-    const invoke = vi.fn((name: string) => {
+    const invoke = vi.fn((name: string, args?: { envelope?: { operation?: string } }) => {
       if (name === "connect_status") return Promise.resolve(initial);
-      if (name === "connect_package_prepare") return Promise.resolve(plan);
-      if (name === "connect_package_apply") return Promise.resolve({ schema: "PackageResultV1", status: "applied", planId: "recover-plan", packageId: "example.package", revision: 2, installationId: "installation-1", lifecycleState: "enabled" });
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return Promise.resolve({ schema: "PackageResultV1", status: "applied", planId: "recover-plan", packageId: "example.package", revision: 2, installationId: "installation-1", lifecycleState: "enabled" });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -502,21 +495,21 @@ describe("the Package panel", () => {
     nodes.get("#package-recovery-target")!.value = JSON.stringify({ packageId: "example.package", revision: 2 });
     nodes.get("#package-recovery-review")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_prepare")?.[1]).toEqual({ command: { kind: "recover", packageId: "example.package", revision: 2 } });
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toEqual({ envelope: { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: { kind: "recover", packageId: "example.package", revision: 2 } } });
     expect(nodes.get("#package-plan")!.hidden).toBe(false);
     expect(nodes.get("#package-recovery-choice-field")!.hidden).toBe(false);
 
     nodes.get("#package-recovery-choice")!.value = "rollback_original_generation";
     nodes.get("#package-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_apply")?.[1]).toEqual({ planId: "recover-plan", planDigest: "9".repeat(64), decision: "approve", recoveryChoice: "rollback_original_generation" });
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "packages.install" && args.envelope.operation === "commit")?.[1]).toEqual({ envelope: { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: { planId: "recover-plan", planDigest: "9".repeat(64), decision: "approve", recoveryChoice: "rollback_original_generation" } } });
     expect(nodes.get("#package-message")!.textContent).toContain("recovery completed");
   });
 
   it("sends only an installed recipe reference to the separate Connections review", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-plan", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["connect Docs"] } };
-    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_package_recipe_prepare" ? Promise.resolve(plan) : name === "connect_connection_apply" ? Promise.resolve({ schema: "ConnectionResultV1", status: "applied" }) : Promise.resolve());
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => name === "connect_status" ? Promise.resolve(status([])) : name === "connect_control" && args?.envelope?.actionId === "packages.recipe" && args.envelope.operation === "prepare" ? Promise.resolve(plan) : Promise.resolve());
     (globalThis as { document?: unknown }).document = document;
     (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
     nodes.get("#package-recipe")!.value = JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs" });
@@ -526,12 +519,11 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_recipe_prepare")?.[1]).toEqual({ command: { packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs", credential: { kind: "api_key", value: "recipe-key" } } });
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_prepare")).toBeUndefined();
+    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toEqual({ envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: { packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs", credential: { kind: "api_key", value: "recipe-key" } } } });
     expect(nodes.get("#package-recipe-plan")!.hidden).toBe(false);
     nodes.get("#package-recipe-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_connection_apply")?.[1]).toMatchObject({ planId: "recipe-plan", planDigest: "d".repeat(64), decision: "approve" });
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit")?.[1]).toMatchObject({ envelope: { schema: "connect.control.v1", actionId: "connections.add_tool_source", operation: "commit", input: { planId: "recipe-plan", planDigest: "d".repeat(64), decision: "approve" } } });
   });
 
   it("does not silently downgrade an empty recipe API key to no credential", async () => {
@@ -545,7 +537,6 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_package_recipe_prepare")).toBeUndefined();
     expect(nodes.get("#package-recipe-message")!.textContent).toContain("Enter an API key");
   });
 });

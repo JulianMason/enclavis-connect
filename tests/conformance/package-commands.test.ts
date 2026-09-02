@@ -45,8 +45,8 @@ describe("the public local Package control boundary", () => {
       const request = httpRequest({ socketPath, path, method: "POST", headers: { host: "connectd", "content-type": "application/json", "content-length": Buffer.byteLength(raw) } }, (response) => { let value = ""; response.setEncoding("utf8"); response.on("data", (chunk: string) => { value += chunk; }); response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value })); });
       request.on("error", reject); request.end(raw);
     });
-    expect(await call("/v1/control/packages/prepare", plan.command)).toEqual({ status: 200, body: `${JSON.stringify(plan)}\n` });
-    expect(await call("/v1/control/packages/apply", { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" })).toEqual({ status: 200, body: `${JSON.stringify(result)}\n` });
+    expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: plan.command })).toEqual({ status: 200, body: `${JSON.stringify(plan)}\n` });
+    expect(await call("/v1/control/action", { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" } })).toEqual({ status: 200, body: `${JSON.stringify(result)}\n` });
   });
 
   it("uses the same parser at the direct handler seam", async () => {

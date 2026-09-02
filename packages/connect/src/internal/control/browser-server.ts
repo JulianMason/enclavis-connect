@@ -16,6 +16,7 @@ import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
+import type { ProductState } from "./product-state.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -102,7 +103,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
@@ -120,6 +121,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     packages,
     toolkits,
     herdr,
+    productState,
   });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
@@ -167,6 +169,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
       }
       if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
+        if (path === "/v1/ui/action") { const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser")); if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; } }
+        if (!["/v1/ui/invocations/resume", "/v1/ui/apps/open", "/v1/ui/apps/read"].includes(path)) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
         const outcome = await answering(request, () => commands.execute(path.slice("/v1/ui".length), raw, "desktop-browser"));
         if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
       }

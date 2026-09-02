@@ -73,12 +73,14 @@ const browserHost = async () => {
     return answered(result);
   };
   const post = (path, value) => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
+  const control = (actionId, operation, input) => post("/v1/ui/action", { schema: "connect.control.v1", actionId, operation, input });
   return {
     status: () => call("/v1/ui/status", { method: "POST" }),
     lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
-    prepareConnection: (command) => post("/v1/ui/connections/prepare", command),
-    preparePackageRecipe: (command) => post("/v1/ui/package-recipes/prepare", command),
-    applyConnection: (planId, planDigest, decision) => post("/v1/ui/connections/apply", { planId, planDigest, decision }),
+    prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
+    prepareSelectModel: (command) => control("connections.select_model", "prepare", command),
+    preparePackageRecipe: (command) => control("packages.recipe", "prepare", command),
+    applyConnection: (planId, planDigest, decision, actionId = "connections.add") => control(actionId, "commit", { planId, planDigest, decision }),
     resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
     openMcpApp: (artifactId) => post("/v1/ui/apps/open", { artifactId }),
       readMcpAppArtifact: (bridgeToken, artifactId) => post("/v1/ui/apps/read", { bridgeToken, artifactId }),
@@ -87,40 +89,42 @@ const browserHost = async () => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
     },
-    prepareAgent: (command) => post("/v1/ui/agents/prepare", command),
-    applyAgent: (planId, planDigest, decision) => post("/v1/ui/agents/apply", { planId, planDigest, decision }),
-    prepareToolkit: (command) => post("/v1/ui/toolkits/prepare", command),
-    applyToolkit: (planId, planDigest, decision) => post("/v1/ui/toolkits/apply", { planId, planDigest, decision }),
-    preparePackage: (command) => post("/v1/ui/packages/prepare", command),
+    prepareAgent: (command) => control("agents.attach", "prepare", command),
+    applyAgent: (planId, planDigest, decision) => control("agents.attach", "commit", { planId, planDigest, decision }),
+    prepareToolkit: (command) => control("toolkits.configure", "prepare", command),
+    applyToolkit: (planId, planDigest, decision) => control("toolkits.configure", "commit", { planId, planDigest, decision }),
+    preparePackage: (command) => control("packages.install", "prepare", command),
     applyPackage: (planId, planDigest, decision, recoveryChoice) => {
       const confirmation = { planId, planDigest, decision };
       if (recoveryChoice !== undefined) confirmation.recoveryChoice = recoveryChoice;
-      return post("/v1/ui/packages/apply", confirmation);
+      return control("packages.install", "commit", confirmation);
     },
   };
 };
 
 const host = invoke
   ? {
+      control: (actionId, operation, input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation, input } }),
       status: () => invoke("connect_status"),
       lifecycle: (action) => invoke("connect_lifecycle", { action }),
-      prepareConnection: (command) => invoke("connect_connection_prepare", { command }),
-      preparePackageRecipe: (command) => invoke("connect_package_recipe_prepare", { command }),
-      applyConnection: (planId, planDigest, decision) => invoke("connect_connection_apply", { planId, planDigest, decision }),
+      prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
+      prepareSelectModel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "connections.select_model", operation: "prepare", input: command } }),
+      preparePackageRecipe: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: command } }),
+      applyConnection: (planId, planDigest, decision, actionId = "connections.add") => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation: "commit", input: { planId, planDigest, decision } } }),
       resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
       openMcpApp: (artifactId) => invoke("connect_mcp_app_open", { artifactId }),
       readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_mcp_app_read", { bridgeToken, artifactId }),
       openWorkbench: (command) => invoke("connect_workbench_open", { command }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
-      prepareAgent: (command) => invoke("connect_agent_prepare", { command }),
-      applyAgent: (planId, planDigest, decision) => invoke("connect_agent_apply", { planId, planDigest, decision }),
-      prepareToolkit: (command) => invoke("connect_toolkit_prepare", { command }),
-      applyToolkit: (planId, planDigest, decision) => invoke("connect_toolkit_apply", { planId, planDigest, decision }),
-      preparePackage: (command) => invoke("connect_package_prepare", { command }),
+      prepareAgent: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: command } }),
+      applyAgent: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId, planDigest, decision } } }),
+      prepareToolkit: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "prepare", input: command } }),
+      applyToolkit: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "commit", input: { planId, planDigest, decision } } }),
+      preparePackage: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: command } }),
       applyPackage: (planId, planDigest, decision, recoveryChoice) => {
         const confirmation = { planId, planDigest, decision };
         if (recoveryChoice !== undefined) confirmation.recoveryChoice = recoveryChoice;
-        return invoke("connect_package_apply", confirmation);
+        return invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.install", operation: "commit", input: confirmation } });
       },
     }
   : await browserHost();
@@ -344,9 +348,9 @@ const packageRecipePanel = () => {
     if (!pending) return;
     const current = pending;
     pending = undefined;
-    void host.applyConnection(current.planId, current.planDigest, "approve").then((result) => { clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Connections refused that change."; }).catch((error) => { message.textContent = `Connections could not settle that recipe: ${failureText(error)}`; });
+    void host.applyConnection(current.planId, current.planDigest, "approve", "connections.add_tool_source").then((result) => { clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Connections refused that change."; }).catch((error) => { message.textContent = `Connections could not settle that recipe: ${failureText(error)}`; });
   });
-  cancel.addEventListener("click", () => { if (pending) void host.applyConnection(pending.planId, pending.planDigest, "deny"); clear(); message.textContent = "Nothing was changed."; });
+  cancel.addEventListener("click", () => { if (pending) void host.applyConnection(pending.planId, pending.planDigest, "deny", "connections.add_tool_source"); clear(); message.textContent = "Nothing was changed."; });
 };
 
 packageRecipePanel();
@@ -729,14 +733,14 @@ const connectionPanel = () => {
   // sent.
   const decide = async (decision) => {
     if (!pending || working !== undefined) return;
-    const { planId, planDigest, connectionId, name } = pending;
+    const { planId, planDigest, connectionId, name, actionId } = pending;
     approve.disabled = true;
     cancel.disabled = true;
     working = { connectionId, label: decision === "approve" ? "Disconnecting…" : "Cancelling…" };
     reflect();
     message.textContent = decision === "approve" ? `Ending ${name}…` : "Cancelling…";
     try {
-      const result = await host.applyConnection(planId, planDigest, decision);
+      const result = await host.applyConnection(planId, planDigest, decision, actionId);
       clearPlan();
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
@@ -765,7 +769,7 @@ const connectionPanel = () => {
       const picker = modelButton.parentElement?.querySelector("select[data-model-connection-id]");
       const modelKey = picker?.value;
       const connectionId = modelButton.dataset.connectionId;
-      if (connectionId && modelKey) void host.prepareConnection({ kind: "select_model", connectionId, modelKey }).then((plan) => plan.status === "ready" ? host.applyConnection(plan.planId, plan.planDigest, "approve") : plan).then(() => refreshController.reconcile()).catch(() => refreshController.reconcile());
+      if (connectionId && modelKey) void host.prepareSelectModel({ kind: "select_model", connectionId, modelKey }).then((plan) => plan.status === "ready" ? host.applyConnection(plan.planId, plan.planDigest, "approve", "connections.select_model") : plan).then(() => refreshController.reconcile()).catch(() => refreshController.reconcile());
       return;
     }
     const button = event.target.closest("button[data-connection-id]");
@@ -780,7 +784,7 @@ const connectionPanel = () => {
         const plan = await host.prepareConnection({ kind: "disconnect", connectionId });
         if (plan.status !== "ready") { message.textContent = disconnectRejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
-        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name };
+        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name, actionId: "connections.disconnect" };
         changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
           const item = document.createElement("li");
           item.textContent = text;

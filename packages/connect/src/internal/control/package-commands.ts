@@ -21,7 +21,9 @@ const parsed = (raw: string): PackageWireObject | undefined => {
   } catch { return undefined; }
 };
 
-export const parsePackageCommand = (value: PackageWireObject | undefined): PackageCommandV1 | undefined => {
+export const parsePackageCommand = (input: unknown): PackageCommandV1 | undefined => {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const value = input as PackageWireObject;
   if (value === undefined || !text(value.kind) || value.manifest !== undefined || value.unsupported !== undefined) return undefined;
   if (value.kind === "install") {
     if (value.source === undefined || !text(value.label) || !text(value.license) || (value.desiredState !== "enabled" && value.desiredState !== "disabled")) return undefined;

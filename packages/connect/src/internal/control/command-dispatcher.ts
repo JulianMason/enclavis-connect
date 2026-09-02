@@ -12,6 +12,8 @@ import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
 import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import { isWireText, parseWireObject } from "../agents/wire-value.js";
+import type { ProductState } from "./product-state.js";
+import { dispatchProductControl } from "./product-control.js";
 
 const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
   let input: unknown;
@@ -39,6 +41,7 @@ type DispatcherParts = {
   readonly packages?: Packages;
   readonly toolkits?: Toolkits;
   readonly herdr?: HerdrHost;
+  readonly productState?: ProductState;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -48,8 +51,9 @@ const unavailable = (error: string): CommandResponse => ({ status: 503, body: JS
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr }: DispatcherParts) => {
-  const execute = async (path: string, raw: string, source: CommandSource): Promise<CommandResponse | undefined> => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState }: DispatcherParts) => {
+  const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
+    if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply"].includes(path)) return undefined;
     if ((path === "/workbench/open" || path === "/workbench/folder") && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
@@ -67,5 +71,13 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
     return undefined;
   };
-  return { execute };
+  const executeEnvelope = async (raw: string, source: CommandSource): Promise<CommandResponse> => {
+    let input: unknown;
+    try { input = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }; }
+    const wire = parseWireObject(input);
+    return wire === undefined
+      ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined);
+  };
+  return { execute, executeEnvelope };
 };

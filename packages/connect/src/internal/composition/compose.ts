@@ -43,6 +43,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { findPackageInstallationTrust, findPackageRevision, listPackageInstallations, listPackageRevisionFiles } from "../persistence/package-store.js";
 import { markExecutableIntegrationsUnavailable } from "../persistence/tool-connection-store.js";
 import { installedAcquisitionBinaryDirectory } from "../../agent-access/acquisition-installer.js";
+import { createProductState, type ProductState } from "../control/product-state.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -57,6 +58,7 @@ export interface ProductionHost {
   readonly browser: BrowserServer;
   readonly agent: ModelEndpoint;
   readonly grants: GrantRegister;
+  readonly productState: ProductState;
   readonly oauthCallback: OAuthCallbackServer;
   readonly lock: OwnerLock;
   close(): Promise<void>;
@@ -172,6 +174,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const acquisitionRoot = join(dataDirectory(), "agents");
     const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex") });
     const toolkits: Toolkits = createLocalToolkits({ database: database.database });
+    const productState = createProductState(database.database);
     const agentAccess = createLocalAgentAccess({
       database: database.database,
       adapters,
@@ -199,9 +202,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, agent: startedAgent, grants, catalogue, packages, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, agent: startedAgent, grants, catalogue, packages, herdr, productState, agentIds: adapters.map((adapter) => adapter.agentId) });
     control = startedControl;
 
     return {
@@ -217,6 +220,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       browser: startedBrowser,
       agent: startedAgent,
       grants,
+      productState,
       oauthCallback,
       lock,
       close: async () => {
