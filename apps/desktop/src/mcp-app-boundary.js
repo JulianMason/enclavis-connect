@@ -1,6 +1,6 @@
 const valueTag = (value) => Object.prototype.toString.call(value);
 const isText = (value) => valueTag(value) === "[object String]";
-const isJsonRecord = (value) => value !== null && !Array.isArray(value) && valueTag(value) === "[object Object]";
+export const isJsonRecord = (value) => value !== null && !Array.isArray(value) && valueTag(value) === "[object Object]";
 const isArtifactId = (value) => isText(value) && /^[0-9a-f-]{36}$/.test(value);
 const isDigest = (value) => isText(value) && /^[0-9a-f]{64}$/.test(value);
 const isArtifactIdList = (value) => Array.isArray(value) && value.every(isArtifactId);

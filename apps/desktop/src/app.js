@@ -6,7 +6,7 @@ import { executorPresetDirectory } from "./preset-directory.js";
 import { render } from "./render.js";
 import { createPackagePanel } from "./package-panel.js";
 import { createToolkitPanel } from "./toolkit-panel.js";
-import { mcpAppReadRequest, validMcpApp, validMcpAppArtifact } from "./mcp-app-boundary.js";
+import { isJsonRecord, mcpAppReadRequest, validMcpApp, validMcpAppArtifact } from "./mcp-app-boundary.js";
 const invoke = window.__TAURI__?.core?.invoke;
 
 // A call to the daemon is bounded in both directions. The window must not hang
