@@ -423,7 +423,7 @@ let observer;
 try {
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
-  observer = await launchChromeObserver();
+  observer = await launchChromeObserver({ headless: !externalOAuth });
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   if (exerciseModelAgents) {
