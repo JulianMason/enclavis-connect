@@ -21,9 +21,10 @@ const requireFile = (path, label) => { if (!existsSync(path)) fail(`${label} is 
 const modelEndpoint = process.env.C1_LIVE_MODEL_ENDPOINT;
 const modelKeyPath = process.env.C1_LIVE_MODEL_KEY_FILE;
 const modelProvider = process.env.C1_LIVE_MODEL_PROVIDER;
-const modelName = process.env.C1_LIVE_MODEL_NAME;
+const configuredModelName = process.env.C1_LIVE_MODEL_NAME;
 const modelAuth = process.env.C1_LIVE_MODEL_AUTH ?? "api_key";
 const modelOAuthProfile = process.env.C1_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription";
+let modelProviderForAssertion = modelProvider;
 const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
 const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
 const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
@@ -77,6 +78,7 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   toolPlan: document.querySelector("#tool-plan")?.hidden === false,
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`));
+const modelSourcePresent = (page) => modelProviderForAssertion !== undefined && page.sources.some((row) => row.includes(`Model · ${modelProviderForAssertion}`));
 const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
   agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", actions: [...row.querySelectorAll("button")].map((button) => button.dataset.agentAction ?? "") })),
   plan: document.querySelector("#agent-plan")?.hidden === false,
@@ -195,8 +197,9 @@ const install = async () => {
 };
 
 const modelConnection = async () => {
-  if (!modelEndpoint || !modelProvider || !modelName) fail("requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME; C1_LIVE_MODEL_KEY_FILE is optional for a keyless local model");
   if (modelAuth !== "api_key" && modelAuth !== "oauth") fail("C1_LIVE_MODEL_AUTH must be api_key or oauth");
+  if (modelAuth === "api_key" && (!modelEndpoint || !modelProvider || !configuredModelName)) fail("API-key mode requires C1_LIVE_MODEL_ENDPOINT, C1_LIVE_MODEL_PROVIDER and C1_LIVE_MODEL_NAME");
+  if (modelAuth === "oauth" && configuredModelName !== undefined) fail("subscription mode must leave C1_LIVE_MODEL_NAME unset so Connect discovers models after authorization");
   if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) fail("C1 model credential file is unavailable");
   if (modelAuth === "oauth" && modelKeyPath !== undefined) fail("C1 subscription mode cannot use an API-key credential file");
   const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
@@ -204,12 +207,17 @@ const modelConnection = async () => {
   return useDesktop(async (observer) => {
     await until("Desktop model provider form", () => modelFormReady(observer));
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
-    if (!before.sources.some((row) => row.includes(modelName))) {
-      await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName);
+    if (!modelSourcePresent(before)) {
+      if (modelAuth === "oauth") {
+        await observer.cdp.evaluate(`(() => { const profile = ${JSON.stringify(modelOAuthProfile)}; const label = profile === "claude_subscription" ? "Claude" : "ChatGPT / Codex"; [...document.querySelectorAll("#model-provider-options button")].find((button) => button.textContent?.includes(label))?.click(); })()`);
+        modelProviderForAssertion = await observer.cdp.evaluate('document.getElementById("model-provider")?.value?.trim() || undefined');
+      } else {
+        await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", configuredModelName);
+      }
       if (modelAuth === "api_key" && key !== undefined) await typeIn(observer, "model-key", key);
       if (modelAuth === "oauth") {
-        await observer.cdp.evaluate(`(() => { const profile = ${JSON.stringify(modelOAuthProfile)}; const label = profile === "claude_subscription" ? "Claude" : "ChatGPT / Codex"; const card = [...document.querySelectorAll("#model-provider-options button")].find((button) => button.textContent?.includes(label)); card?.click(); const kind = document.querySelector("#model-credential-kind"); if (kind) { kind.value = "oauth"; kind.dispatchEvent(new Event("change", { bubbles: true })); } })()`);
-        await typeIn(observer, "model-name", modelName);
+        const kind = await observer.cdp.evaluate('document.getElementById("model-credential-kind")?.value');
+        if (kind !== "oauth") fail("selected subscription provider did not select OAuth authorization");
       }
       await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
@@ -219,19 +227,22 @@ const modelConnection = async () => {
         await observer.cdp.evaluate('document.getElementById("model-authorization-link")?.click()');
         await until("Desktop subscription authorization", async () => {
           const page = await connectionPage(observer);
-          if (page.sources.some((row) => row.includes(modelName))) return page;
+          if (modelSourcePresent(page)) return page;
           if (!page.modelAuthorization) return undefined;
           await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
           return undefined;
         }, 10 * 60_000, 2_000);
       } else await until("Desktop model connection", () => connectionPage(observer).then((page) => {
-          if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !page.sources.some((row) => row.includes(modelName))) fail(`Desktop model connection failed: ${page.modelMessage}`);
-          return page.sources.some((row) => row.includes(modelName)) && !page.modelMessage.startsWith("Saving") ? page : undefined;
+          if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !modelSourcePresent(page)) fail(`Desktop model connection failed: ${page.modelMessage}`);
+          return modelSourcePresent(page) && !page.modelMessage.startsWith("Saving") ? page : undefined;
         }), 90_000);
     }
     const after = await connectionPage(observer);
-    if (!after.sources.some((row) => row.includes(modelName))) fail("Desktop did not show the connected model");
-    return { upstream: modelProvider, models_before: catalogueCount(before.catalogue, "models"), models_after: catalogueCount(after.catalogue, "models"), surface: "desktop" };
+    if (!modelSourcePresent(after)) fail("Desktop did not show the connected model source");
+    const modelsBefore = catalogueCount(before.catalogue, "models");
+    const modelsAfter = catalogueCount(after.catalogue, "models");
+    if (modelAuth === "oauth" && modelsAfter <= modelsBefore) fail("subscription authorization did not discover any models");
+    return { upstream: modelProviderForAssertion, models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, surface: "desktop" };
   });
 };
 
@@ -467,7 +478,7 @@ const restart = async () => {
     if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the LaunchAgent reset unchanged`);
   }
   const desktop = await useDesktop(async (observer) => until("Desktop after LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
-  if (!desktop.sources.some((row) => row.includes(modelName)) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after LaunchAgent reset");
+  if (!modelSourcePresent(desktop) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after LaunchAgent reset");
   return { desktop_reopened: true, daemon_restarted: true, installed_service_rebooted: true, surfaces_agree: true, launch_service: state.launch_label, prior_daemon_pid: priorPid, restarted_daemon_pid: restarted.pid };
 };
 
