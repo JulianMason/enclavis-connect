@@ -1,26 +1,25 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
-import type { ProductProjection } from "../projection/product-projection.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
-import { inspectCredentialStore } from "../credentials/store-status.js";
-import type { ControlStatusV1 } from "../../contracts/types.js";
-import { validateProductProjection } from "../../contracts/validation.js";
 import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
-import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
-import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
-import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
-import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
 import type { Catalogue } from "../../catalogue/index.js";
-import { handleInvocationResume } from "./invocation-commands.js";
-import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
-import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { Packages } from "../../packages/index.js";
+import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
-import { handleWorkbenchFolder, handleWorkbenchOpen } from "./workbench-commands.js";
+import type { ProductProjection } from "../projection/product-projection.js";
+import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import { createControlStatus, type AgentOrigin } from "./control-status.js";
+
+const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
+const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
+const piExtensionPath = (): string | undefined => {
+  const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION;
+  return isText(path) && path.startsWith("/") ? path : undefined;
+};
 
 /**
  * Answers one command on this socket.
@@ -32,7 +31,7 @@ import { handleWorkbenchFolder, handleWorkbenchOpen } from "./workbench-commands
  * names, so a fault cannot take a different path through the product depending
  * on which surface the owner used.
  */
-const answerCommand = async (request: IncomingMessage, response: ServerResponse, run: (raw: string) => Promise<CommandResponse>, unreadable: string): Promise<void> => {
+const answerCommand = async (request: IncomingMessage, response: ServerResponse, run: (raw: string) => Promise<{ readonly status: number; readonly body: string } | undefined>, unreadable: string): Promise<void> => {
   const fail = (status: number, error: string): void => {
     if (response.headersSent) return;
     response.writeHead(status, { "content-type": "application/json" });
@@ -43,13 +42,11 @@ const answerCommand = async (request: IncomingMessage, response: ServerResponse,
   catch { fail(400, unreadable); return; }
   try {
     const outcome = await run(raw);
+    if (outcome === undefined) { fail(404, "not_found"); return; }
     response.writeHead(outcome.status, { "content-type": "application/json", "content-length": Buffer.byteLength(outcome.body) });
     response.end(outcome.body);
   } catch { fail(500, "internal_error"); }
 };
-
-/** Where an attached agent sends its model calls. Metadata, never a secret. */
-export interface AgentOrigin { readonly origin: string }
 
 export interface ControlServer {
   readonly socketPath: string;
@@ -59,14 +56,8 @@ export interface ControlServer {
 
 export const removeStaleControlSocket = (socketPath: string): void => {
   try { unlinkSync(socketPath); } catch (error) {
-    if (!(error instanceof Error) || !("code" in error) || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
   }
-};
-
-export const createControlStatus = async (projection: ProductProjection, database: OwnerDatabase, browser: Pick<BrowserServer, "origin">, agent: AgentOrigin): Promise<ControlStatusV1> => {
-  const product = await projection.snapshot();
-  if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-  return { schema: "ControlStatusV1", product, database: { owner: "connectd", schemaVersion: database.schemaVersion }, credentialStore: inspectCredentialStore(), browser: { origin: browser.origin, transport: "authenticated-same-origin" }, agent: { modelOrigin: agent.origin, transport: "loopback-grant" }, pendingApprovals: listPendingInvocationApprovals(database.database) };
 };
 
 const maxCommandBytes = 8 * 1024;
@@ -95,7 +86,8 @@ export interface ControlServerParts {
   readonly catalogue?: Catalogue;
   /** Optional for narrow control-server fixtures; production always supplies it. */
   readonly packages?: Packages;
-  /** Optional in narrow fixtures; production supplies the fail-closed Herdr seam. */
+  /** Optional for narrow control-server fixtures; production always supplies it. */
+  readonly toolkits?: Toolkits;
   readonly herdr?: HerdrHost;
   /**
    * The agents this daemon knows how to attach.
@@ -120,10 +112,20 @@ export const startControlServer = async ({
   grants,
   catalogue,
   packages,
+  toolkits,
   herdr,
   agentIds,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
+  const commands = createPostAuthenticationCommandDispatcher({
+    connections,
+    agents,
+    apps: browser,
+    catalogue,
+    packages,
+    toolkits,
+    herdr,
+  });
   /**
    * Whether a pass may be issued for the agent this request names.
    *
@@ -145,8 +147,12 @@ export const startControlServer = async ({
     // it would be one nothing takes away.
     const revokedBefore = grants.timesRevoked(named);
     let attached: boolean;
-    // A projection this daemon cannot read is not permission to issue a pass.
-    try { attached = (await projection.snapshot()).agentAccess.agents.some((entry) => entry.agentId === named && entry.attached); }
+    // A grant needs one fact: this agent's current attachment. Reading the
+    // complete product projection—or even the status view that starts native
+    // executable discovery—would put a large catalogue or slow binary behind
+    // the owner's small, latency-sensitive request. AgentAccess owns the
+    // durable fact and keeps the same fail-closed answer if it cannot be read.
+    try { attached = await agents.isAttached(named); }
     catch { return { error: "agent_not_attached" }; }
     return attached ? { agentId: named, revokedBefore } : { error: "agent_not_attached" };
   };
@@ -220,69 +226,20 @@ export const startControlServer = async ({
         let held;
         try { held = grants.issueHeld(asked.agentId); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
-        // This response deliberately remains open for the life of the child
-        // agent. The control server otherwise applies its normal short socket
-        // timeout and can revoke the pass in the middle of a multi-step turn.
-        // The client closing this socket, agent detachment, or daemon shutdown
-        // remains the sole end condition for a launcher-held grant.
-        req.socket.setTimeout(0);
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.
-        const piExtension = process.env.ENCLAVIS_CONNECT_PI_EXTENSION;
-        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, ...(typeof piExtension === "string" && piExtension.startsWith("/") ? { pi_extension_path: piExtension } : {}) })}\n`);
+        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, pi_extension_path: piExtensionPath() })}\n`);
         res.once("close", () => held.release());
       });
       return;
     }
-    // The socket is mode 0600, so its only reachable caller is this user. That is
-    // the same trust boundary as the credential store the daemon writes into, and
-    // it is what lets the installed window act without a second secret.
-    if (req.method === "POST" && (req.url === "/v1/control/connections/prepare" || req.url === "/v1/control/connections/apply")) {
-      const apply = req.url.endsWith("/apply");
-      void answerCommand(req, res, (raw) => apply ? handleConnectionApply(connections, raw, "desktop-window") : handleConnectionPrepare(connections, raw), "invalid_connection_request");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/invocations/resume") {
-      if (catalogue === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "catalogue_unavailable" })); return; }
-      void answerCommand(req, res, (raw) => handleInvocationResume(catalogue, raw), "invalid_invocation_approval");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/apps/open") {
-      void answerCommand(req, res, async (raw) => handleMcpAppOpen(browser, raw), "invalid_mcp_app_request");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/apps/read") {
-      void answerCommand(req, res, async (raw) => handleMcpAppRead(browser, raw), "invalid_mcp_app_bridge_request");
-      return;
-    }
-    // Attaching an agent runs that agent's own binary twice and waits for both
-    // calls to arrive here, so this answer can be a minute or more in coming.
-    // The caller is told nothing until the change has settled one way or the
-    // other, because a half told attachment is the one thing the owner must
-    // never be shown.
-    if (req.method === "POST" && (req.url === "/v1/control/agents/prepare" || req.url === "/v1/control/agents/apply")) {
-      const apply = req.url.endsWith("/apply");
-      void answerCommand(req, res, (raw) => apply ? handleAgentApply(agents, raw, "desktop-window") : handleAgentPrepare(agents, raw), "invalid_agent_request");
-      return;
-    }
-    if (req.method === "POST" && (req.url === "/v1/control/packages/prepare" || req.url === "/v1/control/packages/apply")) {
-      if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
-      const apply = req.url.endsWith("/apply");
-      void answerCommand(req, res, (raw) => apply ? handlePackageApply(packages, raw, "desktop-window") : handlePackagePrepare(packages, raw), "invalid_package_request");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/package-recipes/prepare") {
-      if (packages === undefined) { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "packages_unavailable" })); return; }
-      void answerCommand(req, res, (raw) => handlePackageRecipePrepare(packages, connections, raw), "invalid_package_recipe_request");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/workbench/folder") {
-      void answerCommand(req, res, (raw) => handleWorkbenchFolder(herdr, raw, "desktop-window"), "invalid_workbench_folder");
-      return;
-    }
-    if (req.method === "POST" && req.url === "/v1/control/workbench/open") {
-      void answerCommand(req, res, (raw) => handleWorkbenchOpen(herdr, raw, "desktop-window"), "invalid_workbench_open");
+    // The socket is mode 0600, so its only reachable caller is this user. It
+    // delegates only its authenticated command vocabulary; grants and browser
+    // tickets above remain transport-specific.
+    if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
+      const path = req.url.slice("/v1/control".length);
+      void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window"), "invalid_control_command");
       return;
     }
     res.writeHead(404, { "content-type": "application/json" });

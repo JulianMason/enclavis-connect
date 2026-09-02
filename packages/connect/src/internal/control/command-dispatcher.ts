@@ -1,0 +1,71 @@
+import type { AgentAccess } from "../../agent-access/index.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import type { Connections } from "../../connections/index.js";
+import type { Packages } from "../../packages/index.js";
+import type { Toolkits } from "../../toolkits/index.js";
+import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
+import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
+import { handleInvocationResume } from "./invocation-commands.js";
+import { handleMcpAppOpen, handleMcpAppRead, type McpAppBridge } from "./mcp-app-commands.js";
+import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
+import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
+import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js";
+import type { HerdrHost } from "../host/herdr-host.js";
+import { isWireText, parseWireObject } from "../agents/wire-value.js";
+
+const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
+  let input: unknown;
+  try { input = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_workbench_command" }) }; }
+  const value = parseWireObject(input);
+  if (value === undefined || !isWireText(value.folderHandle) || !isWireText(value.agentKind) || value.folderHandle.length === 0 || value.agentKind.length === 0) return { status: 400, body: JSON.stringify({ error: "invalid_workbench_command" }) };
+  const result = await herdr.openAgentPane({ folderHandle: value.folderHandle, agentKind: value.agentKind });
+  return { status: 200, body: JSON.stringify({ schema: "WorkbenchOpenResultV1", ...result }) };
+};
+const handleWorkbenchFolder = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
+  let input: unknown;
+  try { input = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_workbench_folder" }) }; }
+  const value = parseWireObject(input);
+  if (value === undefined || !isWireText(value.folderPath) || value.folderPath.length === 0) return { status: 400, body: JSON.stringify({ error: "invalid_workbench_folder" }) };
+  const result = await herdr.issueFolderHandle(value.folderPath);
+  return { status: 200, body: JSON.stringify(result) };
+};
+
+type CommandSource = "desktop-window" | "desktop-browser";
+type DispatcherParts = {
+  readonly connections: Connections;
+  readonly agents: AgentAccess;
+  readonly apps: McpAppBridge;
+  readonly catalogue?: Catalogue;
+  readonly packages?: Packages;
+  readonly toolkits?: Toolkits;
+  readonly herdr?: HerdrHost;
+};
+
+const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
+
+/**
+ * The command vocabulary after a caller has authenticated and supplied a
+ * bounded JSON body. Browser and Unix transports deliberately share this
+ * dispatcher so their capability surface cannot drift.
+ */
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr }: DispatcherParts) => {
+  const execute = async (path: string, raw: string, source: CommandSource): Promise<CommandResponse | undefined> => {
+    if ((path === "/workbench/open" || path === "/workbench/folder") && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
+    if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw);
+    if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
+    if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);
+    if (path === "/agents/prepare") return handleAgentPrepare(agents, raw);
+    if (path === "/agents/apply") return handleAgentApply(agents, raw, source);
+    if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw);
+    if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
+    if (path === "/toolkits/prepare") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitPrepare(toolkits, raw);
+    if (path === "/toolkits/apply") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitApply(toolkits, raw, source);
+    if (path === "/invocations/resume") return catalogue === undefined ? unavailable("catalogue_unavailable") : handleInvocationResume(catalogue, raw);
+    if (path === "/apps/open") return handleMcpAppOpen(apps, raw);
+    if (path === "/apps/read") return handleMcpAppRead(apps, raw);
+    if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
+    if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
+    return undefined;
+  };
+  return { execute };
+};

@@ -2,11 +2,11 @@
 const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test feature must never be enabled in a shipping or non-debug build";
 
 mod authorization;
+mod control_client;
 
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
 use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -16,6 +16,7 @@ use std::fs::{self, OpenOptions};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 use sha2::Digest;
+use control_client::{post_request as control_post_request, request as control_request, request_within as control_request_within};
 
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
@@ -24,7 +25,7 @@ use objc2::{AnyThread, MainThreadMarker};
 #[cfg(target_os = "macos")]
 use objc2::rc::Retained;
 #[cfg(target_os = "macos")]
-use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSOpenPanel, NSModalResponseOK};
+use objc2_app_kit::{NSBitmapImageFileType, NSBitmapImageRep, NSImage, NSOpenPanel};
 #[cfg(target_os = "macos")]
 use objc2_foundation::{NSData, NSError};
 #[cfg(target_os = "macos")]
@@ -41,7 +42,7 @@ static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
 static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
-const UI_ASSET_NAMES: [&str; 8] = ["index.html", "app.js", "preset-directory.js", "render.js", "styles.css", "refresh-controller.js", "model-provider-directory.js", "oauth-public-clients.js"];
+const UI_ASSET_NAMES: [&str; 11] = ["index.html", "agent-panel.js", "app.js", "mcp-app-boundary.js", "oauth-public-clients.js", "package-panel.js", "preset-directory.js", "render.js", "styles.css", "refresh-controller.js", "toolkit-panel.js"];
 // Produced from the exact shared UI bytes by build.rs. Referencing it below
 // makes a frontend-only change rebuild the Tauri context that embeds assets.
 const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
@@ -411,120 +412,31 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
     invoke_sidecar(&app, args)
 }
 
-/// Sends one bounded request to the one local `connectd` over its owned socket
-/// and returns the parsed body. The window keeps no product state of its own, so
-/// every answer it shows comes from the daemon that owns it.
-fn control_request(request: &[u8]) -> Result<serde_json::Value, String> {
-    control_request_within(request, Duration::from_secs(5))
-}
-
-/// The window waits as long as the daemon may honestly take. Reading the owner
-/// snapshot is quick. A command is not: connecting an upstream is a real network
-/// call, and attaching an agent runs that agent's own binary twice and waits for
-/// both calls to arrive. Giving up early would leave the owner told nothing
-/// while the daemon carried on and finished the change.
-fn control_request_within(request: &[u8], timeout: Duration) -> Result<serde_json::Value, String> {
-    let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
-    stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
-    stream.set_read_timeout(Some(timeout)).map_err(|error| error.to_string())?;
-    stream.write_all(request).map_err(|error| error.to_string())?;
-    let mut response = Vec::with_capacity(4096);
-    let mut limited = stream.take(1_048_577);
-    limited.read_to_end(&mut response).map_err(|error| error.to_string())?;
-    if response.len() > 1_048_576 { return Err("connectd response exceeded 1 MiB".to_string()); }
-    let response = String::from_utf8(response).map_err(|error| error.to_string())?;
-    control_answer(&response)
-}
-
-/// Reads one answer from the daemon.
-///
-/// A status the daemon did not call a success is an error here too. The loopback
-/// page already refuses one, so without this the same fault would take two
-/// different paths: the page would show it, and the window would hand the error
-/// body on as though it were the plan the owner asked for. Only the daemon's own
-/// error name is carried out, never the body, which is on the same wire as a key.
-pub(crate) fn control_answer(response: &str) -> Result<serde_json::Value, String> {
-    let (head, body) = response.split_once("\r\n\r\n").ok_or_else(|| "invalid connectd response".to_string())?;
-    let status = head
-        .lines()
-        .next()
-        .and_then(|line| line.split(' ').nth(1))
-        .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| "invalid connectd response".to_string())?;
-    let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
-    if !(200..300).contains(&status) {
-        return Err(value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request").to_string());
-    }
-    Ok(value)
-}
-
-/// Builds the POST for a command path. The body can carry an API key on its way
-/// to the daemon, so it is never written to a log, a title or an error string.
-pub(crate) fn control_post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
-    if !matches!(path, "/v1/control/connections/prepare" | "/v1/control/connections/apply" | "/v1/control/agents/prepare" | "/v1/control/agents/apply" | "/v1/control/packages/prepare" | "/v1/control/packages/apply" | "/v1/control/invocations/resume" | "/v1/control/apps/open" | "/v1/control/apps/read" | "/v1/control/workbench/folder" | "/v1/control/workbench/open") { return Err("unsupported connectd command path".to_string()); }
-    if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
-    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
-}
-
 #[tauri::command]
 fn connect_status() -> Result<serde_json::Value, String> {
     control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
 }
 
-#[cfg(target_os = "macos")]
-async fn choose_workbench_folder(app: &AppHandle) -> Result<Option<String>, String> {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    app.run_on_main_thread(move || {
-        let result = (|| {
-            let marker = MainThreadMarker::new().ok_or_else(|| "native_folder_picker_unavailable".to_string())?;
-            let panel = NSOpenPanel::openPanel(marker);
-            panel.setCanChooseDirectories(true);
-            panel.setCanChooseFiles(false);
-            panel.setAllowsMultipleSelection(false);
-            panel.setResolvesAliases(true);
-            if panel.runModal() != NSModalResponseOK { return Ok(None); }
-            let url = panel.URLs().firstObject().ok_or_else(|| "native_folder_picker_unavailable".to_string())?;
-            Ok(url.path().map(|path| path.to_string()))
-        })();
-        let _ = sender.send(result);
-    }).map_err(|error| error.to_string())?;
-    tokio::time::timeout(Duration::from_secs(60), receiver)
-        .await
-        .map_err(|_| "native_folder_picker_unavailable".to_string())?
-        .map_err(|_| "native_folder_picker_unavailable".to_string())?
-}
-
-#[cfg(not(target_os = "macos"))]
-fn connect_workbench_unsupported() -> serde_json::Value {
-    serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unsupported", "reason": "unsupported_host" })
-}
-
-async fn workbench_control_request(request: Vec<u8>) -> Result<serde_json::Value, String> {
-    tokio::task::spawn_blocking(move || control_request_within(&request, COMMAND_TIMEOUT))
-        .await
-        .map_err(|error| format!("Workbench control request worker failed: {error}"))?
-}
-
-/// Native Workbench commands enter through the same authenticated daemon socket
-/// as every other Desktop mutation. The host only focuses an already-running
-/// compatible Herdr pane; it never starts Herdr or an agent.
 #[tauri::command]
-async fn connect_workbench_open_agent_pane(app: AppHandle, agent_id: String) -> Result<serde_json::Value, String> {
-    #[cfg(not(target_os = "macos"))]
-    { let _ = agent_id; return Ok(connect_workbench_unsupported()); }
+fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench agent".to_string())?;
     #[cfg(target_os = "macos")]
-    {
-        let folder = match choose_workbench_folder(&app).await? {
-            Some(folder) => folder,
-            None => return Ok(serde_json::json!({ "schema": "WorkbenchOpenResultV1", "status": "unavailable", "reason": "folder_not_selected" })),
-        };
-        let folder_body = serde_json::json!({ "path": folder }).to_string();
-        let folder_result = workbench_control_request(control_post_request("/v1/control/workbench/folder", &folder_body)?).await?;
-        if folder_result.get("status").and_then(serde_json::Value::as_str) != Some("ready") { return Ok(folder_result); }
-        let handle = folder_result.get("handle").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Workbench folder handle".to_string())?;
-        let open_body = serde_json::json!({ "agentId": agent_id, "handle": handle }).to_string();
-        workbench_control_request(control_post_request("/v1/control/workbench/open", &open_body)?).await
-    }
+    let folder = {
+        let marker = MainThreadMarker::new().ok_or_else(|| "Workbench folder picker requires the macOS main thread".to_string())?;
+        let panel = unsafe { NSOpenPanel::openPanel(marker) };
+        unsafe { panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false); }
+        if unsafe { panel.runModal() } != 1 { return Err("workbench_folder_selection_cancelled".to_string()); }
+        let urls = unsafe { panel.URLs() };
+        let url = unsafe { urls.firstObject() }.ok_or_else(|| "workbench_folder_selection_empty".to_string())?;
+        unsafe { url.path() }.ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string()
+    };
+    #[cfg(not(target_os = "macos"))]
+    let folder = return Err("unsupported_host".to_string());
+    let folder_body = serde_json::json!({ "folderPath": folder }).to_string();
+    let issued = control_request_within(&control_post_request("/v1/control/workbench/folder", &folder_body)?, COMMAND_TIMEOUT)?;
+    let handle = issued.get("folderHandle").and_then(serde_json::Value::as_str).ok_or_else(|| "workbench_folder_handle_missing".to_string())?;
+    let body = serde_json::json!({ "folderHandle": handle, "agentKind": agent_kind }).to_string();
+    control_request_within(&control_post_request("/v1/control/workbench/open", &body)?, COMMAND_TIMEOUT)
 }
 
 /// How long the window waits on one command. It is what the daemon holds itself
@@ -563,6 +475,19 @@ fn connect_agent_apply(plan_id: String, plan_digest: String, decision: String) -
     if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
     let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
     control_request_within(&control_post_request("/v1/control/agents/apply", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_toolkit_prepare(command: serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_string(&command).map_err(|_| "invalid Connect Toolkit command".to_string())?;
+    control_request_within(&control_post_request("/v1/control/toolkits/prepare", &body)?, COMMAND_TIMEOUT)
+}
+
+#[tauri::command]
+fn connect_toolkit_apply(plan_id: String, plan_digest: String, decision: String) -> Result<serde_json::Value, String> {
+    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
+    let body = serde_json::json!({ "planId": plan_id, "planDigest": plan_digest, "decision": decision }).to_string();
+    control_request_within(&control_post_request("/v1/control/toolkits/apply", &body)?, COMMAND_TIMEOUT)
 }
 
 #[tauri::command]
@@ -718,14 +643,7 @@ pub fn run() {
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
-                // A newer or otherwise foreign Connect database must not turn
-                // an ordinary desktop launch into an abort. The sidecar has
-                // already recorded its bounded refusal; leave the window up
-                // so the user can see the unavailable-owner state and choose
-                // an explicit lifecycle action without touching that data.
-                if let Err(error) = invoke_sidecar(&app.handle(), &["install"]) {
-                    eprintln!("connectd automatic install unavailable: {error}");
-                }
+                invoke_sidecar(&app.handle(), &["install"]).map_err(std::io::Error::other)?;
             }
             if let Some(action) = C0_LIFECYCLE_ACTION.get() {
                 let args = lifecycle_args(action).ok_or_else(|| std::io::Error::other("unsupported C0 lifecycle action"))?;
@@ -733,7 +651,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_workbench_open_agent_pane, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_workbench_open, connect_connection_prepare, connect_package_recipe_prepare, connect_connection_apply, authorization::connect_open_authorization, connect_agent_prepare, connect_agent_apply, connect_toolkit_prepare, connect_toolkit_apply, connect_package_prepare, connect_package_apply, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -750,14 +668,14 @@ mod tests {
 
     #[test]
     fn a_refused_command_is_an_error_and_not_an_answer() {
-        let ok = super::control_answer("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"status\":\"ready\"}");
+        let ok = super::control_client::answer("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\r\n{\"status\":\"ready\"}");
         assert_eq!(ok.expect("a success is an answer")["status"], "ready");
-        let refused = super::control_answer("HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\r\n{\"error\":\"internal_error\"}");
+        let refused = super::control_client::answer("HTTP/1.1 500 Internal Server Error\r\ncontent-type: application/json\r\n\r\n{\"error\":\"internal_error\"}");
         assert_eq!(refused.expect_err("a fault is not an answer"), "internal_error");
-        let invalid = super::control_answer("HTTP/1.1 400 Bad Request\r\n\r\n{\"error\":\"invalid_agent_command\"}");
+        let invalid = super::control_client::answer("HTTP/1.1 400 Bad Request\r\n\r\n{\"error\":\"invalid_agent_command\"}");
         assert_eq!(invalid.expect_err("a refusal is not an answer"), "invalid_agent_command");
-        assert!(super::control_answer("HTTP/1.1 200 OK\r\n\r\nnot json").is_err());
-        assert!(super::control_answer("no head or body").is_err());
+        assert!(super::control_client::answer("HTTP/1.1 200 OK\r\n\r\nnot json").is_err());
+        assert!(super::control_client::answer("no head or body").is_err());
     }
 
     #[test]
@@ -791,7 +709,16 @@ mod tests {
         assert!(text.starts_with("POST /v1/control/connections/prepare HTTP/1.1\r\n"));
         assert!(text.contains("content-length: 20\r\n"));
         assert!(text.ends_with("\r\n\r\n{\"kind\":\"add_model\"}"));
-        assert!(super::control_post_request("/v1/control/invocations/resume", "{}").is_ok()); assert!(super::control_post_request("/v1/control/apps/open", "{}").is_ok()); assert!(super::control_post_request("/v1/control/apps/read", "{}").is_ok());
+        for path in [
+            "/v1/control/package-recipes/prepare",
+            "/v1/control/toolkits/prepare",
+            "/v1/control/toolkits/apply",
+            "/v1/control/invocations/resume",
+            "/v1/control/apps/open",
+            "/v1/control/apps/read",
+        ] {
+            assert!(super::control_post_request(path, "{}").is_ok(), "path {path} must reach its registered Desktop handler");
+        }
         for path in ["/v1/control/status", "/v1/control/lifecycle", "/v1/control/connections/prepare/../status", ""] {
             assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
         }

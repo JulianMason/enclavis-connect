@@ -4,9 +4,9 @@ export interface WireObject { [key: string]: WireValue | undefined }
 
 export type WireInput = string | number | boolean | null | WireInputObject | readonly WireInput[] | undefined;
 export interface WireInputObject { readonly [key: string]: WireInput }
-const wireTag = (value: WireInput): string => Object.prototype.toString.call(value);
+const wireTag = (value: unknown): string => Object.prototype.toString.call(value);
 
-export const parseWireValue = (value: WireInput): WireValue | undefined => {
+export const parseWireValue = (value: unknown): WireValue | undefined => {
   if (value === null) return null;
   const tag = wireTag(value);
   if (tag === "[object String]") return String(value);
@@ -33,7 +33,7 @@ export const parseWireValue = (value: WireInput): WireValue | undefined => {
   return parsed;
 };
 
-export const parseWireObject = (value: WireInput): WireObject | undefined => {
+export const parseWireObject = (value: unknown): WireObject | undefined => {
   const parsed = parseWireValue(value);
   return isWireObject(parsed) ? parsed : undefined;
 };

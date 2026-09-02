@@ -1,24 +1,21 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { ControlStatusV1 } from "../../contracts/types.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
 import { lifecycleCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
-import { createControlStatus, type AgentOrigin } from "./control-server.js";
+import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import { createControlStatus, type AgentOrigin } from "./control-status.js";
+import type { CommandResponse } from "./connection-commands.js";
 import type { Connections } from "../../connections/index.js";
-import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
-import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
-import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
-import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
-import { handleInvocationResume } from "./invocation-commands.js";
-import { handleMcpAppOpen, handleMcpAppRead } from "./mcp-app-commands.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
+import type { Toolkits } from "../../toolkits/index.js";
+import type { HerdrHost } from "../host/herdr-host.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -59,7 +56,7 @@ const quietMs = 5_000;
  * answered, so a long command cannot leave the ordinary exchanges on this
  * server waiting longer than they should.
  */
-const answering = async (request: IncomingMessage, work: () => Promise<CommandResponse>): Promise<CommandResponse> => {
+const answering = async (request: IncomingMessage, work: () => Promise<CommandResponse | undefined>): Promise<CommandResponse | undefined> => {
   request.socket.setTimeout(commandQuietMs);
   try { return await work(); } finally { request.socket.setTimeout(quietMs); }
 };
@@ -75,13 +72,14 @@ export interface BrowserServer {
   close(): Promise<void>;
 }
 
-const headers = (contentType: string): Record<string, string> => ({
+const headers = (contentType: string) => ({
   "content-type": contentType,
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
 });
+const isText = <Value>(value: Value): value is Value & string => Object.prototype.toString.call(value) === "[object String]";
 
 const send = (response: ServerResponse, status: number, body: string, contentType = "application/json"): void => {
   response.writeHead(status, { ...headers(contentType), "content-length": Buffer.byteLength(body) });
@@ -101,16 +99,28 @@ const body = (request: IncomingMessage): Promise<string> => new Promise((resolve
 
 const bearer = (request: IncomingMessage): string | undefined => {
   const value = request.headers.authorization;
-  return typeof value === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
+  return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, Capability>();
   const appTickets = new Map<string, AppCapability>();
   let origin = "";
-  const status = async (): Promise<ControlStatusV1> => createControlStatus(projection, database, { origin }, agent);
+  const status = () => createControlStatus(projection, database, { origin }, agent);
+  const commands = createPostAuthenticationCommandDispatcher({
+    connections,
+    agents,
+    apps: {
+      openMcpApp: (artifactId) => openMcpApp(artifactId),
+      readMcpAppArtifact: (bridgeToken, artifactId) => readAppArtifact(bridgeToken, artifactId),
+    },
+    catalogue,
+    packages,
+    toolkits,
+    herdr,
+  });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
     const entry = map.get(value);
@@ -122,7 +132,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
       const path = new URL(request.url ?? "/", origin).pathname;
       if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets.index, "text/html; charset=utf-8"); return; }
-      if (["/app.js", "/preset-directory.js", "/render.js", "/styles.css", "/refresh-controller.js", "/model-provider-directory.js", "/oauth-public-clients.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/app.js" ? uiAssets.app : path === "/preset-directory.js" ? uiAssets.presetDirectory : path === "/render.js" ? uiAssets.render : path === "/styles.css" ? uiAssets.styles : path === "/refresh-controller.js" ? uiAssets.refreshController : path === "/model-provider-directory.js" ? uiAssets.modelProviderDirectory : uiAssets.oauthPublicClients; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
+      if (["/agent-panel.js", "/app.js", "/mcp-app-boundary.js", "/oauth-public-clients.js", "/package-panel.js", "/preset-directory.js", "/render.js", "/styles.css", "/refresh-controller.js", "/toolkit-panel.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/agent-panel.js" ? uiAssets.agentPanel : path === "/app.js" ? uiAssets.app : path === "/mcp-app-boundary.js" ? uiAssets.mcpAppBoundary : path === "/oauth-public-clients.js" ? uiAssets.oauthPublicClients : path === "/package-panel.js" ? uiAssets.packagePanel : path === "/preset-directory.js" ? uiAssets.presetDirectory : path === "/render.js" ? uiAssets.render : path === "/styles.css" ? uiAssets.styles : path === "/refresh-controller.js" ? uiAssets.refreshController : uiAssets.toolkitPanel; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
       const app = /^\/v1\/apps\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (app !== null) {
         if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
@@ -154,47 +164,10 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (request.method !== "POST") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
         send(response, 200, JSON.stringify(await status())); return;
       }
-      if ((path === "/v1/ui/connections/prepare" || path === "/v1/ui/connections/apply") && request.method === "POST") {
-        // The same handler the installed window reaches over the unix socket, so
-        // the browser cannot be given a wider or narrower command surface.
+      if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
-        const outcome = await answering(request, async () => path.endsWith("/apply")
-          ? handleConnectionApply(connections, raw, "desktop-browser")
-          : handleConnectionPrepare(connections, raw));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if (path === "/v1/ui/package-recipes/prepare" && request.method === "POST") {
-        if (packages === undefined) { send(response, 503, JSON.stringify({ error: "packages_unavailable" })); return; }
-        const outcome = await answering(request, async () => handlePackageRecipePrepare(packages, connections, await body(request)));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if ((path === "/v1/ui/agents/prepare" || path === "/v1/ui/agents/apply") && request.method === "POST") {
-        // The same handler the installed window reaches over the unix socket.
-        const raw = await body(request);
-        const outcome = await answering(request, async () => path.endsWith("/apply")
-          ? handleAgentApply(agents, raw, "desktop-browser")
-          : handleAgentPrepare(agents, raw));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if ((path === "/v1/ui/packages/prepare" || path === "/v1/ui/packages/apply") && request.method === "POST") {
-        if (packages === undefined) { send(response, 503, JSON.stringify({ error: "packages_unavailable" })); return; }
-        const outcome = await answering(request, async () => path.endsWith("/apply")
-          ? handlePackageApply(packages, await body(request), "desktop-browser")
-          : handlePackagePrepare(packages, await body(request)));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if (path === "/v1/ui/invocations/resume" && request.method === "POST") {
-        if (catalogue === undefined) { send(response, 503, JSON.stringify({ error: "catalogue_unavailable" })); return; }
-        const outcome = await answering(request, async () => handleInvocationResume(catalogue, await body(request)));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if (path === "/v1/ui/apps/open" && request.method === "POST") {
-        const outcome = handleMcpAppOpen({ openMcpApp }, await body(request));
-        send(response, outcome.status, outcome.body); return;
-      }
-      if (path === "/v1/ui/apps/read" && request.method === "POST") {
-        const outcome = handleMcpAppRead({ readMcpAppArtifact: readAppArtifact }, await body(request));
-        send(response, outcome.status, outcome.body); return;
+        const outcome = await answering(request, () => commands.execute(path.slice("/v1/ui".length), raw, "desktop-browser"));
+        if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
       }
       if (path === "/v1/ui/lifecycle" && request.method === "POST") {
         let action: unknown;
@@ -205,11 +178,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
         // Uninstall/stop can terminate this daemon. A detached short-lived
         // child must finish the same lifecycle mapping after its parent exits;
         // it is not a durable owner and carries no alternate product state.
-         void runOwnedCommand(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${String(action)}` }).catch((error: unknown) => console.error(error));
+         void runOwnedCommand(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${String(action)}` }).catch(console.error);
         send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" })); return;
       }
       send(response, 404, JSON.stringify({ error: "not_found" }));
-    })().catch((error: unknown) => {
+    })().catch((error) => {
       // The rendered owner message must stay redacted, but the daemon log needs
       // the narrow operational reason when a real Desktop command breaks.
       // Connection commands never put credential material in error messages.
@@ -224,7 +197,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   server.setTimeout(quietMs, (socket) => socket.destroy());
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
   const address = server.address();
-  if (!address || typeof address === "string") throw new Error("browser server did not expose a loopback port");
+  if (!address || isText(address)) throw new Error("browser server did not expose a loopback port");
   origin = `http://127.0.0.1:${address.port}`;
   const mintMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
     const artifact = readMcpAppArtifact(artifacts, artifactId);
@@ -261,7 +234,9 @@ export const startBrowserServer = async (projection: ProductProjection, database
       const receipt = receipts.get(ticketSha256);
       if (!receipt) return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "unknown", session_issued: false };
       if (receipt.expiresAt <= Date.now()) { receipts.delete(ticketSha256); return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: "expired", session_issued: false }; }
-      return { schema: "BrowserReceiptStatusV1", ticket_sha256: ticketSha256, state: receipt.redeemed_at ? "redeemed" : "pending", issued_at: receipt.issued_at, ...(receipt.redeemed_at ? { redeemed_at: receipt.redeemed_at } : {}), session_issued: receipt.session_issued };
+      const status = { schema: "BrowserReceiptStatusV1" as const, ticket_sha256: ticketSha256, state: receipt.redeemed_at ? "redeemed" as const : "pending" as const, issued_at: receipt.issued_at, session_issued: receipt.session_issued };
+      if (receipt.redeemed_at) return { ...status, redeemed_at: receipt.redeemed_at };
+      return status;
     },
     openMcpApp,
     readMcpAppArtifact: readAppArtifact,
