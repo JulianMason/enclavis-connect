@@ -24,7 +24,6 @@ const failureMessage = (error) => {
   const causes = error.errors.map(failureMessage).filter(Boolean).join(" | ");
   return [summary, causes && `causes: ${causes}`].filter(Boolean).join("; ");
 };
-const escapedRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return sha256(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`artifact is not a regular file or directory: ${path}`); return sha256(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
 const json = (path, label) => { if (!existsSync(path)) throw new Error(`${label} is missing: ${path}`); try { return JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`${label} is not JSON: ${path}`); } };
@@ -75,10 +74,12 @@ const uninstallOwned = (target) => {
   execFileSync(target.cli, ["uninstall", "--remove"], { cwd: target.environment.HOME, env: target.environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
   if (existsSync(target.plist) || existsSync(target.environment.ENCLAVIS_CONNECT_DATA_DIR)) throw new Error(`exact test LaunchAgent teardown left owned state for ${target.label}`);
   const service = `gui/${process.getuid?.() ?? ""}/${target.label}`;
+  const domain = service.slice(0, service.lastIndexOf("/"));
   let loaded = false;
   try { execFileSync("/bin/launchctl", ["print", service], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 5_000 }); loaded = true; }
   catch (error) {
-    const notFound = error?.signal == null && error?.code !== "ETIMEDOUT" && Number.isInteger(error?.status) && new RegExp(`could not find service [\\"']?${escapedRegExp(service)}[\\"']?`, "i").test(errorText(error));
+    const text = errorText(error);
+    const notFound = error?.signal == null && error?.code !== "ETIMEDOUT" && Number.isInteger(error?.status) && /could not find (?:service|specified service)|no such service|service .*not found|unknown service/i.test(text) && (text.includes(target.label) || text.includes(domain));
     if (!notFound) throw new Error(`exact test LaunchAgent absence probe failed for ${target.label}: ${failureMessage(error)}`, { cause: error });
   }
   if (loaded) throw new Error(`exact test LaunchAgent teardown left ${target.label} loaded`);
@@ -222,14 +223,13 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
     testFailure = error;
   }
   try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch (error) { teardownFailures.push(error); }
-  let launchTeardownFailure;
   if (cleanupTarget !== undefined) {
     try { uninstallOwned(cleanupTarget); }
-    catch (error) { launchTeardownFailure = error; teardownFailures.push(error); }
+    catch (error) { teardownFailures.push(error); }
   }
   // Keep the exact staging/evidence root available for a failed teardown;
   // deleting it would hide whether the test-owned plist/runtime was removed.
-  if (launchTeardownFailure === undefined) {
+  if (teardownFailures.length === 0) {
     try { rmSync(staging, { recursive: true, force: true }); } catch (error) { teardownFailures.push(error); }
   }
   const failures = testFailure === undefined ? teardownFailures : [testFailure, ...teardownFailures];
