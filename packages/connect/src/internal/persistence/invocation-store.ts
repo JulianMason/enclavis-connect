@@ -52,6 +52,7 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
 
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
 export const replayInvocation = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined ? undefined : replay(existing); };
+export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string, attachmentId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined || existing.attachment_id !== attachmentId || existing.continuation_id !== continuationId ? undefined : replay(existing); };
 
 /** Moves accepted work to its content-bound owner approval without another ledger. */
 export const requestInvocationApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
