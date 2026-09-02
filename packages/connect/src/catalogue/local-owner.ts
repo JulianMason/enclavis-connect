@@ -135,6 +135,16 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   }
 };
 
+const prepareInput = (input: Readonly<Record<string, unknown>>, schema: string): string | undefined => {
+  const contract = parsedSchema(schema);
+  const properties = contract.properties;
+  if (contract.type !== "object" || typeof properties !== "object" || properties === null || Array.isArray(properties)) return undefined;
+  const required = Array.isArray(contract.required) ? contract.required.filter((key): key is string => typeof key === "string") : [];
+  if (required.some((key) => !(key in input))) return "the tool input is missing a required argument";
+  if (contract.additionalProperties === false && Object.keys(input).some((key) => !(key in properties))) return "the tool input contains an undeclared argument";
+  return undefined;
+};
+
 interface FrozenPolicyContextV1 {
   readonly schema: "InvocationPolicyContextV1";
   readonly version: "no_toolkit" | "toolkit";
@@ -312,6 +322,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
+      const inputError = prepareInput(input, offered.inputSchema);
+      if (inputError !== undefined) return finish(failed(invocationId, "invalid_request", inputError));
       if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
       if (policy.action === "require_approval") {
         const approval = requestInvocationApproval(database, invocationId, {
