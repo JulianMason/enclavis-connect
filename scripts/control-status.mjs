@@ -5,20 +5,16 @@ const STATUS_ACTION = JSON.stringify({
   input: {},
 });
 
-export const controlRequest = ({ requestText, socketPath, label, path, method = "GET", body }) => {
-  const status = path === "/v1/control/status";
-  const requestPath = status ? "/v1/control/action" : path;
-  const requestMethod = status ? "POST" : method;
-  const requestBody = status ? STATUS_ACTION : body;
+export const productStatus = ({ requestText, socketPath, label, timeoutMs }) => {
   return requestText({
     label,
-    timeoutMs: 2_000,
+    timeoutMs,
     requestOptions: {
       socketPath,
-      path: requestPath,
-      method: requestMethod,
-      headers: requestBody === undefined ? undefined : { "content-type": "application/json", "content-length": Buffer.byteLength(requestBody) },
+      path: "/v1/control/action",
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": Buffer.byteLength(STATUS_ACTION) },
     },
-    body: requestBody,
+    body: STATUS_ACTION,
   });
 };

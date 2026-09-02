@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
@@ -133,7 +133,8 @@ const startDaemon = () => {
   return child;
 };
 let daemon = startDaemon();
-const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `C2 protocol integration ${method} ${path}`, path, method });
+const control = (path, method = "GET") => requestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText, socketPath: socket, label: "C2 protocol integration product status", timeoutMs: 2_000 });
 const controlJson = async (path, method = "GET") => { const response = await control(path, method); if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`); return JSON.parse(response.body); };
 const catalogueTargetFor = (label, operationKey, input = {}) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
@@ -178,12 +179,12 @@ const restartDaemon = async (message) => {
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
   daemon = startDaemon();
-  return eventually(async () => { const response = await control("/v1/control/status"); return response.status === 200 ? JSON.parse(response.body) : undefined; }, message);
+  return eventually(async () => { const response = await status(); return response.status === 200 ? JSON.parse(response.body) : undefined; }, message);
 };
 
 let observer;
 try {
-  await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
+  await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
@@ -291,7 +292,7 @@ try {
     evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi enclavis_connect_invoke against ${journey.protocol}`, stdout: { protocol: journey.protocol, source: journey.source.source, target, tool: "enclavis_connect_invoke", ...invocation } });
   }
   const inventory = (status) => ({ sourceCount: status.product?.connections?.toolSources?.length, toolCount: status.product?.catalogue?.toolCount, attachedAgentCount: status.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length });
-  const beforeRestart = await controlJson("/v1/control/status");
+  const beforeRestart = JSON.parse((await status()).body);
   if (beforeRestart.product?.connections?.toolSources?.length !== sources.length || beforeRestart.product?.catalogue?.toolCount !== expectedToolCount || beforeRestart.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== requestedAgents.length) throw new Error(`the fresh C2 protocol inventory was incomplete before restart: ${JSON.stringify(inventory(beforeRestart))}`);
   const restarted = await restartDaemon("packaged daemon did not restart after eight-source setup");
   if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== requestedAgents.length) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi, wait } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -28,8 +28,13 @@ const startDaemon = () => spawnOwnedChild(join(root, "artifacts/connectd-macos-a
 
 let daemon = startDaemon();
 const control = async (path, method = "GET") => {
-  const answer = await controlRequest({ requestText, socketPath: socket, label: `C2 remote Desktop smoke ${method} ${path}`, path, method });
+  const answer = await requestText({ label: `C2 remote Desktop smoke ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
   if (answer.status !== 200) throw new Error(`${method} ${path} returned ${answer.status}`);
+  return JSON.parse(answer.body);
+};
+const status = async () => {
+  const answer = await productStatus({ requestText, socketPath: socket, label: "C2 remote Desktop smoke product status", timeoutMs: 2_000 });
+  if (answer.status !== 200) throw new Error(`product status returned ${answer.status}`);
   return JSON.parse(answer.body);
 };
 
@@ -54,7 +59,7 @@ const stopDaemon = async () => {
 
 let observer;
 try {
-  await eventually(async () => (await control("/v1/control/status")).database?.owner === "connectd", "packaged daemon did not start");
+  await eventually(async () => (await status()).database?.owner === "connectd", "packaged daemon did not start");
   const ticket = await control("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
@@ -88,7 +93,7 @@ try {
 
   await stopDaemon();
   daemon = startDaemon();
-  await eventually(async () => (await control("/v1/control/status")).database?.owner === "connectd", "packaged daemon did not restart");
+  await eventually(async () => (await status()).database?.owner === "connectd", "packaged daemon did not restart");
   const restartTicket = await control("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, sources.map((source) => source.label));
   const afterRestart = await eventually(async () => {

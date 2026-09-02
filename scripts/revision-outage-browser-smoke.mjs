@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 
@@ -102,7 +102,8 @@ const startDaemon = () => {
   return child;
 };
 let daemon = startDaemon();
-const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `revision smoke ${method} ${path}`, path, method });
+const control = (path, method = "GET") => requestText({ label: `revision smoke ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText, socketPath: socket, label: "revision smoke product status", timeoutMs: 2_000 });
 const controlJson = async (path, method = "GET") => {
   const response = await control(path, method);
   if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`);
@@ -114,7 +115,7 @@ const restartDaemon = async (message) => {
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
   daemon = startDaemon();
   return eventually(async () => {
-    const response = await control("/v1/control/status");
+    const response = await status();
     return response.status === 200 ? JSON.parse(response.body) : undefined;
   }, message);
 };
@@ -134,7 +135,7 @@ const grantForPi = async () => controlJson("/v1/control/grants?agent=pi", "POST"
 
 let observer;
 try {
-  await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
+  await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
@@ -189,8 +190,8 @@ try {
   phase = "after";
   await restartDaemon("packaged daemon did not restart for source revision");
   const changed = await eventually(async () => {
-    const status = await controlJson("/v1/control/status");
-    return status.product?.catalogue?.authorityRevision > originalRevision && status.product?.catalogue?.toolCount === 1 ? status : undefined;
+    const statusSnapshot = JSON.parse((await status()).body);
+    return statusSnapshot.product?.catalogue?.authorityRevision > originalRevision && statusSnapshot.product?.catalogue?.toolCount === 1 ? statusSnapshot : undefined;
   }, "changed source was not atomically published after restart");
   const changedTicket = await controlJson("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${changedTicket.origin}/#ticket=${changedTicket.ticket}`, ["Revision and outage OpenAPI"]);
@@ -207,8 +208,8 @@ try {
   phase = "unavailable";
   await restartDaemon("packaged daemon did not restart for source outage");
   await eventually(async () => {
-    const status = await controlJson("/v1/control/status");
-    return status.product?.connections?.status === "degraded" && status.product?.catalogue?.status === "degraded" && status.product?.catalogue?.toolCount === 1 ? status : undefined;
+    const statusSnapshot = JSON.parse((await status()).body);
+    return statusSnapshot.product?.connections?.status === "degraded" && statusSnapshot.product?.catalogue?.status === "degraded" && statusSnapshot.product?.catalogue?.toolCount === 1 ? statusSnapshot : undefined;
   }, "outage did not retain the last complete source while marking it unavailable");
   const unavailableTicket = await controlJson("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${unavailableTicket.origin}/#ticket=${unavailableTicket.ticket}`, ["connectd is unavailable"]);

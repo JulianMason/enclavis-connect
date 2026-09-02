@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
@@ -344,7 +344,8 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
 const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_${phase}`;
-const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `OAuth browser ${method} ${path}`, path, method });
+const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText, socketPath: socket, label: "OAuth browser product status", timeoutMs: 2_000 });
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
@@ -500,7 +501,7 @@ const restartDaemon = async (message) => {
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
   daemon = startDaemon();
   return eventually(async () => {
-    const response = await control("/v1/control/status");
+    const response = await status();
     return response.status === 200 ? JSON.parse(response.body) : undefined;
   }, message);
 };
@@ -511,7 +512,7 @@ const restartDaemon = async (message) => {
   liveStage = "provider_ready";
   daemon = startDaemon();
   liveStage = "daemon_startup";
-  await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
+  await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   liveStage = "daemon_started";
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
@@ -731,7 +732,7 @@ const restartDaemon = async (message) => {
   let c3FailureIsolation;
   if (exerciseC3FailureIsolation) {
     const killed = await killPiDuringModelWork();
-    const isolated = JSON.parse((await control("/v1/control/status")).body);
+    const isolated = JSON.parse((await status()).body);
     const otherFive = ["codex", "claude-code", "opencode", "hermes", "openclaw"];
     if (isolated.product?.daemon?.status !== "healthy" || !otherFive.every((agentId) => isolated.product?.agentAccess?.agents?.some((agent) => agent.agentId === agentId && agent.attached === true && agent.toolsAttached === true))) throw new Error("terminating Pi made another attached agent or connectd unhealthy");
     liveStage = "opencode_human";
@@ -776,7 +777,7 @@ const restartDaemon = async (message) => {
           return false;
         }, "Pi's unavailable-tool repair did not roll back", 420_000);
         if (readFileSync(piConfigPath, "utf8") !== driftedBytes) throw new Error("failed Pi repair did not restore the exact drifted owner configuration");
-        const snapshot = JSON.parse((await control("/v1/control/status")).body);
+        const snapshot = JSON.parse((await status()).body);
         const pi = snapshot.product?.agentAccess?.agents?.find((agent) => agent.agentId === "pi");
         if (pi?.attached !== true || pi?.toolsAttached !== true) throw new Error("failed Pi repair did not reinstate the prior attached generation");
         return;
@@ -855,7 +856,7 @@ const restartDaemon = async (message) => {
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-message')?.textContent?.includes('The approved request completed.')") === true, "Desktop did not report the resumed invocation as completed");
     await wait(500);
     if (approvedWriteCalls !== beforeWrite + 1) throw new Error("Desktop approval repeated the external write");
-    const pending = JSON.parse((await control("/v1/control/status")).body).pendingApprovals;
+    const pending = JSON.parse((await status()).body).pendingApprovals;
     if (!Array.isArray(pending) || pending.length !== 0) throw new Error("the approved Pi write remained pending after Desktop resume");
     evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { tool: "enclavis_connect_invoke", tool_called: true, status_completed: true, external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
   }
@@ -970,7 +971,7 @@ const restartDaemon = async (message) => {
   liveStage = "oauth_disconnect";
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('connection-message')?.textContent?.includes('is ended.')") === true, "Desktop did not complete the OAuth-source disconnect");
   await eventually(async () => {
-    const response = await control("/v1/control/status");
+    const response = await status();
     if (response.status !== 200) return undefined;
     const snapshot = JSON.parse(response.body);
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;

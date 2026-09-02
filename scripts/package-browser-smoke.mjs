@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve, wait } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -42,13 +42,16 @@ const startDaemon = () => spawnOwnedChild(process.execPath, [join(root, "apps/da
 let daemon = startDaemon();
 const requestUnix = async (path, method, value) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
-  const response = path === "/v1/control/status"
-    ? await controlRequest({ requestText, socketPath: socket, label: `C2 browser ${method} ${path}`, path, method })
-    : await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
+  const response = await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
   if (response.status < 200 || response.status >= 300) throw new Error(`${path} returned HTTP ${response.status}`);
   return JSON.parse(response.body);
 };
-const waitForSocket = async () => { for (let attempt = 0; attempt < 100; attempt += 1) { try { await requestUnix("/v1/control/status", "GET"); return; } catch { await wait(100); } } throw new Error("connectd did not become ready"); };
+const productStatusUnix = async () => {
+  const response = await productStatus({ requestText, socketPath: socket, label: "C2 browser product status", timeoutMs: 30_000 });
+  if (response.status < 200 || response.status >= 300) throw new Error(`product status returned HTTP ${response.status}`);
+  return JSON.parse(response.body);
+};
+const waitForSocket = async () => { for (let attempt = 0; attempt < 100; attempt += 1) { try { await productStatusUnix(); return; } catch { await wait(100); } } throw new Error("connectd did not become ready"); };
 const waitForUi = async (evaluate, predicate, label, attempts = 60) => { for (let attempt = 0; attempt < attempts; attempt += 1) { const value = JSON.parse(await evaluate(`JSON.stringify(${predicate})`)); if (value) return value; await wait(500); } const messages = await evaluate("JSON.stringify({ agent: document.getElementById('agent-message')?.innerText ?? '', package: document.getElementById('package-message')?.innerText ?? '', packagePlanHidden: document.getElementById('package-plan')?.hidden ?? true, recoveryChoicesHidden: document.getElementById('package-recovery-choice-field')?.hidden ?? true })"); throw new Error(`${label} timed out: ${messages}; model_requests=${JSON.stringify(modelRequestMetadata)}; upstream_mcp_calls=${JSON.stringify(mcpCalls)}`); };
 const textValues = (value) => {
   const tag = Object.prototype.toString.call(value);
@@ -235,7 +238,7 @@ try {
   await waitForSocket();
   const restartTicket = await requestUnix("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["Enable Skills or install a Package"]);
-  const restartedStatus = await requestUnix("/v1/control/status", "GET");
+  const restartedStatus = await productStatusUnix();
   if (restartedStatus.product.packages.packages.some((entry) => entry.packageId === "browser.external" && entry.lifecycleState === "recovery_required")) {
     throw new Error("Package activation became recovery_required after daemon restart");
   }
@@ -245,14 +248,14 @@ try {
   if (!existsSync(claudePluginManifest) || !existsSync(claudeAgentFile) || existsSync(join(claudePluginRoot, "hooks"))) throw new Error("Claude native extension projection was not exact or included unsupported hooks");
   const claudeList = execFileSync("claude", ["plugin", "list"], { env: { ...env, CLAUDE_CONFIG_DIR: join(home, ".claude") }, encoding: "utf8" });
   if (!claudeList.includes("browser-plugin") && !claudeList.includes("extension-agent-agent-reviewer")) throw new Error(`Claude did not discover projected plugin: ${claudeList}`);
-  const beforeConnection = await requestUnix("/v1/control/status", "GET");
+  const beforeConnection = await productStatusUnix();
   if (beforeConnection.product.catalogue.tools.length !== 0 || mcpCalls.length !== 0) throw new Error("inert Package recipe reached the MCP source before Connections approval");
   await waitForUi(evaluate, "document.querySelectorAll('#package-recipe option').length > 1", "installed recipe");
   await evaluate(`(() => { const select = document.getElementById('package-recipe'); select.value = ${JSON.stringify(JSON.stringify({ packageId: "browser.external", revision: 1, contributionId: "browser-mcp" }))}; document.getElementById('package-recipe-review').click(); })()`);
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden === false", "recipe connection review");
   await evaluate("document.getElementById('package-recipe-approve').click()");
   await waitForUi(evaluate, "document.getElementById('package-recipe-plan').hidden && document.getElementById('package-recipe-message').innerText.includes('connected')", "recipe connection approval");
-  const status = await requestUnix("/v1/control/status", "GET");
+  const status = await productStatusUnix();
   if (status.product.catalogue.tools.length !== 1) throw new Error("approved MCP recipe did not publish exactly one catalogue tool");
   const upgradeAgentTools = async (agentId) => {
     const callStart = mcpCalls.length;
@@ -299,7 +302,7 @@ try {
   await waitForSocket();
   const recoveryTicket = await requestUnix("/v1/control/browser-ticket", "POST");
   await navigateAndObserve(observer, `${recoveryTicket.origin}/#ticket=${recoveryTicket.ticket}`, ["Enable Skills or install a Package"]);
-  const recoveryState = await requestUnix("/v1/control/status", "GET");
+  const recoveryState = await productStatusUnix();
   const recoveringPackage = recoveryState.product.packages.packages.find((entry) => entry.packageId === "browser.external");
   if (recoveringPackage?.lifecycleState !== "recovery_required" || recoveringPackage.revision !== 2) throw new Error(`Package crash was not reported as the exact recovery-required generation: ${JSON.stringify(recoveringPackage)}`);
   writeFileSync(ownershipMarker, repairedMarker);
@@ -308,7 +311,7 @@ try {
   await waitForUi(evaluate, "document.getElementById('package-plan').hidden === false && document.getElementById('package-recovery-choice-field').hidden === false", "public Package recovery review");
   await evaluate("document.getElementById('package-recovery-choice').value = 'complete_original_generation'; document.getElementById('package-approve').click()");
   await waitForUi(evaluate, "document.getElementById('package-plan').hidden && document.getElementById('package-message').innerText.includes('recovery completed')", "public Package recovery approval");
-  const recoveredStatus = await requestUnix("/v1/control/status", "GET");
+  const recoveredStatus = await productStatusUnix();
   const recoveredPackage = recoveredStatus.product.packages.packages.find((entry) => entry.packageId === "browser.external");
   if (recoveredPackage?.lifecycleState !== "enabled" || recoveredPackage.revision !== 2) throw new Error(`public Package recovery did not settle the original generation: ${JSON.stringify(recoveredPackage)}`);
   proof.journey = { browser_ticket_redeemed: true, agents: { codex: { text: codexAgentResult.text, model_requests: codexAgentResult.modelRequests }, claude: { text: claudeAgentResult.text, model_requests: claudeAgentResult.modelRequests }, pi: { text: piAgentResult.text, model_requests: piAgentResult.modelRequests }, opencode: { text: openCodeAgentResult.text, model_requests: openCodeAgentResult.modelRequests } }, model_request_metadata: modelRequestMetadata, review: reviewText, claude_plugin: { unsupported_hooks_visible: claudeReviewText.includes("hooks"), native_root: "<isolated-home>/.claude/skills/extension-agent-reviewer", plugin_list: claudeList }, recipe: { inert_before_connection: true, separate_review_and_approval: true, mcp_calls: mcpCalls, agent_tool_canaries: { pi: piToolCanary, opencode: openCodeToolCanary } }, native_projection: { roots: Object.fromEntries(Object.entries(nativeSkillRoots).map(([agentId, rootPath]) => [agentId, rootPath.replace(home, "<isolated-home>")])), helper_mode: "0700", helper_sha256: createHash("sha256").update(readFileSync(helper)).digest("hex"), helper_not_executed: existsSync(join(home, "SHOULD_NOT_RUN")) === false, fresh_process_discovery: nativeSkillDiscovery }, recovery: { daemon_killed_after_atomic_projection: true, foreign_marker_reported: true, repaired_before_public_recover: true, original_generation: 2, settled_state: recoveredPackage.lifecycleState }, package_snapshot: recoveredStatus.product.packages, catalogue_tools: recoveredStatus.product.catalogue.tools.length };

@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
-import { controlRequest } from "./control-status.mjs";
+import { productStatus } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 import { LATEST_SCHEMA_VERSION } from "./schema-version.mjs";
 
@@ -22,13 +22,14 @@ const eventually = async (operation, message) => {
   }
   throw new Error(`${message}: ${latest instanceof Error ? latest.message : String(latest)}`);
 };
-const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `OAuth audience ${method} ${path}`, path, method });
+const control = (path, method = "GET") => requestText({ label: `OAuth audience ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText, socketPath: socket, label: "OAuth audience product status", timeoutMs: 2_000 });
 
 let observer;
 try {
-  await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
-  const status = JSON.parse((await control("/v1/control/status")).body);
-  if (status?.database?.schemaVersion !== LATEST_SCHEMA_VERSION) throw new Error(`packaged daemon schema was ${String(status?.database?.schemaVersion)}, expected ${LATEST_SCHEMA_VERSION}`);
+  await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
+  const statusValue = JSON.parse((await status()).body);
+  if (statusValue?.database?.schemaVersion !== LATEST_SCHEMA_VERSION) throw new Error(`packaged daemon schema was ${String(statusValue?.database?.schemaVersion)}, expected ${LATEST_SCHEMA_VERSION}`);
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
