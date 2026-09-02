@@ -241,10 +241,10 @@ export const deleteToolConnectionByPlan = (db: DatabaseSync, planId: string): vo
  * A source that stopped offering a tool must stop offering it here, so the old
  * rows go before the new ones arrive rather than being merged with them.
  */
-export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, tools: readonly CatalogueToolRow[], at: string): void => {
+export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, tools: readonly CatalogueToolRow[], at: string, publishedRevision?: number): void => {
   const connection = db.prepare("SELECT source, revision FROM tool_connections WHERE connection_id = ?").get(connectionId);
   if (connection === undefined) throw new Error("connectd could not bind the tool catalogue to its source");
-  const binding: CanaryBinding = { source: rowText(connection, "source"), revision: rowNumber(connection, "revision") };
+  const binding: CanaryBinding = { source: rowText(connection, "source"), revision: publishedRevision ?? rowNumber(connection, "revision") };
   db.prepare("DELETE FROM tool_catalogue WHERE connection_id = ?").run(connectionId);
   const insert = db.prepare(
     "INSERT INTO tool_catalogue (connection_id, connection_generation, operation_key, label, description, input_schema, delivery_recipe, created_at, app_artifact_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -280,7 +280,7 @@ export const restoreToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow,
 export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, tools: readonly Omit<CatalogueToolRow, "connectionId" | "connectionGeneration">[], revision: number, at: string): void => {
   db.exec("BEGIN IMMEDIATE");
   try {
-    replaceCatalogueTools(db, row.connectionId, tools.map((tool) => ({ ...tool, connectionId: row.connectionId, connectionGeneration: row.generation })), at);
+    replaceCatalogueTools(db, row.connectionId, tools.map((tool) => ({ ...tool, connectionId: row.connectionId, connectionGeneration: row.generation })), at, revision);
     const changed = db.prepare("UPDATE tool_connections SET lifecycle_state = 'connected', revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state IN ('connected', 'verification_required')").run(revision, at, row.connectionId, row.generation, row.revision).changes;
     if (changed !== 1) throw new Error("connectd source changed during maintenance");
     db.exec("COMMIT");

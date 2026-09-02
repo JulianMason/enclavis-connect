@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { selectCanaryTool } from "../../packages/connect/src/agent-access/canary-tool.js";
 import { toolCanaryArguments } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
-import { findCanaryTool, insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { findCanaryTool, insertStagedToolConnection, publishRefreshedToolSource, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 
 describe("agent tool canary selection", () => {
   it("prefers the pinned public Countries GraphQL canary over an empty operation", () => {
@@ -89,11 +89,15 @@ describe("agent tool canary selection", () => {
       const plan = owner.database.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM tool_canary_candidates WHERE candidate_priority = 2 ORDER BY candidate_priority, connection_id, connection_generation, operation_key LIMIT 1").all().map((row) => String((row as { detail: string }).detail));
       expect(plan.join(" ")).toContain("tool_canary_candidates_selection");
 
+      publishRefreshedToolSource(owner.database, { connectionId: "graph", generation: 1, revision: 1 }, [{ operationKey: "me", label: "me", description: "me", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: graphRecipe() }], 2, at);
+      expect(findCanaryTool(owner.database)).toMatchObject({ tool: { operationKey: "me" }, input: {}, retrySafe: true });
+      expect(owner.database.prepare("SELECT source_revision FROM tool_canary_candidates WHERE operation_key = 'me'").get()).toMatchObject({ source_revision: 2 });
+
       owner.database.prepare("UPDATE tool_connections SET source = ? WHERE connection_id = 'graph'").run("https://evil.example");
       expect(findCanaryTool(owner.database)).toBeUndefined();
       owner.database.prepare("UPDATE tool_connections SET source = ?, revision = ? WHERE connection_id = 'graph'").run("https://graph.microsoft.com", 9);
       expect(findCanaryTool(owner.database)).toBeUndefined();
-      owner.database.prepare("UPDATE tool_connections SET revision = ? WHERE connection_id = 'graph'").run(1);
+      owner.database.prepare("UPDATE tool_connections SET revision = ? WHERE connection_id = 'graph'").run(2);
       owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://evil.example");
       expect(findCanaryTool(owner.database)).toBeUndefined();
       owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://graph.microsoft.com");
