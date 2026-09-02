@@ -352,7 +352,7 @@ const piArtifactCommand = async (tool, prompt) => {
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} artifact session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
 };
 const piCatalogueCommand = async (tool, prompt) => {
@@ -368,7 +368,7 @@ const piCatalogueCommand = async (tool, prompt) => {
     const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} catalogue session within three minutes`)); }, 180_000);
     child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} catalogue session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
 };
 const killPiDuringModelWork = async () => {
@@ -412,7 +412,7 @@ const openCodeHumanCommand = async () => {
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("OpenCode would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
 };
 const hermesHumanCommand = async () => {
@@ -430,7 +430,7 @@ const hermesHumanCommand = async () => {
     child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
     child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error("Hermes would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
 };
 const openClawHumanCommand = async () => {
@@ -453,7 +453,7 @@ const openClawHumanCommand = async () => {
     // packaged proof runner open until its outer timeout.  The CLI's `exit`
     // status is the public contract here; stdout/stderr have already been
     // captured up to that point, and the runner owns no OpenClaw child to reap.
-    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
 };
 const restartDaemon = async (message) => {
@@ -631,7 +631,7 @@ try {
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
-      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}; transcript=${transcript.slice(0, 4_096)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(answers))}; transcript=${safeError(transcript.slice(0, 4_096))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
     }
   }
   if (exercisePi) {
@@ -642,12 +642,12 @@ try {
   if (exerciseHermes) {
     await attach("hermes", "Hermes");
     const humanSession = await hermesHumanCommand();
-    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
+    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(humanSession.output))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseOpenClaw) {
     await attach("openclaw", "OpenClaw");
     const humanSession = await openClawHumanCommand();
-    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${safeError(JSON.stringify(humanSession.output))}; stderr=${safeError(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseGrok) await attach("grok-build", "Grok Build");
   if (exerciseKimi) await attach("kimi-code", "Kimi Code");
@@ -742,7 +742,7 @@ try {
     for (const [tool, prompt] of sessions) {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
-      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${transcript.slice(-4_096)}`);
+      if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${safeError(transcript.slice(-4_096))}`);
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
     }
   }
@@ -760,14 +760,14 @@ try {
       return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${transcript.slice(-8_192)}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${safeError(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
     evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
     const beforeWrite = approvedWriteCalls;
     const transcript = await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: { body: { message: "approval-visible-write" } } })}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${transcript.slice(-8_192)}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${safeError(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
     if (approvedWriteCalls !== beforeWrite) throw new Error("the protected write reached its source before the Desktop owner approved it");
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-list')?.textContent?.includes('Allow write from Desktop approval fixture?')") === true, "Desktop did not render Pi's pending write approval");
     await observer.cdp.evaluate("document.querySelector('#approval-list button.primary')?.click()");
