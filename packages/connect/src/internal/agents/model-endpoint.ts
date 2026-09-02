@@ -14,7 +14,7 @@ import { findLiveAttachment } from "../persistence/attachment-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
-import { deliverArtifact } from "./artifact-delivery.js";
+import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
@@ -743,6 +743,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      const ticketedArtifact = /^\/artifacts\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})$/.exec(path);
+      if (ticketedArtifact !== null && request.method === "GET") {
+        if (!redeemArtifactTicket(ticketedArtifact[2], ticketedArtifact[1], (grant) => grants.holds(grant), artifacts)) { send(response, 401, failure("This artifact link is invalid or expired.", "invalid_grant")); return; }
+        deliverArtifact(response, artifacts, ticketedArtifact[1]);
+        return;
+      }
       const token = bearer(request);
       if (!grants.holds(token)) {
         // A tool client is told where to ask, in the words its protocol uses.
@@ -783,7 +789,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), attachment?.attachmentId ?? "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
+          answer = await answerMcpMessage(catalogue, sourceNames(), attachment?.attachmentId ?? "local-agent", message, grants.remainingMs(token), (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, grants.remainingMs(token)); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; });
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
