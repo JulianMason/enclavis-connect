@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
 import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycle/owner-lock.js";
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
