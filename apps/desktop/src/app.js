@@ -141,8 +141,10 @@ const workbenchPanel = (() => {
   };
 })();
 const status = document.querySelector("#daemon-status");
-const providerSelect = document.querySelector("#model-provider");
-if (providerSelect?.tagName === "SELECT") for (const profile of modelProviderProfiles) providerSelect.append(Object.assign(document.createElement("option"), { value: profile.provider, textContent: profile.label }));
+const providerOptions = document.querySelector("#model-provider-options");
+const providerInput = document.querySelector("#model-provider");
+const endpointInput = document.querySelector("#model-endpoint");
+for (const profile of modelProviderProfiles) { const card = Object.assign(document.createElement("button"), { type: "button", textContent: profile.label }); card.addEventListener("click", () => { if (providerInput) providerInput.value = profile.provider; if (endpointInput) endpointInput.value = profile.endpoint; document.querySelector("#model-provider-summary").textContent = profile.description; }); providerOptions?.append(card); }
 const transport = document.querySelector("#transport");
 const approvalList = document.querySelector("#approval-list");
 const approvalMessage = document.querySelector("#approval-message");
