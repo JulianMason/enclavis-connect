@@ -834,6 +834,9 @@ export const createLocalAgentAccess = ({
     recover: () => serialize(recoverStaged),
     packageProjectionTargets,
 
+    isAttached: async (agentId: string): Promise<boolean> =>
+      findLiveAttachment(database, agentId)?.lifecycleState === "attached",
+
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await recoverWhenIdle();
       dropExpired(elapsedMs(), now().getTime());

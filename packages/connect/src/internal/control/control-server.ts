@@ -152,7 +152,7 @@ export const startControlServer = async ({
     // executable discovery—would put a large catalogue or slow binary behind
     // the owner's small, latency-sensitive request. AgentAccess owns the
     // durable fact and keeps the same fail-closed answer if it cannot be read.
-    try { attached = await agents.isAttached?.(named) ?? false; }
+    try { attached = await agents.isAttached(named); }
     catch { return { error: "agent_not_attached" }; }
     return attached ? { agentId: named, revokedBefore } : { error: "agent_not_attached" };
   };
