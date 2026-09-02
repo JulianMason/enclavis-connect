@@ -408,6 +408,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
   const authorization = document.querySelector(`#${name}-authorization`);
   const authorizationLink = document.querySelector(`#${name}-authorization-link`);
   const authorizationComplete = document.querySelector(`#${name}-authorization-complete`);
+  const recoveryKey = `enclavis-pending-${name}-authorization`;
   let pending;
   let answering = false;
 
@@ -417,6 +418,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     changes.replaceChildren();
     if (authorization) authorization.hidden = true;
     if (authorizationLink) authorizationLink.removeAttribute("href");
+    try { sessionStorage.removeItem(recoveryKey); } catch {}
   };
 
   const showPlan = (plan) => {
@@ -469,6 +471,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
           authorizationLink.href = result.authorizationUrl;
           authorization.hidden = false;
         }
+        try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
         message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
         return;
       }
@@ -505,6 +508,20 @@ const connectPanel = ({ name, draft, success, credential = () => {
     event.preventDefault();
     void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
   });
+
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
+    if (saved?.planId && saved?.planDigest && saved?.authorizationUrl && authorization && authorizationLink) {
+      void host.status().then((status) => {
+        const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.some((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && entry.state === "authorization_pending");
+        if (!pendingAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
+        pending = { planId: saved.planId, planDigest: saved.planDigest };
+        authorizationLink.href = saved.authorizationUrl;
+        authorization.hidden = false;
+        message.textContent = "Authorization is still waiting. Finish it in your system browser, then continue here.";
+      }).catch(() => undefined);
+    }
+  } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
 };
 
 const named = (id) => { const name = value(id).trim(); return name ? { label: name } : {}; };
