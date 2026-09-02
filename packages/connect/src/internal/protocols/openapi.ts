@@ -84,7 +84,7 @@ const localSchema = (document: Record<string, unknown>, value: unknown, depth = 
   if (!record(value) || depth > 8) return invalidSchema();
   const object = value as Record<string, unknown>;
   const reference = text(object.$ref);
-  if (reference !== undefined && !reference.startsWith("#/components/schemas/")) return invalidSchema();
+  if (Object.hasOwn(object, "$ref") && (reference === undefined || !reference.startsWith("#/components/schemas/"))) return invalidSchema();
   if (reference?.startsWith("#/components/schemas/") === true) {
     const name = reference.slice("#/components/schemas/".length).replaceAll("~1", "/").replaceAll("~0", "~");
     const schemas = record(record(document.components)?.schemas) ? record(record(document.components)?.schemas) : undefined;
