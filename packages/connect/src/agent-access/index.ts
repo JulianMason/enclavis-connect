@@ -13,28 +13,7 @@ import type {
   PackageProjectionReceiptV1,
 } from "../internal/agents/package-projection.js";
 
-/**
- * Secret-free proof that one active attachment can be handed to the internal
- * Herdr host.  The cwd is supplied by the host for each folder request; it is
- * never a durable attachment fact.
- */
-export interface AgentAttachmentLeafV1 {
-  readonly attachmentGeneration: number;
-  readonly installationVersion: string;
-  readonly herdrKind: string;
-  readonly executablePath: string;
-  readonly argv: readonly string[];
-  readonly cwd: string;
-}
-
 export interface AgentAccess {
-  /**
-   * Answers the one durable fact a launch grant needs, without rendering the
-   * agent list or starting advisory executable discovery.
-   */
-  isAttached(agentId: string): Promise<boolean>;
-  /** Returns a current, verified native-launch proof or undefined. */
-  attachmentLeaf?(agentId: string, cwd?: string): Promise<AgentAttachmentLeafV1 | undefined>;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   prepare(command: AgentCommandV1): Promise<AgentPlanV1>;
   /** Internal in-process overload. The branded variant cannot cross a decoder or serializer. */
