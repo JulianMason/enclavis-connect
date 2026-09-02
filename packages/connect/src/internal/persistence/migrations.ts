@@ -364,6 +364,10 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "ALTER TABLE oauth_operations ADD COLUMN subscription_profile TEXT NOT NULL DEFAULT 'generic_oauth' CHECK (subscription_profile IN ('codex_subscription', 'claude_subscription', 'generic_oauth'))",
     ],
   },
+  { version: 45, statements: [
+    "UPDATE model_connections SET subscription_profile = 'codex_subscription' WHERE account_label = 'oauth:openai-codex-subscription' AND endpoint = 'https://chatgpt.com/backend-api/codex' AND credential_kind = 'api_key' AND credential_locator IS NOT NULL AND subscription_profile = 'generic_oauth'",
+    "UPDATE oauth_operations SET subscription_profile = 'codex_subscription' WHERE provider = 'openai-codex-subscription' AND subscription_profile = 'generic_oauth' AND connection_id IN (SELECT connection_id FROM model_connections WHERE account_label = 'oauth:openai-codex-subscription' AND endpoint = 'https://chatgpt.com/backend-api/codex' AND credential_kind = 'api_key' AND credential_locator IS NOT NULL)"
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -939,6 +943,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 42, tables: currentTablesWithAttachmentCredentials, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 43, tables: currentTablesWithAttachmentCredentials, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 44, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 45, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
@@ -1012,15 +1017,15 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
   if (lineage === "unknown") throw new Error(`connectd refused an unknown schema lineage at version ${currentVersion}`);
   if (lineage === "c1-v31") {
     migrateC1V31ToV44(db);
-    return latestSchemaVersion;
+    currentVersion = 44;
   }
   if (lineage === "c1-v37") {
     migrateC1V37ToV44(db);
-    return latestSchemaVersion;
+    currentVersion = 44;
   }
   if (lineage === "c1-v37-partial-v44") {
     migrateC1V37PartialV44(db);
-    return latestSchemaVersion;
+    currentVersion = 44;
   }
   let version = currentVersion;
   for (const step of MIGRATION_CHAIN) {
