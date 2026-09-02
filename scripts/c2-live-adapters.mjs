@@ -66,7 +66,7 @@ export const adaptOAuthLifecycleResult = (result, context) => {
 };
 
 const protocolAgentRecords = ({ rawEvidenceRoot, runId, leg }) => rawRecords({ rawEvidenceRoot, runId, leg })
-  .filter(({ witness, transcript, value }) => witness.source === "agent" && string(transcript.command) && transcript.command.startsWith("Pi ") && record(value) && string(value.protocol) && string(value.tool));
+  .filter(({ witness, value }) => witness.source === "agent" && record(value) && string(value.protocol) && string(value.tool));
 
 export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
   const observations = protocolAgentRecords({ rawEvidenceRoot, runId, leg: "agent_protocols" });
@@ -77,8 +77,7 @@ export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
     const search = actions.get("enclavis_connect_search");
     const describe = actions.get("enclavis_connect_describe");
     const invoke = actions.get("enclavis_connect_invoke");
-    const completed = string(invoke?.value.transcript) && invoke.value.transcript.includes('\\"status\\":\\"completed\\"');
-    if (search === undefined || describe === undefined || invoke === undefined || completed !== true) return undefined;
+    if (search?.value.tool_called !== true || describe?.value.tool_called !== true || invoke?.value.tool_called !== true || invoke.value.status_completed !== true) return undefined;
     return { protocol, search: true, describe: true, invoke: true, agent: "Pi", witness: invoke.witness.transcript_path };
   });
   if (facts.some((fact) => fact === undefined)) return blocked("agent protocol evidence does not contain completed Pi search, describe, and invoke journeys for every protocol");
@@ -88,7 +87,7 @@ export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
 export const adaptPiOpenCodeEvidence = ({ rawEvidenceRoot, runId }) => {
   const observations = rawRecords({ rawEvidenceRoot, runId, leg: "pi_opencode" });
   const agents = ["Pi", "OpenCode"].map((agent) => {
-    const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && Array.isArray(value.canaries) && value.canaries.includes("model") && value.canaries.includes("GitHub OpenAPI 3.1 tool"));
+    const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && value.model_canary === true && value.tool_canary === true);
     const attached = observations.find(({ witness, value }) => witness.source === "agent" && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true);
     return desktop !== undefined && attached !== undefined ? { name: agent.toLowerCase(), model_exchange: true, tool_invocation: true } : undefined;
   });
@@ -124,7 +123,7 @@ export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
   const create = byAction.create?.value; const update = byAction.update?.value; const show = byAction.show?.value; const remove = byAction.delete?.value;
   if (!create || !update || !show || !remove) return blocked("artifact lifecycle evidence does not contain create, update, replay, and tombstone observations");
   if (!digest(create.sha256) || !digest(update.sha256) || create.sha256 === update.sha256 || show.sha256 !== update.sha256 || remove.lifecycle_state !== "tombstoned") return blocked("artifact lifecycle observations are incomplete or do not preserve immutable bytes");
-  const agent = observations.find((entry) => string(entry.transcript.command) && entry.transcript.command.startsWith("Pi ")) === undefined ? undefined : "Pi";
+  const agent = observations.some((entry) => entry.witness.source === "agent" && entry.value?.agent === "Pi") ? "Pi" : undefined;
   if (agent === undefined) return blocked("artifact lifecycle evidence does not identify the exercising agent");
   return pass({ agent, first_sha256: create.sha256, second_sha256: update.sha256, created: true, updated: true, daemon_restarted_before_replay: show.daemon_restarted === true, replayed_same_bytes: show.sha256 === update.sha256, tombstoned: true });
 };

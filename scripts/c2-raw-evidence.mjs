@@ -8,19 +8,48 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const isString = (value) => Object.prototype.toString.call(value) === "[object String]";
 const sharedRunId = (value) => isString(value) && /^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$/.test(value);
 const segmentName = (value) => isString(value) && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+const MAX_ENTRIES = 256;
+const MAX_WITNESSES = 128;
+const MAX_FILE_BYTES = 512 * 1024;
+const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
 const digestName = /(?:sha256|digest)$/i;
 const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "command_kind", "credential", "daemon_restarted", "disconnected", "invocation", "lifecycle_state", "live_stage", "method", "plan_status", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "token_exchange", "restart", "disconnect"]);
 const countNames = /(?:count|calls|operations|version|size|generation|revision|exit_code|expected_operation_count|operation_count|tombstone_version)$/i;
-const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
+const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
 const forbiddenNames = /(?:reason|message|error|stderr|stdout|transcript|source$|url|endpoint|path|command$|label|prompt|config|request|response|text|diagnostic|cause|stack)/i;
-const enumValue = (value) => isString(value) && value.length > 0 && value.length <= 96 && !/[\r\n]/.test(value) && !/[/:\\]/.test(value) ? value : undefined;
+const enumPatterns = {
+  action: /^(?:create|update|show|delete)$/,
+  agent: /^(?:Pi|OpenCode|Codex|Claude Code|Hermes|OpenClaw|Grok Build|Kimi Code|Kilo Code|Droid|Cursor CLI)$/,
+  ambient_network: /^(?:allowed|blocked)$/,
+  ambient_storage: /^(?:allowed|blocked)$/,
+  browser: /^(?:Chrome|Brave|Chrome CDP)$/,
+  command_kind: /^[a-z][a-z0-9_-]{0,63}$/,
+  credential: /^(?:none|api_key|oauth)$/,
+  invocation: /^(?:observed|succeeded|completed)$/,
+  lifecycle_state: /^(?:available|tombstoned)$/,
+  live_stage: /^[a-z][a-z0-9_]{0,63}$/,
+  plan_status: /^(?:ready|rejected|pending|approved)$/,
+  protocol: /^(?:mcp|openapi|openapi31|graphql|discovery|website|custom)$/,
+  provider: /^(?:Google|Microsoft Graph|Smoke provider)$/,
+  provider_profile: /^(?:google-oauth-v2|microsoft-graph-v1)$/,
+  refresh: /^(?:observed|not_due_within_window)$/,
+  schema: /^[A-Z][A-Za-z0-9]{0,95}$/,
+  status: /^(?:pass|fail|passed|failed|blocked|completed|ready|connected|disconnected)$/,
+  system_browser: /^(?:true|false)$/,
+  terminal: /^ready$/,
+  tool: /^enclavis_connect_[a-z0-9_]{1,80}$/,
+  token_exchange: /^passed$/,
+  restart: /^(?:before-refresh|source-remained-connected)$/,
+  disconnect: /^visible-desktop-lifecycle$/,
+};
+const enumValue = (name, value) => isString(value) && value.length > 0 && value.length <= 96 && !/[\r\n]/.test(value) && enumPatterns[name]?.test(value) ? value : undefined;
 const projectedValue = (name, value) => {
   if (name === "reason") return isString(value) && /^[A-Z0-9_]+$/.test(value) ? value : undefined;
   if (forbiddenNames.test(name) || name === "producer" || name === "run_id") return undefined;
   if (digestName.test(name)) return isString(value) && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
   if (booleanNames.test(name)) return typeof value === "boolean" ? value : undefined;
   if (countNames.test(name)) return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  if (enumNames.has(name)) return enumValue(value);
+  if (enumNames.has(name)) return enumValue(name, value);
   if (Array.isArray(value)) return value.slice(0, 32).map((entry) => projectedValue(name, entry)).filter((entry) => entry !== undefined);
   if (Object.prototype.toString.call(value) === "[object Object]") return projectProof(value);
   return undefined;
@@ -67,11 +96,15 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
   const witnesses = [];
   let sequence = 0;
   let completed = false;
+  let totalBytes = 0;
   const write = (path, value) => {
     const text = `${JSON.stringify(value, null, 2)}\n`;
+    assert(text.length <= MAX_FILE_BYTES, "C2 evidence file exceeds its bounded size");
+    assert(entries.length < MAX_ENTRIES && totalBytes + text.length <= MAX_TOTAL_BYTES, "C2 evidence record budget exceeded");
     const absolute = join(runRoot, path);
     assert(relative(runRoot, absolute) !== "" && !relative(runRoot, absolute).startsWith(".."), "C2 evidence file escapes its run");
     writeFileSync(absolute, text, { mode: 0o600, flag: "wx" });
+    totalBytes += text.length;
     entries.push({ path, sha256: sha256(text) });
     return { path, text };
   };
@@ -82,6 +115,7 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
     assert(["desktop", "agent", "upstream", "system"].includes(source), "C2 evidence has an invalid source");
     assert(isString(command) && command.length > 0, "C2 evidence needs a command");
     assert(Number.isInteger(exitCode), "C2 evidence exit code is invalid");
+    assert(witnesses.length < MAX_WITNESSES && entries.length + 2 <= MAX_ENTRIES, "C2 evidence witness budget exceeded");
     const ordinal = String(sequence).padStart(3, "0"); sequence += 1;
     const serializedStdout = JSON.stringify(projectProof(stdout));
     assert(isString(serializedStdout) && serializedStdout.length > 0, "C2 evidence transcript needs serializable stdout");
@@ -111,7 +145,9 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
       evidence_files: entries,
     };
     const manifestPath = segment === undefined ? "manifest.json" : `partial/${segment}.manifest.json`;
-    writeFileSync(join(runRoot, manifestPath), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
+    assert(manifestText.length <= MAX_FILE_BYTES && totalBytes + manifestText.length <= MAX_TOTAL_BYTES, "C2 evidence manifest exceeds its bounded size");
+    writeFileSync(join(runRoot, manifestPath), manifestText, { mode: 0o600, flag: "wx" });
     return { run_id: runId, path: runRoot, manifest_path: manifestPath, manifest_sha256: sha256(readFileSync(join(runRoot, manifestPath))) };
   };
 

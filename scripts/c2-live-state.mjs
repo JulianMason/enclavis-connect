@@ -14,6 +14,19 @@ const isRecord = (value) => tag(value) === "[object Object]";
 const proofKey = /^(?:clean_state|c1_live_accepted|predecessor_artifact_set_sha256|from_c1_artifact|to_c2_artifact|surface|seeded_development_data|sources|protocol|identity|source_sha256|operation_count|expected_operation_count|source_operation_count|reconciled_operation_count|unclassified_operation_count|silently_dropped_operation_count|protocols|search|describe|invoke|agent|witness|real_source_revision_changed|stale_cursor_rejected|stale_invocation_rejected|network_interrupted|source_unavailable|last_complete_revision_retained|agents|name|model_exchange|tool_invocation|codex_config_rewritten|claude_config_rewritten|provider_profile|provider|system_browser|authorized|daemon_restarted_before_refresh|refreshed|disconnected|agents_reauthorized|first_sha256|second_sha256|created|updated|daemon_restarted_before_replay|replayed_same_bytes|tombstoned|action|artifact_id|prior_artifact_id|version|lifecycle_state|tombstone_version|schema|status|reason)$/;
 const secretKey = /(?:error|message|stderr|stdout|transcript|source_url|configured_source|endpoint|path|command|prompt|request|response|config|stack|cause|diagnostic)/i;
 const digestKey = /(?:sha256|digest)$/i;
+const stringPatterns = {
+  action: /^(?:create|update|show|delete)$/,
+  agent: /^(?:Pi|OpenCode|Codex|Claude Code|Hermes|OpenClaw|Grok Build|Kimi Code|Kilo Code|Droid|Cursor CLI)$/,
+  identity: /^(?:pinned-source|[A-Za-z0-9._-]{1,96})$/,
+  lifecycle_state: /^(?:available|tombstoned)$/,
+  name: /^(?:pi|opencode|codex|claude-code|hermes|openclaw|grok-build|kimi-code|kilo-code|droid|cursor-cli)$/i,
+  protocol: /^(?:mcp|openapi|openapi31|graphql|discovery|website|custom)$/,
+  provider: /^(?:Google|Microsoft Graph|Smoke provider)$/,
+  provider_profile: /^(?:google-oauth-v2|microsoft-graph-v1)$/,
+  schema: /^[A-Z][A-Za-z0-9]{0,95}$/,
+  status: /^(?:pass|fail|passed|failed|blocked|completed|ready|connected|disconnected)$/,
+  witness: /^witness-present$/,
+};
 const projectFact = (value, key = "") => {
   if (secretKey.test(key)) return undefined;
   if (key === "reason") return isString(value) ? "PROOF_REASON" : undefined;
@@ -29,7 +42,7 @@ const projectFact = (value, key = "") => {
   if (isString(value) && proofKey.test(key) && value.length <= 128 && !/[\r\n]/.test(value)) {
     if (key === "identity" && /^(?:https?|file):\/\//i.test(value)) return "pinned-source";
     if (key === "witness") return "witness-present";
-    return value;
+    return stringPatterns[key]?.test(value) ? value : undefined;
   }
   return undefined;
 };

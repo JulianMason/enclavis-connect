@@ -89,7 +89,7 @@ describe("C2-LIVE runner adapters", () => {
     const { join } = await import("node:path");
     const root = await mkdtemp("/tmp/c2-adapter-"); const run = join(root, "adapter-test");
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "evidence", "oauth"), { recursive: true }); await mkdir(join(run, "raw", "oauth"), { recursive: true });
-    const values = [{ action: "create", sha256: digest }, { action: "update", sha256: "b".repeat(64) }, { action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { action: "delete", lifecycle_state: "tombstoned" }];
+    const values = [{ agent: "Pi", action: "create", sha256: digest }, { agent: "Pi", action: "update", sha256: "b".repeat(64) }, { agent: "Pi", action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned" }];
     const evidenceFiles: Array<{ path: string }> = [];
     for (const [index, value] of values.entries()) {
       const raw = `raw/oauth/${String(index).padStart(3, "0")}-artifact.json`; const witnessPath = `evidence/oauth/${String(index).padStart(3, "0")}-artifact-witness.json`;
@@ -111,10 +111,10 @@ describe("C2-LIVE runner adapters", () => {
     const evidenceFiles: Array<{ path: string }> = [];
     const records: Array<{ leg: string; source: string; command: string; value: unknown }> = [];
     for (const agent of ["Pi", "OpenCode"]) {
-      records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
+      records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready" } });
       records.push({ leg: "pi_opencode", source: "agent", command: `${agent} completed canaries`, value: { agent, model_exchange: true, tool_invocation: true } });
     }
-    for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, transcript: tool === "enclavis_connect_invoke" ? '\\"status\\":\\"completed\\"' : tool } });
+    for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, tool_called: true, status_completed: tool === "enclavis_connect_invoke" } });
     for (const [index, record] of records.entries()) {
       const raw = `raw/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}.json`; const witnessPath = `evidence/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}-witness.json`;
       const transcript = { schema: "C2RawTranscriptV1", command: record.command, stdout: JSON.stringify(record.value) };

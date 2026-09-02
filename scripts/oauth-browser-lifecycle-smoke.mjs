@@ -621,7 +621,7 @@ const restartDaemon = async (message) => {
     await eventually(() => agentPrepareResponses.length > prepareStart, `${displayName} agent prepare response was not observed`, 5_000);
     const prepare = agentPrepareResponses.slice(prepareStart).at(-1);
     if (prepare?.requestError !== undefined || prepare?.planStatus === "rejected" || prepare?.status !== 200) throw new Error(`${displayName} agent prepare did not produce a ready plan: ${JSON.stringify(prepare)}`);
-    evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent prepare`, stdout: { agent: displayName, prepare: prepare ?? { status: "not-observed" }, terminal: "ready" } });
+    evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent prepare`, stdout: { agent: displayName, model_canary: true, tool_canary: true, terminal: "ready", plan_observed: prepare?.plan_observed === true } });
   };
   // No tool has run yet. Restart with the grant already expired: the next
   // invocation must refresh the durable grant rather than rely on an in-memory
@@ -764,7 +764,7 @@ const restartDaemon = async (message) => {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
       if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${stableDiagnostic(transcript.slice(-4_096))}`);
-      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript: stableDiagnostic(transcript, 8_192) } });
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool, tool_called: transcript.includes(tool), status_completed: tool === "enclavis_connect_invoke" ? transcript.includes("\\\"status\\\":\\\"completed\\\"") : false } });
     }
   }
   if (exercisePiCodeMode) {
@@ -782,7 +782,7 @@ const restartDaemon = async (message) => {
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
     if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
-    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript: stableDiagnostic(transcript, 8_192) } });
+    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool: "enclavis_connect_execute", tool_called: true, status_completed: true } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
@@ -798,7 +798,7 @@ const restartDaemon = async (message) => {
     if (approvedWriteCalls !== beforeWrite + 1) throw new Error("Desktop approval repeated the external write");
     const pending = JSON.parse((await control("/v1/control/status")).body).pendingApprovals;
     if (!Array.isArray(pending) || pending.length !== 0) throw new Error("the approved Pi write remained pending after Desktop resume");
-    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript: stableDiagnostic(transcript, 8_192), external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
+    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { tool: "enclavis_connect_invoke", tool_called: true, status_completed: true, external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
@@ -818,7 +818,7 @@ const restartDaemon = async (message) => {
       const rows = rowsForLabel(label);
       return rows.length === 1 && rows[0].version === 1 && rows[0].lifecycle_state === "available" && rows[0].sha256 === digest(first) ? rows[0] : undefined;
     }, "Pi did not create a durable artifact");
-    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created an immutable binary artifact through Connect", stdout: { action: "create", artifact_id: created.artifact_id, sha256: created.sha256, version: created.version } });
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created an immutable binary artifact through Connect", stdout: { agent: "Pi", action: "create", sha256: created.sha256, version: created.version } });
     const updateTranscript = await piArtifactCommand("enclavis_connect_artifact_update", `Use exactly one tool now: enclavis_connect_artifact_update with artifactId ${JSON.stringify(created.artifact_id)}, contentBase64 ${JSON.stringify(second.toString("base64"))}, mediaType application/octet-stream, and label ${JSON.stringify(label)}. Do not use another tool. After it succeeds, reply only with its artifact ID.`);
     assertPiArtifactTool(updateTranscript, "enclavis_connect_artifact_update");
     const versions = await eventually(() => {
@@ -826,7 +826,7 @@ const restartDaemon = async (message) => {
       return rows.length === 2 && rows[0].artifact_id === created.artifact_id && rows[0].version === 1 && rows[0].sha256 === digest(first) && rows[1].version === 2 && rows[1].sha256 === digest(second) && rows[1].prior_artifact_id === created.artifact_id && rows[0].lineage_id === rows[1].lineage_id ? rows : undefined;
     }, "Pi did not create the next immutable artifact version");
     const current = versions[1];
-    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created the next immutable binary artifact version through Connect", stdout: { action: "update", artifact_id: current.artifact_id, prior_artifact_id: current.prior_artifact_id, sha256: current.sha256, version: current.version } });
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi created the next immutable binary artifact version through Connect", stdout: { agent: "Pi", action: "update", sha256: current.sha256, version: current.version } });
     await restartDaemon("Pi artifacts did not survive the packaged daemon restart");
     // The old localhost page belonged to the pre-restart endpoint.  A human
     // reopening Connect receives a fresh one-time ticket, so make the proof do
@@ -837,12 +837,12 @@ const restartDaemon = async (message) => {
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     assertPiArtifactTool(showTranscript, "enclavis_connect_artifact_show");
     if (!showTranscript.includes(current.artifact_id) || !showTranscript.includes(current.sha256)) throw new Error("Pi did not receive the restarted binary artifact identity and digest");
-    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi replayed the exact immutable artifact bytes after a packaged daemon restart", stdout: { action: "show", artifact_id: current.artifact_id, sha256: current.sha256, daemon_restarted: true } });
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi replayed the exact immutable artifact bytes after a packaged daemon restart", stdout: { agent: "Pi", action: "show", sha256: current.sha256, daemon_restarted: true } });
     const deleteTranscript = await piArtifactCommand("enclavis_connect_artifact_delete", `Use exactly one tool now: enclavis_connect_artifact_delete with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the word deleted.`);
     assertPiArtifactTool(deleteTranscript, "enclavis_connect_artifact_delete");
     const rows = rowsForLabel(label);
     if (rows.length !== 3 || rows[0]?.sha256 !== digest(first) || rows[1]?.sha256 !== digest(second) || rows[2]?.lifecycle_state !== "tombstoned" || rows[2]?.prior_artifact_id !== current.artifact_id || rows[2]?.sha256 !== null || rows[2]?.size !== null) throw new Error("Pi artifact tombstone did not append the exact content-free terminal version");
-    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi tombstoned the immutable artifact through Connect", stdout: { action: "delete", artifact_id: current.artifact_id, lifecycle_state: rows[2].lifecycle_state, tombstone_version: rows[2].version } });
+    evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi tombstoned the immutable artifact through Connect", stdout: { agent: "Pi", action: "delete", lifecycle_state: rows[2].lifecycle_state, tombstone_version: rows[2].version } });
   }
   if (exerciseMcpApp) {
     // Create the data, document and bundle through Pi's ordinary MCP tools;

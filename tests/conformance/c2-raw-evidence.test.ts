@@ -51,7 +51,7 @@ describe("C2 raw evidence recorder", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-boundary-"));
     try {
       const evidence = openC2RawEvidence({ root, producer: "test" });
-      evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, reason: "secret", source: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
+      evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, reason: "secret", source: "https://secret.invalid", provider: "https://secret.invalid", agent: "https://secret.invalid", name: "https://secret.invalid", status: "https://secret.invalid", action: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
       const result = evidence.finish({ runnerStatus: "pass", summary: { authorized: true, reason: "secret" } });
       const rawPath = join(result.path, "raw/000-oauth_lifecycle.json");
       const raw = JSON.parse(readFileSync(rawPath, "utf8"));
@@ -59,6 +59,15 @@ describe("C2 raw evidence recorder", () => {
       expect(raw.stderr).toBe("");
       expect(raw.stdout).toBe(JSON.stringify({ provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, token_sha256: "a".repeat(64) }));
       expect(JSON.stringify(raw)).not.toContain("secret");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("fails closed when the witness budget is exhausted", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-budget-"));
+    try {
+      const evidence = openC2RawEvidence({ root, producer: "test" });
+      for (let index = 0; index < 128; index += 1) evidence.record({ leg: "agent_attach", source: "agent", command: "bounded", stdout: { observed: true } });
+      expect(() => evidence.record({ leg: "agent_attach", source: "agent", command: "overflow", stdout: { observed: true } })).toThrow(/budget/);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
