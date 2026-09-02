@@ -462,6 +462,13 @@ Unknown versions remain visible but unsupported. There is no generic fallback wr
 
 ### 11.3 One attachment lifecycle
 
+User-approved agent acquisition is a separate C3 requirement: Connect may offer
+installation only from a pinned official registry entry with platform, package
+identity, integrity evidence and a bounded installer method. Acquisition must
+be approved as an exact provenance/target operation, settle before normal
+detect/configure/canary attachment begins, and report unsupported or unavailable
+vendor entries explicitly. Adapters never execute arbitrary installer commands.
+
 Every supported agent uses the same transition:
 
 1. detect the binary/version and effective configuration sources;
