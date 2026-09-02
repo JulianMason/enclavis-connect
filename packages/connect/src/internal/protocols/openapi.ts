@@ -80,7 +80,8 @@ const localComponent = (document: Record<string, unknown>, value: unknown, kind:
 };
 
 const invalidSchema = (): Record<string, unknown> => ({ not: {} });
-const localSchema = (document: Record<string, unknown>, value: unknown, depth = 0): Record<string, unknown> => {
+type SchemaContext = { readonly defs: Record<string, unknown>; readonly visiting: Set<string> };
+const localSchema = (document: Record<string, unknown>, value: unknown, depth = 0, context: SchemaContext = { defs: {}, visiting: new Set() }): Record<string, unknown> => {
   if (!record(value) || depth > 8) return invalidSchema();
   const object = value as Record<string, unknown>;
   const reference = text(object.$ref);
@@ -88,9 +89,16 @@ const localSchema = (document: Record<string, unknown>, value: unknown, depth = 
   if (reference?.startsWith("#/components/schemas/") === true) {
     const name = reference.slice("#/components/schemas/".length).replaceAll("~1", "/").replaceAll("~0", "~");
     const schemas = record(record(document.components)?.schemas) ? record(record(document.components)?.schemas) : undefined;
-    return schemas !== undefined && Object.hasOwn(schemas, name) ? localSchema(document, schemas[name], depth + 1) : invalidSchema();
+    if (schemas === undefined || !Object.hasOwn(schemas, name)) return invalidSchema();
+    if (!Object.hasOwn(context.defs, name) && !context.visiting.has(name)) { context.visiting.add(name); context.defs[name] = localSchema(document, schemas[name], depth + 1, context); context.visiting.delete(name); }
+    return { $ref: `#/$defs/${name}` };
   }
   return Object.fromEntries(Object.entries(object).map(([key, member]) => [key, key === "$ref" ? undefined : Array.isArray(member) ? member.map((item) => record(item) ? localSchema(document, item, depth + 1) : item) : record(member) ? localSchema(document, member, depth + 1) : member]).filter((entry): entry is [string, unknown] => entry[1] !== undefined));
+};
+const compactSchema = (document: Record<string, unknown>, value: unknown): Record<string, unknown> => {
+  const context: SchemaContext = { defs: {}, visiting: new Set() };
+  const schema = localSchema(document, value, 0, context);
+  return Object.keys(context.defs).length === 0 ? schema : { ...schema, $defs: context.defs };
 };
 
 const parameter = (document: Record<string, unknown>, value: unknown): Parameter | undefined => {
@@ -98,14 +106,14 @@ const parameter = (document: Record<string, unknown>, value: unknown): Parameter
   const name = text(entry?.name);
   const location = text(entry?.in);
   if (name === undefined || (location !== "path" && location !== "query" && location !== "header")) return undefined;
-  return { name, location, required: entry?.required === true || location === "path", schema: entry?.schema === undefined ? {} : localSchema(document, entry.schema) };
+  return { name, location, required: entry?.required === true || location === "path", schema: entry?.schema === undefined ? {} : compactSchema(document, entry.schema) };
 };
 
 const requestBody = (document: Record<string, unknown>, value: unknown): { readonly accepts: boolean; readonly required: boolean; readonly schema: Record<string, unknown> } => {
   const body = localComponent(document, value, "requestBodies");
   const content = record(body?.content);
   const json = record(content?.["application/json"]);
-  return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: json.schema === undefined ? {} : localSchema(document, json.schema) };
+  return json === undefined ? { accepts: false, required: false, schema: {} } : { accepts: true, required: body?.required === true, schema: json.schema === undefined ? {} : compactSchema(document, json.schema) };
 };
 
 const recipeFor = (operation: Operation): string => JSON.stringify({
