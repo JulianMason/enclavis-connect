@@ -35,6 +35,7 @@ export interface CatalogueToolRow {
   readonly source?: string;
   readonly operationKey: string;
   readonly label: string;
+  readonly sourceLabel?: string;
   readonly description: string;
   readonly inputSchema: string;
   /** Normalized secret-free transport recipe; old fixture callers may omit it. */
@@ -109,6 +110,7 @@ const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   source: rowOptionalText(raw, "source"),
   operationKey: rowText(raw, "operation_key"),
   label: rowText(raw, "label"),
+  sourceLabel: rowText(raw, "source_label"),
   description: rowText(raw, "description"),
   inputSchema: rowText(raw, "input_schema"),
   deliveryRecipe: rowText(raw, "delivery_recipe"),
@@ -246,7 +248,7 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
   db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`

@@ -87,9 +87,10 @@ const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined
 const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
 
-const matches = (item: ResourceSummaryV1, text: string): boolean =>
+const matches = (item: ResourceSummaryV1, text: string, sourceLabel?: string): boolean =>
   item.label.toLowerCase().includes(text)
   || item.description.toLowerCase().includes(text)
+  || sourceLabel?.toLowerCase().includes(text) === true
   || item.address.operationKey.toLowerCase().includes(text);
 
 interface SearchCursorV1 {
@@ -212,10 +213,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // must retain the current revision so a compact projection can combine
       // independently paged model and tool previews without becoming stale.
       const availableTools = listCatalogueTools(database);
+      const sourceLabels = new Map(availableTools.map((tool) => [`${tool.connectionId}\u0000${tool.connectionGeneration}\u0000${tool.operationKey}`, tool.sourceLabel]));
       const policies = policiesFor(availableTools);
       if (allItems(undefined, availableTools).length === 0) return empty;
       const offset = supplied?.offset ?? 0;
-      const items = ordered(allItems(resourceKind, availableTools).filter((item) => (text.length === 0 || matches(item, text)) && visibleToAttachment(query.attachmentId, item.address, policies)));
+      const items = ordered(allItems(resourceKind, availableTools).filter((item) => (text.length === 0 || matches(item, text, sourceLabels.get(toolIdentity(item.address)))) && visibleToAttachment(query.attachmentId, item.address, policies)));
       if (items.length === 0) return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
