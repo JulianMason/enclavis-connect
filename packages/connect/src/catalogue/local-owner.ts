@@ -15,9 +15,10 @@ import type {
   SearchPageV1,
 } from "../contracts/types.js";
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
+import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, pendingCodeChildInvocation, rejectInvocationForPolicyChange, replayInvocation, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, pendingCodeChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -29,7 +30,6 @@ import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { runCodeMode } from "../internal/catalogue/code-mode.js";
 import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
-import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 
@@ -468,6 +468,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");
       }
       const frozen = frozenInvocation(database, request.invocationId);
+      if (frozen !== undefined && findAttachedById(database, frozen.attachment_id) === undefined) {
+        rejectPendingForAttachmentRelease(database, frozen.attachment_id, new Date().toISOString());
+        return failed(request.invocationId, "permission_denied", "the agent attachment is no longer attached");
+      }
       let address: unknown;
       try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
       const record = asRecord(address);
