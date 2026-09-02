@@ -331,9 +331,14 @@ const startDaemon = () => {
   return child;
 };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+class TerminalOutcomeError extends Error {}
 const eventually = async (operation, message, timeoutMs = 20_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
-  while (Date.now() < deadline) { try { latest = await operation(); if (latest) return latest; } catch (error) { latest = error; } await wait(100); }
+  while (Date.now() < deadline) {
+    try { latest = await operation(); if (latest) return latest; }
+    catch (error) { if (error instanceof TerminalOutcomeError) throw error; latest = error; }
+    await wait(100);
+  }
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
 const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
@@ -486,6 +491,7 @@ const openClawHumanCommand = async () => {
   });
 };
 const restartDaemon = async (message) => {
+  liveStage = "daemon_restart";
   daemon.kill("SIGTERM");
   if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
   if (daemon.exitCode === null) daemon.kill("SIGKILL");
@@ -501,11 +507,16 @@ const restartDaemon = async (message) => {
   }
   liveStage = "provider_ready";
   daemon = startDaemon();
-  liveStage = "daemon_started";
+  liveStage = "daemon_startup";
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
+  liveStage = "daemon_started";
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
   const agentPrepareResponses = [];
+  const prepareText = (value) => {
+    const text = textValue(value);
+    return text !== undefined && /^[A-Za-z0-9_.-]{1,96}$/.test(text) ? text : undefined;
+  };
   const rememberPrepareResponse = (value) => { if (agentPrepareResponses.length < 128) agentPrepareResponses.push(value); };
   const agentPrepareRequests = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
@@ -524,16 +535,20 @@ const restartDaemon = async (message) => {
       const request = agentPrepareRequests.get(event.requestId);
       if (!request) return;
       agentPrepareRequests.delete(event.requestId);
-      const body = JSON.parse((await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body);
-      rememberPrepareResponse({ status: request.status, schema: textValue(body.schema), planStatus: textValue(body.status), commandKind: textValue(body.command?.kind), agentId: textValue(body.command?.agentId), plan_observed: true });
-    } catch { rememberPrepareResponse({ plan_observed: false, truncated: true }); }
+      const rawBody = (await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body;
+      if (typeof rawBody !== "string" || rawBody.length > 128 * 1024) throw new Error("prepare response exceeded the observation bound");
+      const body = JSON.parse(rawBody);
+      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), commandKind: prepareText(body.command?.kind), agentId: prepareText(body.command?.agentId), plan_observed: true });
+    } catch { rememberPrepareResponse({ plan_observed: false }); }
   });
   observer.cdp.on("Network.loadingFailed", (event) => {
-    try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false, truncated: true }); } catch {}
+    try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
   });
+  liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   if (exerciseModelAgents) {
+    liveStage = "model_prepare";
     await observer.cdp.evaluate(`(() => {
       const set = (id, value) => { document.getElementById(id).value = value; };
       set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
@@ -542,14 +557,17 @@ const restartDaemon = async (message) => {
       document.getElementById("model-review").click();
     })()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "browser did not render the model review");
+    liveStage = "model_apply";
     await observer.cdp.evaluate("document.getElementById('model-approve').click()");
+    liveStage = "model_connection";
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"));
       if (message?.includes("Connected.")) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new TerminalOutcomeError("terminal model connection outcome");
       return false;
     }, "local model did not settle through Desktop", 90_000);
   }
+  liveStage = "oauth_prepare";
   await observer.cdp.evaluate(directSource !== undefined ? `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("tool-protocol", ${JSON.stringify(directSource?.protocol)}); set("tool-source", ${JSON.stringify(directSource?.source)}); set("tool-name", ${JSON.stringify(directSource?.label)});
@@ -564,24 +582,27 @@ const restartDaemon = async (message) => {
   })()`);
   await wait(500);
   const preparedUi = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ valid: document.getElementById('add-tool')?.checkValidity(), hidden: document.getElementById('tool-plan')?.hidden, message: document.getElementById('tool-message')?.textContent, source: document.getElementById('tool-source')?.value, credential: document.getElementById('tool-credential-kind')?.value })"));
-  if (preparedUi.valid !== true && preparedUi.hidden !== false) throw new Error(`browser OAuth form was invalid: ${JSON.stringify(preparedUi)}`);
+  if (preparedUi.valid !== true && preparedUi.hidden !== false) throw new TerminalOutcomeError("terminal OAuth form outcome");
   await eventually(async () => {
     const state = JSON.parse(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('tool-plan')?.hidden, message: document.getElementById('tool-message')?.textContent })"));
     if (state.hidden === false) return true;
     const message = textValue(state.message);
-    if (message !== undefined && message !== "Preparing this change…") throw new Error(message);
+    if (message !== undefined && message !== "Preparing this change…") throw new TerminalOutcomeError("terminal OAuth review outcome");
     return false;
   }, "browser did not render the OAuth review");
+  liveStage = "oauth_apply";
   await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
   if (directSource !== undefined) {
+    liveStage = "source_connection";
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"));
       if (message?.includes("Connected. Your agents can use these tools.")) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonDiagnostic(500)}`);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new TerminalOutcomeError("terminal source connection outcome");
       return false;
     }, `${directSource.label} did not settle through Desktop`, 120_000);
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop connected ${directSource.evidenceProtocol ?? directSource.protocol} source`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, label: directSource.label, source: directSource.source, expected_operation_count: directSource.expectedToolCount } });
   } else {
+    liveStage = "oauth_authorization";
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
     const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
     const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthProfile.authorizationEndpoint).origin : origin;
@@ -603,12 +624,13 @@ const restartDaemon = async (message) => {
       await wait(1_000);
       lastAuthorizationMessage = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")) ?? "";
       if (lastAuthorizationMessage.includes("Connected. Your agents can use these tools.")) { authorized = true; break; }
-      if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonDiagnostic(500)}`);
+      if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new TerminalOutcomeError("terminal OAuth authorization outcome");
     }
-    if (!authorized) throw new Error(`authorized source did not settle: ${lastAuthorizationMessage}; daemon=${daemonDiagnostic(500)}`);
+    if (!authorized) throw new TerminalOutcomeError("terminal OAuth authorization outcome");
     if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner completed system-browser OAuth authorization for the reviewed source", stdout: { provider: externalOAuthProfile.provider, system_browser: true, authorized: true } });
   }
   const attach = async (agentId, displayName) => {
+    liveStage = "agent_prepare";
     await eventually(async () => await observer.cdp.evaluate("JSON.stringify([...document.querySelectorAll('#agent-list li')].map((row) => ({ id: row.querySelector('button')?.dataset.agentId, actions: [...row.querySelectorAll('button')].map((button) => button.dataset.agentAction) })))").then((value) => {
       const agents = JSON.parse(value);
       return agents.some((agent) => agent.id === agentId && agent.actions.includes("attach"));
@@ -619,19 +641,21 @@ const restartDaemon = async (message) => {
       const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ planHidden: document.getElementById('agent-plan')?.hidden, message: document.getElementById('agent-message')?.textContent ?? '' })"), `${displayName} attach diagnostic`);
       if (state.planHidden === false || textValue(state.message)?.includes(`${displayName} is connected.`)) return true;
       const message = textValue(state.message);
-      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ") && !message.startsWith("Preparing")) throw new Error(`${message}; prepare=${JSON.stringify(agentPrepareResponses.slice(prepareStart))}`);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ") && !message.startsWith("Preparing")) throw new TerminalOutcomeError("terminal agent prepare outcome");
       return false;
     }, `browser did not reach a terminal ${displayName} attach state`, attachBudgetMs);
+    liveStage = "agent_apply";
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
+    liveStage = "agent_human";
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonDiagnostic(500)}`);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new TerminalOutcomeError("terminal agent apply outcome");
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, attachBudgetMs);
     await eventually(() => agentPrepareResponses.length > prepareStart, `${displayName} agent prepare response was not observed`, 5_000);
     const prepare = agentPrepareResponses.slice(prepareStart).at(-1);
-    if (prepare?.requestError !== undefined || prepare?.planStatus === "rejected" || prepare?.status !== 200) throw new Error(`${displayName} agent prepare did not produce a ready plan: ${JSON.stringify(prepare)}`);
+    if (prepare?.planStatus === "rejected" || prepare?.status !== 200 || prepare?.plan_observed !== true) throw new TerminalOutcomeError("terminal agent prepare outcome");
     evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent prepare`, stdout: { agent: displayName, model_canary: true, tool_canary: true, terminal: "ready", plan_observed: prepare?.plan_observed === true } });
   };
   // No tool has run yet. Restart with the grant already expired: the next
@@ -650,6 +674,7 @@ const restartDaemon = async (message) => {
     } finally { database.close(); }
   }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+  liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
   if (exerciseCodex) await attach("codex", "Codex");
@@ -659,6 +684,7 @@ const restartDaemon = async (message) => {
     await attach("opencode", "OpenCode");
     if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
     if (exerciseOpenCodeHuman) {
+      liveStage = "opencode_human";
       await initializeOpenCodeProject();
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
@@ -673,11 +699,13 @@ const restartDaemon = async (message) => {
   }
   if (exerciseHermes) {
     await attach("hermes", "Hermes");
+    liveStage = "hermes_human";
     const humanSession = await hermesHumanCommand();
     if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseOpenClaw) {
     await attach("openclaw", "OpenClaw");
+    liveStage = "openclaw_human";
     const humanSession = await openClawHumanCommand();
     if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
   }
@@ -692,8 +720,11 @@ const restartDaemon = async (message) => {
     const isolated = JSON.parse((await control("/v1/control/status")).body);
     const otherFive = ["codex", "claude-code", "opencode", "hermes", "openclaw"];
     if (isolated.product?.daemon?.status !== "healthy" || !otherFive.every((agentId) => isolated.product?.agentAccess?.agents?.some((agent) => agent.agentId === agentId && agent.attached === true && agent.toolsAttached === true))) throw new Error("terminating Pi made another attached agent or connectd unhealthy");
+    liveStage = "opencode_human";
     const openCode = await openCodeHumanCommand();
+    liveStage = "hermes_human";
     const hermes = await hermesHumanCommand();
+    liveStage = "openclaw_human";
     const openClaw = await openClawHumanCommand();
     const openCodeAnswers = opencodeTextParts(openCode.output);
     if (!openCodeAnswers.some((answer) => answer.trim() === "42") || hermes.output.trim() !== "42" || !/\b42\b/.test(openClaw.output)) throw new Error("an agent other than Pi could not use Connect after Pi was terminated");
@@ -716,16 +747,19 @@ const restartDaemon = async (message) => {
     writeFileSync(piConfigPath, driftedBytes, { mode: 0o600 });
 
     const repairPi = async (expectation) => {
+      liveStage = "agent_prepare";
       await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]') !== null") === true, "Desktop did not offer Pi repair");
       await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]')?.click()");
       await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not show the Pi repair review");
       if (expectation === "fail") await stopProvider();
+      liveStage = "agent_apply";
       await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
       if (expectation === "fail") {
+        liveStage = "agent_human";
         await eventually(async () => {
           const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
           if (message?.includes("passed the model check but did not complete the tool check")) return true;
-          if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonDiagnostic(1_024)}`);
+          if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new TerminalOutcomeError("terminal Pi repair outcome");
           return false;
         }, "Pi's unavailable-tool repair did not roll back", 420_000);
         if (readFileSync(piConfigPath, "utf8") !== driftedBytes) throw new Error("failed Pi repair did not restore the exact drifted owner configuration");
@@ -734,10 +768,11 @@ const restartDaemon = async (message) => {
         if (pi?.attached !== true || pi?.toolsAttached !== true) throw new Error("failed Pi repair did not reinstate the prior attached generation");
         return;
       }
+      liveStage = "agent_human";
       await eventually(async () => {
         const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
         if (message?.includes("Pi is connected.")) return true;
-        if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonDiagnostic(1_024)}`);
+        if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new TerminalOutcomeError("terminal Pi repair outcome");
         return false;
       }, "Pi's owner-approved repair did not complete", 420_000);
     };
@@ -750,6 +785,7 @@ const restartDaemon = async (message) => {
     // stale catalogue is healthy. Reopen the one-time Desktop ticket too.
     await restartDaemon("Pi repair source did not revalidate after recovery");
     const recoveredTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+    liveStage = "public_ui_ready";
     await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["Connect a tool source"]);
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
     await repairPi("pass");
@@ -843,6 +879,7 @@ const restartDaemon = async (message) => {
     // reopening Connect receives a fresh one-time ticket, so make the proof do
     // the same before it goes on to exercise the visible disconnect.
     const artifactRestartTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+    liveStage = "public_ui_ready";
     await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"]);
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing after Pi artifact replay");
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
@@ -856,6 +893,7 @@ const restartDaemon = async (message) => {
     evidence?.record({ leg: "artifact_lifecycle", source: "agent", command: "Pi tombstoned the immutable artifact through Connect", stdout: { agent: "Pi", action: "delete", lifecycle_state: rows[2].lifecycle_state, tombstone_version: rows[2].version } });
   }
   if (exerciseMcpApp) {
+    liveStage = "mcp_app_prepare";
     // Create the data, document and bundle through Pi's ordinary MCP tools;
     // this is not a direct artifact-store test seam.
     const label = `Pi MCP App ${randomBytes(12).toString("hex")}`;
@@ -874,7 +912,7 @@ const restartDaemon = async (message) => {
       const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ src: document.querySelector('.mcp-app-frame')?.src, message: document.getElementById('mcp-app-message')?.textContent })"), "MCP App open state");
       const message = textValue(state.message);
       const source = textValue(state.src);
-      if (message?.startsWith("Connect could not open")) throw new Error(message);
+      if (message?.startsWith("Connect could not open")) throw new TerminalOutcomeError("terminal MCP App outcome");
       return source !== undefined && message?.startsWith("Opened immutable artifact") ? source : undefined;
     }, "Desktop did not open the MCP App");
     await eventually(() => observer.cdp.evaluate("window.__enclavisMcpAppProof?.ready?.event === 'ready'"), "MCP App did not start inside Desktop's sandbox");
@@ -887,6 +925,7 @@ const restartDaemon = async (message) => {
   }
   let externalRefreshOperations = 0;
   if (externalOAuth) {
+    liveStage = "oauth_graph_witness";
     const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
     try {
       const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
@@ -904,16 +943,19 @@ const restartDaemon = async (message) => {
   } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
   const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(oauthSourceLabel)}]`;
+  liveStage = "oauth_disconnect_prepare";
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
   await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);
   await eventually(async () => {
     const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ hidden: document.getElementById('connection-plan')?.hidden, message: document.getElementById('connection-message')?.textContent })"), "OAuth-source disconnect review");
     if (state.hidden === false) return true;
     const message = textValue(state.message);
-    if (message !== undefined && message.length > 0 && message !== "Preparing this change…") throw new Error(message);
+    if (message !== undefined && message.length > 0 && message !== "Preparing this change…") throw new TerminalOutcomeError("terminal OAuth disconnect review outcome");
     return false;
   }, "Desktop did not render the OAuth-source disconnect review");
+  liveStage = "oauth_disconnect_apply";
   await observer.cdp.evaluate("document.getElementById('connection-approve').click()");
+  liveStage = "oauth_disconnect";
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('connection-message')?.textContent?.includes('is ended.')") === true, "Desktop did not complete the OAuth-source disconnect");
   await eventually(async () => {
     const response = await control("/v1/control/status");
