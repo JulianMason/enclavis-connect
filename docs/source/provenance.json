@@ -123,8 +123,10 @@
       "repository": "https://github.com/anomalyco/opencode",
       "source_url": "https://registry.npmjs.org/@opencode-ai/codemode/-/codemode-1.18.4.tgz",
       "version": "1.18.4",
-      "source_commit": "8bcc24514288140e4a0fdad56cacba287c83e247",
+      "commit": "8bcc24514288140e4a0fdad56cacba287c83e247",
       "source_subdirectory": "packages/codemode",
+      "license_path": "LICENSE",
+      "license_digest": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
       "package_sha256": "e4f00a47462304eb085d324c71b23cd7f6bbf2a7109e74520e59222f1b826d43"
     },
     {

@@ -31,7 +31,14 @@ export type ConductorContinuationV1 = {
 
 const jsonObject = { type: "object", additionalProperties: true } as const
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message.slice(0, 1_024) : String(error).slice(0, 1_024)
-const isContinuation = (value: unknown): boolean => typeof value === "object" && value !== null && (value as { status?: unknown }).status === "continuation"
+const isContinuation = (value: unknown): value is ConductorContinuationV1 => {
+  if (typeof value !== "object" || value === null) return false
+  const candidate = value as Partial<ConductorContinuationV1>
+  return candidate.schema === "InvocationContinuationV1" && candidate.status === "continuation" &&
+    typeof candidate.invocationId === "string" && typeof candidate.continuationId === "string" &&
+    (candidate.continuationKind === "approval" || candidate.continuationKind === "authorization") &&
+    typeof candidate.decisionDigest === "string" && typeof candidate.prompt === "string"
+}
 
 const tool = (name: string, execute: (input: unknown) => Promise<unknown>) => Tool.make({
   description: `Call the Connect catalogue ${name} operation.`,
@@ -50,7 +57,7 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
   const call = (operation: keyof ConductorHost) => tool(operation, async (input) => {
     const value = await host[operation](input)
     if (isContinuation(value)) {
-      continuation = value as ConductorContinuationV1
+      continuation = value
       throw new Error("catalogue invocation is awaiting owner approval")
     }
     return value

@@ -422,7 +422,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const canonicalInput = canonicalJson(input);
         if (canonicalInput === undefined) throw new Error(`${operation} input cannot be represented as JSON`);
         const inputDigest = digest(canonicalInput);
-          const callbackAddress = canonicalJson({ schema: "ConductorCallbackAddressV1", authorityId: "local", operationKey: operation });
+        const callbackAddress = canonicalJson({ schema: "ConductorCallbackAddressV1", authorityId: "local", operationKey: operation });
         if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
         const childInvocationId = digest([invocationId, String(childOrdinal), operation, inputDigest].join(" "));
         const childRequest = { attachmentId: request.attachmentId, clientRequestId: `code-${invocationId}-${childOrdinal}`, catalogueRevision };
@@ -480,7 +480,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         }, new Date().toISOString());
         return paused.status === "pending" ? paused.continuation : finish(failed(invocationId, "dispatch_failed", "Connect could not pause this program for owner approval"));
       }
-      if (result.status === "failed") return finish(failed(invocationId, "dispatch_failed", `code execution failed: ${result.message}`));
+      if (result.status === "failed") return finish(failed(invocationId, "dispatch_failed", `Conductor program failed: ${result.message}`));
       const canonical = canonicalJson(result.value);
       if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON"));
       const size = Buffer.byteLength(canonical);
