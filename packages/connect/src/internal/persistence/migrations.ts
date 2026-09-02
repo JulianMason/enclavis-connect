@@ -450,10 +450,10 @@ export const classifyOwnerSchema = (db: DatabaseSync, version: number): OwnerSch
   const fingerprint = schemaFingerprint(db);
   if (version === 31 && fingerprint === C1_V31_SCHEMA_FINGERPRINT) return "c1-v31";
   if (version === 37 && fingerprint === C1_V37_SCHEMA_FINGERPRINT) return "c1-v37";
-  if (version === 44 && fingerprint === C1_BRIDGED_V44_SCHEMA_FINGERPRINT) return "c2";
-  if (version === 44 && fingerprint === C1_V37_FINAL_V44_SCHEMA_FINGERPRINT) return "c2";
+  if ((version === 44 || version === 45) && fingerprint === C1_BRIDGED_V44_SCHEMA_FINGERPRINT) return "c2";
+  if ((version === 44 || version === 45) && fingerprint === C1_V37_FINAL_V44_SCHEMA_FINGERPRINT) return "c2";
   if (version === 44 && fingerprint === C1_V37_PARTIAL_V44_SCHEMA_FINGERPRINT) return "c1-v37-partial-v44";
-  if (version === 44 && fingerprint === C1_V37_RECOVERED_V44_SCHEMA_FINGERPRINT) return "c2";
+  if ((version === 44 || version === 45) && fingerprint === C1_V37_RECOVERED_V44_SCHEMA_FINGERPRINT) return "c2";
   return fingerprint === canonicalSchemaFingerprint(version) ? "c2" : "unknown";
 };
 
@@ -954,7 +954,7 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const actualModelColumns = version === 44
     ? (db.prepare("PRAGMA table_info(model_connections)").all() as Array<{ name: string }>).map((column) => String(column.name)).join(",")
     : undefined;
-  const expectation = version === 44 && actualModelColumns === historicalModelColumns
+  const expectation = (version === 44 || version === 45) && actualModelColumns === historicalModelColumns
     ? { version, tables: currentTablesWithC1HistoricalProfiles, indexes: (standardExpectation?.indexes ?? []).map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index), triggers: standardExpectation?.triggers }
     : standardExpectation;
   if (expectation === undefined) throw new Error(`connectd has no schema expectation for version ${version}`);
