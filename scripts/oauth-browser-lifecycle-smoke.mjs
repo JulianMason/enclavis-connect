@@ -206,7 +206,7 @@ const safeError = (error) => String(error instanceof Error ? error.message : err
   .replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]")
   .replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]")
   .replace(/([?&](?:code|state|access_token|refresh_token|token|key)=)[^&#\s]+/gi, "$1[redacted-secret]")
-  .replace(/\b(?:code|state|access_token|refresh_token|token|key)=([^\s&]+)/gi, (_match, name) => `${name}=[redacted-secret]`)
+  .replace(/\b((?:code|state|access_token|refresh_token|token|key))=([^\s&]+)/gi, (_match, name) => `${name}=[redacted-secret]`)
   .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [redacted-secret]")
   .replace(/\b(?:api[_-]?key|secret|password)\s*[:=]\s*[^\s,;]+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[redacted-secret]`)
   .replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]")
