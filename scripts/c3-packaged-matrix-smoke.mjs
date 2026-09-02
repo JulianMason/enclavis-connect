@@ -63,7 +63,12 @@ const copyDmgApp = (dmg, destination) => {
 const statusFrom = (cli, environment) => { try { return JSON.parse(execFileSync(cli, ["status"], { cwd: environment.HOME, env: environment, encoding: "utf8", timeout: 30_000 })); } catch { return undefined; } };
 const waitHealthy = async (cli, environment, label) => { const deadline = Date.now() + 60_000; while (Date.now() < deadline) { const status = statusFrom(cli, environment); if (status?.database?.owner === "connectd" && status.product?.daemon?.status === "healthy") return status; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} daemon did not become healthy`); };
 const stopOwned = (cli, environment) => { execFileSync(cli, ["stop"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 }); };
-const uninstallOwned = (cli, environment) => { execFileSync(cli, ["uninstall", "--remove"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 }); };
+const uninstallOwned = (target) => {
+  execFileSync(target.cli, ["uninstall", "--remove"], { cwd: target.environment.HOME, env: target.environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
+  if (existsSync(target.plist) || existsSync(target.environment.ENCLAVIS_CONNECT_DATA_DIR)) throw new Error(`exact test LaunchAgent teardown left owned state for ${target.label}`);
+  try { execFileSync("/bin/launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${target.label}`], { stdio: "ignore", timeout: 5_000 }); throw new Error(`exact test LaunchAgent teardown left ${target.label} loaded`); }
+  catch (error) { if (error instanceof Error && error.message.includes("left loaded")) throw error; }
+};
 const waitFor = async (label, read, predicate, timeoutMs = 120_000) => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await read(); if (predicate(value)) return value; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} did not settle`); };
 const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({ sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()), modelPlan: document.querySelector("#model-plan")?.hidden === false, toolPlan: document.querySelector("#tool-plan")?.hidden === false, modelMessage: document.querySelector("#model-message")?.textContent ?? "", toolMessage: document.querySelector("#tool-message")?.textContent ?? "" })`).then((value) => JSON.parse(value));
 export const c3ReplayConfig = (environment = process.env) => {
@@ -129,22 +134,18 @@ const observePackagedDesktop = async (desktop) => {
   return { pid: desktop.pid, process_alive: true };
 };
 
-const physicalUpgrade = async ({ predecessor, candidate, staging }) => {
+const physicalUpgrade = async ({ predecessor, candidate, staging, recordLaunchAgent }) => {
   const c2 = installPackage(predecessor.npm, join(staging, "c2-install"), "C2"); const c3 = installPackage(candidate.npm, join(staging, "c3-install"), "C3");
   copyDmgApp(predecessor.dmg, join(staging, "c2-app")); copyDmgApp(candidate.dmg, join(staging, "c3-app"));
   const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: join(staging, "data"), ENCLAVIS_CONNECT_SOCKET: join(staging, "data", "connectd.sock"), ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.c3-upgrade-${process.pid}-${randomUUID().slice(0, 8)}` };
   mkdirSync(environment.ENCLAVIS_CONNECT_DATA_DIR, { recursive: true, mode: 0o700 });
-  let started = false;
-  try {
-    execFileSync(c2.cli, ["start"], { cwd: environment.HOME, env: environment, timeout: 45_000 });
-    started = true;
-    const c2Status = await waitHealthy(c2.cli, environment, "C2");
-    const c2State = await replayC2State(environment.ENCLAVIS_CONNECT_SOCKET);
-    return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
-  } catch (error) {
-    if (started) { try { uninstallOwned(c2.cli, environment); } catch {} }
-    throw error;
-  }
+  // Record the exact cleanup identity before start can register the service.
+  // A failed start may have written its plist before returning an error.
+  recordLaunchAgent({ cli: c2.cli, environment, label: environment.ENCLAVIS_CONNECT_LAUNCH_LABEL, plist: join(environment.HOME, "Library", "LaunchAgents", `${environment.ENCLAVIS_CONNECT_LAUNCH_LABEL}.plist`) });
+  execFileSync(c2.cli, ["start"], { cwd: environment.HOME, env: environment, timeout: 45_000 });
+  const c2Status = await waitHealthy(c2.cli, environment, "C2");
+  const c2State = await replayC2State(environment.ENCLAVIS_CONNECT_SOCKET);
+  return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
 };
 
 const detectAgents = async () => {
@@ -188,8 +189,13 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
   mkdirSync(staging, { recursive: true, mode: 0o700 });
   let upgraded;
   let desktop;
+  let cleanupTarget;
+  let testFailure;
+  let result;
+  const teardownFailures = [];
   try {
-    upgraded = await physicalUpgrade({ predecessor, candidate, staging });
+    upgraded = await physicalUpgrade({ predecessor, candidate, staging, recordLaunchAgent: (target) => { cleanupTarget = target; } });
+    cleanupTarget = { ...cleanupTarget, cli: upgraded.c3.cli, environment: upgraded.environment };
     stopOwned(upgraded.c2.cli, upgraded.environment);
     execFileSync(upgraded.c3.cli, ["start"], { cwd: upgraded.environment.HOME, env: upgraded.environment, timeout: 45_000, stdio: ["ignore", "pipe", "pipe"] });
     upgraded.c3_status = await waitHealthy(upgraded.c3.cli, upgraded.environment, "C3");
@@ -197,8 +203,25 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
     const desktopObservation = await observePackagedDesktop(desktop);
     const retained = await verifyC3State(upgraded.environment.ENCLAVIS_CONNECT_SOCKET, upgraded.c2_state);
     const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar);
-    return { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
-  } finally { try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch {} try { if (upgraded?.c3) uninstallOwned(upgraded.c3.cli, upgraded.environment); } catch {} rmSync(staging, { recursive: true, force: true }); }
+    result = { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
+  } catch (error) {
+    testFailure = error;
+  }
+  try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch (error) { teardownFailures.push(error); }
+  let launchTeardownFailure;
+  if (cleanupTarget !== undefined) {
+    try { uninstallOwned(cleanupTarget); }
+    catch (error) { launchTeardownFailure = error; teardownFailures.push(error); }
+  }
+  // Keep the exact staging/evidence root available for a failed teardown;
+  // deleting it would hide whether the test-owned plist/runtime was removed.
+  if (launchTeardownFailure === undefined) {
+    try { rmSync(staging, { recursive: true, force: true }); } catch (error) { teardownFailures.push(error); }
+  }
+  const failures = testFailure === undefined ? teardownFailures : [testFailure, ...teardownFailures];
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures, "C3 packaged matrix test or exact LaunchAgent teardown failed");
+  return result;
 };
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
