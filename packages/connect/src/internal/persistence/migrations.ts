@@ -410,7 +410,7 @@ const schemaFingerprint = (db: DatabaseSync): string => {
 /** The legacy C1 shape is the only non-C2 lineage accepted by the classifier. */
 const C1_V31_SCHEMA_FINGERPRINT = "0dfc483731d548ac9d9feaf50ed553ad80ec27e6362ef26e74da4efe5962577e";
 const C1_V37_SCHEMA_FINGERPRINT = "b30f0153d5fe93402387fd5189dec60d4176486359122d4d31facf54d49f4528";
-const C1_BRIDGED_V44_SCHEMA_FINGERPRINT = "1ed9468f3460a340718a512420e71e416699344b08ebba0cf72df642b4ea9709";
+const C1_BRIDGED_V44_SCHEMA_FINGERPRINT = "a8dc2a8a82fb6ef046569bdf553ae686dd5a6b2243fe5cf5ffdca1ae94574f8e";
 
 export type OwnerSchemaLineage = "c1-v31" | "c1-v37" | "c2" | "unknown";
 
@@ -616,7 +616,7 @@ const currentTablesWithPredecessorTrust: readonly TableExpectation[] = [...curre
 const currentTablesWithAttachmentCredentials: readonly TableExpectation[] = currentTablesWithPredecessorTrust.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "verifier_digest", "delivery_mode", "managed_effect_digest", "credential_binding_digest", "predecessor_attachment_id", "credential_model_key", "credential_tool_key"] } : table);
 const currentTablesWithC1Profiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "subscription_profile", "wire_profile"] } : table.name === "oauth_operations" ? { ...table, columns: [...table.columns, "subscription_profile"] } : table);
 const currentTablesWithC1HistoricalProfiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections"
-  ? { ...table, columns: [...modelConnectionColumns, "revision", "model_key", "subscription_profile", "wire_profile", "eligibility_reason", "eligibility_until"] }
+  ? { ...table, columns: [...modelConnectionColumns, "revision", "model_key", "subscription_profile", "wire_profile", "eligibility_reason", "eligibility_until", "model_config_json"] }
   : table.name === "oauth_operations" ? { ...table, columns: [...oauthOperationColumns, "subscription_profile"] } : table);
 const currentTablesBeforeAgentInstallations: readonly TableExpectation[] = currentTables.filter((table) => table.name !== "agent_installations");
 const packageProjectionIntentColumnsBeforeIntegrity: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at"];
@@ -933,7 +933,7 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
     ? (db.prepare("PRAGMA table_info(model_connections)").all() as Array<{ name: string }>).map((column) => String(column.name)).join(",")
     : undefined;
   const expectation = version === 44 && actualModelColumns === historicalModelColumns
-    ? { version, tables: currentTablesWithC1HistoricalProfiles, indexes: standardExpectation?.indexes ?? [], triggers: standardExpectation?.triggers }
+    ? { version, tables: currentTablesWithC1HistoricalProfiles, indexes: (standardExpectation?.indexes ?? []).map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index), triggers: standardExpectation?.triggers }
     : standardExpectation;
   if (expectation === undefined) throw new Error(`connectd has no schema expectation for version ${version}`);
   for (const table of expectation.tables) {
