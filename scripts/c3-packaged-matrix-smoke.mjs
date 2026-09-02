@@ -18,7 +18,12 @@ const root = new URL("..", import.meta.url).pathname;
 const requiredAgents = ["pi", "hermes", "claude-code", "codex", "opencode", "grok-build", "kimi-code", "kilo-code", "cursor-cli", "droid", "deepseek-harness"];
 const blocked = (reason) => ({ status: "blocked", c3_live_claim: false, reason });
 const errorText = (error) => [error?.message, error?.stderr, error?.stdout].map((value) => typeof value === "string" ? value : value?.toString?.("utf8") ?? "").filter(Boolean).join(" ");
-const failureMessage = (error) => error instanceof AggregateError ? error.errors.map(failureMessage).filter(Boolean).join("; ") : errorText(error).replace(/\s+/g, " ").trim().slice(0, 512);
+const failureMessage = (error) => {
+  if (!(error instanceof AggregateError)) return errorText(error).replace(/\s+/g, " ").trim().slice(0, 512);
+  const summary = errorText(error).replace(/\s+/g, " ").trim();
+  const causes = error.errors.map(failureMessage).filter(Boolean).join(" | ");
+  return [summary, causes && `causes: ${causes}`].filter(Boolean).join("; ");
+};
 const escapedRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return sha256(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`artifact is not a regular file or directory: ${path}`); return sha256(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
