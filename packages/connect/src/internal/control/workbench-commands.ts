@@ -43,5 +43,5 @@ export const handleWorkbenchFolder = async (herdr: HerdrHost | undefined, raw: s
   const path = text(value?.path);
   if (value === undefined || !closed(value, ["path"]) || path === undefined || !isAbsolute(path)) return json(400, { error: "invalid_workbench_folder" });
   const handle = await herdr.issueFolderHandle(path);
-  return handle.status !== "ready" ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: handle.reason }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.handle });
+  return handle.status !== "issued" ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: handle.reason }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.folderHandle });
 };
