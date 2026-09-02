@@ -447,8 +447,9 @@ export const classifyOwnerSchema = (db: DatabaseSync, version: number): OwnerSch
   if (version === 31 && fingerprint === C1_V31_SCHEMA_FINGERPRINT) return "c1-v31";
   if (version === 37 && fingerprint === C1_V37_SCHEMA_FINGERPRINT) return "c1-v37";
   if (version === 44 && fingerprint === C1_BRIDGED_V44_SCHEMA_FINGERPRINT) return "c2";
-  if (version === 44 && fingerprint === C1_V37_FINAL_V44_SCHEMA_FINGERPRINT) return "c1-v37";
+  if (version === 44 && fingerprint === C1_V37_FINAL_V44_SCHEMA_FINGERPRINT) return "c2";
   if (version === 44 && fingerprint === C1_V37_PARTIAL_V44_SCHEMA_FINGERPRINT) return "c1-v37-partial-v44";
+  if (version === 44 && fingerprint === C1_V37_RECOVERED_V44_SCHEMA_FINGERPRINT) return "c2";
   return fingerprint === canonicalSchemaFingerprint(version) ? "c2" : "unknown";
 };
 
