@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
@@ -13,6 +13,7 @@ const maxArchiveBytes = 400 * 1024 * 1024;
 const maxExtractedBytes = 450 * 1024 * 1024;
 const versionBudgetMs = 10_000;
 const ownershipFile = ".connect-agent-owner";
+const stagingPrefix = ".acquisition-";
 
 export interface AgentAcquisitionManager {
   prepare(agentId: string, planId: string, expiresAt: string): Promise<AgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
@@ -113,9 +114,13 @@ const runVersion = (binary: string, expected: string): Promise<void> => new Prom
   });
 });
 
-const targetBelongsTo = (target: string, installationId: string): boolean => {
-  try { return lstatSync(target).isDirectory() && readFileSync(join(target, ownershipFile), "utf8") === `${ownershipMarker}${installationId}\n`; }
-  catch { return false; }
+const sweepAcquisitionStaging = (root: string): void => {
+  for (const entry of readdirSync(root, { withFileTypes: true })) {
+    if (!entry.name.startsWith(stagingPrefix) || !entry.isDirectory() || entry.isSymbolicLink()) continue;
+    // Staging names are reserved and created by mkdtempSync under Connect's
+    // private root. Final installation targets never use this prefix.
+    rmSync(join(root, entry.name), { recursive: true, force: true });
+  }
 };
 
 export const createAgentAcquisitionManager = ({ database, root, now, newId }: Options): AgentAcquisitionManager => {
@@ -172,11 +177,10 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
     const { plan, record } = entry;
     const mainUrl = fixedRegistryUrl(packageUrl(record, record.packageIdentity, record.packageVersion), record).toString();
     const platformUrl = fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString();
-    const staging = mkdtempSync(join(root, ".acquisition-"));
+    const staging = mkdtempSync(join(root, stagingPrefix));
     const installationId = newId();
     const generation = lastAgentInstallationGeneration(database, record.agentId) + 1;
     let staged = false;
-    let targetInstalled = false;
     try {
       const main = await download(mainUrl, record.packageIntegrity);
       const platform = await download(platformUrl, record.platformPackageIntegrity);
@@ -197,12 +201,10 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
       mkdirSync(join(root, record.agentId), { recursive: true, mode: 0o700 });
       if (existsSync(plan.targetDirectory)) throw new Error("Connect acquisition target appeared during approval");
       renameSync(join(staging, "install"), plan.targetDirectory);
-      targetInstalled = true;
       await runVersion(plan.executablePath, plan.packageVersion);
       settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString());
       return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: plan.packageVersion, executablePath: plan.executablePath, normalAttachmentRequired: true };
     } catch (error) {
-      if (targetInstalled && targetBelongsTo(plan.targetDirectory, installationId)) rmSync(plan.targetDirectory, { recursive: true, force: true });
       if (staged) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     } finally { rmSync(staging, { recursive: true, force: true }); }
@@ -215,13 +217,9 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
         settleAgentInstallation(database, row.installationId, "failed", "staged acquisition receipt is malformed; cleanup skipped", now().toISOString());
         continue;
       }
-      const target = resolve(receipt.targetDirectory);
-      const base = resolve(root);
-      const child = relative(base, target);
-      if (child.length === 0 || child.startsWith(`..${sep}`) || child === ".." || !target.startsWith(`${base}${sep}`)) continue;
-      if (targetBelongsTo(target, receipt.installationId)) rmSync(target, { recursive: true, force: true });
-      settleAgentInstallation(database, row.installationId, "failed", "acquisition recovered after interrupted install", now().toISOString());
+      settleAgentInstallation(database, row.installationId, "failed", "acquisition recovered after interrupted install; final target retained for safety", now().toISOString());
     }
+    sweepAcquisitionStaging(root);
   };
 
   const settled = (planId: string, planDigestValue: string): AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined => {
