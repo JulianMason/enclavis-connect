@@ -560,11 +560,11 @@ export type ResourceDescriptionV1 = AvailableResourceDescriptionV1 | MissingReso
 
 export interface InvocationRequestV1 { readonly schema: "InvocationRequestV1"; readonly clientRequestId: string; readonly address: ResourceAddressV1; readonly attachmentId: string; readonly catalogueRevision: number; readonly input: Readonly<Record<string, unknown>> }
 /**
- * A bounded local program. Its only authority is the three catalogue callbacks
- * it receives inside QuickJS; it never receives the owner's credentials or a
+ * A bounded Conductor program. Its only authority is the three catalogue callbacks
+ * it receives inside the confined interpreter; it never receives the owner's credentials or a
  * direct network, filesystem, process, clock or random source.
  */
-export interface CodeExecutionRequestV1 { readonly schema: "CodeExecutionRequestV1"; readonly clientRequestId: string; readonly attachmentId: string; readonly code: string }
+export interface ConductorRunRequestV1 { readonly schema: "ConductorRunRequestV1"; readonly clientRequestId: string; readonly attachmentId: string; readonly code: string }
 export interface ApprovalResumeV1 { readonly continuationKind: "approval"; readonly decision: OwnerDecisionV1; readonly decisionDigest: string }
 export interface AuthorizationResumeV1 { readonly continuationKind: "authorization"; readonly completionReference: string; readonly completionDigest: string }
 export type ContinuationCompletionV1 = ApprovalResumeV1 | AuthorizationResumeV1;

@@ -5,7 +5,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
 import type {
-  CodeExecutionRequestV1,
+  ConductorRunRequestV1,
   InvocationFailedV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
@@ -20,7 +20,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, pendingCodeChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -29,7 +29,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { runCodeMode } from "../internal/catalogue/code-mode.js";
+import { runConductor } from "@enclavis/connect-sdk/conductor";
 import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
@@ -80,9 +80,9 @@ const addressText = (address: ResourceAddressV1): string =>
 const invocationName = (request: InvocationRequestV1, inputDigest: string): string =>
   digest([request.attachmentId, request.clientRequestId, addressText(request.address), String(request.catalogueRevision), inputDigest].join(" "));
 
-const codeModeAddress = canonicalJson({ schema: "CodeModeAddressV1", authorityId: "local", operationKey: "execute" });
-const codeInvocationName = (request: CodeExecutionRequestV1, codeDigest: string): string =>
-  digest([request.attachmentId, request.clientRequestId, "code-mode", codeDigest].join(" "));
+const conductorAddress = canonicalJson({ schema: "ConductorAddressV1", authorityId: "local", operationKey: "run" });
+const conductorInvocationName = (request: ConductorRunRequestV1, codeDigest: string): string =>
+  digest([request.attachmentId, request.clientRequestId, "conductor", codeDigest].join(" "));
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
 
@@ -215,7 +215,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies)).action !== "block";
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
-  const codeInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
+  const conductorInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
 
   const owner: Catalogue = {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
@@ -317,9 +317,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
       const availableTools = listCatalogueTools(database);
       const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policiesFor(availableTools)));
-      const lineage = codeInvocationLineage.get(request);
+      const lineage = conductorInvocationLineage.get(request);
       const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
-      codeInvocationLineage.delete(request);
+      conductorInvocationLineage.delete(request);
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
@@ -392,17 +392,17 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size },
       });
     },
-    execute: async (request: CodeExecutionRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+    execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
       const code = request.code;
       const codeDigest = typeof code === "string" ? digest(code) : "";
-      const invocationId = codeInvocationName(request, codeDigest);
-      if (request.schema !== "CodeExecutionRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0 || typeof code !== "string" || codeModeAddress === undefined) {
+      const invocationId = conductorInvocationName(request, codeDigest);
+      if (request.schema !== "ConductorRunRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0 || typeof code !== "string" || conductorAddress === undefined) {
         return failed(invocationId, "invalid_request", "the program did not name who is asking or contain code");
       }
       const catalogueRevision = currentAuthorityRevision(database);
       const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
       if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit");
-      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: codeModeAddress, inputDigest: codeDigest, requestInline: code, policyContext: noToolkitPolicyContext }, new Date().toISOString());
+      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: noToolkitPolicyContext }, new Date().toISOString());
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
@@ -422,7 +422,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const canonicalInput = canonicalJson(input);
         if (canonicalInput === undefined) throw new Error(`${operation} input cannot be represented as JSON`);
         const inputDigest = digest(canonicalInput);
-        const callbackAddress = canonicalJson({ schema: "CodeModeCallbackAddressV1", authorityId: "local", operationKey: operation });
+          const callbackAddress = canonicalJson({ schema: "ConductorCallbackAddressV1", authorityId: "local", operationKey: operation });
         if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
         const childInvocationId = digest([invocationId, String(childOrdinal), operation, inputDigest].join(" "));
         const childRequest = { attachmentId: request.attachmentId, clientRequestId: `code-${invocationId}-${childOrdinal}`, catalogueRevision };
@@ -440,7 +440,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return replayCallback(settleInvocation(database, failed(childInvocationId, "dispatch_failed", message), new Date().toISOString()));
         }
       };
-      const result = await runCodeMode({ code, budgetMs: allowedBudgetMs }, {
+      const result = await runConductor({ code, timeoutMs: allowedBudgetMs }, {
         search: async (input) => {
           const query = asRecord(input);
           if (query === undefined) throw new Error("search input must be an object");
@@ -468,14 +468,14 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
             catalogueRevision: revision as number,
             input: childInput,
           };
-          codeInvocationLineage.set(child, { parentInvocationId: invocationId, childOrdinal });
+          conductorInvocationLineage.set(child, { parentInvocationId: invocationId, childOrdinal });
           return owner.invoke(child, Math.max(1, deadline - Date.now()));
         },
       });
       if (result.status === "continuation") {
-        const paused = pauseCodeInvocationForApproval(database, invocationId, {
-          continuationId: digest(canonicalJson({ schema: "CodeModeApprovalV1", invocationId, childInvocationId: result.continuation.invocationId, childContinuationId: result.continuation.continuationId }) ?? invocationId),
-          continuationDigest: digest(canonicalJson({ schema: "CodeModeApprovalDigestV1", invocationId, childDecisionDigest: result.continuation.decisionDigest }) ?? invocationId),
+        const paused = pauseConductorInvocationForApproval(database, invocationId, {
+          continuationId: digest(canonicalJson({ schema: "ConductorApprovalV1", invocationId, childInvocationId: result.continuation.invocationId, childContinuationId: result.continuation.continuationId }) ?? invocationId),
+          continuationDigest: digest(canonicalJson({ schema: "ConductorApprovalDigestV1", invocationId, childDecisionDigest: result.continuation.decisionDigest }) ?? invocationId),
           prompt: result.continuation.prompt,
         }, new Date().toISOString());
         return paused.status === "pending" ? paused.continuation : finish(failed(invocationId, "dispatch_failed", "Connect could not pause this program for owner approval"));
@@ -502,15 +502,15 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       let address: unknown;
       try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
       const record = asRecord(address);
-      const parentIsCode = record?.schema === "CodeModeAddressV1";
+      const parentIsConductor = record?.schema === "ConductorAddressV1";
       const currentPolicies = policiesFor(listCatalogueTools(database));
       if (request.completion.decision === "approve" && frozen !== undefined && record?.schema === "ResourceAddressV1") {
         const previous = frozenPolicyAction(frozen.policy_context);
         const current = policyForAttachment(frozen.attachment_id, record as unknown as ResourceAddressV1, sourcePolicyFor(record as unknown as ResourceAddressV1, currentPolicies)).action;
         if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       }
-      if (request.completion.decision === "approve" && parentIsCode) {
-        const child = pendingCodeChildInvocation(database, request.invocationId);
+      if (request.completion.decision === "approve" && parentIsConductor) {
+        const child = pendingConductorChildInvocation(database, request.invocationId);
         let childAddress: unknown;
         try { childAddress = child === undefined ? undefined : JSON.parse(child.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume a program with an unreadable child address"); }
         const childRecord = asRecord(childAddress);
@@ -525,14 +525,14 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       }
       const resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision: request.completion.decision }, new Date().toISOString());
       if (resolved.status === "settled") {
-        if (parentIsCode) resolvePendingCodeChild(database, request.invocationId, "deny", new Date().toISOString());
+        if (parentIsConductor) resolvePendingConductorChild(database, request.invocationId, "deny", new Date().toISOString());
         return resolved.outcome;
       }
       if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       if (frozen?.request_inline === null || frozen === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
-      if (record?.schema === "CodeModeAddressV1") {
-        if (resolvePendingCodeChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
-        return owner.execute({ schema: "CodeExecutionRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
+      if (record?.schema === "ConductorAddressV1") {
+        if (resolvePendingConductorChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
+        return owner.execute({ schema: "ConductorRunRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });
       }
       const input = asRecord((() => { try { return JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })());
       if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");

@@ -28,9 +28,8 @@ const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
-// The signed macOS app grants this Node SEA its narrowly required JIT
-// entitlement.  `--jitless` would suppress that runtime capability but also
-// removes WebAssembly, which C3's bounded QuickJS interpreter requires.
+// The signed macOS app grants this Node SEA its normal V8 JIT entitlement.
+// Conductor is packaged TypeScript and does not require a second interpreter.
 writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs") }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
 execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);

@@ -68,7 +68,7 @@ const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
 // C3 foundation probe: a real Pi session must enter bounded code mode through
 // its shipped extension, then compose three ordinary catalogue reads.
-const exercisePiCodeMode = process.env.C3_LIVE_PI_CODE_MODE === "1";
+const exercisePiConductor = process.env.C3_LIVE_PI_CONDUCTOR === "1";
 // C3 foundation probe: Pi starts a real write, then the visible Desktop
 // approval resumes that exact durable invocation once.
 const exercisePiApproval = process.env.C3_LIVE_PI_APPROVAL === "1";
@@ -140,7 +140,7 @@ const exerciseModelAgents = exerciseAgents && !exerciseCursor
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
-if (exercisePiCodeMode && !exercisePi) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires C2_LIVE_PI=1");
+if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
 if (exercisePiApproval && !exercisePi) throw new Error("C3_LIVE_PI_APPROVAL=1 requires C2_LIVE_PI=1");
 if (exerciseMcpApp && !exercisePi) throw new Error("C3_LIVE_MCP_APP=1 requires C2_LIVE_PI=1");
 if (exerciseCustomManifest && !customManifestSource?.startsWith("https://")) throw new Error("C2_LIVE_CUSTOM_MANIFEST=1 requires an HTTPS C2_LIVE_CUSTOM_MANIFEST_SOURCE");
@@ -827,7 +827,7 @@ const restartDaemon = async (message) => {
       evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool, tool_called: transcript.includes(tool), status_completed: tool === "enclavis_connect_invoke" ? transcript.includes("\\\"status\\\":\\\"completed\\\"") : false } });
     }
   }
-  if (exercisePiCodeMode) {
+  if (exercisePiConductor) {
     if (directSource === undefined) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires a direct protocol source");
     const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
     const code = `
@@ -840,9 +840,9 @@ const restartDaemon = async (message) => {
       const third = await catalogue.invoke({ address: described.address, catalogueRevision: found.authorityRevision, input: ${JSON.stringify(directToolInput)} });
       return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
     `;
-    const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
-    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool: "enclavis_connect_execute", tool_called: true, status_completed: true } });
+    const transcript = await piCatalogueCommand("enclavis_conductor_run", `Use enclavis_conductor_run now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
+    if (!transcript.includes("enclavis_conductor_run") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded Conductor program: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
+    evidence?.record({ leg: "conductor", source: "agent", command: "Pi bounded Conductor composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool: "enclavis_conductor_run", tool_called: true, status_completed: true } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
@@ -1024,7 +1024,7 @@ const restartDaemon = async (message) => {
     if (exerciseHermes) result.hermes_foundation_model_reply = "17+25=42";
     if (exerciseOpenClaw) result.openclaw_foundation_model_reply = "17+25=42";
   }
-  if (exercisePiCodeMode) result.pi_code_mode = "searched-described-and-composed-three-real-reads";
+  if (exercisePiConductor) result.pi_conductor = "searched-described-and-composed-three-real-reads";
   if (exercisePiApproval) result.pi_approval = "agent-write-paused-desktop-approved-resumed-once";
   if (exercisePiArtifacts) result.pi_artifact_lifecycle = "binary-created-updated-restarted-shown-tombstoned";
   if (exerciseMcpApp) result.mcp_app = "Pi-created immutable document completed an interaction in Desktop sandbox";

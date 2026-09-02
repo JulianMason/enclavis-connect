@@ -5,7 +5,7 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithCodeChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable } from "./migration-schema-definitions.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -155,7 +155,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     // invocation linked to its program parent and stable callback ordinal.
     version: 18,
     statements: [
-      invocationsWithCodeChildrenTable,
+      invocationsWithConductorChildrenTable,
       "INSERT INTO invocations_v18 (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at) SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, created_at, updated_at FROM invocations",
       "DROP TABLE invocations",
       "ALTER TABLE invocations_v18 RENAME TO invocations",
@@ -694,7 +694,7 @@ const preApprovalTables: readonly TableExpectation[] = [
   { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationCodeColumns },
   { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
 ];
-/** Schema versions 12–17 predate code-mode invocation lineage. */
+/** Schema versions 12–17 predate Conductor invocation lineage. */
 const preCodeTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },

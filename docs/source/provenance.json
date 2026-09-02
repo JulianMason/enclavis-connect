@@ -118,6 +118,16 @@
       "license_digest": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
     },
     {
+      "name": "OpenCode Code Mode (Conductor interpreter source)",
+      "license": "MIT",
+      "repository": "https://github.com/anomalyco/opencode",
+      "source_url": "https://registry.npmjs.org/@opencode-ai/codemode/-/codemode-1.18.4.tgz",
+      "version": "1.18.4",
+      "source_commit": "8bcc24514288140e4a0fdad56cacba287c83e247",
+      "source_subdirectory": "packages/codemode",
+      "package_sha256": "e4f00a47462304eb085d324c71b23cd7f6bbf2a7109e74520e59222f1b826d43"
+    },
+    {
       "name": "Node.js bundled SEA runtime",
       "license": "Node.js MIT plus bundled third-party notices",
       "repository": "https://github.com/nodejs/node",

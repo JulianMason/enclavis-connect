@@ -1,8 +1,8 @@
-import { initialInvocationsTable, invocationsWithApprovalTable as approvalTable, invocationsWithCodeChildrenTable as codeChildrenTable, invocationsWithModelRouteTable as modelRouteInvocationTable, invocationsWithModelRouteV35Table as modelRouteInvocationV35Table, invocationsWithToolkitPolicyTable as toolkitPolicyTable } from "./invocation-migration-tables.js";
+import { initialInvocationsTable, invocationsWithApprovalTable as approvalTable, invocationsWithConductorChildrenTable as conductorChildrenTable, invocationsWithModelRouteTable as modelRouteInvocationTable, invocationsWithModelRouteV35Table as modelRouteInvocationV35Table, invocationsWithToolkitPolicyTable as toolkitPolicyTable } from "./invocation-migration-tables.js";
 
 export const maximumSafeInteger = "9007199254740991";
 export const invocationsTable = initialInvocationsTable(maximumSafeInteger);
-export const invocationsWithCodeChildrenTable = codeChildrenTable(maximumSafeInteger);
+export const invocationsWithConductorChildrenTable = conductorChildrenTable(maximumSafeInteger);
 export const invocationsWithApprovalTable = approvalTable(maximumSafeInteger);
 export const invocationsWithToolkitPolicyTable = toolkitPolicyTable(maximumSafeInteger);
 export const invocationsWithModelRouteTable = modelRouteInvocationTable(maximumSafeInteger);

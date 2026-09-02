@@ -66,7 +66,7 @@ export const requestInvocationApproval = (db: DatabaseSync, invocationId: string
 };
 
 /** A code parent has no upstream effect of its own, so it may yield its lease while one child waits. */
-export const pauseCodeInvocationForApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
+export const pauseConductorInvocationForApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {
   const existing = row(db, invocationId); if (existing === undefined || existing.lifecycle_state !== "dispatching") return { status: "invalid" };
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'approval_pending', continuation_id = ?, continuation_kind = 'approval', continuation_digest = ?, continuation_prompt = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(approval.continuationId, approval.continuationDigest, approval.prompt, at, invocationId).changes;
   const stored = changed === 1 ? row(db, invocationId) : undefined; const made = stored === undefined ? undefined : continuation(stored);
@@ -95,13 +95,13 @@ export const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string
 };
 
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
-export const resolvePendingCodeChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
+export const resolvePendingConductorChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
   const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
   if (children.length !== 1 || children[0]?.continuation_id === undefined) return { status: "invalid" };
   return resolveInvocationApproval(db, { invocationId: children[0].invocation_id, continuationId: children[0].continuation_id, decision }, at);
 };
 
-export const pendingCodeChildInvocation = (db: DatabaseSync, parentInvocationId: string): Pick<InvocationRow, "invocation_id" | "attachment_id" | "resource_address" | "policy_context" | "continuation_id"> | undefined => {
+export const pendingConductorChildInvocation = (db: DatabaseSync, parentInvocationId: string): Pick<InvocationRow, "invocation_id" | "attachment_id" | "resource_address" | "policy_context" | "continuation_id"> | undefined => {
   const rows = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal`).all(parentInvocationId) as unknown as InvocationRow[];
   return rows.length === 1 ? rows[0] : undefined;
 };

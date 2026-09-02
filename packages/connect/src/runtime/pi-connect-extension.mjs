@@ -95,9 +95,9 @@ export default function (pi) {
     execute: (_id, parameters, signal) => answer("invoke", invocationArguments(parameters), signal),
   });
   pi.registerTool({
-    name: "enclavis_connect_execute",
-    label: "Run Enclavis Connect code",
-    description: "Run bounded JavaScript with catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }) as its only API.",
+    name: "enclavis_conductor_run",
+    label: "Run Enclavis Conductor",
+    description: "Run a bounded Conductor program with catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }) as its only API.",
     parameters: Type.Object({ code: Type.String(), clientRequestId: Type.Optional(Type.String()) }),
     execute: (_id, parameters, signal) => answer("execute", invocationArguments(parameters), signal),
   });

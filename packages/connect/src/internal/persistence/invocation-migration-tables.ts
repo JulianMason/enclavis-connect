@@ -1,6 +1,6 @@
 /**
  * Invocation tables are kept apart from the connection/OAuth migration data:
- * they form one durable effect ledger, including code-mode children, rather
+ * they form one durable effect ledger, including Conductor children, rather
  * than a second program-run store.
  */
 export const initialInvocationsTable = (maximumSafeInteger: string): string => `
@@ -29,7 +29,7 @@ CREATE TABLE invocations (
 ) STRICT
 `.trim();
 
-export const invocationsWithCodeChildrenTable = (maximumSafeInteger: string): string => `
+export const invocationsWithConductorChildrenTable = (maximumSafeInteger: string): string => `
 CREATE TABLE invocations_v18 (
   invocation_id        TEXT    NOT NULL PRIMARY KEY CHECK (length(invocation_id) = 64),
   attachment_id        TEXT    NOT NULL CHECK (length(attachment_id) BETWEEN 1 AND 128),

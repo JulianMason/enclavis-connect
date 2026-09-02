@@ -273,7 +273,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const clientRequestId = arguments_.clientRequestId;
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
-      const outcome = await catalogue.execute({ schema: "CodeExecutionRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs);
+      const outcome = await catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs);
       if (outcome.status !== "completed") return content(id, outcome, true);
       onCompletedInvocation?.();
       if (outcome.output.kind !== "inline_json") {

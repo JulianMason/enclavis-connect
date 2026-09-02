@@ -1,0 +1,70 @@
+import { CodeMode, Tool } from "@opencode-ai/codemode"
+import { Effect } from "effect"
+
+export type ConductorHost = {
+  readonly search: (input: unknown) => Promise<unknown>
+  readonly describe: (input: unknown) => Promise<unknown>
+  readonly invoke: (input: unknown) => Promise<unknown>
+}
+
+export type ConductorRequest = {
+  readonly code: string
+  readonly timeoutMs?: number
+  readonly maxToolCalls?: number
+  readonly maxOutputBytes?: number
+}
+
+export type ConductorResult =
+  | { readonly status: "completed"; readonly value: unknown }
+  | { readonly status: "continuation"; readonly continuation: ConductorContinuationV1 }
+  | { readonly status: "failed"; readonly message: string }
+
+export type ConductorContinuationV1 = {
+  readonly schema: "InvocationContinuationV1"
+  readonly status: "continuation"
+  readonly invocationId: string
+  readonly continuationId: string
+  readonly continuationKind: "approval" | "authorization"
+  readonly decisionDigest: string
+  readonly prompt: string
+}
+
+const jsonObject = { type: "object", additionalProperties: true } as const
+const errorMessage = (error: unknown): string => error instanceof Error ? error.message.slice(0, 1_024) : String(error).slice(0, 1_024)
+const isContinuation = (value: unknown): boolean => typeof value === "object" && value !== null && (value as { status?: unknown }).status === "continuation"
+
+const tool = (name: string, execute: (input: unknown) => Promise<unknown>) => Tool.make({
+  description: `Call the Connect catalogue ${name} operation.`,
+  input: jsonObject,
+  output: jsonObject,
+  execute: (input: unknown) => Effect.tryPromise({ try: () => execute(input), catch: (error) => error }),
+})
+
+/**
+ * Runs the source-pinned OpenCode interpreter with only the three Catalogue
+ * callbacks supplied by the host. The interpreter owns syntax and limits;
+ * Connect retains authority, persistence and effect settlement in the callbacks.
+ */
+export const runConductor = async (request: ConductorRequest, host: ConductorHost): Promise<ConductorResult> => {
+  let continuation: ConductorContinuationV1 | undefined
+  const call = (operation: keyof ConductorHost) => tool(operation, async (input) => {
+    const value = await host[operation](input)
+    if (isContinuation(value)) {
+      continuation = value as ConductorContinuationV1
+      throw new Error("catalogue invocation is awaiting owner approval")
+    }
+    return value
+  })
+  try {
+    const runtime = CodeMode.make({
+      tools: { catalogue: { search: call("search"), describe: call("describe"), invoke: call("invoke") } },
+      limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
+    })
+    const result = await Effect.runPromise(runtime.execute(request.code))
+    if (continuation !== undefined) return { status: "continuation", continuation }
+    return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
+  } catch (error) {
+    if (continuation !== undefined) return { status: "continuation", continuation }
+    return { status: "failed", message: errorMessage(error) }
+  }
+}

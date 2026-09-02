@@ -1,5 +1,5 @@
 import type {
-  CodeExecutionRequestV1,
+  ConductorRunRequestV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
   ResourceAddressV1,
@@ -15,7 +15,7 @@ export interface Catalogue {
   /** `budgetMs` is what is left of the caller's pass, when the caller holds one. */
   invoke(request: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   /** Runs bounded code through the same durable invocation ledger as tool calls. */
-  execute(request: CodeExecutionRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
+  execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
 }
