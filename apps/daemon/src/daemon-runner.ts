@@ -17,7 +17,7 @@ export interface DaemonRunnerOptionsV1 {
   readonly ready: (message: string) => void;
   readonly setExitCode: (code: number) => void;
   readonly wait: (milliseconds: number) => Promise<void>;
-  readonly signals: { on(signal: "SIGINT" | "SIGTERM", listener: () => void): void };
+  readonly signals: { on(signal: "SIGINT" | "SIGTERM", listener: () => void): void; off(signal: "SIGINT" | "SIGTERM", listener: () => void): void };
   readonly createStop: (host: DaemonHostV1) => (signal: string) => Promise<void>;
 }
 
@@ -66,17 +66,30 @@ export const runDaemon = async (options: DaemonRunnerOptionsV1): Promise<void> =
     }
     pendingSignal = signal;
   };
+  const onSigint = (): void => { requestSignal("SIGINT"); };
+  const onSigterm = (): void => { requestSignal("SIGTERM"); };
+  const unregisterSignals = (): void => {
+    options.signals.off("SIGINT", onSigint);
+    options.signals.off("SIGTERM", onSigterm);
+  };
   // Register before startup so the default signal action cannot discard a
   // Package child while composition is deciding how to retain its owner.
-  options.signals.on("SIGINT", () => { requestSignal("SIGINT"); });
-  options.signals.on("SIGTERM", () => { requestSignal("SIGTERM"); });
+  options.signals.on("SIGINT", onSigint);
+  options.signals.on("SIGTERM", onSigterm);
   let host: DaemonHostV1;
   try {
     host = await options.start();
   } catch (error) {
     const startupError = error instanceof Error ? error : new Error("connectd startup failed with a non-Error rejection");
-    if (!options.isRetainedStartupCleanup(startupError)) throw startupError;
-    await superviseRetainedCleanup(startupError);
+    if (!options.isRetainedStartupCleanup(startupError)) {
+      unregisterSignals();
+      throw startupError;
+    }
+    try {
+      await superviseRetainedCleanup(startupError);
+    } finally {
+      unregisterSignals();
+    }
     return;
   }
 

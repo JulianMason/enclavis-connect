@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
 import { findAgentAcquisition, type AgentAcquisition } from "./acquisition-registry.js";
@@ -191,13 +191,19 @@ const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV
 };
 
 /** A discovery path exists only for a durable, exact, already-installed receipt. */
+const canonicalAcquisitionRoot = (root: string): string => {
+  const resolved = resolve(root);
+  return join(realpathSync(dirname(resolved)), basename(resolved));
+};
+
 export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root: string, agentId: string): string | undefined => {
   const installation = currentAgentInstallation(database, agentId);
   if (installation?.lifecycleState !== "installed" || installation.receipt === undefined) return undefined;
-  const record = receiptRecord(root, installation.receipt);
-  if (record === undefined) return undefined;
   try {
-    const target = targetDirectory(root, record);
+    const canonicalRoot = canonicalAcquisitionRoot(root);
+    const record = receiptRecord(canonicalRoot, installation.receipt);
+    if (record === undefined) return undefined;
+    const target = targetDirectory(canonicalRoot, record);
     directory(target, false);
     const marker = noFollow(join(target, ownershipFile));
     if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${installation.receipt.installationId}\n`) return undefined;
@@ -231,7 +237,8 @@ const sweepAcquisitionStaging = (root: string): void => {
   }
 };
 
-export const createAgentAcquisitionManager = ({ database, root, now, newId }: Options): AgentAcquisitionManager => {
+export const createAgentAcquisitionManager = ({ database, root: requestedRoot, now, newId }: Options): AgentAcquisitionManager => {
+  const root = canonicalAcquisitionRoot(requestedRoot);
   directory(root, true);
   const pending = new Map<string, Pending>();
   const planDigest = (plan: AgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({

@@ -126,114 +126,126 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     try { database.close(); } finally { lock.release(); }
     throw error;
   }
-  const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
-  artifacts.reconcile();
-  const executableIntegrations = new Map<string, ExecutableIntegrationRegistration>();
-  const credentialBridge = createExecutableIntegrationCredentialBridge({ database: database.database, credentials, onePassword, oauth });
-  const packageHost: PackageExecutionHostV1 = createPackageExecutionHost({
-    registrations: executableIntegrations,
-    credentialBridge,
-    source: { listEnabledExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database), listDesiredExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database, true) },
-    onChildRetired: (binding, _reason) => markExecutableIntegrationsUnavailable(database.database, binding, new Date().toISOString()),
-  });
-  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
-  const connections: Connections = createLocalConnections({
-    database: database.database,
-    credentials,
-    executableIntegrations,
-    oauth,
-    // Generic desktop OAuth uses the loopback root. Microsoft registers
-    // `http://localhost` for native clients and ignores the ephemeral port;
-    // Google's Desktop client likewise permits the loopback listener it opens.
-    // A provider-specific path here would make each user pre-register an
-    // implementation detail that buys no security.
-    oauthRedirectUri: oauthCallback.origin,
-    prepareOAuthCallback: oauthCallback.prepareProfile,
-    releaseOAuthCallback: oauthCallback.releaseProfile,
-    protocolRegistry,
-    artifacts,
-    verifyDatabaseIdentity: () => database.verifyIdentity(),
-    sourceRefreshMs: 5 * 60 * 1000,
-  });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
-  // Grants live in this process only, so every one of them dies with it. That
-  // is the restart rule the plan asks for, and it costs nothing to keep.
-  const grants = createGrantRegister();
-  // The endpoint reports what arrived; the attachment transition reads that
-  // report. Neither of them takes an agent's word for a canary.
-  const witness = createCanaryWitness();
+  let packageHost: PackageExecutionHostV1 | undefined;
   let agent: ModelEndpoint | undefined;
-  const acquisitionRoot = join(dataDirectory(), "agents");
-  const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex") });
-  const toolkits: Toolkits = createLocalToolkits({ database: database.database });
-  const agentAccess = createLocalAgentAccess({
-    database: database.database,
-    adapters,
-    grants,
-    witness,
-    modelOrigin: () => agent?.origin ?? "",
-    verifyDatabaseIdentity: () => database.verifyIdentity(),
-    acquisitionRoot,
-  });
-  const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: packageHost });
-  // Workbench observes the user's running Herdr session and remains fail-closed
-  // when its pinned version or protocol is not available.
-  const herdr = createHerdrHost();
-  const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr, toolkits);
   let browser: BrowserServer | undefined;
-  let control: ControlServer;
+  let control: ControlServer | undefined;
+  let closed = false;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
+    artifacts.reconcile();
+    const executableIntegrations = new Map<string, ExecutableIntegrationRegistration>();
+    const credentialBridge = createExecutableIntegrationCredentialBridge({ database: database.database, credentials, onePassword, oauth });
+    const createdPackageHost: PackageExecutionHostV1 = createPackageExecutionHost({
+      registrations: executableIntegrations,
+      credentialBridge,
+      source: { listEnabledExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database), listDesiredExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database, true) },
+      onChildRetired: (binding, _reason) => markExecutableIntegrationsUnavailable(database.database, binding, new Date().toISOString()),
+    });
+    packageHost = createdPackageHost;
+    const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
+    const connections: Connections = createLocalConnections({
+      database: database.database,
+      credentials,
+      executableIntegrations,
+      oauth,
+      // Generic desktop OAuth uses the loopback root. Microsoft registers
+      // `http://localhost` for native clients and ignores the ephemeral port;
+      // Google's Desktop client likewise permits the loopback listener it opens.
+      // A provider-specific path here would make each user pre-register an
+      // implementation detail that buys no security.
+      oauthRedirectUri: oauthCallback.origin,
+      prepareOAuthCallback: oauthCallback.prepareProfile,
+      releaseOAuthCallback: oauthCallback.releaseProfile,
+      protocolRegistry,
+      artifacts,
+      verifyDatabaseIdentity: () => database.verifyIdentity(),
+      sourceRefreshMs: 5 * 60 * 1000,
+    });
+    const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
+    // Grants live in this process only, so every one of them dies with it. That
+    // is the restart rule the plan asks for, and it costs nothing to keep.
+    const grants = createGrantRegister();
+    // The endpoint reports what arrived; the attachment transition reads that
+    // report. Neither of them takes an agent's word for a canary.
+    const witness = createCanaryWitness();
+    const acquisitionRoot = join(dataDirectory(), "agents");
+    const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex") });
+    const toolkits: Toolkits = createLocalToolkits({ database: database.database });
+    const agentAccess = createLocalAgentAccess({
+      database: database.database,
+      adapters,
+      grants,
+      witness,
+      modelOrigin: () => agent?.origin ?? "",
+      verifyDatabaseIdentity: () => database.verifyIdentity(),
+      acquisitionRoot,
+    });
+    const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
+    // Workbench observes the user's running Herdr session and remains fail-closed
+    // when its pinned version or protocol is not available.
+    const herdr = createHerdrHost();
+    const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr, toolkits);
+    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
-    if (agent.moved) console.error("Connect is serving agents at a new address because the one it used before was taken. Attach each agent again.");
+    if (startedAgent.moved) console.error("Connect is serving agents at a new address because the one it used before was taken. Attach each agent again.");
     // What the last run of this daemon did not finish is undone before anything
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
-    await packageHost.rehydrate();
-    browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts, packages, toolkits, herdr);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
+    await createdPackageHost.rehydrate();
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr);
+    browser = startedBrowser;
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, agent: startedAgent, grants, catalogue, packages, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
+    control = startedControl;
+
+    return {
+      connections,
+      catalogue,
+      agentAccess,
+      packages,
+      toolkits,
+      herdr,
+      projection,
+      database,
+      control: startedControl,
+      browser: startedBrowser,
+      agent: startedAgent,
+      grants,
+      oauthCallback,
+      lock,
+      close: async () => {
+        if (closed) return;
+        // Keep the owner lock and database until every owned child has actually
+        // terminated. A failed Package-host close is retryable and must not
+        // release the serving identity while an executable child remains.
+        grants.revokeAll();
+        const closings = await Promise.allSettled([startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), createdPackageHost.close()]);
+        const refused = closings.find((closing) => closing.status === "rejected");
+        if (refused !== undefined) throw refused.reason;
+        closed = true;
+        database.close();
+        lock.release();
+      },
+    };
   } catch (error) {
+    const startupError = error instanceof Error ? error : new Error("Connect startup failed");
+    if (control) await control.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
     await oauthCallback.close().catch(() => undefined);
-    try { await packageHost.close(); } catch (shutdownError) { throw new ProductionStartupCleanupError(error instanceof Error ? error : new Error("Connect startup failed"), shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => packageHost.close().then(() => { database.close(); lock.release(); })); }
-    database.close();
-    lock.release();
+    if (packageHost) {
+      try { await packageHost.close(); }
+      catch (shutdownError) {
+        throw new ProductionStartupCleanupError(startupError, shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => packageHost!.close().then(() => { database.close(); lock.release(); }));
+      }
+    }
+    try { database.close(); } finally { lock.release(); }
     throw error;
   }
-  let closed = false;
-  return {
-    connections,
-    catalogue,
-    agentAccess,
-    packages,
-    toolkits,
-    herdr,
-    projection,
-    database,
-    control,
-    browser,
-    agent,
-    grants,
-    oauthCallback,
-    lock,
-    close: async () => {
-      if (closed) return;
-      // Keep the owner lock and database until every owned child has actually
-      // terminated. A failed Package-host close is retryable and must not
-      // release the serving identity while an executable child remains.
-      grants.revokeAll();
-      const closings = await Promise.allSettled([control.close(), browser.close(), agent.close(), oauthCallback.close(), packageHost.close()]);
-      const refused = closings.find((closing) => closing.status === "rejected");
-      if (refused !== undefined) throw refused.reason;
-      closed = true;
-      database.close();
-      lock.release();
-    },
-  };
 };
