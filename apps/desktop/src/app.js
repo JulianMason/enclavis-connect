@@ -535,8 +535,9 @@ const reflectCredential = (name) => {
 connectPanel({
   name: "model",
   draft: () => {
-    const modelKey = value("#model-name").trim();
-    return modelKey ? { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim(), label: modelKey, modelKey } : { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim() };
+    const modelKey = value("#model-model-id").trim();
+    const label = value("#model-account-label").trim();
+    return { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim(), label, modelKey };
   },
   success: "Connected. Your agents can use this model.",
   credential: () => connectionCredential("model"),

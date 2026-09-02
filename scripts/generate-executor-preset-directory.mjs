@@ -23,7 +23,7 @@ const expected = { openapi: 19, graphql: 5, mcp: 14, google_discovery: 21, micro
 if (JSON.stringify(counts) !== JSON.stringify(expected)) throw new Error(`unexpected preset directory shape: ${JSON.stringify(counts)}`);
 
 const base = {
-  schema: "ExecutorPresetDirectoryV1",
+  schema: "PackageSourceCandidateManifestV1",
   source_repository: executor.repository,
   source_commit: executor.commit,
   source_license_path: executor.license_path,
@@ -32,7 +32,7 @@ const base = {
 };
 const directory = { ...base, directory_digest: createHash("sha256").update(JSON.stringify(base)).digest("hex") };
 const json = `${JSON.stringify(directory)}\n`;
-for (const path of ["fixtures/executor/ExecutorPresetDirectoryV1.json", "docs/source/executor-preset-directory.json"]) writeFileSync(join(root, path), json);
+for (const path of ["fixtures/executor/PackageSourceCandidateManifestV1.json", "docs/source/package-source-candidate-manifest.json"]) writeFileSync(join(root, path), json);
 
 // The Desktop receives data only.  It still submits the ordinary
 // `add_tool_source` command, keeping a single lifecycle/credential boundary.
