@@ -139,6 +139,7 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
 
 type InputValidator = (input: unknown) => boolean;
 const inputValidators = new Map<string, InputValidator>();
+const maximumCachedValidators = 128;
 const ajvConstructor = AjvModule.default as unknown as new (options: { allErrors: boolean; strict: boolean }) => { compile(value: Readonly<Record<string, unknown>>): InputValidator };
 const ajv = new ajvConstructor({ allErrors: false, strict: false });
 (FormatsModule.default as unknown as (value: unknown) => void)(ajv);
@@ -147,8 +148,12 @@ const prepareInput = (input: Readonly<Record<string, unknown>>, schema: string):
   try {
     const contract = parsedSchema(schema);
     if (contract.type !== "object") return "the tool input schema is not an object schema";
-    const validate = inputValidators.get(schema) ?? ajv.compile(contract);
-    inputValidators.set(schema, validate);
+    const key = digest(schema);
+    const cached = inputValidators.get(key);
+    const validate = cached ?? ajv.compile(contract);
+    if (cached !== undefined) inputValidators.delete(key);
+    inputValidators.set(key, validate);
+    while (inputValidators.size > maximumCachedValidators) inputValidators.delete(inputValidators.keys().next().value as string);
     return validate(input) ? undefined : "the tool input does not match the declared schema";
   } catch { return "the tool input schema could not be validated"; }
 };
@@ -330,9 +335,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
+      if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
       const inputError = prepareInput(input, offered.inputSchema);
       if (inputError !== undefined) return finish(failed(invocationId, "invalid_request", inputError));
-      if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
       if (policy.action === "require_approval") {
         const approval = requestInvocationApproval(database, invocationId, {
           continuationId: digest(canonicalJson({ schema: "InvocationApprovalV1", invocationId, resourceAddress, inputDigest }) ?? invocationId),
