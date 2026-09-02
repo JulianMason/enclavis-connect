@@ -32,7 +32,7 @@ export const handleWorkbenchOpen = async (herdr: HerdrHost | undefined, raw: str
   const agentId = text(value?.agentId);
   const handle = text(value?.handle);
   if (value === undefined || !closed(value, ["agentId", "handle"]) || agentId === undefined || handle === undefined) return json(400, { error: "invalid_workbench_open" });
-  const outcome = await herdr.openAgentPane(agentId, { handle });
+  const outcome = await herdr.openAgentPane({ agentKind: agentId, folderHandle: handle });
   return json(200, { schema: "WorkbenchOpenResultV1", ...outcome });
 };
 
@@ -42,6 +42,6 @@ export const handleWorkbenchFolder = async (herdr: HerdrHost | undefined, raw: s
   const value = parse(raw);
   const path = text(value?.path);
   if (value === undefined || !closed(value, ["path"]) || path === undefined || !isAbsolute(path)) return json(400, { error: "invalid_workbench_folder" });
-  const handle = await herdr.issueFolder(path);
-  return handle === undefined ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: "folder_missing_or_replaced" }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.handle });
+  const handle = await herdr.issueFolderHandle(path);
+  return handle.status !== "ready" ? json(200, { schema: "WorkbenchFolderHandleV1", status: "unavailable", reason: handle.reason }) : json(200, { schema: "WorkbenchFolderHandleV1", status: "ready", handle: handle.handle });
 };
