@@ -34,6 +34,13 @@ import { createLocalPackages } from "../../packages/local-owner.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import { createLocalToolkits } from "../../toolkits/local-owner.js";
 import { createHerdrHost, type HerdrHost } from "../host/herdr-host.js";
+import { createPackageExecutionHost, type PackageExecutionHostV1 } from "../host/package-execution-host-v1.js";
+import { createExecutableIntegrationCredentialBridge } from "../executable-integrations/credential-bridge.js";
+import { createExecutableIntegrationProtocolAdapter } from "../protocols/executable-integration.js";
+import type { ExecutableIntegrationRegistration } from "../executable-integrations/registration.js";
+import type { DatabaseSync } from "node:sqlite";
+import { findPackageInstallationTrust, findPackageRevision, listPackageInstallations, listPackageRevisionFiles } from "../persistence/package-store.js";
+import { markExecutableIntegrationsUnavailable } from "../persistence/tool-connection-store.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -53,6 +60,47 @@ export interface ProductionHost {
   close(): Promise<void>;
 }
 
+/** Startup failed while the Package host still owns a child that needs retryable cleanup. */
+export class ProductionStartupCleanupError extends AggregateError {
+  readonly startupError: Error;
+  readonly retryCleanup: () => Promise<void>;
+  constructor(startupError: Error, shutdownError: Error, retryCleanup: () => Promise<void>) {
+    super([startupError, shutdownError], "Connect startup failed and Package-host cleanup is still pending");
+    this.name = "ProductionStartupCleanupError";
+    this.startupError = startupError;
+    this.retryCleanup = retryCleanup;
+  }
+}
+export const isProductionStartupCleanupError = (value: Error): value is ProductionStartupCleanupError => value instanceof ProductionStartupCleanupError;
+
+/** Builds host candidates only from enabled, current Package rows whose trust, artifact, and immutable file snapshot agree. */
+export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSync, includeStagedDesired = false): readonly import("../host/package-execution-host-v1.js").PackageExecutionHostCandidateV1[] => {
+  // SAFETY: candidates are constructed below only after trust, artifact, and snapshot identity checks.
+  const candidates = [] as import("../host/package-execution-host-v1.js").PackageExecutionHostCandidateV1[];
+  for (const installation of listPackageInstallations(database)) {
+    const eligibleState = installation.lifecycleState === "enabled" || (includeStagedDesired && (installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating") && installation.desiredState === "enabled");
+    if (!eligibleState || (!includeStagedDesired && installation.currentRevision !== undefined && installation.currentRevision !== installation.revision)) continue;
+    const revision = findPackageRevision(database, installation.packageId, installation.revision);
+    if (revision === undefined) continue;
+    const contribution = revision.manifest.contributions.find((entry) => entry.kind === "executable_integration");
+    if (contribution === undefined) continue;
+    const trust = findPackageInstallationTrust(database, installation.installationId);
+    if (trust === undefined || !("integrationId" in trust.grant) || trust.grant.packageId !== installation.packageId || trust.grant.packageRevision !== installation.revision || revision.rootArtifactId !== trust.grant.rootArtifactId || trust.grant.contentSha256 !== revision.rootSha256) throw new Error(`Enabled executable Package ${installation.packageId}@${installation.revision} has no valid trust binding`);
+    const files = listPackageRevisionFiles(database, installation.packageId, installation.revision, contribution.contributionId);
+    const admitted = new Map(contribution.admittedFiles.map((file) => [file.path, file]));
+    const manifestFile = files.find((file) => file.path === "manifest.json");
+    const executableGrant = trust.grant;
+    if (!(("integrationId" in executableGrant) && manifestFile !== undefined && manifestFile.sha256 === executableGrant.manifestSha256 && manifestFile.executable === false && manifestFile.size > 0)) throw new Error(`Enabled executable Package ${installation.packageId}@${installation.revision} has no immutable manifest snapshot`);
+    if (files.length !== admitted.size + 1 || files.some((file) => {
+      if (file.path === "manifest.json") return false;
+      const expected = admitted.get(file.path);
+      return expected === undefined || expected.sha256 !== file.sha256 || expected.size !== file.size || expected.executable !== file.executable;
+    })) throw new Error(`Enabled executable Package ${installation.packageId}@${installation.revision} has an incomplete immutable file snapshot`);
+    candidates.push({ installationId: installation.installationId, packageId: installation.packageId, packageRevision: installation.revision, installationGeneration: installation.generation, packageContentDigest: revision.rootSha256, files, trust });
+  }
+  return candidates;
+};
+
 export const composeProductionHost = async (): Promise<ProductionHost> => {
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
@@ -69,22 +117,43 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   const credentials = createOsCredentialStore();
   const onePassword = createOnePasswordCredentialProvider(credentials);
   const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
-  const oauthCallback = await startOAuthCallbackServer(oauth);
+  let oauthCallback: OAuthCallbackServer;
+  try {
+    oauthCallback = await startOAuthCallbackServer(oauth, oauth.pendingSubscriptionProfiles());
+  } catch (error) {
+    try { database.close(); } finally { lock.release(); }
+    throw error;
+  }
   const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
   artifacts.reconcile();
-  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() });
+  const executableIntegrations = new Map<string, ExecutableIntegrationRegistration>();
+  const credentialBridge = createExecutableIntegrationCredentialBridge({ database: database.database, credentials, onePassword, oauth });
+  const packageHost: PackageExecutionHostV1 = createPackageExecutionHost({
+    registrations: executableIntegrations,
+    credentialBridge,
+    source: { listEnabledExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database), listDesiredExecutableIntegrations: () => listEnabledExecutableIntegrationCandidates(database.database, true) },
+    onChildRetired: (binding, _reason) => markExecutableIntegrationsUnavailable(database.database, binding, new Date().toISOString()),
+  });
+  const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
   const connections: Connections = createLocalConnections({
     database: database.database,
     credentials,
-    onePassword,
+    executableIntegrations,
     oauth,
+    // Generic desktop OAuth uses the loopback root. Microsoft registers
+    // `http://localhost` for native clients and ignores the ephemeral port;
+    // Google's Desktop client likewise permits the loopback listener it opens.
+    // A provider-specific path here would make each user pre-register an
+    // implementation detail that buys no security.
     oauthRedirectUri: oauthCallback.origin,
+    prepareOAuthCallback: oauthCallback.prepareProfile,
+    releaseOAuthCallback: oauthCallback.releaseProfile,
     protocolRegistry,
     artifacts,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
     sourceRefreshMs: 5 * 60 * 1000,
   });
-  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, onePassword, protocolRegistry, artifacts, oauth });
+  const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
   // Grants live in this process only, so every one of them dies with it. That
   // is the restart rule the plan asks for, and it costs nothing to keep.
   const grants = createGrantRegister();
@@ -100,19 +169,17 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     grants,
     witness,
     modelOrigin: () => agent?.origin ?? "",
-    toolkits,
     verifyDatabaseIdentity: () => database.verifyIdentity(),
   });
-  // Herdr receives only AgentAccess's current, secret-free native proof. It
-  // never receives a credential or becomes a second attachment authority.
-  const attachmentLeaf = (agentId: string, cwd?: string) => agentAccess.attachmentLeaf?.(agentId, cwd) ?? Promise.resolve(undefined);
-  const herdr = createHerdrHost({ attachmentLeaf });
-  const packages: Packages = createLocalPackages({ database: database.database, agentAccess });
-  const projection = createProductProjection(connections, catalogue, agentAccess, packages, toolkits, herdr);
+  const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: packageHost });
+  // Workbench observes the user's running Herdr session and remains fail-closed
+  // when its pinned version or protocol is not available.
+  const herdr = createHerdrHost();
+  const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr, toolkits);
   let browser: BrowserServer | undefined;
   let control: ControlServer;
   try {
-    agent = await startModelEndpoint({ database: database.database, credentials, onePassword, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    agent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
     // rather than left with agents that quietly cannot reach Connect.
@@ -122,12 +189,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
     await packages.reconcile?.();
+    await packageHost.rehydrate();
     browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts, packages, toolkits, herdr);
-    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, toolkits, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
+    control = await startControlServer({ projection, database, browser, connections, agents: agentAccess, agent, grants, catalogue, packages, herdr, agentIds: adapters.map((adapter) => adapter.agentId) });
   } catch (error) {
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
     await oauthCallback.close().catch(() => undefined);
+    try { await packageHost.close(); } catch (shutdownError) { throw new ProductionStartupCleanupError(error instanceof Error ? error : new Error("Connect startup failed"), shutdownError instanceof Error ? shutdownError : new Error("Package host shutdown failed"), () => packageHost.close().then(() => { database.close(); lock.release(); })); }
     database.close();
     lock.release();
     throw error;
@@ -150,20 +219,16 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock,
     close: async () => {
       if (closed) return;
+      // Keep the owner lock and database until every owned child has actually
+      // terminated. A failed Package-host close is retryable and must not
+      // release the serving identity while an executable child remains.
+      grants.revokeAll();
+      const closings = await Promise.allSettled([control.close(), browser.close(), agent.close(), oauthCallback.close(), packageHost.close()]);
+      const refused = closings.find((closing) => closing.status === "rejected");
+      if (refused !== undefined) throw refused.reason;
       closed = true;
-      try {
-        // Authority ends first: no pass outlives the decision to stop, so a
-        // call cannot start while the doors are closing. Then every door is
-        // closed, whatever any one of them says, because one that refuses must
-        // not leave the others open and listening.
-        grants.revokeAll();
-        const closings = await Promise.allSettled([control.close(), browser.close(), agent.close(), oauthCallback.close()]);
-        const refused = closings.find((closing) => closing.status === "rejected");
-        if (refused !== undefined) throw refused.reason;
-      } finally {
-        database.close();
-        lock.release();
-      }
+      database.close();
+      lock.release();
     },
   };
 };

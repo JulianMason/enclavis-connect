@@ -14,6 +14,8 @@ import type {
 } from "../internal/agents/package-projection.js";
 
 export interface AgentAccess {
+  attachmentLeaf?(agentId: string, cwd?: string): Promise<AgentAttachmentLeafV1 | undefined>;
+  isAttached?(agentId: string): Promise<boolean>;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   prepare(command: AgentCommandV1): Promise<AgentPlanV1>;
   /** Internal in-process overload. The branded variant cannot cross a decoder or serializer. */
@@ -28,4 +30,11 @@ export interface AgentAccess {
    * responsibility.
    */
   packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]>;
+}
+
+export interface AgentAttachmentLeafV1 {
+  readonly agentId: string;
+  readonly argv: readonly string[];
+  readonly protocol: string;
+  readonly version: string;
 }
