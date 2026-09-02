@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import * as AjvModule from "ajv";
+import * as AjvModule from "ajv/dist/2020.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
