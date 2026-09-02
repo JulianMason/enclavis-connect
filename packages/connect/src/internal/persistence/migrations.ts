@@ -953,7 +953,7 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   // append order differs from a fresh C2 v44 database.
   const historicalModelColumns = currentTablesWithC1HistoricalProfiles.find((table) => table.name === "model_connections")?.columns.join(",");
   const historicalV31ModelColumns = currentTablesWithC1V31HistoricalProfiles.find((table) => table.name === "model_connections")?.columns.join(",");
-  const actualModelColumns = version === 44
+  const actualModelColumns = (version === 44 || version === 45)
     ? (db.prepare("PRAGMA table_info(model_connections)").all() as Array<{ name: string }>).map((column) => String(column.name)).join(",")
     : undefined;
   const expectation = (version === 44 || version === 45) && actualModelColumns === historicalV31ModelColumns
