@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripExactUnmarkedTomlTable, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
@@ -66,6 +66,8 @@ const provedBelow = [1, 0, 0] as const;
 export interface CodexAdapterOptions {
   /** Where the binary is looked for. The owner's own PATH by default. */
   readonly searchPath?: string;
+  /** A Connect-owned path admitted by the durable acquisition receipt. */
+  readonly acquiredSearchPath?: () => string | undefined;
   /** The Codex home directory. `CODEX_HOME` by default, then the owner's `~/.codex`. */
   readonly home?: string;
 }
@@ -102,12 +104,12 @@ const failureDetail = (message: string, stderr: string, grantToken: string): str
 };
 
 export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdapter => {
-  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const searchPath = (): string => [options.acquiredSearchPath?.(), options.searchPath ?? process.env.PATH].filter((value): value is string => value !== undefined).join(":");
   const home = options.home ?? process.env.CODEX_HOME ?? join(homedir(), ".codex");
   const configPath = join(home, "config.toml");
 
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
-    const binaryPath = onPath("codex", searchPath);
+    const binaryPath = onPath("codex", searchPath());
     if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
@@ -305,7 +307,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): Readonly<Record<string, string>> => ({ OPENAI_API_KEY: grantToken });
+  const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): AgentLaunchEnvironmentV1 => ({ OPENAI_API_KEY: grantToken });
 
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
 };

@@ -42,6 +42,7 @@ import type { ExecutableIntegrationRegistration } from "../executable-integratio
 import type { DatabaseSync } from "node:sqlite";
 import { findPackageInstallationTrust, findPackageRevision, listPackageInstallations, listPackageRevisionFiles } from "../persistence/package-store.js";
 import { markExecutableIntegrationsUnavailable } from "../persistence/tool-connection-store.js";
+import { installedAcquisitionBinaryDirectory } from "../../agent-access/acquisition-installer.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -163,7 +164,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   const witness = createCanaryWitness();
   let agent: ModelEndpoint | undefined;
   const acquisitionRoot = join(dataDirectory(), "agents");
-  const adapters = createAgentAdapters({ acquisitionRoot });
+  const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex") });
   const toolkits: Toolkits = createLocalToolkits({ database: database.database });
   const agentAccess = createLocalAgentAccess({
     database: database.database,

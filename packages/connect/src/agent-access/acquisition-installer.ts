@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
 import { findAgentAcquisition, type AgentAcquisition } from "./acquisition-registry.js";
@@ -114,6 +114,114 @@ const runVersion = (binary: string, expected: string): Promise<void> => new Prom
   });
 });
 
+const errorCode = (error: Error): string | undefined => {
+  const value = Object.getOwnPropertyDescriptor(error, "code")?.value;
+  return Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
+};
+
+const noFollow = (path: string) => {
+  try { return lstatSync(path); }
+  catch (error) {
+    if (error instanceof Error && errorCode(error) === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+/** Makes or verifies a real directory without ever treating a symlink as one. */
+const directory = (path: string, create: boolean): void => {
+  let current: string = sep;
+  for (const segment of resolve(path).split(sep).filter((value) => value.length > 0)) {
+    current = join(current, segment);
+    let entry = noFollow(current);
+    if (entry === undefined) {
+      if (!create) throw new Error(`acquisition directory is missing: ${current}`);
+      mkdirSync(current, { mode: 0o700 });
+      entry = noFollow(current);
+    }
+    if (entry === undefined || !entry.isDirectory() || entry.isSymbolicLink()) throw new Error(`acquisition path is not a real directory: ${current}`);
+  }
+};
+
+const vacant = (path: string): void => {
+  if (noFollow(path) !== undefined) throw new Error("Connect acquisition target is already present");
+};
+
+const targetDirectory = (root: string, record: AgentAcquisition): string => join(root, record.agentId, record.packageVersion);
+const executablePath = (target: string, record: AgentAcquisition): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+
+const packageTree = (root: string, record: AgentAcquisition): string => {
+  const main = join(root, "main", "package");
+  const platform = join(root, "platform", "package");
+  directory(main, false);
+  directory(platform, false);
+  validatePackage(join(root, "main"), record.packageIdentity, record.packageVersion);
+  validatePackage(join(root, "platform"), record.platformPackageIdentity, record.platformPackageVersion);
+  const binary = executablePath(root, record);
+  const entry = noFollow(binary);
+  if (entry === undefined || !entry.isFile() || entry.isSymbolicLink()) throw new Error("official package did not contain the pinned native executable");
+  return binary;
+};
+
+const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): AgentAcquisition | undefined => {
+  const record = findAgentAcquisition(receipt.agentId);
+  if (record === undefined) return undefined;
+  const target = targetDirectory(root, record);
+  return receipt.displayName === record.displayName
+    && receipt.officialUrl === record.officialUrl
+    && receipt.registryUrl === record.registryUrl
+    && receipt.packageIdentity === record.packageIdentity
+    && receipt.packageVersion === record.packageVersion
+    && receipt.packageIntegrity === record.packageIntegrity
+    && receipt.platformPackageIdentity === record.platformPackageIdentity
+    && receipt.platformPackageVersion === record.platformPackageVersion
+    && receipt.platformPackageIntegrity === record.platformPackageIntegrity
+    && receipt.targetDirectory === target
+    && receipt.executablePath === executablePath(target, record)
+    && receipt.ownershipMarker === ownershipMarker
+    ? record
+    : undefined;
+};
+
+const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV1, record: AgentAcquisition): Promise<void> => {
+  const target = targetDirectory(root, record);
+  directory(target, false);
+  const marker = noFollow(join(target, ownershipFile));
+  if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${receipt.installationId}\n`) throw new Error("acquisition target ownership marker did not match its receipt");
+  await runVersion(packageTree(target, record), record.packageVersion);
+};
+
+/** A discovery path exists only for a durable, exact, already-installed receipt. */
+export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root: string, agentId: string): string | undefined => {
+  const installation = currentAgentInstallation(database, agentId);
+  if (installation?.lifecycleState !== "installed" || installation.receipt === undefined) return undefined;
+  const record = receiptRecord(root, installation.receipt);
+  if (record === undefined) return undefined;
+  try {
+    const target = targetDirectory(root, record);
+    directory(target, false);
+    const marker = noFollow(join(target, ownershipFile));
+    if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${installation.receipt.installationId}\n`) return undefined;
+    return dirname(packageTree(target, record));
+  } catch { return undefined; }
+};
+
+/** Moves a proven Connect-owned target into a unique staging directory before removal. */
+const removeInvalidOwnedTarget = (root: string, receipt: AgentAcquisitionReceiptV1, record: AgentAcquisition): boolean => {
+  const target = targetDirectory(root, record);
+  try {
+    directory(join(root, record.agentId), false);
+    const entry = noFollow(target);
+    if (entry === undefined) return true;
+    if (!entry.isDirectory() || entry.isSymbolicLink()) return false;
+    const marker = noFollow(join(target, ownershipFile));
+    if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${receipt.installationId}\n`) return false;
+    const quarantine = mkdtempSync(join(root, stagingPrefix));
+    try { renameSync(target, join(quarantine, "target")); }
+    finally { rmSync(quarantine, { recursive: true, force: true }); }
+    return true;
+  } catch { return false; }
+};
+
 const sweepAcquisitionStaging = (root: string): void => {
   for (const entry of readdirSync(root, { withFileTypes: true })) {
     if (!entry.name.startsWith(stagingPrefix) || !entry.isDirectory() || entry.isSymbolicLink()) continue;
@@ -124,7 +232,7 @@ const sweepAcquisitionStaging = (root: string): void => {
 };
 
 export const createAgentAcquisitionManager = ({ database, root, now, newId }: Options): AgentAcquisitionManager => {
-  mkdirSync(root, { recursive: true, mode: 0o700 });
+  directory(root, true);
   const pending = new Map<string, Pending>();
   const planDigest = (plan: AgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({
     planId,
@@ -147,8 +255,13 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
     const record = findAgentAcquisition(agentId);
     if (record === undefined || record.platform !== process.platform || record.architecture !== process.arch) return { reason: "unsupported_in_c0" };
     if (currentAgentInstallation(database, agentId) !== undefined) return { reason: "conflict" };
-    const targetDirectory = join(root, record.agentId, record.packageVersion);
-    if (existsSync(targetDirectory)) return { reason: "conflict" };
+    const target = targetDirectory(root, record);
+    try {
+      directory(root, false);
+      const agentRoot = join(root, record.agentId);
+      if (noFollow(agentRoot) !== undefined) directory(agentRoot, false);
+      vacant(target);
+    } catch { return { reason: "conflict" }; }
     const plan: AgentAcquisitionPlanV1 = {
       agentId: record.agentId,
       displayName: record.displayName,
@@ -160,8 +273,8 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
       platformPackageIdentity: record.platformPackageIdentity,
       platformPackageVersion: record.platformPackageVersion,
       platformPackageIntegrity: record.platformPackageIntegrity,
-      targetDirectory,
-      executablePath: join(targetDirectory, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary),
+      targetDirectory: target,
+      executablePath: executablePath(target, record),
       normalAttachmentRequired: true,
     };
     const expiresAtMs = Date.parse(expiresAt);
@@ -175,12 +288,18 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
     pending.delete(planId);
     if (!Number.isFinite(entry.expiresAtMs) || entry.expiresAtMs <= now().getTime()) return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     const { plan, record } = entry;
+    try {
+      directory(root, true);
+      directory(join(root, record.agentId), true);
+      vacant(plan.targetDirectory);
+    } catch { return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" }; }
     const mainUrl = fixedRegistryUrl(packageUrl(record, record.packageIdentity, record.packageVersion), record).toString();
     const platformUrl = fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString();
     const staging = mkdtempSync(join(root, stagingPrefix));
     const installationId = newId();
     const generation = lastAgentInstallationGeneration(database, record.agentId) + 1;
     let staged = false;
+    let promoted = false;
     try {
       const main = await download(mainUrl, record.packageIntegrity);
       const platform = await download(platformUrl, record.platformPackageIntegrity);
@@ -190,22 +309,19 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
       staged = true;
       extract(main, join(staging, "main"));
       extract(platform, join(staging, "platform"));
-      validatePackage(join(staging, "main"), record.packageIdentity, record.packageVersion);
-      validatePackage(join(staging, "platform"), record.platformPackageIdentity, record.platformPackageVersion);
-      const nativeBinary = join(staging, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
-      if (!lstatSync(nativeBinary).isFile()) throw new Error("official package did not contain the pinned native executable");
+      await runVersion(packageTree(staging, record), record.packageVersion);
       mkdirSync(join(staging, "install"), { recursive: true, mode: 0o700 });
       renameSync(join(staging, "main"), join(staging, "install", "main"));
       renameSync(join(staging, "platform"), join(staging, "install", "platform"));
       writeFileSync(join(staging, "install", ownershipFile), `${ownershipMarker}${installationId}\n`, { mode: 0o600 });
-      mkdirSync(join(root, record.agentId), { recursive: true, mode: 0o700 });
-      if (existsSync(plan.targetDirectory)) throw new Error("Connect acquisition target appeared during approval");
+      directory(join(root, record.agentId), false);
+      vacant(plan.targetDirectory);
       renameSync(join(staging, "install"), plan.targetDirectory);
-      await runVersion(plan.executablePath, plan.packageVersion);
+      promoted = true;
       settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString());
       return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: plan.packageVersion, executablePath: plan.executablePath, normalAttachmentRequired: true };
     } catch (error) {
-      if (staged) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
+      if (staged && !promoted) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     } finally { rmSync(staging, { recursive: true, force: true }); }
   };
@@ -217,7 +333,19 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
         settleAgentInstallation(database, row.installationId, "failed", "staged acquisition receipt is malformed; cleanup skipped", now().toISOString());
         continue;
       }
-      settleAgentInstallation(database, row.installationId, "failed", "acquisition recovered after interrupted install; final target retained for safety", now().toISOString());
+      const record = receiptRecord(root, receipt);
+      if (record === undefined) {
+        settleAgentInstallation(database, row.installationId, "failed", "staged acquisition receipt does not match the pinned registry record", now().toISOString());
+        continue;
+      }
+      try {
+        await verifyOwnedTarget(root, receipt, record);
+        settleAgentInstallation(database, row.installationId, "installed", undefined, now().toISOString());
+      } catch (error) {
+        const removed = removeInvalidOwnedTarget(root, receipt, record);
+        const message = error instanceof Error ? error.message.slice(0, 2048) : "acquisition target verification failed";
+        settleAgentInstallation(database, row.installationId, "failed", `${message}; target ${removed ? "removed" : "retained"} after recovery`, now().toISOString());
+      }
     }
     sweepAcquisitionStaging(root);
   };
