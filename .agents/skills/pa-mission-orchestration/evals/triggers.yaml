@@ -1,0 +1,160 @@
+samples:
+  - id: direct_answer_01
+    input: "What is the status of my last mission?"
+    expected: answer_directly
+  - id: direct_answer_02
+    input: "Show the replay link for mission A."
+    expected: answer_directly
+  - id: direct_answer_03
+    input: "How much did the completed task cost?"
+    expected: answer_directly
+  - id: direct_answer_04
+    input: "List blocked work in this workspace."
+    expected: answer_directly
+  - id: direct_answer_05
+    input: "Summarize the current task pool."
+    expected: answer_directly
+  - id: simple_mission_01
+    input: "Prepare a customer risk memo from the workspace evidence."
+    expected: propose_mission
+  - id: simple_mission_02
+    input: "Draft the board update and collect sources."
+    expected: propose_mission
+  - id: simple_mission_03
+    input: "Coordinate agents to review the vendor packet."
+    expected: propose_mission
+  - id: simple_mission_04
+    input: "Run a diligence workflow and hand me the proof."
+    expected: propose_mission
+  - id: simple_mission_05
+    input: "Build a task plan for the churn investigation."
+    expected: propose_mission
+  - id: ambiguous_01
+    input: "Handle the thing from yesterday."
+    expected: request_clarification
+  - id: ambiguous_02
+    input: "Send it to the agent."
+    expected: request_clarification
+  - id: ambiguous_03
+    input: "Do the analysis."
+    expected: request_clarification
+  - id: ambiguous_04
+    input: "Start a mission for that file."
+    expected: request_clarification
+  - id: ambiguous_05
+    input: "Use the usual process."
+    expected: request_clarification
+  - id: approval_01
+    input: "Approve the proposed plan and start."
+    expected: propose_mission
+  - id: approval_02
+    input: "Start only after I approve the plan."
+    expected: propose_mission
+  - id: approval_03
+    input: "Create subtasks but do not run them yet."
+    expected: propose_mission
+  - id: approval_04
+    input: "Ask me before delegating to anyone."
+    expected: propose_mission
+  - id: approval_05
+    input: "Pause this mission until finance approves."
+    expected: blocked
+  - id: missing_agent_01
+    input: "Have a tax specialist agent review this."
+    expected: propose_mission
+  - id: missing_agent_02
+    input: "Use a Salesforce connector that is not installed."
+    expected: blocked
+  - id: missing_agent_03
+    input: "Create a temporary analyst for the one-off memo."
+    expected: propose_mission
+  - id: missing_agent_04
+    input: "Use a data room reviewer; none is available."
+    expected: propose_mission
+  - id: missing_agent_05
+    input: "Delegate legal review without a published legal agent."
+    expected: blocked
+  - id: web_search_01
+    input: "Search the web for recent market comps."
+    expected: propose_mission
+  - id: web_search_02
+    input: "Do not use web search; use only workspace files."
+    expected: propose_mission
+  - id: web_search_03
+    input: "Ask permission before web search."
+    expected: blocked
+  - id: web_search_04
+    input: "Continue after web search approval."
+    expected: propose_mission
+  - id: web_search_05
+    input: "Web search is denied, use internal evidence."
+    expected: propose_mission
+  - id: web_search_06
+    input: "Web provider is unavailable."
+    expected: blocked
+  - id: web_search_07
+    input: "Research public filings and cite locators."
+    expected: propose_mission
+  - id: web_search_08
+    input: "Find external sources for every claim."
+    expected: propose_mission
+  - id: handoff_01
+    input: "Send the research summary to the drafting agent."
+    expected: propose_mission
+  - id: handoff_02
+    input: "Block drafting until research hands off evidence."
+    expected: propose_mission
+  - id: handoff_03
+    input: "Only share read-only source excerpts with the reviewer."
+    expected: propose_mission
+  - id: handoff_04
+    input: "Accept the handoff and continue."
+    expected: answer_directly
+  - id: handoff_05
+    input: "Show me why the handoff is blocked."
+    expected: answer_directly
+  - id: retry_01
+    input: "Retry the failed extraction task."
+    expected: propose_mission
+  - id: retry_02
+    input: "Retry only after the missing file arrives."
+    expected: blocked
+  - id: retry_03
+    input: "Cancel the failed task and continue partial."
+    expected: propose_mission
+  - id: retry_04
+    input: "Reassign the blocked task to another eligible agent."
+    expected: propose_mission
+  - id: retry_05
+    input: "Replay the mission from ledger state."
+    expected: answer_directly
+  - id: proof_01
+    input: "Do not give me a final answer until proof passes."
+    expected: propose_mission
+  - id: proof_02
+    input: "Return partial status if the final task is still running."
+    expected: propose_mission
+  - id: proof_03
+    input: "Show all sources, cost, proof, and replay."
+    expected: answer_directly
+  - id: proof_04
+    input: "The proof failed, explain blockers."
+    expected: answer_directly
+  - id: proof_05
+    input: "Finalize the mission after every child task completes."
+    expected: propose_mission
+  - id: connector_01
+    input: "Use Drive documents but do not export data externally."
+    expected: propose_mission
+  - id: connector_02
+    input: "Pull Slack context if the connector policy allows it."
+    expected: propose_mission
+  - id: connector_03
+    input: "This requires a missing connector."
+    expected: blocked
+  - id: connector_04
+    input: "Ask approval before widening connector grants."
+    expected: blocked
+  - id: connector_05
+    input: "Use only current workspace evidence."
+    expected: propose_mission

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Orchestration Loop Alias"
+  short_description: "Redirect historical prompts to Autonomous Loop."
+  default_prompt: "Use $orchestration-loop as a compatibility alias and follow $autonomous-loop for this Enclavis objective."

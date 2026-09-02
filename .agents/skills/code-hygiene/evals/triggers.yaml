@@ -1,0 +1,57 @@
+samples:
+  - {id: trigger_01, input: "This area has seven wrappers and no one knows the real owner. Clean it up.", expected: architecture_then_clean_code}
+  - {id: trigger_02, input: "Our request path keeps widening typed data and its interfaces are expanding.", expected: architecture_then_clean_code}
+  - {id: trigger_03, input: "Use code hygiene to simplify this brittle subsystem.", expected: architecture_then_clean_code}
+  - {id: trigger_04, input: "Find the right seam before we remove these defensive adapters.", expected: architecture_then_clean_code}
+  - {id: trigger_05, input: "This package has become impossible to change safely; make it elegant.", expected: architecture_then_clean_code}
+  - {id: trigger_06, input: "Review the repeated parsing across this worker pipeline and choose the owner.", expected: architecture_then_clean_code}
+  - {id: trigger_07, input: "Architecture first: this cleanup spans handlers, coordinators, and repositories.", expected: architecture_then_clean_code}
+  - {id: trigger_08, input: "We have mock-only interfaces everywhere. Find a deep module and clean it up.", expected: architecture_then_clean_code}
+  - {id: trigger_09, input: "Agents lose half their context following this maze. Reduce the module surface.", expected: architecture_then_clean_code}
+  - {id: trigger_10, input: "There are three competing cache owners. Determine the right seam before repair.", expected: architecture_then_clean_code}
+  - {id: trigger_11, input: "Do a veteran code-hygiene pass on our checkout slice.", expected: architecture_then_clean_code}
+  - {id: trigger_12, input: "This API layer is full of pass-through abstractions; explore then simplify.", expected: architecture_then_clean_code}
+  - {id: trigger_13, input: "We keep patching symptoms in a retry maze. Map the architecture then fix it.", expected: architecture_then_clean_code}
+  - {id: trigger_14, input: "Our domain types dissolve into dictionaries across many modules. Pick the repair seam.", expected: architecture_then_clean_code}
+  - {id: trigger_15, input: "The codebase has a recurring validation-bloat problem in this subsystem.", expected: architecture_then_clean_code}
+  - {id: trigger_16, input: "Find deepening opportunities in this brittle import pipeline.", expected: architecture_then_clean_code}
+  - {id: trigger_17, input: "This refactor needs an interface decision before code changes.", expected: architecture_then_clean_code}
+  - {id: trigger_18, input: "Use $code-hygiene on this event-processing area.", expected: architecture_then_clean_code}
+  - {id: trigger_19, input: "Make this large code path easier to navigate and extend without guessing the owner.", expected: architecture_then_clean_code}
+  - {id: trigger_20, input: "We have two competing recovery paths. Explore the modules before cleanup.", expected: architecture_then_clean_code}
+  - {id: trigger_21, input: "Remove the duplicate parse in this named handler and prove it behaves the same.", expected: clean_code}
+  - {id: trigger_22, input: "The queue consumer reparses a typed message; repair that one path.", expected: clean_code}
+  - {id: trigger_23, input: "Clean up this generic type guard in the payments adapter.", expected: clean_code}
+  - {id: trigger_24, input: "Delete redundant wrapper tests in this selected module while preserving risks.", expected: clean_code}
+  - {id: trigger_25, input: "Move schema decoding out of this hot loop and benchmark it.", expected: clean_code}
+  - {id: trigger_26, input: "Refactor this explicit function so it retains CreateOrder rather than Record unknown.", expected: clean_code}
+  - {id: trigger_27, input: "Simplify this one retry owner with before/after proof.", expected: clean_code}
+  - {id: trigger_28, input: "Remove parser-option plumbing from the named command path.", expected: clean_code}
+  - {id: trigger_29, input: "We know the ingress owner; stop revalidating the value in this service.", expected: clean_code}
+  - {id: trigger_30, input: "Use $code-hygiene to clean this specific function's repeated validation.", expected: clean_code}
+  - {id: trigger_31, input: "Keep this domain union typed through the chosen worker seam.", expected: clean_code}
+  - {id: trigger_32, input: "Consolidate exact duplicate tests for the selected adapter.", expected: clean_code}
+  - {id: trigger_33, input: "We do not know which owner should absorb this duplicated dependency. Survey the architecture first.", expected: architecture_then_clean_code}
+  - {id: trigger_34, input: "The owner is known; remove this needless abstraction and its fallback.", expected: clean_code}
+  - {id: trigger_35, input: "Run our already configured anti-slop rules without changing product code.", expected: configured_anti_slop_only}
+  - {id: trigger_36, input: "Use Ponytail to clean this known owner-local duplicate.", expected: clean_code}
+  - {id: no_trigger_01, input: "Build a new billing architecture.", expected: do_not_trigger}
+  - {id: no_trigger_02, input: "Install the anti-slop lint plugin.", expected: do_not_trigger}
+  - {id: no_trigger_03, input: "Audit this endpoint for SQL injection.", expected: do_not_trigger}
+  - {id: no_trigger_04, input: "Explain the current architecture.", expected: do_not_trigger}
+  - {id: no_trigger_05, input: "Rename a variable.", expected: do_not_trigger}
+  - {id: no_trigger_06, input: "Fix a spelling mistake.", expected: do_not_trigger}
+  - {id: no_trigger_07, input: "Add validation to a new public endpoint.", expected: do_not_trigger}
+  - {id: no_trigger_08, input: "Run unit tests and report failures.", expected: do_not_trigger}
+  - {id: no_trigger_09, input: "Create a database migration.", expected: do_not_trigger}
+  - {id: no_trigger_10, input: "Design a message broker from scratch.", expected: do_not_trigger}
+  - {id: no_trigger_11, input: "Write documentation for an endpoint.", expected: do_not_trigger}
+  - {id: no_trigger_12, input: "Change the background colour.", expected: do_not_trigger}
+  - {id: no_trigger_13, input: "Explain TypeScript narrowing.", expected: do_not_trigger}
+  - {id: no_trigger_14, input: "Run browser acceptance on the frozen candidate.", expected: do_not_trigger}
+  - {id: no_trigger_15, input: "Add a retry queue to a new feature.", expected: do_not_trigger}
+  - {id: no_trigger_16, input: "Configure a lint rule.", expected: do_not_trigger}
+  - {id: no_trigger_17, input: "Show me git status.", expected: do_not_trigger}
+  - {id: no_trigger_18, input: "Investigate an outage.", expected: do_not_trigger}
+  - {id: no_trigger_19, input: "Create an architecture diagram.", expected: do_not_trigger}
+  - {id: no_trigger_20, input: "Review a pull request without changing it.", expected: do_not_trigger}

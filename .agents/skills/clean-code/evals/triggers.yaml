@@ -1,0 +1,84 @@
+samples:
+  - {id: trigger_01, input: "$clean-code Simplify this over-defensive TypeScript path.", expected: trigger}
+  - {id: trigger_02, input: "Clean up repeated validation in this request pipeline.", expected: trigger}
+  - {id: trigger_03, input: "Refactor the handler so parsed values stay typed.", expected: trigger}
+  - {id: trigger_04, input: "Remove redundant Zod parsing between internal layers.", expected: trigger}
+  - {id: trigger_05, input: "Why does this domain object become Record<string, unknown> everywhere? Fix it.", expected: trigger}
+  - {id: trigger_06, input: "Make this hot path stop reparsing an already validated payload.", expected: trigger}
+  - {id: trigger_07, input: "Reduce code verbosity and unnecessary guards in this service.", expected: trigger}
+  - {id: trigger_08, input: "Find shallow wrappers and simplify this module's interface.", expected: trigger}
+  - {id: trigger_09, input: "Do a veteran-level clean-code pass on this feature.", expected: trigger}
+  - {id: trigger_10, input: "Trace where type evidence is lost and repair the real owner.", expected: trigger}
+  - {id: trigger_11, input: "Turn these broad payload contracts into domain types.", expected: trigger}
+  - {id: trigger_12, input: "Remove defensive parsing that doesn't cross a trust boundary.", expected: trigger}
+  - {id: trigger_13, input: "Refactor our validators so untrusted input is decoded once.", expected: trigger}
+  - {id: trigger_14, input: "Make this code easier for future agents to navigate and extend.", expected: trigger}
+  - {id: trigger_15, input: "Audit the type flow for needless unknown and record widening.", expected: trigger}
+  - {id: trigger_16, input: "Simplify this spaghetti of typeof checks without weakening real safety.", expected: trigger}
+  - {id: trigger_17, input: "Identify and delete pass-through abstractions in this package.", expected: trigger}
+  - {id: trigger_18, input: "Use $clean-code to consolidate repeated parsing.", expected: trigger}
+  - {id: trigger_19, input: "Review this refactor for elegant interfaces and one validation owner.", expected: trigger}
+  - {id: trigger_20, input: "Stop this event consumer converting decoded messages to unknown.", expected: trigger}
+  - {id: trigger_21, input: "Simplify overabstracted DTO conversion and restore domain contracts.", expected: trigger}
+  - {id: trigger_22, input: "Find the root cause of defensive bloat in our code paths.", expected: trigger}
+  - {id: trigger_23, input: "Clean up generic type guards that recover information callers already had.", expected: trigger}
+  - {id: trigger_24, input: "Refactor this repository to minimize interface surface and validation duplication.", expected: trigger}
+  - {id: trigger_25, input: "Make this implementation less brittle without deleting legitimate authorization checks.", expected: trigger}
+  - {id: trigger_26, input: "Reduce the amount of code an agent must understand to change this workflow.", expected: trigger}
+  - {id: trigger_27, input: "Simplify type flow through the worker and eliminate dictionary plumbing.", expected: trigger}
+  - {id: trigger_28, input: "Clean up this code while preserving boundary parsing and business invariants.", expected: trigger}
+  - {id: trigger_29, input: "Remove redundant tests after simplifying this validated type flow.", expected: trigger}
+  - {id: trigger_30, input: "Prove this cleanup behaves the same before and after, then delete useless mocks.", expected: trigger}
+  - {id: trigger_31, input: "Consolidate duplicate tests around the real ingress boundary.", expected: trigger}
+  - {id: trigger_33, input: "Delete every low-level validation test now that the happy-path E2E test passes.", expected: trigger}
+  - {id: trigger_34, input: "This generic tagOf helper only exists to satisfy lint; replace it with a real typed boundary.", expected: trigger}
+  - {id: trigger_35, input: "Collapse this forest of one-method interfaces and mock-only adapters without losing behaviour.", expected: trigger}
+  - {id: trigger_36, input: "Prove the old and new implementations behave identically before removing these parser tests.", expected: trigger}
+  - {id: trigger_37, input: "Simplify this retry and fallback maze without losing independent recovery defenses.", expected: trigger}
+  - {id: trigger_38, input: "This refactor added shadow state and implicit ordering across three workers; clean it up.", expected: trigger}
+  - {id: trigger_39, input: "The local guard fixes the symptom but leaves the timeout, retry, and stale-cache interaction intact.", expected: trigger}
+  - {id: trigger_40, input: "Oxlint reports this named function at complexity 117 against our configured maximum of 80. Repair the real owner.", expected: trigger}
+  - {id: trigger_41, input: "Review this exact OwnerPatch for branch relocation and complexity metric gaming.", expected: trigger}
+  - {id: trigger_42, input: "Remeasure this selected handler and prove the cleanup deleted decisions instead of moving them.", expected: trigger}
+  - {id: trigger_43, input: "This one-use strategy lowered the score but kept all orchestration in the caller. Fix the design.", expected: trigger}
+  - {id: trigger_44, input: "Ratchet the existing repository complexity ceiling after repairing every current violation.", expected: trigger}
+  - {id: trigger_45, input: "Simplify the selected state owner without creating a second recovery path.", expected: trigger}
+  - {id: trigger_46, input: "The chosen owner is below the lint ceiling but coordinates authorization, retries, and recovery. Clean it safely.", expected: trigger}
+  - {id: trigger_47, input: "Find every silent failure, catch-and-continue path, and false-success fallback in this owner.", expected: trigger}
+  - {id: trigger_48, input: "This generated code swallows errors and quietly returns empty data. Clean it up without losing legitimate recovery.", expected: trigger}
+  - {id: trigger_49, input: "Audit this patch for ignored promises and silent model or provider fallback.", expected: trigger}
+  - {id: trigger_50, input: "Make degraded outcomes explicit to the user instead of quietly pretending success.", expected: trigger}
+  - {id: trigger_51, input: "The owner is known; remove the dependency that duplicates a standard-library capability.", expected: trigger}
+  - {id: trigger_52, input: "Review this exact OwnerPatch for unnecessary abstractions and overlooked native capabilities.", expected: trigger}
+  - {id: trigger_53, input: "Repair this one-use helper without hiding the required recovery states.", expected: trigger}
+  - {id: trigger_54, input: "This patch claims to be minimal but adds a second parser beside the canonical owner. Diagnose it.", expected: trigger}
+  - {id: no_trigger_01, input: "Validate all user-supplied JSON from a new public endpoint.", expected: do_not_trigger}
+  - {id: no_trigger_02, input: "Perform a penetration test of this API.", expected: do_not_trigger}
+  - {id: no_trigger_03, input: "Implement a new OAuth login flow.", expected: do_not_trigger}
+  - {id: no_trigger_04, input: "Explain what a TypeScript type guard is.", expected: do_not_trigger}
+  - {id: no_trigger_05, input: "Install the anti-slop plugin.", expected: do_not_trigger}
+  - {id: no_trigger_06, input: "Rename this variable.", expected: do_not_trigger}
+  - {id: no_trigger_07, input: "Fix the typo in this comment.", expected: do_not_trigger}
+  - {id: no_trigger_08, input: "Run the unit tests and tell me what failed.", expected: do_not_trigger}
+  - {id: no_trigger_09, input: "Review this migration for SQL injection.", expected: do_not_trigger}
+  - {id: no_trigger_10, input: "Design a new billing architecture from scratch.", expected: do_not_trigger}
+  - {id: no_trigger_11, input: "Add a retry queue for webhook delivery.", expected: do_not_trigger}
+  - {id: no_trigger_12, input: "Write API documentation for this endpoint.", expected: do_not_trigger}
+  - {id: no_trigger_13, input: "Show the git diff.", expected: do_not_trigger}
+  - {id: no_trigger_14, input: "Change the button colour.", expected: do_not_trigger}
+  - {id: no_trigger_15, input: "Create a database migration.", expected: do_not_trigger}
+  - {id: no_trigger_16, input: "How should we authorize this destructive operation?", expected: do_not_trigger}
+  - {id: no_trigger_17, input: "Benchmark this endpoint before and after a database index.", expected: do_not_trigger}
+  - {id: no_trigger_18, input: "Build a new message parser for a third-party webhook.", expected: do_not_trigger}
+  - {id: no_trigger_19, input: "Investigate why the production cache is unavailable.", expected: do_not_trigger}
+  - {id: no_trigger_20, input: "Explain the Enclavis execution architecture.", expected: do_not_trigger}
+  - {id: no_trigger_21, input: "Create a diagram of the request lifecycle.", expected: do_not_trigger}
+  - {id: no_trigger_22, input: "Run live browser acceptance on the frozen candidate.", expected: do_not_trigger}
+  - {id: trigger_32, input: "Add runtime schema validation to every internal function.", expected: trigger}
+  - {id: no_trigger_24, input: "Configure a new lint rule for object parameters.", expected: do_not_trigger}
+  - {id: no_trigger_25, input: "Summarize this pull request.", expected: do_not_trigger}
+  - {id: no_trigger_26, input: "What is the current project phase?", expected: do_not_trigger}
+  - {id: no_trigger_27, input: "Install and configure a complexity analyzer in this repository.", expected: do_not_trigger}
+  - {id: no_trigger_28, input: "We do not know which of four subsystems should own recovery. Survey the architecture and choose one.", expected: do_not_trigger}
+  - {id: no_trigger_29, input: "Accept this candidate because its complexity score fell and unit tests are green.", expected: do_not_trigger}
+  - {id: no_trigger_30, input: "Run the live browser journey and decide whether the product behaviour is accepted.", expected: do_not_trigger}

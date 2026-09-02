@@ -1,0 +1,4 @@
+interface:
+  display_name: "Avatar Creation"
+  short_description: "Polished multi-pose avatar assets"
+  default_prompt: "Create a polished multi-pose assistant avatar from my description, package transparent idle/thinking/focused/speaking assets, and verify the result in the target UI."

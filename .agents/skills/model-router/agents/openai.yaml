@@ -1,0 +1,4 @@
+interface:
+  display_name: "Model Router"
+  short_description: "Route current models by capability, risk, and independence."
+  default_prompt: "Use $model-router with the resolved model-allocation profile and requested slot to select a currently eligible model or engine and emit the validated RoutingDecision with content-addressed profile and candidate-snapshot evidence."

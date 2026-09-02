@@ -1,0 +1,166 @@
+samples:
+  - id: direct_status_01
+    input: "What is the current status of this mission?"
+    expected: answer_directly
+  - id: direct_status_02
+    input: "Show the latest blocker on the task board."
+    expected: answer_directly
+  - id: direct_status_03
+    input: "Which agent owns the research task?"
+    expected: answer_directly
+  - id: direct_status_04
+    input: "Open the proof for the completed report."
+    expected: answer_directly
+  - id: direct_status_05
+    input: "Summarize the run cost from the ledger projection."
+    expected: answer_directly
+  - id: simple_direct_01
+    input: "Rename the mission title to Vendor review."
+    expected: answer_directly
+  - id: simple_direct_02
+    input: "List the tasks in Done."
+    expected: answer_directly
+  - id: simple_direct_03
+    input: "Filter the timeline to Research Agent events."
+    expected: answer_directly
+  - id: simple_direct_04
+    input: "Pause the mission after the current task finishes."
+    expected: answer_directly
+  - id: simple_direct_05
+    input: "Tell me whether the plan is approved."
+    expected: answer_directly
+  - id: clarify_01
+    input: "Handle the thing from last week."
+    expected: request_clarification
+  - id: clarify_02
+    input: "Create the usual report."
+    expected: request_clarification
+  - id: clarify_03
+    input: "Use the external sources I mentioned."
+    expected: request_clarification
+  - id: clarify_04
+    input: "Send it to the right agent."
+    expected: request_clarification
+  - id: clarify_05
+    input: "Run the workflow for that customer."
+    expected: request_clarification
+  - id: mission_parallel_01
+    input: "Prepare a current online market report with source proof and a final memo."
+    expected: propose_mission
+  - id: mission_parallel_02
+    input: "Coordinate agents to research, analyze, draft, and fact-check a competitor brief."
+    expected: propose_mission
+  - id: mission_parallel_03
+    input: "Build a board update from workspace files and current market news."
+    expected: propose_mission
+  - id: mission_parallel_04
+    input: "Review this vendor packet, extract risks, write a summary, and validate citations."
+    expected: propose_mission
+  - id: mission_parallel_05
+    input: "Launch a mission to compare three suppliers and produce an evidence-backed recommendation."
+    expected: propose_mission
+  - id: mission_parallel_06
+    input: "Start from chat and create a governed report with research, analysis, writing, and QA."
+    expected: propose_mission
+  - id: mission_parallel_07
+    input: "From Mission Control, coordinate a diligence review using available agents."
+    expected: propose_mission
+  - id: mission_parallel_08
+    input: "Analyze customer churn, collect supporting docs, draft a memo, and validate claims."
+    expected: propose_mission
+  - id: mission_parallel_09
+    input: "Prepare an IC memo with market context, financial analysis, and proof."
+    expected: propose_mission
+  - id: mission_parallel_10
+    input: "Investigate a cost anomaly and generate a reviewed incident report."
+    expected: propose_mission
+  - id: web_policy_01
+    input: "Use web search for current competitors but ask me before searching."
+    expected: blocked
+  - id: web_policy_02
+    input: "Use only workspace evidence, no web search."
+    expected: propose_mission
+  - id: web_policy_03
+    input: "Web search is approved; collect current public sources."
+    expected: propose_mission
+  - id: web_policy_04
+    input: "Web search is denied; make the report from internal docs only."
+    expected: propose_mission
+  - id: web_policy_05
+    input: "Research public filings, but web search is unavailable."
+    expected: blocked
+  - id: approvals_01
+    input: "Create the plan but wait for my approval before running tasks."
+    expected: propose_mission
+  - id: approvals_02
+    input: "Ask approval before connector egress to Drive."
+    expected: blocked
+  - id: approvals_03
+    input: "Start once Legal approves the external publication step."
+    expected: blocked
+  - id: approvals_04
+    input: "Budget expansion is required before analysis can run."
+    expected: blocked
+  - id: approvals_05
+    input: "Approve the plan and run eligible tasks in parallel."
+    expected: propose_mission
+  - id: missing_capability_01
+    input: "Have a tax specialist review the memo, but no tax agent exists."
+    expected: propose_mission
+  - id: missing_capability_02
+    input: "Use a missing CRM connector to enrich every account."
+    expected: blocked
+  - id: missing_capability_03
+    input: "Propose a temporary data-room reviewer for this one mission."
+    expected: propose_mission
+  - id: missing_capability_04
+    input: "Route policy review to a published QA agent if one is eligible."
+    expected: propose_mission
+  - id: missing_capability_05
+    input: "Delegate regulated advice without any approved reviewer."
+    expected: blocked
+  - id: dependencies_01
+    input: "Research and analysis can start together; writing waits for both outputs."
+    expected: propose_mission
+  - id: dependencies_02
+    input: "Fact-check citations only after the draft is ready."
+    expected: propose_mission
+  - id: dependencies_03
+    input: "Do not sequence independent research and data analysis."
+    expected: propose_mission
+  - id: dependencies_04
+    input: "Create a planning task, then run research, analysis, writing, and QA."
+    expected: propose_mission
+  - id: dependencies_05
+    input: "Make timeline rows timestamped events, not step labels."
+    expected: answer_directly
+  - id: proof_01
+    input: "Return the final only after every source has a locator."
+    expected: propose_mission
+  - id: proof_02
+    input: "If QA fails, give me a partial status with blockers."
+    expected: propose_mission
+  - id: proof_03
+    input: "Every task needs evidence and a completion proof event."
+    expected: propose_mission
+  - id: proof_04
+    input: "Replay the existing mission from canonical events."
+    expected: answer_directly
+  - id: proof_05
+    input: "Explain why the completion proof failed."
+    expected: answer_directly
+  - id: handoff_01
+    input: "Pass only source locators and caveats from Research to Writer."
+    expected: propose_mission
+  - id: handoff_02
+    input: "Send the analyst a minimal packet, not the full chat history."
+    expected: propose_mission
+  - id: handoff_03
+    input: "Block QA until the draft artifact exists."
+    expected: propose_mission
+  - id: handoff_04
+    input: "Show me the handoff summary for the Writer Agent."
+    expected: answer_directly
+  - id: handoff_05
+    input: "Retry the blocked handoff after approval lands."
+    expected: propose_mission

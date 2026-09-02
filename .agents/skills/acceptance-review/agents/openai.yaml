@@ -1,0 +1,4 @@
+interface:
+  display_name: "Acceptance Review"
+  short_description: "Review packages or accept frozen live slices."
+  default_prompt: "Use $acceptance-review at the stated package or live-slice level and return a bounded accept, revise, escalate, reject, or block verdict."

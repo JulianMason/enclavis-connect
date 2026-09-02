@@ -1,0 +1,4 @@
+interface:
+  display_name: "V2 Documentation"
+  short_description: "Generate and maintain production-grade engineering docs"
+  default_prompt: "Use $document to generate or update engineering documentation for changed areas."

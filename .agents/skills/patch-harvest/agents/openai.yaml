@@ -1,0 +1,4 @@
+interface:
+  display_name: "Patch Harvest"
+  short_description: "Compile exact package and integration identity."
+  default_prompt: "Use $patch-harvest to content-compare reviewed package bytes and emit the PackageCandidate or deterministic CandidateManifest and IntegrationBundle; leave Git mechanics and acceptance to their owners."

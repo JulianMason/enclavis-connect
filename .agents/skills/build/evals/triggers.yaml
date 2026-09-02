@@ -1,0 +1,56 @@
+samples:
+  - {id: trigger_01, input: "Implement this assigned owner package under autonomous-loop.", expected: trigger}
+  - {id: trigger_02, input: "Build the frozen account owner slice from its WriterPacket.", expected: trigger}
+  - {id: trigger_03, input: "Use $build for this owner-local backend package.", expected: trigger}
+  - {id: trigger_04, input: "Implement the planned migration in the assigned worktree.", expected: trigger}
+  - {id: trigger_05, input: "Take this validated WriterPacket and return an OwnerPatch.", expected: trigger}
+  - {id: trigger_06, input: "Complete the gateway owner package without merging it.", expected: trigger}
+  - {id: trigger_07, input: "Implement this contract-first live-slice contribution.", expected: trigger}
+  - {id: trigger_08, input: "Repair this reproduced failure within the assigned owner lane.", expected: trigger}
+  - {id: trigger_09, input: "Build the selected package and delete its losing path.", expected: trigger}
+  - {id: trigger_10, input: "Use the owner context bundle to implement this worker slice.", expected: trigger}
+  - {id: trigger_11, input: "Implement this approved command owner in its worktree.", expected: trigger}
+  - {id: trigger_12, input: "Add the package's targeted contract test and return evidence.", expected: trigger}
+  - {id: trigger_13, input: "Carry this precise domain type through the assigned internal path.", expected: trigger}
+  - {id: trigger_14, input: "Remove repeated parsing while implementing this frozen package.", expected: trigger}
+  - {id: trigger_15, input: "Implement this scoped refactor with before/after owner probes.", expected: trigger}
+  - {id: trigger_16, input: "Complete the current gate delta and leave integration to the supervisor.", expected: trigger}
+  - {id: trigger_17, input: "Use $build to make the owner-local change in this WriterPacket.", expected: trigger}
+  - {id: trigger_18, input: "Perform same-cutover cleanup for this planned owner change.", expected: trigger}
+  - {id: trigger_19, input: "Implement the exact lane task, trace it, and stop before review.", expected: trigger}
+  - {id: trigger_20, input: "Build this canonical service change without creating a new store.", expected: trigger}
+  - {id: trigger_21, input: "Make the decoder return the named domain type in this owner package.", expected: trigger}
+  - {id: trigger_22, input: "Replace the old route in the assigned package and remove all residue.", expected: trigger}
+  - {id: trigger_23, input: "Implement this low-risk packet with its selected diagnostics.", expected: trigger}
+  - {id: trigger_24, input: "Repair the named retry owner and record the risk proof.", expected: trigger}
+  - {id: trigger_25, input: "Build this work package through OwnerPatch, but do not checkpoint it.", expected: trigger}
+  - {id: trigger_26, input: "Implement this approved WriterPacket using the existing owner before adding another abstraction.", expected: trigger}
+  - {id: trigger_27, input: "Build this package with the standard library instead of adding a convenience dependency.", expected: trigger}
+  - {id: trigger_28, input: "Implement the required recovery states without minimizing away the named fault models.", expected: trigger}
+  - {id: trigger_29, input: "Fix the shared owner once instead of patching the same failure in three callers.", expected: trigger}
+  - {id: trigger_30, input: "Replace this approved path and delete its aliases, fallbacks, and obsolete tests in the same OwnerPatch.", expected: trigger}
+  - {id: no_trigger_01, input: "Design a new product architecture.", expected: do_not_trigger}
+  - {id: no_trigger_02, input: "Merge this owner branch to main.", expected: do_not_trigger}
+  - {id: no_trigger_03, input: "Run live browser acceptance.", expected: do_not_trigger}
+  - {id: no_trigger_04, input: "Review this OwnerPatch without editing it.", expected: do_not_trigger}
+  - {id: no_trigger_05, input: "Create a worktree for this lane.", expected: do_not_trigger}
+  - {id: no_trigger_06, input: "Install anti-slop.", expected: do_not_trigger}
+  - {id: no_trigger_07, input: "Explain the build skill.", expected: do_not_trigger}
+  - {id: no_trigger_08, input: "Run one unit test and report the output.", expected: do_not_trigger}
+  - {id: no_trigger_09, input: "Fix a spelling error.", expected: do_not_trigger}
+  - {id: no_trigger_10, input: "Show the current git diff.", expected: do_not_trigger}
+  - {id: no_trigger_11, input: "Write a plan for a future feature.", expected: do_not_trigger}
+  - {id: no_trigger_12, input: "Review security policy for a proposed endpoint.", expected: do_not_trigger}
+  - {id: no_trigger_13, input: "Run the autonomous delivery loop.", expected: do_not_trigger}
+  - {id: no_trigger_14, input: "Fix every failing test in the repository.", expected: do_not_trigger}
+  - {id: no_trigger_15, input: "Add a new API endpoint from scratch.", expected: do_not_trigger}
+  - {id: no_trigger_16, input: "Review a database migration.", expected: do_not_trigger}
+  - {id: no_trigger_17, input: "Run QA on this completed package.", expected: do_not_trigger}
+  - {id: no_trigger_18, input: "Open the latest architecture report.", expected: do_not_trigger}
+  - {id: no_trigger_19, input: "Configure a CI lint rule.", expected: do_not_trigger}
+  - {id: no_trigger_20, input: "Create a diagram of the service graph.", expected: do_not_trigger}
+  - {id: no_trigger_21, input: "Rebase all active worktrees.", expected: do_not_trigger}
+  - {id: no_trigger_22, input: "Accept this live slice.", expected: do_not_trigger}
+  - {id: no_trigger_23, input: "Investigate a production outage.", expected: do_not_trigger}
+  - {id: no_trigger_24, input: "Generate release notes.", expected: do_not_trigger}
+  - {id: no_trigger_25, input: "Ask which package should be built next.", expected: do_not_trigger}
