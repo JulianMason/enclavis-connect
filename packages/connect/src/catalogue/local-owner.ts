@@ -29,7 +29,6 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { runConductor } from "@enclavis/connect-sdk/conductor";
 import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
@@ -60,10 +59,16 @@ export interface LocalCatalogueOptions {
 /** The largest answer this build can hand back whole, as canonical JSON. */
 const maximumInlineBytes = 256 * 1024;
 const maximumRequestIdLength = 128;
+const maximumConductorToolCalls = 100;
+const maximumConductorOutputBytes = maximumInlineBytes;
 /** A small fixed page makes an attached agent's catalogue reads predictable. */
 const searchPageSize = 50;
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+
+type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
+let conductorRuntime: Promise<ConductorRuntime> | undefined;
+const loadConductor = (): Promise<ConductorRuntime> => conductorRuntime ??= import("@enclavis/connect-sdk/conductor");
 
 /** The one text that names a resource, used wherever an address must be compared or hashed. */
 const addressText = (address: ResourceAddressV1): string =>
@@ -440,7 +445,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return replayCallback(settleInvocation(database, failed(childInvocationId, "dispatch_failed", message), new Date().toISOString()));
         }
       };
-      const result = await runConductor({ code, timeoutMs: allowedBudgetMs }, {
+      const { runConductor } = await loadConductor();
+      const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         search: async (input) => {
           const query = asRecord(input);
           if (query === undefined) throw new Error("search input must be an object");
