@@ -444,7 +444,7 @@ try {
    tauriScreenshotName = "tauri-refresh-proof.png"; await launchTauri();
   tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "initial installed Tauri process");
   tauriLease = await getTauriLease(tauriBinary, tauriPid);
-  const tauriRendered = await observeInstalledTauri(tauriScreenshotName);
+  const tauriRendered = await observeInstalledTauri(tauriScreenshotName, undefined, { expectedProcessId: tauriPid });
    evidence.push(tauriRendered.evidence_path, tauriRendered.projection_path);
    const tauriStatus = tauriRendered.status_snapshot;
    const initialTauriExecutableSha256 = await resolveExecutableSha256(tauriRendered.process_id);
@@ -474,7 +474,7 @@ try {
     await launchTauri();
     tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "evidence installed Tauri process");
     tauriLease = await getTauriLease(tauriBinary, tauriPid);
-    const tauriCadenceBaseline = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, activate: false });
+    const tauriCadenceBaseline = await observeTauriUi({ screenshotPath: tauriScreenshot(tauriScreenshotName), allowedRoot: acceptance, installedApp, temporaryRoot: acceptance, observationPath: tauriObservationPath, observationTimeoutMs: 5_000, activate: false, expectedProcessId: tauriPid });
      const tauriSnapshot = { ...tauriStatus, digest: sha(JSON.stringify(tauriStatus)) };
     const tauriBeforeHidden = tauriCadenceBaseline.refresh_count;
     if (tauriBeforeHidden !== 1) productFailure(`installed Tauri fresh-process baseline refresh count was not exactly 1: ${tauriBeforeHidden}`);
@@ -509,7 +509,7 @@ try {
     let recoveredTauriRenderedProjection;
    try {
       tauriScreenshotName = "tauri-recovered.png"; await launchTauri(); tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "recovered installed Tauri process"); tauriLease = await getTauriLease(tauriBinary, tauriPid);
-      recoveredTauri = await observeInstalledTauri("tauri-recovered.png");
+      recoveredTauri = await observeInstalledTauri("tauri-recovered.png", undefined, { expectedProcessId: tauriPid });
       recoveryTauriExecutableSha256 = await resolveExecutableSha256(recoveredTauri.process_id);
     evidence.push(recoveredTauri.evidence_path, recoveredTauri.projection_path);
       recoveredBrowserStatus = await readPublicStatus(recoveredBrowser.observer);
@@ -557,7 +557,7 @@ try {
 
   await run(cliPath, ["install"]);
    lastLifecycleOutcome = undefined; tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, preserveCleanupFacts, preserveCleanupComplete, 40_000, "Tauri uninstall-preserve completion", undefined, () => readTauriLifecycleOutcome("uninstall --preserve"), "uninstall --preserve");
-  const tauriPreserve = await observeInstalledTauri(tauriScreenshotName);
+  const tauriPreserve = await observeInstalledTauri(tauriScreenshotName, undefined, { expectedProcessId: tauriPid });
    evidence.push(tauriPreserve.evidence_path, tauriPreserve.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
    const tauriPreserveFacts = await preserveCleanupFacts();
@@ -565,7 +565,7 @@ try {
    if (!tauriPreserveState) productFailure("Tauri uninstall-preserve did not preserve state");
   await run(cliPath, ["install"]);
     lastLifecycleOutcome = undefined; tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, removeCleanupFacts, removeCleanupComplete, 40_000, "Tauri uninstall-remove completion", undefined, () => readTauriLifecycleOutcome("uninstall --remove"), "uninstall --remove");
-  const tauriRemove = await observeInstalledTauri(tauriScreenshotName);
+  const tauriRemove = await observeInstalledTauri(tauriScreenshotName, undefined, { expectedProcessId: tauriPid });
    evidence.push(tauriRemove.evidence_path, tauriRemove.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
     const tauriRemoveFacts = await removeCleanupFacts();
