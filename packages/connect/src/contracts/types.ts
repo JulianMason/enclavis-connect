@@ -293,6 +293,8 @@ export interface ToolkitSummaryV1 {
   readonly label: string;
   readonly generation: number;
   readonly lifecycleState: ToolkitGenerationV1["lifecycleState"];
+  readonly defaultAction: ToolkitPolicyActionV1;
+  readonly rules: readonly ToolkitRuleV1[];
 }
 
 export interface ToolkitSnapshotV1 { readonly schema: "ToolkitSnapshotV1"; readonly toolkits: readonly ToolkitSummaryV1[]; }

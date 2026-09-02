@@ -175,7 +175,7 @@ const refresh = async () => {
     projection = render(value);
     workbenchPanel(value);
     renderApprovals(value.pendingApprovals);
-    toolkitPanel.render(value.product?.toolkits?.toolkits ?? []);
+    if (value.product?.toolkits?.toolkits !== undefined) toolkitPanel.render(value.product.toolkits.toolkits);
     reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
@@ -185,7 +185,7 @@ const refresh = async () => {
     toolkitPanel.render([]);
     reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
-    if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner";
+    if (error instanceof Error && error.message.includes("fetch")) { if (transport.textContent !== "Waiting for the one local owner") transport.textContent = "Waiting for the one local owner"; }
   }
   if (document.title !== "Enclavis Connect") document.title = "Enclavis Connect";
   refreshCount += 1;
