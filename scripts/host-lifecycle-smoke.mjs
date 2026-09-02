@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -16,7 +16,10 @@ const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, en
 if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || inventory.source_commit !== currentCommit || inventory.artifact_set_sha256 !== inventoryDigest) throw new Error("host lifecycle smoke inventory is not bound to the current source commit and artifact set");
 const npmArtifacts = Array.isArray(inventory.artifacts) ? inventory.artifacts.filter((entry) => entry?.relative_path?.endsWith(".tgz")) : [];
 if (npmArtifacts.length !== 1 || !/^[0-9a-f]{64}$/.test(npmArtifacts[0]?.sha256 ?? "")) throw new Error("host lifecycle smoke inventory must declare exactly one npm tarball");
-const tarball = join(root, npmArtifacts[0].relative_path);
+const relativeTarball = npmArtifacts[0].relative_path;
+if (!relativeTarball.startsWith("artifacts/") || relativeTarball.includes("\\") || relativeTarball.split("/").includes("..")) throw new Error("host lifecycle smoke inventory tarball path must be a safe artifacts-relative path");
+const tarball = resolve(root, relativeTarball);
+if (tarball !== resolve(root, "artifacts", relativeTarball.slice("artifacts/".length))) throw new Error("host lifecycle smoke inventory tarball path escapes the repository");
 if (!existsSync(tarball) || sha256(readFileSync(tarball)) !== npmArtifacts[0].sha256) throw new Error("host lifecycle smoke npm tarball differs from inventory");
 const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-host-") );
 const launchLabel = `com.enclavis.connect.test.${process.pid}`;
