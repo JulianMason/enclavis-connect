@@ -157,6 +157,8 @@ interface PreparedPlan {
   readonly bytes: string | undefined;
   /** The bytes that are there now, kept so a rollback restores what was found. */
   readonly restoreBytes: string | undefined;
+  /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
+  readonly restoreAfterApply?: string;
   /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
   /**
@@ -769,7 +771,15 @@ export const createLocalAgentAccess = ({
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
     if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };
 
-    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
+    let baseline = source;
+    let restoreAfterApply: string | undefined;
+    if ((command.kind === "attach" || command.kind === "attach_model") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false });
+      if (removal === undefined) return { reason: "conflict" };
+      baseline = removal.bytes;
+      restoreAfterApply = baseline;
+    }
+    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -824,7 +834,7 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const fragment = adapter.compileManagedFragment(installation, source, surface);
+    const fragment = adapter.compileManagedFragment(installation, baseline, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };
@@ -1075,7 +1085,9 @@ export const createLocalAgentAccess = ({
               // detach. A model-only tools upgrade is different: it starts
               // from the exact previous managed file and retains that earlier
               // owner pre-image.
-              const restore = plan.command.kind === "repair"
+              const restore = plan.restoreAfterApply !== undefined
+                ? { restoreDigest: sourceDigest(plan.restoreAfterApply), restoreBytes: plan.restoreAfterApply }
+                : plan.command.kind === "repair"
                 ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
                 : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
               settleStagedAttachment(database, row.attachmentId, model, tool, {
