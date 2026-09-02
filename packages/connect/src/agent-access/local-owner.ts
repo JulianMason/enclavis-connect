@@ -45,6 +45,7 @@ import { listCatalogueTools } from "../internal/persistence/tool-connection-stor
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
+import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
 import {
   createNativeSkillsPackageProjectionEffect,
   canonicalProjectionTarget,
@@ -1097,6 +1098,7 @@ export const createLocalAgentAccess = ({
             refused.set(planId, failed);
             return failed;
           }
+          rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
           reinstateSupersededAttachment(database, row, at.toISOString());
           // Nothing was proved and the file is back, so nothing this attempt

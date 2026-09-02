@@ -85,6 +85,11 @@ export const rejectInvocationForPolicyChange = (db: DatabaseSync, input: { reado
   return changed === 1 ? replayInvocation(db, input.invocationId) : undefined;
 };
 
+/** Close approvals whose agent attachment was rolled back before they could resume. */
+export const rejectPendingForAttachmentRelease = (db: DatabaseSync, attachmentId: string, at: string): void => {
+  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the agent attachment was released before this approval could resume', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'approval_pending'").run(at, attachmentId);
+};
+
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
 export const resolvePendingCodeChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
   const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
