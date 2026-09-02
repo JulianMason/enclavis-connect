@@ -1,13 +1,30 @@
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
-import type { CatalogueSnapshotV1, ProductProjectionV1 } from "../../contracts/types.js";
+import type { CatalogueSnapshotV1, ProductProjectionV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { Packages } from "../../packages/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
+import type { Toolkits } from "../../toolkits/index.js";
 
 export interface ProductProjection {
   snapshot(): Promise<ProductProjectionV1>;
 }
+
+const unavailableWorkbench: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true };
+
+/** An optional workbench probe must never hold the desktop's whole status page. */
+const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => new Promise((resolve) => {
+  let settled = false;
+  const finish = (snapshot: WorkbenchSnapshotV1): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    resolve(snapshot);
+  };
+  const timeout = setTimeout(() => finish(unavailableWorkbench), 500);
+  timeout.unref();
+  void herdr.snapshot().then(finish, () => finish(unavailableWorkbench));
+});
 
 const catalogueSnapshot = (models: Awaited<ReturnType<Catalogue["search"]>>, tools: Awaited<ReturnType<Catalogue["search"]>>): CatalogueSnapshotV1 => {
   if (models.status === "empty" && tools.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [], modelCount: 0, toolCount: 0 };
@@ -30,15 +47,17 @@ export const createProductProjection = (
   agentAccess: AgentAccess,
   packages: Packages,
   herdr: HerdrHost,
+  toolkits: Toolkits,
 ): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench] = await Promise.all([
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot] = await Promise.all([
       connections.snapshot({ authorityId: "local" }),
       catalogue.search({ resourceKind: "model" }),
       catalogue.search({ resourceKind: "tool" }),
       agentAccess.snapshot({}),
       packages.snapshot(),
-      herdr.snapshot(),
+      workbenchSnapshot(herdr),
+      toolkits.snapshot({}),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded";
     // An agent that is only installed is a fact about this machine, not
@@ -55,6 +74,7 @@ export const createProductProjection = (
       agentAccess: agentSnapshot,
       packages: packageSnapshot,
       workbench,
+      toolkits: toolkitSnapshot,
     };
   },
 });

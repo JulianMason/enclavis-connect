@@ -2,9 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile } from "../internal/credentials/oauth-profile.js";
-import { findModelConnectionByEndpoint, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
+import { findModelConnectionByEndpoint, listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
+import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -12,9 +13,10 @@ const maximumLabelLength = 128;
 
 export type PlannedChange =
   | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
+  | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
-type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "disconnect" }>;
+type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "select_model" | "disconnect" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" };
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
@@ -36,15 +38,32 @@ const carriesSecret = (secret: string | undefined, fields: readonly string[]): b
 const hostOf = (address: string): string | undefined => { try { return new URL(address).host; } catch { return undefined; } };
 const defaultModelLabel = (provider: string, endpoint: string): string => (hostOf(endpoint) === undefined ? provider : `${provider} at ${hostOf(endpoint)}`).slice(0, maximumLabelLength);
 const defaultSourceLabel = (source: string): string => (hostOf(source) ?? "tool source").slice(0, maximumLabelLength);
+const executableBinding = (source: string, registrations: ExecutableIntegrationRegistrationMap | undefined): ExecutableIntegrationPackageBindingV1 | undefined => {
+  const registration = registrations?.get(source);
+  if (registration?.packageId === undefined || registration.packageRevision === undefined || registration.trustGrantDigest === undefined) return undefined;
+  return { packageId: registration.packageId, packageRevision: registration.packageRevision, trustGrantDigest: registration.trustGrantDigest };
+};
 
 /** Builds a redacted, authority-bound change; lifecycle ownership stays local-owner. */
-export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret }: {
+export const buildConnectionPlan = ({ database, protocolRegistry, state, command, secret, executableIntegrations }: {
   readonly database: DatabaseSync;
   readonly protocolRegistry: ProtocolRegistry;
   readonly state: AuthorityState;
   readonly command: PlannedCommand;
   readonly secret: string | undefined;
+  readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
 }): PlannedOutcome => {
+  if (command.kind === "select_model") {
+    const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
+    const modelKey = command.modelKey.trim();
+    const advertised = row === undefined ? undefined : listCatalogueModels(database).find((candidate) => candidate.connectionId === row.connectionId && candidate.connectionGeneration === row.generation && candidate.operationKey === modelKey);
+    if (row === undefined || row.lifecycleState !== "connected" || !row.enabled || modelKey.length === 0 || modelKey.length > 256 || advertised === undefined) return { reason: "conflict" };
+    return {
+      change: { kind: "select_model", connectionId: row.connectionId, generation: row.generation, revision: row.revision, modelKey },
+      command: { kind: "select_model", connectionId: row.connectionId, modelKey },
+      changes: [`use model ${advertised.label}`, `model ID ${modelKey}`, `agents will route through ${row.label}`],
+    };
+  }
   if (command.kind === "disconnect") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);
     const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
@@ -73,17 +92,24 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     };
   }
   if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
-  const source = normalizedAddress(command.source.trim());
+  const source = command.protocol === "executable" ? command.source.trim() : normalizedAddress(command.source.trim());
   if (source === undefined) return { reason: "invalid_command" };
   const label = (command.label ?? defaultSourceLabel(source)).trim();
   if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
   const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
   const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
   if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined || profile === undefined || profile !== "generic_oauth")) return { reason: "invalid_command" };
+  const packageBinding = command.protocol === "executable" ? executableBinding(source, executableIntegrations) : undefined;
+  if (command.protocol === "executable" && packageBinding === undefined) return { reason: "conflict" };
   const credential = command.credential.kind === "oauth" ? { ...command.credential, subscriptionProfile: profile! } : command.credential;
+  const draft: ConnectionDraft = command.protocol === "executable"
+    ? { kind: "add_tool_source", protocol: "executable", source, label, packageBinding: packageBinding! }
+    : { kind: "add_tool_source", protocol: command.protocol, source, label };
   return {
-    change: { kind: "add", draft: { kind: "add_tool_source", protocol: command.protocol, source, label }, credentialKind: credential.kind === "oauth" ? "api_key" : credential.kind, secret, ...(credential.kind === "oauth" ? { oauth: credential } : {}) },
-    command: { kind: "add_tool_source", protocol: command.protocol, source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind } },
+    change: { kind: "add", draft, credentialKind: credential.kind === "oauth" ? "api_key" : credential.kind, secret, ...(credential.kind === "oauth" ? { oauth: credential } : {}) },
+    command: command.protocol === "executable"
+      ? { kind: "add_tool_source", protocol: "executable", source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind }, packageBinding: packageBinding! }
+      : { kind: "add_tool_source", protocol: command.protocol, source, label, credential: credential.kind === "oauth" ? { kind: "oauth", provider: credential.provider, ...(deliveryAudience === undefined ? {} : { deliveryAudience }), subscriptionProfile: profile! } : { kind: credential.kind } },
     changes: [`add tool source ${label}`, `address ${source}`, command.credential.kind === "api_key" ? "store one API key in the macOS credential store" : command.credential.kind === "oauth" ? `authorize ${command.credential.provider} in your system browser` : "no credential is stored", ...(deliveryAudience === undefined ? [] : [`send the OAuth grant only to ${deliveryAudience}`]), "read the list of tools the source offers before saving anything"],
   };
 };

@@ -1,4 +1,4 @@
-import { request } from "node:http";
+import { Agent, request } from "node:http";
 import { join } from "node:path";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
@@ -9,7 +9,10 @@ export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
   join(dataDirectory(), "connectd.sock");
 
-export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<ControlStatusV1> =>
+// Status includes the caller-visible catalogue.  It can legitimately contain
+// thousands of operations, so its bounded read window is longer than a small
+// grant or browser-ticket exchange.
+export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_000): Promise<ControlStatusV1> =>
   new Promise((resolve, reject) => {
     let settled = false;
     const fail = (error: Error): void => { if (settled) return; settled = true; req.destroy(); reject(error); };
@@ -119,9 +122,13 @@ export interface HeldAgentGrant {
 }
 
 export const holdGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+  // The response stream is the lifetime of the held grant. A dedicated
+  // keep-alive agent prevents Node's default `Connection: close` behaviour
+  // from closing that stream immediately after the first line is read.
+  const agent = new Agent({ keepAlive: true });
   let settled = false;
-  const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };
-  const req = request({ socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
+  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads
@@ -141,7 +148,8 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
         // The read timeout goes now. A pass that is meant to outlive a long
         // agent session must not be cut short by a clock meant for an answer.
         req.setTimeout(0);
-        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), release: () => req.destroy() });
+        let released = false;
+        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), release: () => { if (released) return; released = true; req.destroy(); agent.destroy(); } });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
     // A refusal is one short body with no newline, so it arrives as an end

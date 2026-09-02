@@ -27,6 +27,7 @@ import type { ToolSourceDiscovery } from "../internal/upstream/mcp-client.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import { isMcpAppDocument, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
+import type { ExecutableIntegrationPackageBindingV1 } from "../internal/executable-integrations/registration.js";
 
 /**
  * The two-store write, once, for each kind of connection.
@@ -97,7 +98,8 @@ const echoesCredential = (persisted: string, secret: string | undefined): boolea
 
 export type ConnectionDraft =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile }
-  | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label: string };
+  | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label: string }
+  | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label: string; readonly packageBinding: ExecutableIntegrationPackageBindingV1 };
 
 export interface ConnectionWrite {
   /** Names the credential that is about to exist. Everything after this is recoverable. */
@@ -203,6 +205,7 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
     accountLabel: options.accountLabel,
     planId: options.planId,
     planDigest: options.planDigest,
+    ...(draft.protocol === "executable" ? draft.packageBinding : {}),
   };
   let discovered: ToolSourceDiscovery | undefined;
   return {

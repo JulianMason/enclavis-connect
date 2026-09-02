@@ -34,18 +34,13 @@ const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined 
   if (tool.deliveryRecipe === undefined) return undefined;
   try {
     // SAFETY: this view is read-only and every field used below is checked against its expected literal.
-    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly canaryInput?: unknown; readonly method?: unknown; readonly path?: unknown; readonly server?: unknown };
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly method?: unknown; readonly endpoint?: unknown; readonly path?: unknown; readonly server?: unknown; readonly kind?: unknown; readonly query?: unknown; readonly argumentNames?: unknown; readonly requiredArgumentNames?: unknown };
     if (recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === "rate-limit/get" && recipe.method === "GET" && recipe.path === "/rate_limit" && recipe.server === "https://api.github.com") return {};
-    const input = recipe.canaryInput;
-    if (recipe.schema !== "GoogleDiscoveryDeliveryRecipeV1" || recipe.operationKey !== "volumes.list" || Object.prototype.toString.call(input) !== "[object Object]") return undefined;
-    // SAFETY: the object-tag check immediately above excludes primitive and array JSON values.
-    const inputObject = input as object;
-    const keys = Object.keys(inputObject);
-    // SAFETY: the preceding object/one-key checks constrain the representation before this field view.
-    const query = (input as { readonly q?: unknown }).q;
-    // SAFETY: the literal comparison below proves the field is the required string value.
-    const expectedQuery = (input as { readonly q: string }).q;
-    return keys.length === 1 && keys[0] === "q" && Object.prototype.toString.call(query) === "[object String]" && expectedQuery === "Enclavis Connect" ? { q: "Enclavis Connect" } : undefined;
+    // Countries is the pinned public GraphQL source used by the C2 journey.
+    // Validate the complete adapter-owned recipe, including the generated
+    // operation and argument declaration, before selecting it as a canary.
+    if (recipe.schema !== "GraphqlDeliveryRecipeV1" || recipe.operationKey !== "query.continents" || recipe.kind !== "query" || (recipe.endpoint !== "https://countries.trevorblades.com/" && recipe.endpoint !== "https://countries.trevorblades.com/graphql") || recipe.query !== "query Continents($filter: ContinentFilterInput) { continents(filter: $filter) { __typename } }" || !Array.isArray(recipe.argumentNames) || recipe.argumentNames.length !== 1 || recipe.argumentNames[0] !== "filter" || !Array.isArray(recipe.requiredArgumentNames) || recipe.requiredArgumentNames.length !== 0) return undefined;
+    return {};
   } catch { return undefined; }
 };
 
@@ -65,12 +60,36 @@ const retrySafeRead = (tool: CanaryTool): boolean => {
   } catch { return false; }
 };
 
+/**
+ * Discovery operations are not all public merely because they are GETs.  A
+ * Google API catalogue can contain account-scoped reads alongside a public
+ * operation (Books is one example), so generic empty-input selection must not
+ * choose one.  Such sources need an explicit, source-owned canary declaration
+ * handled by declaredSafeInput above.
+ */
+const eligibleGenericEmptyTool = (tool: CanaryTool): boolean => {
+  if (tool.deliveryRecipe === undefined) return true;
+  try {
+    // SAFETY: only the parsed schema tag is inspected, and each accepted tag is compared to a fixed literal below.
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown };
+    return recipe.schema !== "GoogleDiscoveryDeliveryRecipeV1" && recipe.schema !== "GraphqlDeliveryRecipeV1";
+  } catch { return false; }
+};
+const eligibleGenericEmptyRead = (tool: CanaryTool): boolean => retrySafeRead(tool) && eligibleGenericEmptyTool(tool);
+
 export const selectCanaryTool = <T extends CanaryTool>(tools: readonly T[]): SelectedCanaryTool<T> | undefined => {
+  // Explicit source-owned probes are stronger than a generic empty read: they
+  // identify a known public operation and its safe input without inventing an
+  // address or relying on catalogue ordering.
   for (const tool of tools) {
     const input = declaredSafeInput(tool);
     if (input !== undefined) return { tool, input, retrySafe: retrySafeRead(tool) };
   }
-  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && retrySafeRead(tool))
-    ?? tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema));
+  // Prefer a bounded, retry-safe empty-input read before any provider-specific
+  // probe.  Google Discovery reads are excluded unless the source declared an
+  // explicit probe above; a GET may still require the owner's account.
+  const emptyRead = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && eligibleGenericEmptyRead(tool));
+  if (emptyRead !== undefined) return { tool: emptyRead, input: {}, retrySafe: true };
+  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && eligibleGenericEmptyTool(tool));
   return empty === undefined ? undefined : { tool: empty, input: {}, retrySafe: retrySafeRead(empty) };
 };

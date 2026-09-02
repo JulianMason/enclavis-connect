@@ -92,7 +92,10 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       let done = false; let stdout = ""; let stderr = "";
       const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
       const prompt = `Use the attached Cursor MCP tool named mcp__${ownName}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`;
-      const child = spawn(request.installation.binaryPath, ["-p", "--output-format", "text", prompt], { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(dirname(request.installation.configPath)), TMPDIR: tmpdir(), [connectTokenEnvName]: request.grantToken } });
+      // Cursor's headless runner otherwise rejects the interactive MCP and
+      // workspace-trust prompts. These flags apply only to this fixed,
+      // disposable canary prompt; a user's normal Cursor launch is unchanged.
+      const child = spawn(request.installation.binaryPath, ["-p", "--output-format", "text", "--approve-mcps", "--trust", "--force", prompt], { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(dirname(request.installation.configPath)), TMPDIR: tmpdir(), [connectTokenEnvName]: request.grantToken } });
       const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
       child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
       child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });

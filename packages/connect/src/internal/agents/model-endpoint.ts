@@ -8,7 +8,9 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
+import { findLiveAttachment } from "../persistence/attachment-store.js";
 import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -16,8 +18,8 @@ import { deliverArtifact } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat } from "./opencode-responses-compat.js";
-import { parseWireObject } from "./wire-value.js";
+import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
@@ -139,6 +141,8 @@ const maximumCallsAtOnce = 8;
 const maximumRequestsAtOnce = 32;
 /** A read from the credential store that takes longer than this is a read that has stalled. */
 const credentialReadMs = 10_000;
+/** Claude Code validates this name locally before it ever calls a gateway. */
+const claudeLocalModelAlias = "claude-sonnet-4-6";
 
 /**
  * A buffered chat-completions stream is complete only at its own terminal
@@ -297,6 +301,37 @@ type SubscriptionKind = "codex" | "claude";
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
 /**
+ * Codex's subscription Responses endpoint is stricter than its OpenAI-shaped
+ * clients. Keep this seam local to that credential profile: ordinary API-key
+ * and other provider requests retain the exact wire object their caller sent.
+ */
+const codexResponsesUnsupportedFields = [
+  "max_output_tokens",
+  "max_completion_tokens",
+  "temperature",
+  "top_p",
+  "truncation",
+  "prompt_cache_options",
+  "context_management",
+  "user",
+] as const;
+
+const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
+  const normalized = { ...asked };
+  for (const field of codexResponsesUnsupportedFields) delete normalized[field];
+  if (normalized.service_tier !== "priority") delete normalized.service_tier;
+  if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
+  if (isWireArray(normalized.input)) {
+    normalized.input = normalized.input.map((item) => isWireObject(item) && item.role === "system" ? { ...item, role: "developer" } : item);
+  }
+  normalized.stream = true;
+  normalized.store = false;
+  normalized.parallel_tool_calls = true;
+  normalized.include = ["reasoning.encrypted_content"];
+  return normalized;
+};
+
+/**
  * The headers an agent may have carried upstream, by name.
  *
  * Anthropic refuses a call with no version, and an agent names the parts of the
@@ -312,6 +347,8 @@ const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count
 /** One call an agent asked for, as it goes upstream. */
 interface UpstreamCallV1 {
   readonly connection: ModelConnectionRow;
+  /** The endpoint path the attached agent requested, before dialect mapping. */
+  readonly requestPath: string;
   /** The upstream path, already mapped from the path the agent asked for. */
   readonly path: string;
   /** The query the agent wrote, carried whole or not at all. */
@@ -329,6 +366,8 @@ interface Relay {
   /** False when the agent's connection cannot take more for now. */
   chunk(bytes: Buffer): boolean;
   drain(): Promise<void>;
+  /** A dialect rewriter may finish before the upstream closes its socket. */
+  done?(): boolean;
 }
 
 /**
@@ -453,9 +492,19 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
 
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
-    const offered = listCatalogueModels(database).find((row) => row.operationKey === model);
+    const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
+    const route = readDefaultModelRoute(database);
+    const offered = route === undefined ? (offeredModels.length === 1 ? offeredModels[0] : undefined) : offeredModels.find((row) => row.connectionId === route.connectionId && row.connectionGeneration === route.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
     if (offered === undefined) return undefined;
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
+  };
+
+  const selectedModel = (): string | undefined => {
+    const route = readDefaultModelRoute(database);
+    if (route !== undefined && listCatalogueModels(database).some((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey)) return route.modelKey;
+    const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
+    const selected = listCatalogueModels(database).filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
+    return selected.length === 1 ? selected[0].operationKey : undefined;
   };
 
   const forward = async (call: UpstreamCallV1, token: string | undefined, stop: AbortController, relay?: Relay, bufferedSse = false): Promise<{ status: number; body: string }> => {
@@ -467,12 +516,17 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     const lease = grants.remainingMs(token);
     if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
+    // A locally stalled credential read is not a lapsed agent grant. Keeping
+    // those failures distinct means the user is not sent to reattach or sign
+    // in when the macOS credential store is the thing that needs attention.
+    const credentialUnavailable = new EndpointRefusal(503, "Connect could not read this model's credential in time.", "credential_unavailable");
+    const subscriptionUnavailable = new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable");
     if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
       if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable");
-      const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), stale);
+      const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), subscriptionUnavailable);
       if (maintained.status === "unavailable") throw new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable");
     }
-    const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), stale);
+    const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), credentialUnavailable);
     const secret = credential.secret;
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
@@ -519,10 +573,30 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         stop: stop.signal,
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
-            const type = allowedContentType(upstream["content-type"]);
+            // Error responses are reported with their status and a generic
+            // Connect-owned body. Their MIME is not part of the successful
+            // model contract, so it must not decide whether their body is
+            // passed through or cause the honest upstream status to be lost.
+            if (status < 200 || status > 299) { relay.head(status, "application/json"); return; }
+            const type = allowedContentType(upstream["content-type"])
+              ?? (upstream["content-type"] === undefined && connection.subscriptionProfile === "codex_subscription" && call.path === "/responses"
+                ? "text/event-stream"
+                : undefined);
             // Only these two forms are passed on, and only by name. A type the
             // upstream chooses is a type the upstream controls.
-            if (type === undefined) { fault = "form"; stop.abort(); return; }
+            if (type === undefined) {
+              console.error(JSON.stringify({
+                event: "model_upstream_form_refused",
+                profile: connection.subscriptionProfile ?? "api_key",
+                requestPath: call.requestPath,
+                upstreamPath: call.path,
+                status,
+                contentTypeState: upstream["content-type"] === undefined ? "missing" : "unsupported",
+              }));
+              fault = "form";
+              stop.abort();
+              return;
+            }
             // An upstream may answer a request to stream with the whole answer
             // at once, and several do. That is a whole answer, not a stream cut
             // short, so the end marker is looked for only when a stream is what
@@ -544,17 +618,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           drain: relay.drain,
           // An upstream may hold a finished stream open. The answer is whole,
           // so nothing is gained by waiting for a close that may never come.
-          // A Responses client such as Codex requires the final SSE [DONE]
-          // marker after response.completed. The completed event still proves
-          // the answer was whole when the socket closes, but cutting the
-          // upstream immediately there drops that required protocol marker.
-          // Other stream dialects retain the early-stop behaviour because
-          // their terminal event is itself the complete wire marker.
-          done: () => call.path === "/responses" ? false : guard.complete(),
+          // Responses must still deliver its terminal event and [DONE] trailer
+          // to the agent before the upstream read is closed.
+          done: () => relay.done?.() ?? (call.path === "/responses" ? false : guard.complete()),
         },
       } satisfies Omit<OutboundRequest, "complete">;
       const outbound: OutboundRequest = bufferedSse
-        ? { ...outboundBase, complete: hasChatCompletionTerminal }
+        ? { ...outboundBase, complete: call.path === "/responses" ? hasResponsesTerminal : hasChatCompletionTerminal }
         : outboundBase;
       answer = await sendOutbound(outbound);
     } catch (error) {
@@ -582,19 +652,23 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ReturnType<typeof createOllamaAdditionalToolsStreamRewriter>): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<number | undefined> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
     // their agent is working when it is not.
     let given: number | undefined;
+    let rejected = false;
     try {
       await forward(call, token, stop, {
         head: (status, contentType) => {
           given = status;
+          rejected = status < 200 || status > 299;
+          if (rejected) return;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
         chunk: (bytes) => {
+          if (rejected) return true;
           const outgoing = rewrite === undefined ? bytes : rewrite.push(bytes);
           // A partial SSE record is intentionally held until its delimiter
           // arrives. That consumes no downstream capacity, so it must not
@@ -605,7 +679,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           return response.write(outgoing);
         },
         drain: () => waitForRoom(response),
+        done: rewrite?.done,
       });
+      if (rejected) {
+        send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
+        return given;
+      }
       const final = rewrite?.finish();
       if (final !== undefined && final.byteLength > 0) {
         watch.read(final);
@@ -634,6 +713,15 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (request.headers.host !== new URL(origin).host) { send(response, 400, failure("This is not the address Connect serves.", "invalid_host")); return; }
       const askedUrl = new URL(request.url ?? "/", origin);
       const path = askedUrl.pathname;
+
+      // Claude Code checks an Anthropic gateway with this unauthenticated HEAD
+      // before it asks its configured key helper for a model request. It is a
+      // liveness response only: no state, catalogue, or credential is exposed.
+      if (path === "/api/hello" && request.method === "HEAD") {
+        response.writeHead(200, { "content-length": 0 });
+        response.end();
+        return;
+      }
 
       // How to get a pass is not itself a secret, and a caller who cannot ask
       // has no way to start.
@@ -685,7 +773,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          answer = await answerMcpMessage(catalogue, sourceNames(), "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
+          const agentId = grants.ownerOf(token);
+          const attachment = agentId === undefined ? undefined : findLiveAttachment(database, agentId);
+          // The grant owner is the endpoint's authenticated agent identity. Use
+          // its current durable attachment for Toolkit policy resolution; the
+          // old literal was only a pre-Toolkit compatibility fallback.
+          answer = await answerMcpMessage(catalogue, sourceNames(), attachment?.attachmentId ?? "local-agent", message, grants.remainingMs(token), (artifactId) => `${origin}/artifacts/${artifactId}`, artifacts, () => { completedInvocation = true; });
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
@@ -720,8 +813,67 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
 
       if (path === "/v1/models" && request.method === "GET") {
-        const models = listCatalogueModels(database).map((row) => ({ id: row.operationKey, object: "model", owned_by: "enclavis-connect" }));
-        send(response, 200, { object: "list", data: models });
+        // Native Codex accepts the OpenAI list envelope, but its provider
+        // catalogue uses a compact model card. These are presentation defaults
+        // for Connect's existing operation keys; they do not change upstream
+        // routing or advertise a second model identity.
+        const reasoningLevels = [
+          { effort: "low", description: "Faster responses with lighter reasoning." },
+          { effort: "medium", description: "Balanced speed and reasoning." },
+          { effort: "high", description: "More reasoning for complex work." },
+        ];
+        const codexCardDefaults = {
+          apply_patch_tool_type: "freeform",
+          web_search_tool_type: "text_and_image",
+          supports_image_detail_original: false,
+          tool_mode: "code_mode_only",
+          multi_agent_version: "v1",
+          include_skills_usage_instructions: false,
+          auto_review_model_override: null,
+          auto_compact_token_limit: null,
+          comp_hash: "connect",
+          base_instructions: "You are Codex operating through Enclavis Connect.",
+          availability_nux: null,
+          upgrade: null,
+          experimental_supported_tools: [],
+          available_in_plans: [],
+          default_service_tier: null,
+          additional_speed_tiers: [],
+        };
+        const models = listCatalogueModels(database).map((row, priority) => ({
+          ...codexCardDefaults,
+          id: row.operationKey,
+          slug: row.operationKey,
+          object: "model",
+          owned_by: "enclavis-connect",
+          display_name: row.operationKey,
+          description: "Available through Enclavis Connect.",
+          default_reasoning_level: "medium",
+          supported_reasoning_levels: reasoningLevels,
+          service_tiers: [],
+          prefer_websockets: false,
+          support_verbosity: true,
+          default_verbosity: "low",
+          input_modalities: ["text"],
+          truncation_policy: { mode: "tokens", limit: 10_000 },
+          supports_parallel_tool_calls: true,
+          use_responses_lite: false,
+          context_window: 272_000,
+          max_context_window: 272_000,
+          reasoning_summary_format: "experimental",
+          default_reasoning_summary: "none",
+          shell_type: "shell_command",
+          visibility: "list",
+          minimal_client_version: "0.124.0",
+          supported_in_api: true,
+          supports_search_tool: false,
+          supports_reasoning_summary_parameter: true,
+          supports_reasoning_summaries: true,
+          priority: priority + 1,
+        }));
+        // Codex reads its catalogue from `models`; OpenAI-compatible clients
+        // read `data`. Both name the same immutable local catalogue.
+        send(response, 200, { object: "list", data: models, models });
         return;
       }
 
@@ -733,9 +885,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         const normalized = normalizeModelRequest(path, asked);
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
-        const model = normalized.model;
+        const requestedModel = normalized.model;
+        const model = requestedModel === claudeLocalModelAlias && grants.ownerOf(token) === "claude-code" ? selectedModel() : requestedModel;
+        if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (model !== requestedModel) asked = { ...asked, model };
         if (!supportsConnectionDialect(connection, path)) { send(response, 400, failure("This model requires the Anthropic Messages dialect.", "unsupported_model_dialect")); return; }
         if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
         // An agent that walks away must not leave a call running upstream in
@@ -743,13 +898,23 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
-        const compatibility = needsChatCompatibility(connection.provider, path, asked);
-        const upstreamRequest = connection.provider === "ollama" ? lowerOllamaAdditionalTools(asked) : asked;
+        // A Codex subscription's approved upstream accepts Responses, whereas
+        // several supported agents (including OpenCode and Hermes) speak Chat
+        // Completions. This is a protocol seam, not an agent-specific rule:
+        // any attached Chat-Completions client receives the same compatible
+        // Responses reply. API-key connections retain their approved bytes.
+        const codexChatCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/chat/completions";
+        const codexMessagesCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && grants.ownerOf(token) === "claude-code";
+        const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
+        const compatibility = codexCompatibility || needsChatCompatibility(connection.provider, path, asked);
+        const directCodexResponses = connection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
+        const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(asked)), stream: true } : chatRequestToResponses(asked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(asked) : connection.provider === "ollama" ? lowerOllamaAdditionalTools(asked) : asked;
         const call: UpstreamCallV1 = {
           connection,
-          path: compatibility ? "/chat/completions" : upstreamPath,
+          requestPath: path,
+          path: codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
-          body: JSON.stringify(compatibility ? path === "/v1/messages" ? messagesToChat(asked) : responsesToChat(asked) : upstreamRequest),
+          body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(asked) : responsesToChat(asked) : upstreamRequest),
           // These are Anthropic request headers, not general connection
           // metadata. A translated Chat Completions request must not claim an
           // Anthropic protocol version to its OpenAI-compatible target.
@@ -761,10 +926,18 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const counted = countsTokensOnly(path);
         carrying += 1;
         try {
+          if (codexChatCompatibility && asked.stream === true) {
+            const watch = createModelStreamRefusalWatch();
+            const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
+            const relayed = await relayAnswer(response, call, token, stop, watch, rewrite);
+            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused() && rewrite.succeeded()) witness?.saw(token, "model", model);
+            return;
+          }
           if (compatibility) {
             const answer = await forward(call, token, stop, undefined, true);
+            const codexChat = responsesToChatCompletions(answer.body, codexMessagesCompatibility ? messagesToChat(asked) : asked);
             if (asked.stream === true) {
-              const body = path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
+              const body = codexChatCompatibility ? codexChat : codexMessagesCompatibility ? chatToMessages(codexChat, asked) : path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
               // A valid upstream status is not enough: conversion can reject
               // a malformed stream. The attachment witness records only a
               // complete answer the agent actually received.
@@ -773,7 +946,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
               response.end(body);
             } else {
-              const value = path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
+              const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
               if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) witness?.saw(token, "model", model);
               send(response, answer.status, value);
             }

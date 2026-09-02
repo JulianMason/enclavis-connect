@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
+import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
@@ -25,6 +25,14 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(await initializeOpenCodeCanaryProject(directory, 10_000)).toBe(true);
       expect(execFileSync("git", ["-C", directory, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" }).trim()).toBe("true");
     } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it("isolates its canary from the user's global OpenCode configuration", () => {
+    const config = JSON.parse(openCodeCanaryConfig(surface)) as Record<string, unknown>;
+    expect(config.model).toBe("enclavis-connect/small");
+    expect(config.provider).toHaveProperty("enclavis-connect");
+    expect(config.mcp).toHaveProperty("enclavis-connect");
+    expect(JSON.stringify(config)).not.toContain("mcp.playwright");
   });
 
   it("writes and removes only its provider for a model-first attachment", () => {
@@ -62,6 +70,57 @@ describe("the OpenCode configuration Connect writes", () => {
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.jsonc"), legacy, surface);
     expect(compiled?.bytes).toContain('"oauth": false');
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.jsonc"), legacy, { fileExistedBefore: true, restoreBytes: "{}", sourceMatchesManaged: true })?.bytes).toBe("{}");
+  });
+
+  it("replaces stale Connect-owned provider and MCP fragments while preserving other entries", () => {
+    const adapter = createOpenCodeAdapter();
+    const stale = JSON.stringify({
+      model: "enclavis-connect/old-model",
+      provider: {
+        "enclavis-connect": { name: "Enclavis Connect", npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:41111/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}" }, models: { "old-model": { name: "old-model" } } },
+        other: { name: "Keep me" },
+      },
+      mcp: {
+        "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } },
+        other: { type: "remote", url: "https://example.test/mcp" },
+      },
+    });
+    const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), stale, surface);
+    expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
+    expect(compiled?.bytes).toContain('"url": "http://127.0.0.1:43121/mcp"');
+    expect(compiled?.bytes).toContain('"Keep me"');
+    expect(compiled?.bytes).toContain('"https://example.test/mcp"');
+    expect(compiled?.redactedChanges).toContain("Replaces Connect's stale model provider fragment.");
+    expect(compiled?.redactedChanges).toContain("Replaces Connect's stale MCP fragment.");
+  });
+
+  it("removes only owned MCP state for model-only attachments and rejects foreign same-name MCP", () => {
+    const adapter = createOpenCodeAdapter();
+    const stale = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } }, other: { type: "remote", url: "https://example.test/mcp" } } });
+    const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), stale, modelOnlySurface);
+    expect(compiled?.bytes).not.toContain('"mcp": {\n    "enclavis-connect"');
+    expect(compiled?.bytes).toContain('"https://example.test/mcp"');
+    const soleOwned = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
+    const soleOwnedCompiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), soleOwned, modelOnlySurface);
+    expect(soleOwnedCompiled?.bytes === undefined ? undefined : JSON.parse(soleOwnedCompiled.bytes).mcp).toBeUndefined();
+    const emptyMcp = adapter.compileManagedFragment(installation("/tmp/opencode.json"), JSON.stringify({ mcp: {} }), modelOnlySurface);
+    expect(emptyMcp?.bytes === undefined ? undefined : JSON.parse(emptyMcp.bytes).mcp).toEqual({});
+    const foreign = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer foreign-token" } } } });
+    expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), foreign, modelOnlySurface)).toBeUndefined();
+  });
+
+  it("refuses Connect-shaped fragments carrying user fields that would be dropped", () => {
+    const adapter = createOpenCodeAdapter();
+    const providerField = JSON.stringify({ provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:41111/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}", timeout: 1000 }, models: { old: { name: "old", reasoning: true } } } } });
+    expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), providerField, surface)).toBeUndefined();
+    const mcpField = JSON.stringify({ mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}", "X-User": "keep" } } } });
+    expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), mcpField, surface)).toBeUndefined();
+  });
+
+  it("refuses a provider that resembles Connect but is not Connect-owned", () => {
+    const adapter = createOpenCodeAdapter();
+    const foreign = JSON.stringify({ provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:41111/v1", apiKey: "foreign-token" }, models: { old: { name: "old" } } } } });
+    expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), foreign, surface)).toBeUndefined();
   });
 
   it("temporarily replaces an existing selection and refuses to overwrite a changed owner file on detach", () => {

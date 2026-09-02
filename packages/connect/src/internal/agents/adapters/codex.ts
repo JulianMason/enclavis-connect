@@ -1,11 +1,11 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripExactUnmarkedTomlTable, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -32,6 +32,12 @@ const displayName = "Codex";
 /** The name Connect gives its own provider and server inside the file. */
 const ownName = "enclavis-connect";
 /**
+ * Codex otherwise gives an existing ChatGPT session transport priority over a
+ * configured custom provider. These process-local overrides make its own
+ * provider contract authoritative without changing the owner's login state.
+ */
+const providerModeArguments = ["-c", 'forced_login_method = "api"', "-c", 'preferred_auth_method = "apikey"'] as const;
+/**
  * The lines Connect writes into this file, named rather than matched.
  *
  * Detach gives back what Connect put there. Knowing that by name is what lets
@@ -41,7 +47,8 @@ const ownName = "enclavis-connect";
 const ours = {
   keys: ["model_provider", "model"],
   tables: [
-    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "env_key"] },
+    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
+    { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
     { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var", "default_tools_approval_mode"] },
   ],
 } as const;
@@ -70,15 +77,29 @@ export interface CodexAdapterOptions {
  * The daemon's environment is not an agent's business, and an agent that never
  * sees it cannot pass it on.
  */
-const canaryEnvironment = (installation: AgentInstallationV1, request: CanaryRequestV1): NodeJS.ProcessEnv => ({
+const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.ProcessEnv => ({
   PATH: process.env.PATH ?? "/usr/bin:/bin",
-  HOME: homedir(),
+  HOME: codexHome,
   TMPDIR: tmpdir(),
-  // Points the binary at the exact file Connect changed, so the canary proves
-  // that file and not whichever one the environment would otherwise choose.
-  CODEX_HOME: dirname(installation.configPath),
+  // The canary home contains only the exact config bytes Connect changed; it
+  // cannot persist trust or session state into the owner's Codex home.
+  CODEX_HOME: codexHome,
   [request.surface.tokenEnvName]: request.grantToken,
+  // Codex's process-local API mode consults this before it will honour a
+  // command-auth custom provider. The value is Connect's short-lived local
+  // pass, never an upstream OpenAI key.
+  OPENAI_API_KEY: request.grantToken,
 });
+
+/** Keep a failed disposable probe useful without retaining credential-shaped output. */
+const canaryDiagnostic = (value: string, grantToken: string): string => (grantToken.length === 0 ? value : value.replaceAll(grantToken, "[redacted]")).trim().slice(-4_096)
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:\b(?:api[_-]?key|token|authorization)\b)\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
+
+const failureDetail = (message: string, stderr: string, grantToken: string): string => {
+  const diagnostic = canaryDiagnostic(stderr, grantToken);
+  return diagnostic.length === 0 ? message : `${message}; stderr: ${diagnostic}`;
+};
 
 export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdapter => {
   const searchPath = options.searchPath ?? process.env.PATH ?? "";
@@ -121,7 +142,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         // Codex 0.145 refuses the older chat wire, so this is the only dialect
         // that starts. Connect serves it at the same address.
         `wire_api = "responses"`,
-        `env_key = ${tokenEnvName}`,
+        `requires_openai_auth = false`,
+        "",
+        `[model_providers.${ownName}.auth]`,
+        `command = "/usr/bin/printenv"`,
+        `args = [${tokenEnvName}]`,
+        "refresh_interval_ms = 0",
         ...(toolUrl === undefined ? [] : [
           "",
           `[mcp_servers.${ownName}]`,
@@ -152,8 +178,17 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const bytes = stripTomlFragment(source, ours);
+    let bytes = stripTomlFragment(source, ours);
     if (bytes === undefined) return undefined;
+    if (options.modelOrigin !== undefined) {
+      const legacy = stripExactUnmarkedTomlTable(bytes, `mcp_servers.${ownName}`, {
+        url: tomlString(`${options.modelOrigin}/mcp`) ?? "",
+        bearer_token_env_var: tomlString(connectTokenEnvName) ?? "",
+        default_tools_approval_mode: tomlString("approve") ?? "",
+      });
+      if (legacy === undefined) return undefined;
+      bytes = legacy;
+    }
     return {
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
@@ -172,25 +207,41 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // A working directory of its own, with none of the owner's files in it. The
     // canary is a probe, not a session, and it reads nothing it was not given.
     const workDir = mkdtempSync(join(tmpdir(), "enclavis-connect-canary-"));
+    const codexHome = mkdtempSync(join(workDir, "codex-home-"));
+    try {
+      writeFileSync(join(codexHome, "config.toml"), readFileSync(request.installation.configPath), { mode: 0o600 });
+    } catch {
+      rmSync(workDir, { recursive: true, force: true });
+      return { ran: false, detail: "the agent configuration could not be staged for the canary" };
+    }
     try {
       const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        let stderr = "";
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
+        const canaryOptions = kind === "tool"
+          ? [
+            "--ephemeral",
+            "--approve-for-me",
+          ]
+          : ["--ephemeral", "--sandbox", "read-only"];
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", "--skip-git-repo-check", "--sandbox", "read-only", "-C", workDir, prompt],
-          { stdio: ["ignore", "ignore", "ignore"], env: canaryEnvironment(request.installation, request), cwd: workDir },
+          ["exec", ...providerModeArguments, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
+          { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
-        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs);
         clock.unref?.();
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        // What the agent printed is deliberately not read and not reported. It
-        // is the owner's content, and it is not evidence: whether this canary
-        // passed is decided by what connectd saw arrive.
-        child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` }));
+        child.stderr.on("data", (chunk: Buffer | string) => {
+          if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length);
+        });
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
+        // The canary's result is still decided by what connectd witnessed. Its
+        // bounded stderr is only a redacted diagnosis when the probe fails.
+        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the agent ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken) }));
       });
       return printed;
     } finally {
@@ -236,14 +287,25 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // one: an agent whose tool server names another port sends the pass to that
     // port the moment it starts.
     const provider = tomlValueAt(source, "model_provider");
-    const envKey = tomlValueAt(source, `model_providers.${ownName}.env_key`);
+    const authCommand = tomlValueAt(source, `model_providers.${ownName}.auth.command`);
+    const authArgs = tomlValueAt(source, `model_providers.${ownName}.auth.args`);
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
     const bearerEnv = tomlValueAt(source, `mcp_servers.${ownName}.bearer_token_env_var`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
-      && envKey === tomlString(connectTokenEnvName)
+      && authCommand === tomlString("/usr/bin/printenv")
+      && authArgs === `[${tomlString(connectTokenEnvName)}]`
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
+  const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    // `-c` can replace the provider after Connect has issued the pass. Keep the
+    // launch route singular rather than handing that pass to an unknown route.
+    if (supplied.some((value) => value === "-c" || value === "--config" || value.startsWith("--config=") || value === "-m" || value === "--model" || value.startsWith("--model="))) return undefined;
+    return [...providerModeArguments, ...supplied];
+  };
+
+  const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): Readonly<Record<string, string>> => ({ OPENAI_API_KEY: grantToken });
+
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
 };

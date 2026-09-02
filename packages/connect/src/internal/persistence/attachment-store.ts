@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { defaultToolkitId } from "../../contracts/types.js";
 
 /**
  * The typed reader and writer for `attachments`.
@@ -18,6 +19,7 @@ export type CanaryOutcomeV1 = "pending" | "pass" | "fail" | "skipped";
 
 export interface AttachmentRow {
   readonly attachmentId: string;
+  readonly toolkitId: string;
   readonly agentId: string;
   readonly generation: number;
   readonly lifecycleState: AttachmentStateV1;
@@ -39,6 +41,7 @@ export interface AttachmentRow {
 
 interface RawRow {
   readonly attachment_id: string;
+  readonly toolkit_id: string;
   readonly agent_id: string;
   readonly generation: number;
   readonly lifecycle_state: string;
@@ -57,6 +60,7 @@ interface RawRow {
 
 const toRow = (raw: RawRow): AttachmentRow => ({
   attachmentId: raw.attachment_id,
+  toolkitId: raw.toolkit_id,
   agentId: raw.agent_id,
   generation: Number(raw.generation),
   lifecycleState: raw.lifecycle_state as AttachmentStateV1,
@@ -73,7 +77,7 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   planDigest: raw.plan_digest,
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
@@ -83,8 +87,18 @@ export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
 export const stagedAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
   (db.prepare(`SELECT ${columns} FROM attachments WHERE lifecycle_state = 'staging' ORDER BY created_at, attachment_id`).all() as unknown as RawRow[]).map(toRow);
 
+/** Historical rows are retained for generation fencing, but can also identify
+ * a marked fragment left behind by an older failed transition. */
+export const detachedAttachments = (db: DatabaseSync, agentId: string): readonly AttachmentRow[] =>
+  (db.prepare(`SELECT ${columns} FROM attachments WHERE agent_id = ? AND lifecycle_state = 'detached' ORDER BY generation DESC`).all(agentId) as unknown as RawRow[]).map(toRow);
+
 export const findLiveAttachment = (db: DatabaseSync, agentId: string): AttachmentRow | undefined => {
   const raw = db.prepare(`SELECT ${columns} FROM attachments WHERE agent_id = ? AND lifecycle_state <> 'detached'`).get(agentId) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
+export const findAttachedById = (db: DatabaseSync, attachmentId: string): AttachmentRow | undefined => {
+  const raw = db.prepare(`SELECT ${columns} FROM attachments WHERE attachment_id = ? AND lifecycle_state = 'attached'`).get(attachmentId) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);
 };
 
@@ -118,8 +132,8 @@ export const lastAttachmentGeneration = (db: DatabaseSync, agentId: string): num
 export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused an attachment generation outside the safe integer range");
   db.prepare(
-    "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at)"
-    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id)"
+    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.attachmentId,
     row.agentId,
@@ -137,6 +151,7 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
     row.planDigest,
     at,
     at,
+    row.toolkitId || defaultToolkitId,
   );
 };
 
@@ -195,9 +210,9 @@ export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, m
 export const reinstateSupersededAttachment = (db: DatabaseSync, staged: AttachmentRow, at: string): boolean => {
   const changes = db.prepare(
     "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ("
-      + "SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'detached' AND updated_at = ? AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped') ORDER BY generation DESC LIMIT 1"
+      + "SELECT attachment_id FROM attachments WHERE attachment_id <> ? AND agent_id = ? AND lifecycle_state = 'detached' AND updated_at = ? AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped') ORDER BY generation DESC LIMIT 1"
       + ")",
-  ).run(at, staged.agentId, at).changes;
+  ).run(at, staged.attachmentId, staged.agentId, at).changes;
   return Number(changes) === 1;
 };
 

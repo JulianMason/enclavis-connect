@@ -196,6 +196,15 @@ export const disconnectModelConnection = (db: DatabaseSync, row: { readonly conn
   if (changes !== 1) throw new Error("connectd could not end the model connection");
 };
 
+/** Selects one currently advertised model as the source's governed route. */
+export const selectModelConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly generation: number; readonly currentRevision: number; readonly revision: number; readonly modelKey: string; readonly planId: string; readonly planDigest: string }, at: string): void => {
+  if (!Number.isSafeInteger(row.currentRevision) || row.currentRevision < 1 || !Number.isSafeInteger(row.revision) || row.revision <= row.currentRevision) throw new Error("connectd refused a model connection revision outside the safe integer range");
+  const changes = Number(db.prepare(
+    "UPDATE model_connections SET model_key = ?, revision = ?, plan_id = ?, plan_digest = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state = 'connected' AND enabled = 1",
+  ).run(row.modelKey, row.revision, row.planId, row.planDigest, at, row.connectionId, row.generation, row.currentRevision).changes);
+  if (changes !== 1) throw new Error("connectd could not select the model connection");
+};
+
 /**
  * Records that a disconnected connection's credential is gone.
  *
@@ -216,6 +225,7 @@ export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 
   authorityId: "local",
   provider: row.provider,
   label: row.label,
+  ...(row.modelKey === undefined ? {} : { modelKey: row.modelKey }),
   enabled: row.enabled,
   generation: row.generation,
 });

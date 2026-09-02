@@ -67,6 +67,20 @@ export type {
   PackageResultV1,
   AppliedPackageResultV1,
   RejectedPackageResultV1,
+  ToolkitSelectorV1,
+  ToolkitPolicyActionV1,
+  ToolkitRuleV1,
+  ToolkitGenerationV1,
+  ToolkitSummaryV1,
+  ToolkitSnapshotV1,
+  ToolkitQueryV1,
+  ToolkitCommandV1,
+  ToolkitPlanV1,
+  ReadyToolkitPlanV1,
+  RejectedToolkitPlanV1,
+  ToolkitResultV1,
+  AppliedToolkitResultV1,
+  RejectedToolkitResultV1,
   WorkbenchSnapshotV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
@@ -76,4 +90,5 @@ export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";
 export type { Catalogue } from "./catalogue/index.js";
 export type { Packages } from "./packages/index.js";
+export type { Toolkits } from "./toolkits/index.js";
 export { createConnectClient, type ConnectClient } from "./client.js";

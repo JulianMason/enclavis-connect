@@ -12,6 +12,7 @@ export interface OAuthCallbackServer {
 }
 
 interface CallbackPair { readonly origin: string; readonly close: () => Promise<void> }
+interface ActiveCallback { readonly token: symbol; readonly pair: CallbackPair; readonly expiry: NodeJS.Timeout }
 const callbackPath = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "/auth/callback" : profile === "claude_subscription" ? "/callback" : "/";
 
 const startLoopbackPair = async (operations: OAuthOperations, port: number, profile: OAuthSubscriptionProfile, onOutcome: (outcome: Awaited<ReturnType<OAuthOperations["completeByState"]>>) => Promise<void>): Promise<CallbackPair> => {
@@ -21,7 +22,7 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
       const headers = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" };
       if (request.method !== "GET" || request.headers.host !== new URL(origin).host) { response.writeHead(400, headers); response.end("Invalid OAuth callback."); return; }
       const address = new URL(request.url ?? "/", origin);
-      const validPath = address.pathname === callbackPath(profile) || profile === "generic_oauth" && address.pathname === "/oauth/callback";
+      const validPath = address.pathname === callbackPath(profile);
       if (!validPath || address.search.length > 4096) { response.writeHead(404, headers); response.end("Not found."); return; }
       let state = address.searchParams.get("state");
       let code = address.searchParams.get("code") ?? undefined;
@@ -52,11 +53,39 @@ const startLoopbackPair = async (operations: OAuthOperations, port: number, prof
 const fixedPort = (profile: OAuthSubscriptionProfile): number | undefined => profile === "codex_subscription" ? 1455 : profile === "claude_subscription" ? 54545 : undefined;
 const authorizationLifetimeMs = 10 * 60 * 1000;
 
-export const startOAuthCallbackServer = async (operations: OAuthOperations): Promise<OAuthCallbackServer> => {
-  const active = new Map<OAuthSubscriptionProfile, { readonly pair: CallbackPair; readonly expiry: NodeJS.Timeout }>();
-  const releaseProfile = async (profile: OAuthSubscriptionProfile): Promise<void> => { if (profile === "generic_oauth") return; const callback = active.get(profile); if (callback === undefined) return; active.delete(profile); clearTimeout(callback.expiry); await callback.pair.close(); };
-  const settle = async (outcome: Awaited<ReturnType<OAuthOperations["completeByState"]>>): Promise<void> => { if ("subscriptionProfile" in outcome) await releaseProfile(outcome.subscriptionProfile); };
-  const prepareProfile = async (profile: OAuthSubscriptionProfile): Promise<void> => { const port = fixedPort(profile); if (port === undefined || active.has(profile)) return; const pair = await startLoopbackPair(operations, port, profile, settle); const expiry = setTimeout(() => { void releaseProfile(profile); }, authorizationLifetimeMs); expiry.unref(); active.set(profile, { pair, expiry }); };
-  const generic = await startLoopbackPair(operations, 0, "generic_oauth", settle);
-  return { origin: generic.origin, prepareProfile, releaseProfile, close: async () => { const callbacks = [...active.values()]; active.clear(); for (const callback of callbacks) clearTimeout(callback.expiry); await Promise.allSettled([generic.close(), ...callbacks.map((callback) => callback.pair.close())]); } };
+export const startOAuthCallbackServer = async (operations: OAuthOperations, initialProfiles: readonly OAuthSubscriptionProfile[] = []): Promise<OAuthCallbackServer> => {
+  const active = new Map<OAuthSubscriptionProfile, ActiveCallback>();
+  const releaseProfile = async (profile: OAuthSubscriptionProfile, token?: symbol): Promise<void> => {
+    if (profile === "generic_oauth") return;
+    const callback = active.get(profile);
+    if (callback === undefined || (token !== undefined && callback.token !== token)) return;
+    active.delete(profile);
+    clearTimeout(callback.expiry);
+    await callback.pair.close();
+  };
+  const settle = async (profile: OAuthSubscriptionProfile, token: symbol, outcome: Awaited<ReturnType<OAuthOperations["completeByState"]>>): Promise<void> => {
+    if ("subscriptionProfile" in outcome) await releaseProfile(outcome.subscriptionProfile, token);
+  };
+  const prepareProfile = async (profile: OAuthSubscriptionProfile): Promise<void> => {
+    const port = fixedPort(profile);
+    if (port === undefined) return;
+    // A restored listener may still be active when a fresh authorization is
+    // begun. Replace it so its old fixed ten-minute timer cannot close the
+    // fresh callback server during the retry.
+    await releaseProfile(profile);
+    const token = Symbol(profile);
+    const pair = await startLoopbackPair(operations, port, profile, (outcome) => settle(profile, token, outcome));
+    const expiry = setTimeout(() => { void releaseProfile(profile, token); }, authorizationLifetimeMs);
+    expiry.unref();
+    active.set(profile, { token, pair, expiry });
+  };
+  const generic = await startLoopbackPair(operations, 0, "generic_oauth", async () => undefined);
+  const close = async (): Promise<void> => { const callbacks = [...active.values()]; active.clear(); for (const callback of callbacks) clearTimeout(callback.expiry); await Promise.allSettled([generic.close(), ...callbacks.map((callback) => callback.pair.close())]); };
+  try {
+    for (const profile of new Set(initialProfiles)) await prepareProfile(profile);
+  } catch (error) {
+    await close();
+    throw error;
+  }
+  return { origin: generic.origin, prepareProfile, releaseProfile, close };
 };

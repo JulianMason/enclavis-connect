@@ -18,7 +18,11 @@ import { delimiter, join } from "node:path";
  * environment of three plain values and nothing else.
  */
 export const probeEnvironment = (): NodeJS.ProcessEnv => ({
-  PATH: process.env.PATH ?? "/usr/bin:/bin",
+  // launchd does not inherit the owner's shell PATH. Keep the executable
+  // search and the probe's interpreter lookup aligned: Homebrew's Node-backed
+  // shims commonly use `#!/usr/bin/env node` and cannot report a version
+  // unless their bin directory is also visible to `env`.
+  PATH: [process.env.PATH, "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].filter((value): value is string => value !== undefined && value.length > 0).join(delimiter),
   HOME: homedir(),
   TMPDIR: tmpdir(),
 });
@@ -39,7 +43,10 @@ export const atLeast = (version: readonly number[], floor: readonly number[]): b
 
 /** The first runnable file of this name on a search path. */
 export const onPath = (name: string, searchPath: string): string | undefined => {
-  for (const folder of searchPath.split(delimiter)) {
+  // launchd does not read the owner's shell profile. Look on its inherited
+  // PATH first, then in the ordinary user and macOS package-manager bins.
+  const folders = [...searchPath.split(delimiter), join(homedir(), ".local", "bin"), join(homedir(), ".cargo", "bin"), join(homedir(), ".bun", "bin"), join(homedir(), ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+  for (const folder of new Set(folders)) {
     if (folder.length === 0) continue;
     const candidate = join(folder, name);
     try {

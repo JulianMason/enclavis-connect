@@ -8,7 +8,7 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { migrateOwnerDatabase } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
-import { nextAttachmentGeneration } from "../../packages/connect/src/internal/persistence/attachment-store.js";
+import { insertStagedAttachment, nextAttachmentGeneration, releaseAttachment } from "../../packages/connect/src/internal/persistence/attachment-store.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
@@ -121,6 +121,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     }),
     holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
     holdsOwnBody: (source) => source !== undefined && source.includes("model_url = "),
+    holdsConnect: (source) => source !== undefined && source.includes(managedMarker),
     removeManagedFragment: (_installation, source, options) => {
       // A file with no mark of Connect's in it comes back unchanged rather than
       // as nothing. An adapter that works on whole file bytes cannot tell a
@@ -735,25 +736,59 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
   });
 
-  it("does not attach when the agent rewrote its own file while proving itself", async () => {
+  it("removes Connect's fragment when the agent adds foreign metadata during proof", async () => {
     const stage = await world();
     const connect = stage.access(stage.agent("meddle"));
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
 
     const result = await connect.apply(plan.planId, approval(plan));
 
-    // The file is neither what Connect wrote nor what it found, so Connect will
-    // not write over it. The change is reported as unfinished and the record
-    // stays open, because the fragment is still in a file Connect does not own.
-    expect(result).toMatchObject({ status: "rejected", reason: "apply_failed" });
-    expect(readFileSync(stage.configPath, "utf8")).toContain("the agent edited this");
+    // Recovery removes only the verified Connect block and preserves the
+    // metadata the agent added. The failed generation is therefore closed,
+    // rather than leaving a stale managed fragment that blocks the next plan.
+    expect(result).toMatchObject({ status: "rejected", reason: "generation_conflict" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
     const snapshot = await connect.snapshot({});
     expect(snapshot.agents[0]?.attached).toBe(false);
-    // The owner can still take it out, and taking Connect's block out leaves
-    // the line the agent wrote where the agent wrote it.
-    const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
-    await connect.apply(detach.planId, approval(detach));
-    expect(readFileSync(stage.configPath, "utf8")).toBe(`${stage.ownSettings}other = "the agent edited this"\n`);
+
+    // A fresh attachment can now compile over the preserved owner/agent bytes.
+    const retryAccess = stage.access(stage.agent("call"));
+    const retry = ready(await retryAccess.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(retryAccess.apply(retry.planId, approval(retry))).resolves.toMatchObject({ status: "applied" });
+    expect(readFileSync(stage.configPath, "utf8")).toContain('other = "the agent edited this"');
+  });
+
+  it("cleans a valid marked fragment left by detached history before a new plan", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const first = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+
+    // Reproduce the old failure shape: the file contains Connect's complete
+    // marked output, while its durable attempt has already been released.
+    writeFileSync(stage.configPath, `${stage.ownSettings}${managedMarker}\nmodel_url = "http://127.0.0.1:1"\nmodel = "small"\ntool_url = "http://127.0.0.1:1/mcp"\ntool = "echo"\ntool_invocation = '{}'\ntoken_env = "ENCLAVIS_CONNECT_TOKEN"\n`, { mode: 0o600 });
+    insertStagedAttachment(stage.owner.database, {
+      attachmentId: "stale-detached",
+      toolkitId: "default",
+      agentId: "test-agent",
+      generation: 1,
+      lifecycleState: "staging",
+      binaryPath: "/usr/local/bin/test-agent",
+      binaryVersion: "1.4.0",
+      configPath: stage.configPath,
+      sourceDigest: first.expectedSourceDigest,
+      managedDigest: "a".repeat(64),
+      restoreDigest: first.expectedSourceDigest,
+      restoreBytes: stage.ownSettings,
+      modelCanary: "fail",
+      toolCanary: "fail",
+      planId: "stale-plan",
+      planDigest: "b".repeat(64),
+    }, new Date(0).toISOString());
+    releaseAttachment(stage.owner.database, "stale-detached", { model: "fail", tool: "fail" }, new Date(0).toISOString());
+
+    const retry = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    await expect(connect.apply(retry.planId, approval(retry))).resolves.toMatchObject({ status: "applied" });
   });
 
   it("accepts only an adapter-validated agent setting written during its canary", async () => {

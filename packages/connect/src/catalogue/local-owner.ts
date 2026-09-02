@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
 import type {
   CodeExecutionRequestV1,
@@ -14,9 +15,9 @@ import type {
   SearchPageV1,
 } from "../contracts/types.js";
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
-import { catalogueToolSummary, listCatalogueTools, listToolConnections } from "../internal/persistence/tool-connection-store.js";
+import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, replayInvocation, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, pauseCodeInvocationForApproval, pendingCodeChildInvocation, rejectInvocationForPolicyChange, replayInvocation, requestInvocationApproval, resolveInvocationApproval, resolvePendingCodeChild, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -28,6 +29,9 @@ import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { runCodeMode } from "../internal/catalogue/code-mode.js";
 import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
+import { findAttachedById } from "../internal/persistence/attachment-store.js";
+import { currentToolkit } from "../toolkits/local-owner.js";
+import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -118,6 +122,8 @@ const parseCursor = (value: string, key: Buffer): SearchCursorV1 | undefined => 
 };
 
 const ordered = (items: readonly ResourceSummaryV1[]): readonly ResourceSummaryV1[] => [...items].sort((left, right) => addressText(left.address).localeCompare(addressText(right.address)));
+const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 =>
+  item.description.length <= 320 ? item : { ...item, description: `${item.description.slice(0, 317)}...` };
 
 const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   try {
@@ -128,16 +134,61 @@ const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
   }
 };
 
+interface FrozenPolicyContextV1 {
+  readonly schema: "InvocationPolicyContextV1";
+  readonly version: "no_toolkit" | "toolkit";
+  readonly action: "allow" | "require_approval" | "block";
+  readonly sourceMinimum: ToolPolicy;
+  readonly policyDigest: string;
+  readonly toolkitId?: string;
+  readonly toolkitGeneration?: number;
+  readonly matchedRuleId?: string;
+}
+
+interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; }
+const policyContext = (value: Omit<FrozenPolicyContextV1, "policyDigest">): string => {
+  const canonical = JSON.stringify(value);
+  return JSON.stringify({ ...value, policyDigest: digest(canonical) } satisfies FrozenPolicyContextV1);
+};
+const noToolkitPolicyContext = policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval" });
+const frozenPolicyAction = (context: string): FrozenPolicyContextV1["action"] | undefined => {
+  try {
+    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
+    return parsed.schema === "InvocationPolicyContextV1" && (parsed.action === "allow" || parsed.action === "require_approval" || parsed.action === "block") ? parsed.action : undefined;
+  } catch { return undefined; }
+};
+const frozenPolicyDigest = (context: string): string | undefined => {
+  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.policyDigest === "string" && /^[0-9a-f]{64}$/.test(parsed.policyDigest) ? parsed.policyDigest : undefined; } catch { return undefined; }
+};
+
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
   // short-lived signer changes; the caller then has to read the new revision.
   const cursorKey = randomBytes(32);
-  const allItems = (kind: SearchQueryV1["resourceKind"]): readonly ResourceSummaryV1[] => [
+const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCatalogueTools(database)): readonly ResourceSummaryV1[] => [
     ...(kind === "tool" ? [] : listCatalogueModels(database).map(catalogueModelSummary)),
-    ...(kind === "model" ? [] : listCatalogueTools(database).map(catalogueToolSummary)),
+    ...(kind === "model" ? [] : availableTools.map(catalogueToolSummary)),
   ];
+  const toolIdentity = (address: Pick<ResourceAddressV1, "connectionId" | "connectionGeneration" | "operationKey">): string =>
+    `${address.connectionId}\u0000${address.connectionGeneration}\u0000${address.operationKey}`;
+  const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> =>
+    new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
+  const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy): AttachmentPolicyV1 => {
+    const withoutToolkit = (): AttachmentPolicyV1 => ({ action: source, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: source, sourceMinimum: source }) });
+    if (attachmentId === undefined) return withoutToolkit();
+    const attachment = findAttachedById(database, attachmentId);
+    const toolkit = attachment === undefined ? undefined : currentToolkit(database, attachment.toolkitId);
+    if (attachment === undefined) return withoutToolkit();
+    if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId }) };
+    const resolved = resolveToolkitPolicy(toolkit, address, source);
+    return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }) }) };
+  };
+  const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy =>
+    policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
+  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): boolean =>
+    address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies)).action !== "block";
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
   const codeInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
@@ -160,13 +211,15 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       // may legitimately have no models (or no match for this search), and it
       // must retain the current revision so a compact projection can combine
       // independently paged model and tool previews without becoming stale.
-      if (allItems(undefined).length === 0) return empty;
+      const availableTools = listCatalogueTools(database);
+      const policies = policiesFor(availableTools);
+      if (allItems(undefined, availableTools).length === 0) return empty;
       const offset = supplied?.offset ?? 0;
-      const items = ordered(allItems(resourceKind).filter((item) => text.length === 0 || matches(item, text)));
+      const items = ordered(allItems(resourceKind, availableTools).filter((item) => (text.length === 0 || matches(item, text)) && visibleToAttachment(query.attachmentId, item.address, policies)));
       if (items.length === 0) return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
-      const page = items.slice(offset, offset + searchPageSize);
+      const page = items.slice(offset, offset + searchPageSize).map(compactSearchSummary);
       if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const nextOffset = offset + page.length;
       const nextCursor = nextOffset >= items.length ? null : (() => {
@@ -178,20 +231,23 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
         : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
     },
 
-    describe: async (address: ResourceAddressV1, revision: number): Promise<ResourceDescriptionV1> => {
+    describe: async (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => {
       // A description is only usable with the catalogue it came from. Answering
       // an older revision would describe a tool the owner may have disconnected.
       if (revision !== currentAuthorityRevision(database)) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" };
       // An address from another authority is not this catalogue's to answer,
       // whatever identifiers it carries.
       if (address.authorityId !== "local") return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
-      const found = allItems(address.resourceKind).find((item) =>
+      const availableTools = address.resourceKind === "tool" ? listCatalogueTools(database) : [];
+      const policies = policiesFor(availableTools);
+      const found = allItems(address.resourceKind, availableTools).find((item) =>
         item.address.connectionId === address.connectionId
         && item.address.connectionGeneration === address.connectionGeneration
         && item.address.operationKey === address.operationKey);
       if (found === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
+      if (!visibleToAttachment(attachmentId, address, policies)) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
       const schema = address.resourceKind === "tool"
-        ? listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.inputSchema
+        ? availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.inputSchema
         : undefined;
       return {
         schema: "ResourceDescriptionV1",
@@ -234,8 +290,10 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (address.resourceKind !== "tool") return failed(invocationId, "invalid_request", "a model is used through the model endpoint, not through a tool call");
       const resourceAddress = canonicalJson(address);
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
+      const availableTools = listCatalogueTools(database);
+      const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policiesFor(availableTools)));
       const lineage = codeInvocationLineage.get(request);
-      const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
+      const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
       codeInvocationLineage.delete(request);
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
@@ -250,12 +308,13 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (connection === undefined || connection.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
-      const offered = listCatalogueTools(database).find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
+      const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
-      if (toolPolicy(offered.deliveryRecipe) === "require_approval") {
+      if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
+      if (policy.action === "require_approval") {
         const approval = requestInvocationApproval(database, invocationId, {
           continuationId: digest(canonicalJson({ schema: "InvocationApprovalV1", invocationId, resourceAddress, inputDigest }) ?? invocationId),
-          continuationDigest: digest(canonicalJson({ schema: "InvocationApprovalDigestV1", invocationId, resourceAddress, inputDigest, operationKey: offered.operationKey }) ?? invocationId),
+          continuationDigest: digest(canonicalJson({ schema: "InvocationApprovalDigestV1", invocationId, resourceAddress, inputDigest, operationKey: offered.operationKey, policyDigest: frozenPolicyDigest(policy.context) ?? digest(policy.context) }) ?? invocationId),
           prompt: `Allow ${offered.label} from ${connection.label}?`,
         }, new Date().toISOString());
         if (approval.status === "pending") return approval.continuation;
@@ -281,7 +340,8 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (still === undefined || still.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
-      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, input, budgetMs, oauthDeliveryAudience(connection.accountLabel));
+      const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
+      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
@@ -315,7 +375,7 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       const catalogueRevision = currentAuthorityRevision(database);
       const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
       if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit");
-      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: codeModeAddress, inputDigest: codeDigest, requestInline: code }, new Date().toISOString());
+      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: codeModeAddress, inputDigest: codeDigest, requestInline: code, policyContext: noToolkitPolicyContext }, new Date().toISOString());
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
@@ -339,7 +399,7 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
         if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
         const childInvocationId = digest([invocationId, String(childOrdinal), operation, inputDigest].join(" "));
         const childRequest = { attachmentId: request.attachmentId, clientRequestId: `code-${invocationId}-${childOrdinal}`, catalogueRevision };
-        const startedChild = beginInvocation(database, { invocationId: childInvocationId, request: childRequest, resourceAddress: callbackAddress, inputDigest, requestInline: canonicalInput, parentInvocationId: invocationId, childOrdinal }, new Date().toISOString());
+        const startedChild = beginInvocation(database, { invocationId: childInvocationId, request: childRequest, resourceAddress: callbackAddress, inputDigest, requestInline: canonicalInput, policyContext: noToolkitPolicyContext, parentInvocationId: invocationId, childOrdinal }, new Date().toISOString());
         if (startedChild.status === "conflict") throw new Error(`${operation} callback identity conflicts with prior work`);
         if (startedChild.status === "replay") return replayCallback(startedChild.outcome);
         if (!claimInvocation(database, childInvocationId, new Date().toISOString())) return replayCallback(replayInvocation(database, childInvocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: childInvocationId, reconciliationId: childInvocationId, reason: "process_crash" });
@@ -407,18 +467,38 @@ export const createLocalCatalogue = ({ database, credentials, tools, protocolReg
       if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");
       }
-      const resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision: request.completion.decision }, new Date().toISOString());
       const frozen = frozenInvocation(database, request.invocationId);
-      const parentIsCode = frozen !== undefined && (() => { try { return asRecord(JSON.parse(frozen.resource_address) as unknown)?.schema === "CodeModeAddressV1"; } catch { return false; } })();
+      let address: unknown;
+      try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
+      const record = asRecord(address);
+      const parentIsCode = record?.schema === "CodeModeAddressV1";
+      const currentPolicies = policiesFor(listCatalogueTools(database));
+      if (request.completion.decision === "approve" && frozen !== undefined && record?.schema === "ResourceAddressV1") {
+        const previous = frozenPolicyAction(frozen.policy_context);
+        const current = policyForAttachment(frozen.attachment_id, record as unknown as ResourceAddressV1, sourcePolicyFor(record as unknown as ResourceAddressV1, currentPolicies)).action;
+        if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+      }
+      if (request.completion.decision === "approve" && parentIsCode) {
+        const child = pendingCodeChildInvocation(database, request.invocationId);
+        let childAddress: unknown;
+        try { childAddress = child === undefined ? undefined : JSON.parse(child.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume a program with an unreadable child address"); }
+        const childRecord = asRecord(childAddress);
+        const previous = child === undefined ? undefined : frozenPolicyAction(child.policy_context);
+        if (child !== undefined && child.continuation_id !== null && childRecord?.schema === "ResourceAddressV1" && previous !== undefined) {
+          const current = policyForAttachment(child.attachment_id, childRecord as unknown as ResourceAddressV1, sourcePolicyFor(childRecord as unknown as ResourceAddressV1, currentPolicies)).action;
+          if (isMoreRestrictive(current, previous)) {
+            rejectInvocationForPolicyChange(database, { invocationId: child.invocation_id, continuationId: child.continuation_id }, new Date().toISOString());
+            return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
+          }
+        }
+      }
+      const resolved = resolveInvocationApproval(database, { invocationId: request.invocationId, continuationId: request.continuationId, decision: request.completion.decision }, new Date().toISOString());
       if (resolved.status === "settled") {
         if (parentIsCode) resolvePendingCodeChild(database, request.invocationId, "deny", new Date().toISOString());
         return resolved.outcome;
       }
       if (resolved.status !== "approved") return failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       if (frozen?.request_inline === null || frozen === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation whose input was not frozen");
-      let address: unknown;
-      try { address = JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
-      const record = asRecord(address);
       if (record?.schema === "CodeModeAddressV1") {
         if (resolvePendingCodeChild(database, request.invocationId, "approve", new Date().toISOString()).status !== "approved") return failed(request.invocationId, "dispatch_failed", "Connect could not resume this program's approved tool call");
         return owner.execute({ schema: "CodeExecutionRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, code: frozen.request_inline });

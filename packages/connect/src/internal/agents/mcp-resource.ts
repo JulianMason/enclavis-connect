@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ResourceAddressV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -18,6 +19,21 @@ export const mcpProtocolVersion = "2025-06-18";
 const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
 const maximumToolNameLength = 128;
+
+/** The closed capability that names one catalogue resource. */
+const resourceAddressSchema = {
+  type: "object",
+  required: ["schema", "authorityId", "connectionId", "connectionGeneration", "resourceKind", "operationKey"],
+  properties: {
+    schema: { const: "ResourceAddressV1" },
+    authorityId: { enum: ["local", "enclavis"] },
+    connectionId: { type: "string", minLength: 1 },
+    connectionGeneration: { type: "integer", minimum: 1 },
+    resourceKind: { enum: ["model", "tool"] },
+    operationKey: { type: "string", minLength: 1 },
+  },
+  additionalProperties: false,
+} as const;
 
 export interface McpAnswer {
   readonly status: number;
@@ -135,9 +151,9 @@ const toolTrouble = (id: unknown, message: string): McpAnswer =>
 /** The deliberately small vocabulary every attached agent learns once. */
 const catalogueTools = [
   { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
-  { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
-  { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: { type: "object" }, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
-  { name: "execute", description: "Run one bounded JavaScript program. It can call only catalogue.search, catalogue.describe and authority-qualified catalogue.invoke; its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
+  { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+  { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
+  { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }); use those exact names. Its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_update", description: "Create the next immutable version of an artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" }, content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
@@ -164,11 +180,21 @@ const asRevision = (value: unknown): number | undefined => Number.isSafeInteger(
 const content = (id: unknown, structuredContent: object, isError = false): McpAnswer =>
   result(id, { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent, isError });
 
-const parsedOutput = (value: string): Record<string, unknown> | undefined => asRecord((() => { try { return JSON.parse(value) as unknown; } catch { return undefined; } })());
+/** An inline invocation result is canonical JSON, not necessarily an object. */
+const parsedOutput = (value: string): unknown | undefined => {
+  try { return JSON.parse(value) as unknown; } catch { return undefined; }
+};
+// Agent tool-call labels are often operation names, not globally unique ids.
+// The MCP request id scopes that label to one call while retaining a stable
+// replay key when the exact request is delivered again.
+const requestId = (id: unknown, clientRequestId: string | undefined, work: unknown): string =>
+  `mcp-${createHash("sha256").update(JSON.stringify([id, clientRequestId ?? null, work])).digest("hex")}`;
 
 /** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
 const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined => {
-  if (typeof arguments_.content === "string" && arguments_.contentBase64 === undefined) return Buffer.from(arguments_.content, "utf8");
+  // OpenCode serializes an omitted optional string as "". Treat that as
+  // omitted when text is present, while retaining empty binary artifacts.
+  if (typeof arguments_.content === "string" && (arguments_.contentBase64 === undefined || arguments_.contentBase64 === "")) return Buffer.from(arguments_.content, "utf8");
   if (arguments_.content !== undefined || typeof arguments_.contentBase64 !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(arguments_.contentBase64)) return undefined;
   const bytes = Buffer.from(arguments_.contentBase64, "base64");
   return bytes.toString("base64") === arguments_.contentBase64 ? bytes : undefined;
@@ -229,13 +255,15 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const resourceKind = arguments_.resourceKind;
       const cursor = arguments_.cursor;
       if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
-      return content(id, await catalogue.search({ ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" ? { cursor } : {}) }));
+      // OpenCode serializes an omitted optional cursor as an empty string;
+      // cursors themselves are authenticated, non-empty continuation tokens.
+      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
     }
     if (asked === "execute") {
       const clientRequestId = arguments_.clientRequestId;
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
-      const outcome = await catalogue.execute({ schema: "CodeExecutionRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, code }, budgetMs);
+      const outcome = await catalogue.execute({ schema: "CodeExecutionRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs);
       if (outcome.status !== "completed") return content(id, outcome, true);
       onCompletedInvocation?.();
       if (outcome.output.kind !== "inline_json") {
@@ -254,12 +282,12 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const address = asAddress(arguments_.address);
     const catalogueRevision = asRevision(arguments_.catalogueRevision);
     if (address === undefined || catalogueRevision === undefined) return error(id, -32602, "Name an authority-qualified address and its catalogue revision.");
-    if (asked === "describe") return content(id, await catalogue.describe(address, catalogueRevision));
+    if (asked === "describe") return content(id, await catalogue.describe(address, catalogueRevision, attachmentId));
     if (asked !== "invoke") return error(id, -32602, `No Connect tool is named ${asked}.`);
     const input = arguments_.input === undefined ? {} : asRecord(arguments_.input);
     const clientRequestId = arguments_.clientRequestId;
     if (input === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
-    const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: typeof clientRequestId === "string" ? clientRequestId : `mcp-${String(id ?? "request")}`, attachmentId, address, catalogueRevision, input }, budgetMs);
+    const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs);
     if (outcome.status !== "completed") return content(id, outcome, true);
     onCompletedInvocation?.();
     if (outcome.output.kind !== "inline_json") {

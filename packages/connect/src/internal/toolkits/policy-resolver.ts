@@ -1,0 +1,42 @@
+import type { ResourceAddressV1, ToolkitGenerationV1, ToolkitPolicyActionV1, ToolkitRuleV1 } from "../../contracts/types.js";
+
+export interface ResolvedToolkitPolicyV1 {
+  readonly schema: "ResolvedToolkitPolicyV1";
+  readonly toolkitId: string;
+  readonly toolkitGeneration: number;
+  readonly action: ToolkitPolicyActionV1;
+  readonly toolkitAction: ToolkitPolicyActionV1;
+  readonly sourceMinimum: ToolkitPolicyActionV1;
+  readonly matchedRuleId?: string;
+  readonly specificity: number;
+}
+const restriction = (action: ToolkitPolicyActionV1): number => action === "block" ? 3 : action === "require_approval" ? 2 : 1;
+const restrictive = (left: ToolkitPolicyActionV1, right: ToolkitPolicyActionV1): ToolkitPolicyActionV1 => restriction(left) >= restriction(right) ? left : right;
+export const isMoreRestrictive = (next: ToolkitPolicyActionV1, previous: ToolkitPolicyActionV1): boolean => restriction(next) > restriction(previous);
+const matches = (rule: ToolkitRuleV1, address: ResourceAddressV1): boolean => {
+  const selector = rule.selector;
+  if (selector.schema !== "ToolkitSelectorV1" || address.resourceKind !== "tool") return false;
+  if (selector.authorityId !== undefined && selector.authorityId !== address.authorityId) return false;
+  if (selector.connectionId !== undefined && selector.connectionId !== address.connectionId) return false;
+  if (selector.resourceKind !== undefined && selector.resourceKind !== address.resourceKind) return false;
+  if (selector.operationKey === undefined) return true;
+  return selector.operationKey.kind === "exact" ? selector.operationKey.value === address.operationKey : address.operationKey.startsWith(selector.operationKey.value);
+};
+const specificity = (rule: ToolkitRuleV1): number => {
+  const selector = rule.selector;
+  if (selector.connectionId !== undefined && selector.operationKey?.kind === "exact") return 4;
+  if (selector.connectionId !== undefined && selector.operationKey?.kind === "prefix") return 3;
+  if (selector.connectionId !== undefined || selector.operationKey !== undefined || selector.resourceKind !== undefined) return 2;
+  return selector.authorityId === undefined ? 0 : 1;
+};
+const later = (left: ToolkitRuleV1, right: ToolkitRuleV1): ToolkitRuleV1 => left.position !== right.position ? left.position > right.position ? left : right : left.ruleId.localeCompare(right.ruleId) >= 0 ? left : right;
+export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: ResourceAddressV1, sourceMinimum: ToolkitPolicyActionV1): ResolvedToolkitPolicyV1 => {
+  const candidates = toolkit.lifecycleState === "active" ? toolkit.rules.filter((rule) => matches(rule, address)) : [];
+  const selected = candidates.reduce<ToolkitRuleV1 | undefined>((best, candidate) => {
+    if (best === undefined) return candidate;
+    const candidateSpecificity = specificity(candidate); const bestSpecificity = specificity(best);
+    return candidateSpecificity === bestSpecificity ? later(best, candidate) : candidateSpecificity > bestSpecificity ? candidate : best;
+  }, undefined);
+  const toolkitAction = toolkit.lifecycleState === "active" ? selected?.action ?? toolkit.defaultAction : "block";
+  return { schema: "ResolvedToolkitPolicyV1", toolkitId: toolkit.toolkitId, toolkitGeneration: toolkit.generation, action: restrictive(toolkitAction, sourceMinimum), toolkitAction, sourceMinimum, ...(selected === undefined ? {} : { matchedRuleId: selected.ruleId }), specificity: selected === undefined ? 0 : specificity(selected) };
+};

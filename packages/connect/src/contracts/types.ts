@@ -3,6 +3,9 @@ export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
 export type DeliveryTaskV1 = "C1" | "C2" | "C3" | "C4" | "C5" | "post-beta-unsupported";
 export type LiveProofGateV1 = "C0-LIVE" | "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE";
+/** JSON-shaped data crossing a Connect contract boundary. */
+export interface ContractJsonObjectV1 { readonly [key: string]: ContractJsonV1 | undefined }
+export type ContractJsonV1 = string | number | boolean | null | readonly ContractJsonV1[] | ContractJsonObjectV1;
 
 export interface ResourceAddressV1 {
   readonly schema: "ResourceAddressV1";
@@ -29,11 +32,11 @@ export type ModelWireProfile = "openai_compatible" | "anthropic_api";
 
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
-  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
+  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
   | { readonly kind: "none" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
-export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom";
+export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom" | "executable";
 
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
 export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
@@ -41,6 +44,7 @@ export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
+  | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
@@ -49,7 +53,8 @@ export type ConnectionCommandV1 =
 /** The command as a plan records it. Structurally unable to hold credential material. */
 export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialRefV1 }
-  | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
+  | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
+  | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" }>;
 
 export type AgentCommandV1 =
@@ -65,7 +70,7 @@ export type AgentCommandV1 =
  * native projection of that revision into an attached agent.
  */
 export type PackageDesiredStateV1 = "enabled" | "disabled";
-export type PackageContributionKindV1 = "skill" | "connection_recipe" | "engine_extension";
+export type PackageContributionKindV1 = "skill" | "connection_recipe" | "engine_extension" | "executable_integration";
 export interface PackageFileV1 {
   readonly path: string;
   /** Source-relative path when the source root differs from the projected path. */
@@ -99,7 +104,30 @@ export interface PackageEngineExtensionContributionV1 {
   readonly agentVersion: string;
   readonly files: readonly PackageFileV1[];
 }
-export type PackageContributionV1 = PackageSkillContributionV1 | PackageConnectionRecipeContributionV1 | PackageEngineExtensionContributionV1;
+/** Verified executable integration metadata; source bytes are admitted separately and never executed at normalization time. */
+export interface PackageExecutableIntegrationContributionV1 {
+  readonly kind: "executable_integration";
+  readonly contributionId: string;
+  readonly integrationId: string;
+  readonly manifestDigest: string;
+  readonly admittedTreeDigest: string;
+  readonly bundleDigest: string;
+  readonly dependencyLockDigest: string;
+  readonly sbomDigest: string;
+  readonly contractDigest: string;
+  readonly compatibilityDigest: string;
+  readonly admittedFiles: readonly { readonly path: string; readonly sha256: string; readonly size: number; readonly executable: boolean }[];
+  readonly entryPoint: string;
+  readonly runtime: { readonly kind: "node" | "binary"; readonly version: string };
+  readonly allowedHosts: readonly string[];
+  readonly filesystem: { readonly readPaths: readonly string[]; readonly writePaths: readonly string[] };
+  readonly storage: { readonly readPaths: readonly string[]; readonly writePaths: readonly string[] };
+  readonly credentialFields: readonly string[];
+  readonly rawSecretFields: readonly string[];
+  readonly oauthCallback?: { readonly path: string; readonly scopes: readonly string[] };
+  readonly operations: readonly string[];
+}
+export type PackageContributionV1 = PackageSkillContributionV1 | PackageConnectionRecipeContributionV1 | PackageEngineExtensionContributionV1 | PackageExecutableIntegrationContributionV1;
 export interface LocalPackageSourceV1 {
   readonly kind: "local_directory";
   readonly rootPath: string;
@@ -205,13 +233,15 @@ export interface OwnerConfirmationV1 {
 
 export interface ConnectionQueryV1 { readonly authorityId?: AuthorityIdV1 }
 export interface AgentQueryV1 { readonly includeUnsupported?: boolean }
-export interface SearchQueryV1 { readonly text?: string; readonly resourceKind?: ResourceKindV1; readonly cursor?: string }
+export interface SearchQueryV1 { readonly text?: string; readonly resourceKind?: ResourceKindV1; readonly cursor?: string; /** Present only for an attached-agent scoped catalogue view. */ readonly attachmentId?: string }
 
 export interface ConnectionModelSummaryV1 {
   readonly connectionId: string;
   readonly authorityId: AuthorityIdV1;
   readonly provider: string;
   readonly label: string;
+  /** The exact advertised model this source will route to, when chosen. */
+  readonly modelKey?: string;
   readonly enabled: boolean;
   readonly generation: number;
 }
@@ -224,6 +254,59 @@ export interface ToolSourceSummaryV1 {
   readonly enabled: boolean;
   readonly generation: number;
 }
+
+/** A stable Toolkit selector; transient catalogue and connection generations never enter it. */
+export interface ToolkitSelectorV1 {
+  readonly schema: "ToolkitSelectorV1";
+  readonly authorityId?: AuthorityIdV1;
+  readonly connectionId?: string;
+  readonly resourceKind?: "tool";
+  readonly operationKey?: { readonly kind: "exact" | "prefix"; readonly value: string };
+}
+
+export type ToolkitPolicyActionV1 = "allow" | "require_approval" | "block";
+/** Stable pre-C3 alias and durable binding for ordinary attachments. */
+export const defaultToolkitId = "default";
+
+export interface ToolkitRuleV1 {
+  readonly ruleId: string;
+  readonly position: number;
+  readonly selector: ToolkitSelectorV1;
+  readonly action: ToolkitPolicyActionV1;
+}
+
+/** One immutable Toolkit generation. A tombstone has no selectable rules. */
+export interface ToolkitGenerationV1 {
+  readonly schema: "ToolkitGenerationV1";
+  readonly toolkitId: string;
+  readonly slug: string;
+  readonly label: string;
+  readonly generation: number;
+  readonly defaultAction: ToolkitPolicyActionV1;
+  readonly rules: readonly ToolkitRuleV1[];
+  readonly lifecycleState: "active" | "tombstoned";
+}
+
+export interface ToolkitSummaryV1 {
+  readonly toolkitId: string;
+  readonly slug: string;
+  readonly label: string;
+  readonly generation: number;
+  readonly lifecycleState: ToolkitGenerationV1["lifecycleState"];
+}
+
+export interface ToolkitSnapshotV1 { readonly schema: "ToolkitSnapshotV1"; readonly toolkits: readonly ToolkitSummaryV1[]; }
+export interface ToolkitQueryV1 { readonly toolkitId?: string; readonly includeTombstoned?: boolean; }
+export type ToolkitCommandV1 =
+  | { readonly kind: "create"; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly rules: readonly ToolkitRuleV1[] }
+  | { readonly kind: "update"; readonly toolkitId: string; readonly generation: number; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly rules: readonly ToolkitRuleV1[] }
+  | { readonly kind: "delete"; readonly toolkitId: string; readonly generation: number };
+export interface ReadyToolkitPlanV1 { readonly schema: "ToolkitPlanV1"; readonly planId: string; readonly status: "ready"; readonly command: ToolkitCommandV1; readonly planDigest: string; readonly expiresAt: string; }
+export interface RejectedToolkitPlanV1 { readonly schema: "ToolkitPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "conflict" | "attached"; }
+export type ToolkitPlanV1 = ReadyToolkitPlanV1 | RejectedToolkitPlanV1;
+export interface AppliedToolkitResultV1 { readonly schema: "ToolkitResultV1"; readonly status: "applied"; readonly planId: string; readonly toolkitId: string; readonly generation: number; readonly lifecycleState: ToolkitGenerationV1["lifecycleState"]; }
+export interface RejectedToolkitResultV1 { readonly schema: "ToolkitResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "attached" | "apply_failed"; }
+export type ToolkitResultV1 = AppliedToolkitResultV1 | RejectedToolkitResultV1;
 
 export interface EmptyConnectionSnapshotV1 {
   readonly schema: "ConnectionSnapshotV1";
@@ -335,6 +418,8 @@ export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueS
 export interface AgentSummaryV1 {
   readonly agentId: string;
   readonly displayName: string;
+  /** Connect is still checking whether this agent is installed on this machine. */
+  readonly detecting?: boolean;
   readonly installed: boolean;
   readonly attached: boolean;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
@@ -447,7 +532,7 @@ export interface InvocationInlineOutputV1 { readonly kind: "inline_json"; readon
 export interface InvocationArtifactOutputV1 { readonly kind: "artifact"; readonly artifactId: string; readonly sha256: string; readonly mediaType: string; readonly size: number }
 export type InvocationOutputV1 = InvocationInlineOutputV1 | InvocationArtifactOutputV1;
 export interface InvocationCompletedV1 { readonly schema: "InvocationResultV1"; readonly status: "completed"; readonly invocationId: string; readonly output: InvocationOutputV1 }
-export type InvocationFailureReasonV1 = "invalid_request" | "stale_address" | "dispatch_failed" | "permission_denied" | "unsupported_in_c0";
+export type InvocationFailureReasonV1 = "invalid_request" | "stale_address" | "dispatch_failed" | "permission_denied" | "policy_changed" | "unsupported_in_c0";
 export interface InvocationFailedV1 { readonly schema: "InvocationResultV1"; readonly status: "failed"; readonly invocationId: string; readonly reason: InvocationFailureReasonV1; readonly message: string }
 export interface InvocationEffectUnknownV1 { readonly schema: "InvocationResultV1"; readonly status: "effect_unknown"; readonly invocationId: string; readonly reconciliationId: string; readonly reason: "provider_timeout" | "connection_lost" | "process_crash" }
 export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | InvocationEffectUnknownV1;
@@ -471,7 +556,7 @@ export interface WorkbenchReadySnapshotV1 {
   readonly compatibleAgentIds: readonly string[];
 }
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchReadySnapshotV1;
-export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1 }
+export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
 export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" }; readonly pendingApprovals: readonly PendingInvocationApprovalV1[] }
 

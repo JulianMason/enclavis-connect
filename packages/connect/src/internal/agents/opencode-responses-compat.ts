@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { StringDecoder } from "node:string_decoder";
 import { normalizeSseEvents } from "./model-contract.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, type WireInput, type WireObject, type WireValue } from "./wire-value.js";
 
@@ -203,6 +204,412 @@ export const responsesToChat = (asked: WireObject): WireObject => {
   // upstream, and dropping it can silently serialize a valid multi-tool turn.
   if (isWireBoolean(asked.parallel_tool_calls)) converted.parallel_tool_calls = asked.parallel_tool_calls;
   return converted;
+};
+
+/** Convert OpenCode's standard Chat Completions request to Codex Responses. */
+export const chatRequestToResponses = (asked: WireObject): WireObject => {
+  const instructions: string[] = [];
+  const input: WireValue[] = [];
+  const textParts = (value: WireValue | undefined, output: boolean): WireValue[] => {
+    if (isWireText(value)) return [{ type: output ? "output_text" : "input_text", text: value }];
+    if (!isWireArray(value)) return [];
+    return value.flatMap((part) => {
+      if (!isWireObject(part) || !isWireText(part.text)) return [];
+      return [{ type: output ? "output_text" : "input_text", text: part.text }];
+    });
+  };
+  const addMessage = (role: "user" | "assistant", value: WireValue | undefined): void => {
+    const content = textParts(value, role === "assistant");
+    if (content.length > 0) input.push({ type: "message", role, content });
+  };
+  if (isWireArray(asked.messages)) for (const candidate of asked.messages) {
+    if (!isWireObject(candidate) || !isWireText(candidate.role)) continue;
+    const row = candidate;
+    if (row.role === "system" || row.role === "developer") {
+      const text = textParts(row.content, false).flatMap((part) => isWireObject(part) && isWireText(part.text) ? [part.text] : []);
+      instructions.push(...text);
+      continue;
+    }
+    if (row.role === "user") {
+      addMessage("user", row.content);
+      continue;
+    }
+    if (row.role === "assistant") {
+      addMessage("assistant", row.content);
+      if (isWireArray(row.tool_calls)) for (const call of row.tool_calls) {
+        if (!isWireObject(call) || !isWireText(call.id) || !isWireObject(call.function) || !isWireText(call.function.name)) continue;
+        input.push({ type: "function_call", call_id: call.id, name: call.function.name, arguments: isWireText(call.function.arguments) ? call.function.arguments : "" });
+      }
+      continue;
+    }
+    if (row.role === "tool" && isWireText(row.tool_call_id)) {
+      input.push({ type: "function_call_output", call_id: row.tool_call_id, output: isWireText(row.content) ? row.content : JSON.stringify(row.content ?? "") });
+    }
+  }
+  const converted: WireObject = { model: asked.model, instructions: instructions.join("\n\n"), input, stream: true };
+  if (isWireArray(asked.tools)) converted.tools = asked.tools.flatMap((candidate) => {
+    if (!isWireObject(candidate) || candidate.type !== "function" || !isWireObject(candidate.function) || !isWireText(candidate.function.name)) return [];
+    const fn = candidate.function;
+    const tool: WireObject = { type: "function", name: fn.name, parameters: fn.parameters ?? { type: "object", properties: {} } };
+    if (isWireText(fn.description)) tool.description = fn.description;
+    return [tool];
+  });
+  if (isWireNumber(asked.max_tokens)) converted.max_output_tokens = asked.max_tokens;
+  if (isWireText(asked.reasoning_effort)) converted.reasoning = { effort: asked.reasoning_effort };
+  if (asked.tool_choice === "auto" || asked.tool_choice === "none" || asked.tool_choice === "required") converted.tool_choice = asked.tool_choice;
+  const toolChoice = asked.tool_choice;
+  if (isWireObject(toolChoice) && toolChoice.type === "function" && isWireObject(toolChoice.function) && isWireText(toolChoice.function.name)) converted.tool_choice = { type: "function", name: toolChoice.function.name };
+  if (isWireBoolean(asked.parallel_tool_calls)) converted.parallel_tool_calls = asked.parallel_tool_calls;
+  return converted;
+};
+
+interface ResponseEvent { readonly name?: string; readonly payload?: WireObject; readonly terminal: boolean; }
+
+const responseEventTypes = new Set([
+  "response.created", "response.output_item.added", "response.output_text.delta",
+  "response.output_text.done", "response.function_call_arguments.delta",
+  "response.function_call_arguments.done", "response.output_item.done",
+  "response.completed", "response.incomplete", "response.failed", "error",
+]);
+
+const eventName = (explicit: string | undefined, payload: WireObject): string | undefined => {
+  // The ChatGPT subscription stream may pack several complete `data:` JSON
+  // records under one SSE event line.  Its payload type is therefore the only
+  // reliable identity for each record; the event line remains the fallback
+  // for ordinary SSE producers.
+  if (isWireText(payload.type) && responseEventTypes.has(payload.type)) return payload.type;
+  return explicit;
+};
+
+/** A bounded, incremental SSE dialect rewrite used by the OpenCode relay. */
+export interface ModelStreamRewriter {
+  push(bytes: Buffer): Buffer;
+  finish(): Buffer;
+  done(): boolean;
+  /** True only when the upstream ended with a non-error terminal event. */
+  succeeded(): boolean;
+}
+
+/** Parse Responses SSE while retaining the payload on its terminal event. */
+const responseEvents = (body: string): readonly ResponseEvent[] => {
+  // ChatGPT's subscription gateway may omit the blank delimiter immediately
+  // before the next Responses control record. Make that boundary explicit;
+  // payload identity still comes from each JSON `type`, not from this hint.
+  const normalized = body.replace(/\r\n/g, "\n").replace(/\n(?=event:\s*response\.)/g, "\n\n");
+  const events = normalized.split("\n\n").flatMap((block): ResponseEvent[] => {
+  if (block.length === 0) return [];
+  let name: string | undefined;
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event:")) name = line.slice(6).trim() || undefined;
+    else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  }
+  if (data.includes("[DONE]")) return [{ name, terminal: true }];
+  // CLIProxyAPI's production stream fixture covers a compacted form where
+  // multiple complete JSON `data:` records share one frame.  Prefer those
+  // individual records when every line is valid JSON; preserve the ordinary
+  // multiline-data rule as the fallback.
+  const individual = data.map((payload) => {
+    try { return parseWireObject(JSON.parse(payload) as WireInput); }
+    catch { return undefined; }
+  });
+  const completeRecords = individual.filter((value): value is WireObject => value !== undefined);
+  const payloads = completeRecords.length > 0
+    ? completeRecords
+    : (() => {
+      try { return [parseWireObject(JSON.parse(data.join("\n")) as WireInput)]; }
+      catch { return [undefined]; }
+    })();
+  return payloads.flatMap((parsed): readonly ResponseEvent[] => {
+    if (parsed === undefined) return [];
+    const resolved = eventName(name, parsed);
+    return [{ name: resolved, payload: parsed, terminal: resolved === "response.completed" || resolved === "response.incomplete" || resolved === "response.failed" }];
+  });
+  });
+  // The ChatGPT subscription may emit the terminal event as a compacted
+  // control record after its data payload. It is still an explicit protocol
+  // completion signal, even when that payload was not a standalone JSON line.
+  if (!events.some((event) => event.terminal)) {
+    const terminal = normalized.match(/(?:^|\n)event:\s*(response\.(?:completed|incomplete|failed))\s*(?:\n|$)/)?.[1];
+    if (terminal !== undefined) events.push({ name: terminal, terminal: true });
+  }
+  return events;
+};
+
+/** True when a Responses stream contains an explicit terminal record. */
+export const hasResponsesTerminal = (body: string): boolean => responseEvents(body).some((event) => event.terminal);
+
+const responseItemText = (item: WireObject): string => responseContent(item.content);
+const responseCompletionUsage = (value: WireValue | undefined): WireObject | undefined => {
+  if (!isWireObject(value)) return undefined;
+  const input = value.input_tokens;
+  const output = value.output_tokens;
+  const total = value.total_tokens;
+  if (![input, output, total].every((count) => isWireNumber(count) && Number.isSafeInteger(count) && count >= 0)) return undefined;
+  const inputDetails = isWireObject(value.input_tokens_details) ? value.input_tokens_details : {};
+  const outputDetails = isWireObject(value.output_tokens_details) ? value.output_tokens_details : {};
+  return {
+    prompt_tokens: input,
+    completion_tokens: output,
+    total_tokens: total,
+    prompt_tokens_details: { cached_tokens: isWireNumber(inputDetails.cached_tokens) ? inputDetails.cached_tokens : 0 },
+    completion_tokens_details: { reasoning_tokens: isWireNumber(outputDetails.reasoning_tokens) ? outputDetails.reasoning_tokens : 0 },
+  };
+};
+
+/** Convert Codex Responses SSE into the Chat stream OpenCode consumes. */
+export const responsesToChatCompletions = (body: string, asked: WireObject): string => {
+  const events = responseEvents(body);
+  const responseFromEvent = (event: ResponseEvent | undefined): WireObject | undefined => event === undefined || !isWireObject(event.payload?.response) ? undefined : event.payload.response;
+  const completed = [...events].reverse().map(responseFromEvent).find((value): value is WireObject => value !== undefined);
+  const created = events.find((event) => isWireObject(event.payload?.response));
+  const response = completed ?? responseFromEvent(created);
+  const id = isWireText(response?.id) ? response.id : `chatcmpl_${randomBytes(12).toString("hex")}`;
+  const model = isWireText(response?.model) ? response.model : isWireText(asked.model) ? asked.model : "unknown";
+  const createdAt = isWireNumber(response?.created_at) ? response.created_at : Math.floor(Date.now() / 1000);
+  const text = new Map<number, string>();
+  const calls = new Map<number, { id?: string; name?: string; arguments: string }>();
+  let usage: WireObject | undefined;
+  for (const event of events) {
+    const value = event.payload;
+    if (value === undefined) continue;
+    const index = isWireNumber(value.output_index) && Number.isInteger(value.output_index) && value.output_index >= 0 ? value.output_index : 0;
+    if (event.name === "response.output_text.delta" && isWireText(value.delta)) text.set(index, `${text.get(index) ?? ""}${value.delta}`);
+    if (event.name === "response.function_call_arguments.delta" && isWireText(value.delta)) {
+      const call = calls.get(index) ?? { arguments: "" };
+      if (isWireText(value.call_id)) call.id = value.call_id;
+      if (isWireText(value.name)) call.name = value.name;
+      call.arguments += value.delta;
+      calls.set(index, call);
+    }
+    if (event.name === "response.output_item.done" && isWireObject(value.item)) {
+      const item = value.item;
+      if (item.type === "message" && !text.has(index)) text.set(index, responseItemText(item));
+      if (item.type === "function_call") {
+        const call = calls.get(index) ?? { arguments: "" };
+        if (isWireText(item.call_id)) call.id = item.call_id;
+        if (isWireText(item.name)) call.name = item.name;
+        if (isWireText(item.arguments) && call.arguments.length === 0) call.arguments = item.arguments;
+        calls.set(index, call);
+      }
+    }
+    if (event.name === "response.completed" && isWireObject(value.response)) usage = responseCompletionUsage(value.response.usage);
+  }
+  const event = (value: WireObject): string => `data: ${JSON.stringify(value)}\n\n`;
+  let output = "";
+  const choices: WireValue[] = [];
+  for (const [index, value] of [...text.entries()].sort(([left], [right]) => left - right)) if (value.length > 0) {
+    choices.push({ index, delta: { role: "assistant", content: value }, finish_reason: null });
+  }
+  for (const [index, call] of [...calls.entries()].sort(([left], [right]) => left - right)) {
+    if (!isWireText(call.id) || !isWireText(call.name)) return event({ error: { message: "the model returned an incomplete tool call", type: "upstream_invalid" } });
+    choices.push({ index: 0, delta: { role: "assistant", tool_calls: [{ index, id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } }] }, finish_reason: null });
+  }
+  for (const choice of choices) output += event({ id, object: "chat.completion.chunk", created: createdAt, model, choices: [choice] as readonly WireValue[] });
+  const finishReason = calls.size > 0 ? "tool_calls" : "stop";
+  output += event({ id, object: "chat.completion.chunk", created: createdAt, model, choices: [{ index: 0, delta: {}, finish_reason: finishReason }], ...(usage === undefined ? {} : { usage }) });
+  const failed = events.some((source) => source.name === "error" || source.name === "response.failed");
+  const terminal = events.some((source) => source.terminal);
+  if (failed || !terminal) return event({ error: { message: failed ? "the model returned an error" : "the model stream ended early", type: "upstream_invalid" } });
+  return output + "data: [DONE]\n\n";
+};
+
+/**
+ * Rewrites one Codex Responses stream into the Chat SSE OpenCode consumes.
+ *
+ * Only one SSE record is retained at a time. Text and function arguments are
+ * emitted as their upstream deltas arrive; the terminal Responses event is
+ * converted into the Chat finish chunk and `[DONE]`. An oversized or malformed
+ * record fails closed with one Chat error rather than leaking Responses bytes.
+ */
+export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject): ModelStreamRewriter => {
+  const decoder = new StringDecoder("utf8");
+  const maximumRecordBytes = 1024 * 1024;
+  const id = `chatcmpl_${randomBytes(12).toString("hex")}`;
+  const model = isWireText(asked.model) ? asked.model : "unknown";
+  let pending = "";
+  let responseId = id;
+  let responseModel = model;
+  let created = Math.floor(Date.now() / 1000);
+  let finished = false;
+  let succeeded = false;
+  let finishReason: WireValue = "stop";
+  let usage: WireObject | undefined;
+  const textStarted = new Set<number>();
+  // Responses output indexes identify items in the upstream response. Chat
+  // tool indexes identify tool calls within its one assistant choice. They are
+  // not interchangeable: a reasoning item can occupy output index zero.
+  const calls = new Map<number, { chatIndex: number; id?: string; name?: string; arguments: string; emitted: boolean }>();
+
+  const event = (value: WireObject): string => `data: ${JSON.stringify(value)}\n\n`;
+  const chunk = (choice: WireObject): string => event({ id: responseId, object: "chat.completion.chunk", created, model: responseModel, choices: [choice] });
+  const error = (message: string): Buffer => {
+    finished = true;
+    succeeded = false;
+    return Buffer.from(event({ error: { message, type: "upstream_invalid" } }) + "data: [DONE]\n\n", "utf8");
+  };
+
+  const responseFrom = (payload: WireObject | undefined): WireObject | undefined => isWireObject(payload?.response) ? payload.response : undefined;
+  const updateResponse = (response: WireObject | undefined): void => {
+    if (response === undefined) return;
+    if (isWireText(response.id)) responseId = response.id;
+    if (isWireText(response.model)) responseModel = response.model;
+    if (isWireNumber(response.created_at) && Number.isSafeInteger(response.created_at)) created = response.created_at;
+    const nextUsage = responseCompletionUsage(response.usage);
+    if (nextUsage !== undefined) usage = nextUsage;
+  };
+  const outputIndex = (value: WireValue | undefined): number => isWireNumber(value) && Number.isInteger(value) && value >= 0 ? value : 0;
+  const callFor = (index: number): { chatIndex: number; id?: string; name?: string; arguments: string; emitted: boolean } => {
+    const existing = calls.get(index);
+    if (existing !== undefined) return existing;
+    const next = { chatIndex: calls.size, arguments: "", emitted: false };
+    calls.set(index, next);
+    return next;
+  };
+  const callMetadata = (call: { chatIndex: number; id?: string; name?: string; arguments: string; emitted: boolean }, value: WireObject): void => {
+    if (isWireText(value.call_id)) call.id = value.call_id;
+    if (isWireText(value.name)) call.name = value.name;
+    if (isWireObject(value.item)) {
+      if (isWireText(value.item.call_id)) call.id = value.item.call_id;
+      if (isWireText(value.item.id) && call.id === undefined) call.id = value.item.id;
+      if (isWireText(value.item.name)) call.name = value.item.name;
+    }
+  };
+  const callChunk = (call: { chatIndex: number; id?: string; name?: string; arguments: string }, argumentsDelta: string): string => {
+    const functionValue: WireObject = { arguments: argumentsDelta };
+    if (call.name !== undefined) functionValue.name = call.name;
+    const toolCall: WireObject = { index: call.chatIndex, type: "function", function: functionValue };
+    if (call.id !== undefined) toolCall.id = call.id;
+    return chunk({ index: 0, delta: { role: "assistant", tool_calls: [toolCall] }, finish_reason: null });
+  };
+  const callsAreComplete = (): boolean => [...calls.values()].every((call) => call.id !== undefined && call.name !== undefined);
+  const finish = (reason: WireValue): Buffer => {
+    if (finished) return Buffer.alloc(0);
+    finished = true;
+    finishReason = reason;
+    const final: WireObject = { id: responseId, object: "chat.completion.chunk", created, model: responseModel, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
+    if (usage !== undefined) final.usage = usage;
+    return Buffer.from(event(final) + "data: [DONE]\n\n", "utf8");
+  };
+  const process = (record: string): Buffer => {
+    if (finished) return Buffer.alloc(0);
+    const lines = record.replace(/\r\n/g, "\n").split("\n");
+    let name: string | undefined;
+    const data: string[] = [];
+    for (const line of lines) {
+      if (line.startsWith("event:")) name = line.slice(6).trim() || undefined;
+      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+    }
+    const raw = data.join("\n");
+    if (raw.length === 0) return Buffer.alloc(0);
+    if (raw === "[DONE]") return finish(finishReason);
+    let payload: WireObject | undefined;
+    try { payload = parseWireObject(JSON.parse(raw) as WireInput); } catch { return error("the Responses stream contained invalid JSON"); }
+    if (payload === undefined) return error("the Responses stream contained a non-object event");
+    name = eventName(name, payload);
+    updateResponse(responseFrom(payload));
+    const index = outputIndex(payload.output_index);
+    if (name === "response.output_text.delta" && isWireText(payload.delta)) {
+      const first = !textStarted.has(index);
+      textStarted.add(index);
+      return Buffer.from(chunk({ index, delta: { ...(first ? { role: "assistant" } : {}), content: payload.delta }, finish_reason: null }), "utf8");
+    }
+    if (name === "response.output_item.added") {
+      if (isWireObject(payload.item) && payload.item.type === "function_call") {
+        const call = callFor(index);
+        callMetadata(call, payload);
+        if (isWireText(payload.item.arguments)) call.arguments = payload.item.arguments;
+      }
+      return Buffer.alloc(0);
+    }
+    if (name === "response.function_call_arguments.delta" && isWireText(payload.delta)) {
+      const call = callFor(index);
+      callMetadata(call, payload);
+      call.arguments += payload.delta;
+      call.emitted = true;
+      return Buffer.from(callChunk(call, payload.delta), "utf8");
+    }
+    if (name === "response.function_call_arguments.done" && isWireText(payload.arguments)) {
+      const call = callFor(index);
+      callMetadata(call, payload);
+      if (call.arguments.length === 0) {
+        call.arguments = payload.arguments;
+        call.emitted = true;
+        return Buffer.from(callChunk(call, payload.arguments), "utf8");
+      }
+      return Buffer.alloc(0);
+    }
+    if (name === "response.output_item.done" && isWireObject(payload.item)) {
+      const item = payload.item;
+      if (item.type === "message" && !textStarted.has(index)) {
+        const text = responseItemText(item);
+        if (text.length > 0) {
+          textStarted.add(index);
+          return Buffer.from(chunk({ index, delta: { role: "assistant", content: text }, finish_reason: null }), "utf8");
+        }
+      }
+      if (item.type === "function_call") {
+        const call = callFor(index);
+        callMetadata(call, payload);
+        if (isWireText(item.arguments) && call.arguments.length === 0) call.arguments = item.arguments;
+        if (!call.emitted && call.arguments.length > 0) {
+          call.emitted = true;
+          return Buffer.from(callChunk(call, call.arguments), "utf8");
+        }
+      }
+      return Buffer.alloc(0);
+    }
+    if (name === "response.completed") {
+      if (!callsAreComplete()) return error("the model returned an incomplete tool call");
+      succeeded = true;
+      return finish(calls.size > 0 ? "tool_calls" : "stop");
+    }
+    if (name === "response.incomplete") {
+      const response = responseFrom(payload);
+      const details = isWireObject(response?.incomplete_details) ? response.incomplete_details : undefined;
+      const reason = details?.reason;
+      if (!callsAreComplete()) return error("the model returned an incomplete tool call");
+      const finishReason = reason === "max_output_tokens" ? "length" : reason === "content_filter" ? "content_filter" : calls.size > 0 ? "tool_calls" : "stop";
+      succeeded = true;
+      return finish(finishReason);
+    }
+    if (name === "response.failed" || name === "error") return error("the model returned an error");
+    return Buffer.alloc(0);
+  };
+  const drain = (final: boolean): Buffer => {
+    const output: Buffer[] = [];
+    for (;;) {
+      const separator = /\r?\n\r?\n/.exec(pending);
+      if (separator === null || separator.index === undefined) break;
+      output.push(process(pending.slice(0, separator.index)));
+      pending = pending.slice(separator.index + separator[0].length);
+    }
+    if (final && pending.length > 0 && !finished) {
+      output.push(process(pending));
+      pending = "";
+    }
+    return Buffer.concat(output);
+  };
+
+  return {
+    push: (bytes: Buffer): Buffer => {
+      if (finished) return Buffer.alloc(0);
+      pending += decoder.write(bytes);
+      if (Buffer.byteLength(pending, "utf8") > maximumRecordBytes) return error("the Responses stream contained an oversized event");
+      return drain(false);
+    },
+    finish: (): Buffer => {
+      if (!finished) {
+        pending += decoder.end();
+        const output = drain(true);
+        if (!finished) return Buffer.concat([output, error("the Responses stream ended before its terminal event")]);
+        return output;
+      }
+      return Buffer.alloc(0);
+    },
+    done: (): boolean => finished,
+    succeeded: (): boolean => succeeded,
+  } satisfies ModelStreamRewriter;
 };
 
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */

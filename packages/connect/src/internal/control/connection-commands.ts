@@ -36,11 +36,11 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
-  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile))) {
+  if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile))) {
     const parameters = authorizationParameters(value.authorizationParameters);
     if (parameters === undefined) return undefined;
     const credential: ConnectionCredentialInputV1 = { kind: "oauth", provider: value.provider, authorizationEndpoint: value.authorizationEndpoint, tokenEndpoint: value.tokenEndpoint, clientId: value.clientId, scopes: value.scopes, subscriptionProfile: value.subscriptionProfile === undefined ? "generic_oauth" : value.subscriptionProfile };
-    return { ...credential, ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }) };
+    return { ...credential, ...(value.clientSecret === undefined ? {} : { clientSecret: value.clientSecret }), ...(value.deliveryAudience === undefined ? {} : { deliveryAudience: value.deliveryAudience }), ...(Object.keys(parameters).length === 0 ? {} : { authorizationParameters: parameters }) };
   }
   return undefined;
 };
@@ -78,6 +78,8 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
         ? { kind: "add_tool_source", protocol, source: value.source, credential }
         : { kind: "add_tool_source", protocol, source: value.source, label: value.label, credential };
     }
+    case "select_model":
+      return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
     case "reauthorize":
     case "enable":
     case "disable":

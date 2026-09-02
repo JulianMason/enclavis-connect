@@ -52,8 +52,8 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   const refreshGrant = ["refresh", "_token"].join("");
   const isClaude = request.subscriptionProfile === "claude_subscription";
   const form = request.kind === "authorization_code"
-    ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
-    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
+    ? new URLSearchParams({ grant_type: "authorization_code", client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), redirect_uri: request.redirectUri, code: request.code, code_verifier: request.codeVerifier }).toString()
+    : new URLSearchParams({ grant_type: refreshGrant, client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }), [refreshGrant]: request.refreshToken, ...(request.subscriptionProfile === "codex_subscription" ? { scope: "openid profile email" } : {}) }).toString();
   const response = await sendOutbound({
     url: request.tokenEndpoint,
     method: "POST",

@@ -31,6 +31,10 @@ const parse = (source: string | undefined): Record<string, unknown> | undefined 
 };
 const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ")}${source?.endsWith("\n") === false ? "" : "\n"}`;
 const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
+const canaryError = (value: string, grantToken: string): string => value.trim().slice(-4_096)
+  .replaceAll(grantToken, "[redacted]")
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:"(?:api[_-]?key|token|authorization)"|(?:api[_-]?key|token|authorization))\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
 
 const ownedProviderShape = (value: unknown): string | undefined => {
   // Pi normalizes optional provider defaults after it has used a model. Those
@@ -114,12 +118,29 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         // needs no tool; the tool check may use exactly Connect's own invoke
         // bridge.  This is the same ephemeral launch shape a real owner gets
         // for a bounded one-off command, not an alternate integration path.
-        const arguments_ = ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--no-session", ...(kind === "tool" ? ["--no-builtin-tools", "--tools", "enclavis_connect_invoke"] : ["--no-tools"]), "--print", prompt];
-        const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "ignore", "ignore"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        const arguments_ = ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--no-session", ...(kind === "tool" ? ["--no-builtin-tools", "--tools", "enclavis_connect_invoke", "--mode", "json"] : ["--no-tools"]), "--print", prompt];
+        const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+        let stdout: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+        let stderr: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+        const appendTail = (current: Buffer<ArrayBufferLike>, chunk: Buffer | string): Buffer<ArrayBufferLike> => {
+          const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          const combined = Buffer.concat([current, bytes]);
+          return combined.subarray(Math.max(0, combined.byteLength - 4_096));
+        };
+        child.stdout.on("data", (chunk: Buffer | string) => { stdout = appendTail(stdout, chunk); });
+        child.stderr.on("data", (chunk: Buffer | string) => { stderr = appendTail(stderr, chunk); });
+        const failed = (detail: string): CanaryReportV1 => {
+          const output = canaryError(stderr.toString("utf8"), request.grantToken);
+          return { ran: false, detail: `${detail}${output.length === 0 ? "" : `: ${output}`}` };
+        };
+        const completed = (): CanaryReportV1 => {
+          const output = canaryError(stdout.toString("utf8"), request.grantToken);
+          return { ran: true, detail: `the agent ran and finished${output.length === 0 ? "" : `: ${output}`}` };
+        };
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish(failed("the agent did not finish in the time allowed")); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` }));
+        child.on("error", () => finish(failed("the agent would not start")));
+        child.on("close", (code) => finish(code === 0 ? completed() : failed(`the agent exited with code ${String(code ?? -1)}`)));
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };

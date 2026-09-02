@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -13,7 +13,10 @@ const ownName = "Enclavis Connect";
 const ownServer = "enclavis-connect";
 const apiKeyValue = `\${${connectTokenEnvName}}`;
 const bearer = `Bearer \${${connectTokenEnvName}}`;
-const canaryError = (value: string): string => value.trim().slice(-1_000).replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]").replace(/((?:api[_-]?key|token)\s*[=:]\s*)[^\s"']+/gi, "$1[redacted]");
+const canaryError = (value: string, grantToken: string): string => value.trim().slice(-1_000)
+  .replaceAll(grantToken, "[redacted]")
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:api[_-]?key|token)\s*[=:]\s*)[^\s"']+/gi, "$1[redacted]");
 // The settings.json/customModels and user mcp.json contracts are bound to the
 // current Droid CLI line. A future major is refused until its files have been
 // exercised; this is deliberately not a claim that an unrun binary is safe.
@@ -47,6 +50,7 @@ const sourceBytes = (value: DroidSource): string => `${JSON.stringify({ settings
 const pretty = (value: JsonRecord, source: string | undefined): string => `${JSON.stringify(value, null, 2)}${source?.endsWith("\n") === false ? "" : "\n"}`;
 const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return isString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
 const asModels = (value: JsonValue | undefined): JsonValue[] | undefined => value === undefined ? [] : Array.isArray(value) ? value : undefined;
+const isUnknownRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const modelContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): value is DroidModel => {
   if (!isRecord(value) || value.displayName !== ownName || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || !isString(value.model) || !isString(value.baseUrl)) return false;
   return surface === undefined || (value.model === surface.modelKey && value.baseUrl === `${surface.modelOrigin}/v1`);
@@ -60,6 +64,79 @@ const mcpContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): 
   return surface === undefined || value.url === surface.toolUrl;
 };
 const ownedMcp = (value: JsonValue | undefined): boolean => isRecord(value) && mcpContract(value) && isString(value.url) && addressOnThisMachine(value.url);
+
+/**
+ * Droid treats MCP calls as host-governed, including in high autonomy.  Its
+ * documented stream-jsonrpc mode is therefore the smallest correct canary
+ * surface: Connect can approve the one known read call and reject everything
+ * else without weakening Droid's normal safety behaviour.
+ */
+const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Promise<CanaryReportV1> => await new Promise((resolve) => {
+  const cwd = mkdtempSync(join(tmpdir(), "enclavis-droid-canary-"));
+  const expected = toolCanaryArguments(request);
+  let stdout = ""; let stderr = ""; let pending = ""; let completed = false; let approved = false; let protocol = "1.0.0";
+  const finish = (value: CanaryReportV1): void => {
+    if (completed) return;
+    completed = true;
+    clearTimeout(timer);
+    child.kill("SIGTERM");
+    rmSync(cwd, { recursive: true, force: true });
+    resolve(value);
+  };
+  const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
+  const write = (value: Record<string, unknown>): void => { child.stdin.write(`${JSON.stringify(value)}\n`); };
+  const response = (id: string, result: Record<string, unknown>): void => write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "response", id, result });
+  const onlyExpectedMcp = (value: unknown): boolean => {
+    if (expected === undefined || !isUnknownRecord(value)) return false;
+    const uses = value.toolUses;
+    return Array.isArray(uses) && uses.length === 1 && uses.every((use) => {
+      if (!isUnknownRecord(use) || !isUnknownRecord(use.toolUse) || !isUnknownRecord(use.details)) return false;
+      const toolUse = use.toolUse; const details = use.details;
+      return details.type === "mcp_tool" && details.serverName === ownServer && toolUse.name === `mcp__${ownServer}__invoke` && JSON.stringify(toolUse.input) === JSON.stringify(expected);
+    });
+  };
+  const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--input-format", "stream-jsonrpc", "--output-format", "stream-jsonrpc"], {
+    cwd,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
+  });
+  const timer = setTimeout(() => {
+    const output = detail();
+    finish({ ran: false, detail: `the agent did not finish in the time allowed${output.length === 0 ? "" : `: ${output}`}` });
+  }, request.budgetMs);
+  timer.unref();
+  child.stdout.on("data", (chunk: Buffer) => {
+    stdout += chunk.toString("utf8"); pending += chunk.toString("utf8");
+    for (;;) {
+      const newline = pending.indexOf("\n"); if (newline < 0) return;
+      const line = pending.slice(0, newline); pending = pending.slice(newline + 1);
+      try {
+        const message: unknown = JSON.parse(line);
+        if (!isUnknownRecord(message)) continue;
+        if (typeof message.factoryProtocolVersion === "string") protocol = message.factoryProtocolVersion;
+        if (message.id === "initialize" && isUnknownRecord(message.error)) { finish({ ran: false, detail: `Droid rejected the governed canary: ${String(message.error.message ?? "unknown error")}` }); return; }
+        if (message.id === "initialize") {
+          write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "message", method: "droid.add_user_message", params: { text: prompt } });
+          continue;
+        }
+        if (message.id === "message" && isUnknownRecord(message.error)) { finish({ ran: false, detail: `Droid rejected the canary prompt: ${String(message.error.message ?? "unknown error")}` }); return; }
+        if (message.method === "droid.request_permission" && typeof message.id === "string" && isUnknownRecord(message.params)) {
+          const permitted = onlyExpectedMcp(message.params) && Array.isArray(message.params.options) && message.params.options.some((option) => isUnknownRecord(option) && option.value === "proceed_once");
+          response(message.id, { selectedOption: permitted ? "proceed_once" : "cancel" });
+          approved ||= permitted;
+          continue;
+        }
+        if (message.method === "droid.session_notification" && isUnknownRecord(message.params) && isUnknownRecord(message.params.notification) && message.params.notification.type === "agent_turn_completed") {
+          finish(approved ? { ran: true, detail: "the agent completed Connect's governed tool canary" } : { ran: false, detail: "the agent finished without invoking Connect's governed tool canary" });
+        }
+      } catch { finish({ ran: false, detail: "Droid returned an invalid governed-canary message" }); return; }
+    }
+  });
+  child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
+  child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+  child.on("close", (code) => { if (!completed) { const output = detail(); finish({ ran: false, detail: `the agent exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
+  write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "high", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
+});
 
 /**
  * Droid's documented user-level surfaces are intentionally separate files:
@@ -119,21 +196,28 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const model = models?.find((entry) => ownedModel(entry) !== undefined); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; const server = servers[ownServer]; return model !== undefined && isRecord(model) && originAt(model.baseUrl, modelOrigin) && (server === undefined || (ownedMcp(server) && isRecord(server) && originAt(server.url, modelOrigin))); };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => { if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined; const held = current(source); const models = held === undefined ? undefined : asModels(held.settings.customModels); const index = models?.findIndex((entry) => ownedModel(entry) !== undefined) ?? -1; return index < 0 ? undefined : ["exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-${index}`, ...supplied]; };
-  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
-    const cwd = mkdtempSync(join(tmpdir(), "enclavis-droid-canary-")); const canaryMcp = join(cwd, ".factory", "mcp.json");
-    mkdirSync(dirname(canaryMcp), { recursive: true });
-    if (kind === "tool" && request.surface.toolUrl !== undefined) writeFileSync(canaryMcp, `${JSON.stringify({ mcpServers: { [ownServer]: { type: "http", url: request.surface.toolUrl, headers: { Authorization: bearer }, disabled: false } } }, null, 2)}\n`, { mode: 0o600 });
+  const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
+    // A one-shot Droid command cannot answer its MCP permission request. Use
+    // the CLI's documented host protocol for the tool half only; model proof
+    // stays the ordinary launched-agent journey.
+    if (kind === "tool" && request.surface.toolInvocation !== undefined) {
+      const prompt = `Use the attached Droid MCP tool named mcp__${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`;
+      return runDroidToolCanary(request, prompt);
+    }
+    return new Promise((resolve) => {
+    const cwd = mkdtempSync(join(tmpdir(), "enclavis-droid-canary-"));
     let done = false; const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); rmSync(cwd, { recursive: true, force: true }); resolve(value); } };
-    // Droid exposes remote MCP tools using the documented `mcp__<server>__<tool>`
-    // identity. Keep the explicit name in the canary prompt so the model can
-    // select the attached server instead of treating the tool as prose.
-    const prompt = kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Droid MCP tool named mcp__${ownServer}__invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.` : "Reply with the single word ok.";
-    let stderr = ""; const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "ignore", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+    const prompt = "Reply with the single word ok.";
+    let stdout = ""; let stderr = "";
+    const child = spawn(request.installation.binaryPath, ["--settings", request.installation.configPath, "exec", "--auto", "high", "--model", `custom:${ownName.replaceAll(" ", "-")}-0`, "--output-format", "json", prompt], { cwd, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), FACTORY_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+    child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 4_096) stdout += chunk.toString("utf8").slice(0, 4_096 - stdout.length); });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
+    const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
+    const timer = setTimeout(() => { child.kill("SIGKILL"); const output = detail(); finish({ ran: false, detail: `the agent did not finish in the time allowed${output.length === 0 ? "" : `: ${output}`}` }); }, request.budgetMs); timer.unref();
     child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-    child.on("close", (code) => { const detail = canaryError(stderr); finish(code === 0 ? { ran: true, detail: "the agent ran and finished" } : { ran: false, detail: `the agent exited with code ${String(code ?? -1)}${detail.length === 0 ? "" : `: ${detail}`}` }); });
-  });
+    child.on("close", (code) => { const output = detail(); finish(code === 0 ? { ran: true, detail: "the agent ran and finished" } : { ran: false, detail: `the agent exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); });
+    });
+  };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     const wanted = parseSource(bytes); const before = parseSource(expected); const currentSettings = readOwnedFile(settingsPath); const currentMcp = readOwnedFile(mcpPath);
     const expectedSettings = before.settings; const expectedMcp = before.mcp;

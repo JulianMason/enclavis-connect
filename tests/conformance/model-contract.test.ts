@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
-import { chatToResponse, chatToResponses, needsChatCompatibility } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
+import { chatRequestToResponses, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, needsChatCompatibility, responsesToChatCompletions } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {
@@ -17,6 +17,77 @@ describe("the internal model compatibility contract", () => {
     expect(needsChatCompatibility("openai", "/v1/messages", {})).toBe(true);
     expect(needsChatCompatibility("openai", "/v1/responses", {})).toBe(false);
     expect(needsChatCompatibility("anthropic", "/v1/messages", {})).toBe(false);
+  });
+
+  it("translates OpenCode's Chat request into the Codex Responses dialect", () => {
+    expect(chatRequestToResponses({
+      model: "gpt-5.6-luna",
+      messages: [{ role: "system", content: "Be concise" }, { role: "user", content: "hello" }, { role: "assistant", tool_calls: [{ id: "call-1", type: "function", function: { name: "probe", arguments: "{}" } }] }, { role: "tool", tool_call_id: "call-1", content: "ok" }],
+      tools: [{ type: "function", function: { name: "probe", description: "Probe", parameters: { type: "object", properties: {} } } }],
+      stream: true,
+      stream_options: { include_usage: true },
+    })).toEqual({
+      model: "gpt-5.6-luna",
+      instructions: "Be concise",
+      input: [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] },
+        { type: "function_call", call_id: "call-1", name: "probe", arguments: "{}" },
+        { type: "function_call_output", call_id: "call-1", output: "ok" },
+      ],
+      stream: true,
+      tools: [{ type: "function", name: "probe", description: "Probe", parameters: { type: "object", properties: {} } }],
+    });
+  });
+
+  it("translates a completed Codex Responses stream into OpenCode Chat SSE", () => {
+    const responses = [
+      'event: response.created\ndata: {"type":"response.created","response":{"id":"resp-1","model":"gpt-5.6-luna","created_at":1}}',
+      'event: response.output_item.done\ndata: {"type":"response.output_item.done","output_index":0,"item":{"type":"message","content":[{"type":"output_text","text":"hello"}]}}',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-1","model":"gpt-5.6-luna","created_at":1,"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}',
+      "",
+    ].join("\n\n");
+    const chat = responsesToChatCompletions(responses, { model: "gpt-5.6-luna" });
+    expect(chat).toContain('"content":"hello"');
+    expect(chat).toContain('"finish_reason":"stop"');
+    expect(chat).toContain('"prompt_tokens":3');
+    expect(chat).toContain("data: [DONE]");
+  });
+
+  it("rewrites data-only Responses frames with CRLF framing and preserves content filtering", () => {
+    const rewrite = createResponsesToChatCompletionsStreamRewriter({ model: "gpt-5.6-luna" });
+    const source = [
+      'data: {"type":"response.created","response":{"id":"resp-data-only","model":"gpt-5.6-luna","created_at":1}}',
+      'data: {"type":"response.output_text.delta","delta":"hello"}',
+      'data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"content_filter"}}}',
+      "",
+    ].join("\r\n\r\n");
+    const body = rewrite.push(Buffer.from(source, "utf8")) + rewrite.finish().toString("utf8");
+    expect(body).toContain('"content":"hello"');
+    expect(body).toContain('"finish_reason":"content_filter"');
+    expect(body).toContain("data: [DONE]");
+    expect(rewrite.done()).toBe(true);
+  });
+
+  it("maps a token-limited incomplete Responses frame to Chat length", () => {
+    const rewrite = createResponsesToChatCompletionsStreamRewriter({ model: "gpt-5.6-luna" });
+    const source = 'data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n\n';
+    const body = rewrite.push(Buffer.from(source, "utf8")) + rewrite.finish().toString("utf8");
+    expect(body).toContain('"finish_reason":"length"');
+  });
+
+  it("uses Chat tool indexes and root-level usage for a Responses stream", () => {
+    const rewrite = createResponsesToChatCompletionsStreamRewriter({ model: "gpt-5.6-luna" });
+    const source = [
+      'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":1,"item":{"type":"function_call","id":"call-1","name":"probe"}}',
+      'event: response.function_call_arguments.delta\ndata: {"type":"response.function_call_arguments.delta","output_index":1,"delta":"{}"}',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":3,"output_tokens":2,"total_tokens":5}}}',
+      "",
+    ].join("\n\n");
+    const body = rewrite.push(Buffer.from(source, "utf8")).toString("utf8") + rewrite.finish().toString("utf8");
+    const records = body.split("\n\n").filter((record) => record.startsWith("data: {")).map((record) => JSON.parse(record.slice(6)) as { choices: Array<{ delta: { tool_calls?: Array<{ index: number }> } }>; usage?: { prompt_tokens: number } });
+    expect(records[0]?.choices[0]?.delta.tool_calls?.[0]?.index).toBe(0);
+    expect(records.at(-1)?.usage?.prompt_tokens).toBe(3);
+    expect(records.at(-1)?.choices[0]).not.toHaveProperty("usage");
   });
 
   it("normalizes SSE framing, heartbeats and terminals before a dialect adapter reads chunks", () => {

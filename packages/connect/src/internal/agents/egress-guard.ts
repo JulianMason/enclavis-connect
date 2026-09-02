@@ -68,8 +68,8 @@ const saysComplete = (line: string): boolean => {
   const value = line.trim();
   if (value === "data: [DONE]" || value === "data:[DONE]") return true;
   if (!value.startsWith("data:") && !value.startsWith("event:")) return false;
-  if (value === "event: response.completed" || value === "event: message_stop") return true;
-  return /"type"\s*:\s*"(response\.completed|message_stop)"/.test(value);
+  if (value === "event: response.completed" || value === "event: response.incomplete" || value === "event: response.failed" || value === "event: message_stop") return true;
+  return /"type"\s*:\s*"(response\.completed|response\.incomplete|response\.failed|message_stop)"/.test(value);
 };
 
 export interface StreamGuard {

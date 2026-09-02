@@ -18,18 +18,17 @@ const rows = (selector, signature, build) => {
 /**
  * One line for each model and tool source the owner connected.
  *
- * The one change on offer is ending it, because that is the only one Connect
- * makes to a connection so far. Ending takes it back from every agent, so the
- * button is not the encouraged direction and is not styled as one.
+ * The owner can choose a discovered model for a multi-model source, or end the
+ * source. Both actions are reviewed by the local owner before they take effect.
  */
-const connectionRows = (models, toolSources, unavailable) => {
+const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
   const entries = [
-    ...models.map((model) => ({ connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}` })),
+    ...models.map((model) => ({ connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}`, modelKey: model.modelKey, choices: catalogueModels.filter((candidate) => candidate.address?.connectionId === model.connectionId) })),
     ...toolSources.map((source) => ({ connectionId: source.connectionId, label: source.label, kind: `Tool source · ${source.protocol}` })),
   ];
   // The signature is written as data, not as one joined string: a label the
   // owner typed cannot then run two rows together into the words of a third.
-  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind, entry.modelKey, entry.choices?.map((choice) => [choice.address.operationKey, choice.label])]));
   rows("#connection-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (entries.length === 0) return [line("Nothing is connected yet.")];
@@ -41,6 +40,23 @@ const connectionRows = (models, toolSources, unavailable) => {
       const state = document.createElement("span");
       state.className = "row-state";
       state.textContent = entry.kind;
+      if (entry.choices?.length > 0) {
+        const picker = document.createElement("select");
+        picker.dataset.modelConnectionId = entry.connectionId;
+        picker.append(Object.assign(document.createElement("option"), { value: "", textContent: "Choose a model" }));
+        for (const choice of entry.choices) {
+          const option = Object.assign(document.createElement("option"), { value: choice.address.operationKey, textContent: choice.label });
+          option.selected = choice.address.operationKey === entry.modelKey;
+          picker.append(option);
+        }
+        const choose = document.createElement("button");
+        choose.type = "button";
+        choose.dataset.modelSelect = "true";
+        choose.dataset.connectionId = entry.connectionId;
+        choose.dataset.connectionName = entry.label;
+        choose.textContent = "Use model";
+        item.append(picker, choose);
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.connectionId = entry.connectionId;
@@ -60,7 +76,7 @@ const connectionRows = (models, toolSources, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.installed, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -71,7 +87,7 @@ const agentRows = (agents, unavailable) => {
       name.textContent = agent.displayName;
       const state = document.createElement("span");
       state.className = "row-state";
-      state.textContent = agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
+      state.textContent = agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
       item.append(name, state);
       // An agent the owner connected keeps its button even if its own program is
       // later moved or removed. Disconnecting only puts that agent's settings
@@ -165,7 +181,7 @@ export const render = (value) => {
     "#catalogue": "Unavailable while connectd is stopped",
     "#agents": "Unavailable while connectd is stopped",
   };
-  connectionRows(value?.product.connections.models ?? [], value?.product.connections.toolSources ?? [], value === undefined);
+  connectionRows(value?.product.connections.models ?? [], value?.product.connections.toolSources ?? [], value?.product.catalogue.models ?? [], value === undefined);
   agentRows(agents, value === undefined);
   for (const [selector, text] of Object.entries({ "#daemon-status": projection.status, ...details })) {
     const node = document.querySelector(selector);

@@ -220,6 +220,12 @@ export const startControlServer = async ({
         let held;
         try { held = grants.issueHeld(asked.agentId); }
         catch { res.writeHead(503, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "too_many_launchers" })); return; }
+        // This response deliberately remains open for the life of the child
+        // agent. The control server otherwise applies its normal short socket
+        // timeout and can revoke the pass in the middle of a multi-step turn.
+        // The client closing this socket, agent detachment, or daemon shutdown
+        // remains the sole end condition for a launcher-held grant.
+        req.socket.setTimeout(0);
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.

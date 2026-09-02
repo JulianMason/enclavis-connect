@@ -21,13 +21,32 @@ const record = (value: unknown): value is Record<string, unknown> => typeof valu
 const parse = (source: string | undefined): Record<string, unknown> | undefined => { try { const value = source === undefined ? {} : JSON.parse(source) as unknown; return record(value) ? value : undefined; } catch { return undefined; } };
 const pretty = (value: Record<string, unknown>, source: string | undefined): string => `${JSON.stringify(value, null, /\n([ \t]+)"/.exec(source ?? "")?.[1] ?? "  ")}${source?.endsWith("\n") === false ? "" : "\n"}`;
 const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-
-const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
-  if (!record(value) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || value.options.baseURL !== `${surface.modelOrigin}/v1` || value.options.apiKey !== apiKeyValue || !record(value.models)) return false;
-  const model = value.models[surface.modelKey];
-  return Object.keys(value.models).length === 1 && record(model) && model.name === surface.modelKey;
+const exactKeys = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));
+const canaryDiagnostic = (value: string, grantToken: string): string => value.trim().slice(-4_096)
+  .replaceAll(grantToken, "[redacted]")
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:\b(?:api[_-]?key|token|authorization)\b)\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
+const failureDetail = (message: string, stderr: string, grantToken: string): string => {
+  const diagnostic = canaryDiagnostic(stderr, grantToken);
+  return diagnostic.length === 0 ? message : `${message}; stderr: ${diagnostic}`;
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && (value.oauth === false || value.oauth === undefined) && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
+
+const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKey: string } | undefined => {
+  if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !exactKeys(value.options, ["baseURL", "apiKey"]) || typeof value.options.baseURL !== "string" || value.options.apiKey !== apiKeyValue || !record(value.models)) return undefined;
+  const names = Object.keys(value.models);
+  if (names.length !== 1) return undefined;
+  const modelKey = names[0];
+  const model = value.models[modelKey];
+  return record(model) && exactKeys(model, ["name"]) && model.name === modelKey ? { baseURL: value.options.baseURL, modelKey } : undefined;
+};
+const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
+  const model = providerModel(value);
+  return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKey === surface.modelKey;
+};
+const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
+  if (!record(value) || !(exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) || value.type !== "remote" || value.url !== surface.toolUrl || value.codemode !== false || (value.oauth !== false && value.oauth !== undefined) || !record(value.headers) || !exactKeys(value.headers, ["Authorization"])) return false;
+  return value.headers.Authorization === `Bearer ${apiKeyValue}`;
+};
 
 /**
  * The signature Connect can still establish without the live surface that
@@ -36,13 +55,10 @@ const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(
  * lose it merely because they asked Connect to remove its own configuration.
  */
 const ownedProviderShape = (value: unknown): string | undefined => {
-  if (!record(value) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || typeof value.options.baseURL !== "string" || !addressOnThisMachine(value.options.baseURL) || !value.options.baseURL.endsWith("/v1") || value.options.apiKey !== apiKeyValue || !record(value.models)) return undefined;
-  const names = Object.keys(value.models);
-  if (names.length !== 1) return undefined;
-  const model = value.models[names[0]];
-  return record(model) && model.name === names[0] ? names[0] : undefined;
+  const model = providerModel(value);
+  return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKey : undefined;
 };
-const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (value.oauth === false || value.oauth === undefined) && record(value.headers) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
+const ownedMcpShape = (value: unknown): boolean => record(value) && (exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (value.oauth === false || value.oauth === undefined) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${apiKeyValue}`;
 
 /**
  * OpenCode's JSON mode reports the completed assistant text as a `text` event.
@@ -71,6 +87,30 @@ export const initializeOpenCodeCanaryProject = async (directory: string, budgetM
   child.on("close", (code) => finish(code === 0));
 });
 
+export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.stringify({
+  $schema: schema,
+  model: `${ownName}/${surface.modelKey}`,
+  provider: {
+    [ownName]: {
+      name: "Enclavis Connect",
+      npm: providerPackage,
+      options: { baseURL: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue },
+      models: { [surface.modelKey]: { name: surface.modelKey } },
+    },
+  },
+  ...(surface.toolUrl === undefined ? {} : {
+    mcp: {
+      [ownName]: {
+        type: "remote",
+        url: surface.toolUrl,
+        codemode: false,
+        oauth: false,
+        headers: { Authorization: `Bearer ${apiKeyValue}` },
+      },
+    },
+  }),
+});
+
 export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): AgentAdapter => {
   const searchPath = options.searchPath ?? process.env.PATH ?? "";
   const home = options.home ?? join(homedir(), ".config", "opencode");
@@ -89,13 +129,24 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const providers = held.provider === undefined ? {} : record(held.provider) ? held.provider : undefined;
     const mcp = held.mcp === undefined ? {} : record(held.mcp) ? held.mcp : undefined;
     const selected = `${ownName}/${surface.modelKey}`;
-    if (!providers || !mcp || (held.model !== undefined && typeof held.model !== "string") || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface)) || (surface.toolUrl !== undefined && mcp[ownName] !== undefined && !mcpShape(mcp[ownName], surface))) return undefined;
+    const provider = providers?.[ownName];
+    const mcpServer = mcp?.[ownName];
+    const providerIsCurrent = providerShape(provider, surface);
+    const providerIsOwned = ownedProviderShape(provider) !== undefined;
+    const mcpIsCurrent = mcpShape(mcpServer, surface);
+    const mcpIsOwned = ownedMcpShape(mcpServer);
+    if (!providers || !mcp || (held.model !== undefined && typeof held.model !== "string") || (provider !== undefined && !providerIsCurrent && !providerIsOwned) || (mcpServer !== undefined && !mcpIsCurrent && !mcpIsOwned)) return undefined;
     // This small, intentionally fixed tool surface is the agent-facing
     // catalogue API.  Exposing it directly lets the chosen model call the
     // named search/describe/invoke tools instead of asking OpenCode's Code
     // Mode to synthesize another tool layer around it.
-    const next = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue }, models: { [surface.modelKey]: { name: surface.modelKey } } } }, ...(surface.toolUrl === undefined ? {} : { mcp: { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false, headers: { Authorization: `Bearer ${apiKeyValue}` } } } }) };
-    return { bytes: pretty(next, source), redactedChanges: ["Sends OpenCode to Connect for models and selects the connected model.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; OpenCode substitutes its short-lived Connect pass from the launch environment."] };
+    const nextMcp = surface.toolUrl === undefined
+      ? (mcpIsOwned ? Object.fromEntries(Object.entries(mcp).filter(([key]) => key !== ownName)) : mcp)
+      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false, headers: { Authorization: `Bearer ${apiKeyValue}` } } };
+    const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue }, models: { [surface.modelKey]: { name: surface.modelKey } } } } };
+    if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
+    else next.mcp = nextMcp;
+    return { bytes: pretty(next, source), redactedChanges: ["Sends OpenCode to Connect for models and selects the connected model.", ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Holds no upstream key; OpenCode substitutes its short-lived Connect pass from the launch environment."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held || !record(held.provider)) return undefined;
@@ -122,15 +173,16 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       return await new Promise((resolve) => {
         let done = false;
         let stdout = "";
+        let stderr = "";
         const finish = (value: CanaryReportV1): void => {
           if (!done) { done = true; clearTimeout(timer); resolve(value); }
         };
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call or answer normally. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
-        const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
+        const child = spawn(request.installation.binaryPath, ["--pure", "run", "--print-logs", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, prompt], {
           cwd: directory,
-          stdio: ["ignore", "pipe", "ignore"],
+          stdio: ["ignore", "pipe", "pipe"],
           env: {
             PATH: process.env.PATH ?? "/usr/bin:/bin",
             HOME: agentHome,
@@ -139,23 +191,27 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
             XDG_DATA_HOME: join(agentHome, ".local", "share"),
             OPENCODE_TEST_HOME: agentHome,
             OPENCODE_DISABLE_PROJECT_CONFIG: "true",
-            OPENCODE_CONFIG: request.installation.configPath,
+            OPENCODE_CONFIG_CONTENT: openCodeCanaryConfig(request.surface),
             [connectTokenEnvName]: request.grantToken,
           },
         });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs);
         timer.unref();
         child.stdout.on("data", (chunk: Buffer) => {
           // The canary prompt has a tiny bounded answer. A broken agent must
           // not turn validation into an unbounded transcript collector.
           if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length);
         });
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+        child.stderr.on("data", (chunk: Buffer) => {
+          // Keep diagnostics useful without retaining an unbounded process log.
+          if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
+        });
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
         child.on("close", (code) => {
-          if (code !== 0) return finish({ ran: false, detail: `the agent exited with code ${String(code ?? -1)}` });
+          if (code !== 0) return finish({ ran: false, detail: failureDetail(`the agent exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });
           return finish(hasOpenCodeCanaryReply(stdout)
             ? { ran: true, detail: "the agent returned a model reply" }
-            : { ran: false, detail: "the agent exited without a model reply" });
+            : { ran: false, detail: failureDetail("the agent exited without a model reply", stderr, request.grantToken) });
         });
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }

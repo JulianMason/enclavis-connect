@@ -27,6 +27,7 @@ import {
   listStagedModelConnections,
   listUnpurgedModelConnections,
   modelSummary,
+  selectModelConnection,
 } from "../internal/persistence/model-connection-store.js";
 import {
   clearToolConnectionCredential,
@@ -59,6 +60,15 @@ import {
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
 import { buildConnectionPlan, type PlannedChange } from "./connection-plan-builder.js";
+import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
+import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
+import { writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
+
+/** Private hand-off from PackageExecutionHost to Connections. */
+export interface ExecutableIntegrationConnectionLifecycleV1 { readonly retire: (binding: ExecutableIntegrationPackageBindingV1) => void }
+export const createExecutableIntegrationConnectionLifecycle = ({ database, now = () => new Date() }: { readonly database: DatabaseSync; readonly now?: () => Date }): ExecutableIntegrationConnectionLifecycleV1 => ({
+  retire: (binding) => markExecutableIntegrationsUnavailable(database, binding, now().toISOString()),
+});
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 /**
  * The credential material a row is entitled to remove.
@@ -142,6 +152,8 @@ export interface LocalConnectionsOptions {
   readonly toolProbe?: ToolSourceProbe;
   /** Internal protocol adapters; Connections remains the only lifecycle owner. */
   readonly protocolRegistry?: ProtocolRegistry;
+  /** Registrations supplied by the supervised Package host. */
+  readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
   /** Throws when the open database is no longer the file at the configured path. */
   readonly verifyDatabaseIdentity?: () => void;
   /** Private cadence for full source revalidation; production uses five minutes. */
@@ -172,6 +184,7 @@ export const createLocalConnections = ({
   probe = createHttpUpstreamProbe(),
   toolProbe = createHttpToolSourceProbe(),
   protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(toolProbe), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter() }),
+  executableIntegrations,
   verifyDatabaseIdentity = () => undefined,
   sourceRefreshMs,
   artifacts,
@@ -379,6 +392,12 @@ export const createLocalConnections = ({
         // and the next call has to run it rather than step over it.
         await endConnectionsWithoutMaterial();
         reconciled = true;
+      } else {
+        // Authorization expiry is an ordinary lifecycle event, not startup
+        // debris. Later owner passes reconcile only overdue authorizations;
+        // the startup pass already covers that same transition before it
+        // fences interrupted token dispatches.
+        await oauth?.reconcileExpiredAuthorizations();
       }
       await clearStagedWrites();
       await purgeDisconnected();
@@ -435,7 +454,9 @@ export const createLocalConnections = ({
       if (operation.status !== "succeeded") return rejectedResult(planId, "apply_failed");
       const draft: ConnectionDraft = "provider" in staged
         ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label, modelKey: staged.modelKey, wireProfile: staged.wireProfile }
-        : { kind: "add_tool_source", protocol: staged.protocol, source: staged.source, label: staged.label };
+        : staged.protocol === "executable" && staged.packageId !== undefined && staged.packageRevision !== undefined && staged.trustGrantDigest !== undefined
+          ? { kind: "add_tool_source", protocol: "executable", source: staged.source, label: staged.label, packageBinding: { packageId: staged.packageId, packageRevision: staged.packageRevision, trustGrantDigest: staged.trustGrantDigest } }
+          : { kind: "add_tool_source", protocol: staged.protocol as Exclude<typeof staged.protocol, "executable">, source: staged.source, label: staged.label };
       const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel, ...(draft.kind === "add_model" && "provider" in staged ? { subscriptionProfile: staged.subscriptionProfile, wireProfile: staged.wireProfile } : {}) });
       const credential = await readConnectionCredential(credentials, staged);
       if (credential.secret === undefined || !await write.verify(credential.secret, credential.accountId)) return rejectedResult(planId, "verification_failed");
@@ -494,6 +515,7 @@ export const createLocalConnections = ({
           authorizationEndpoint: change.oauth.authorizationEndpoint,
           tokenEndpoint: change.oauth.tokenEndpoint,
           clientId: change.oauth.clientId,
+          clientSecret: change.oauth.clientSecret,
           scopes: change.oauth.scopes,
           authorizationParameters: change.oauth.authorizationParameters,
           redirectUri: oauthRedirectFor(subscriptionProfile),
@@ -594,6 +616,39 @@ export const createLocalConnections = ({
     };
   };
 
+  /** Persists one catalogue choice under the same reviewed connection plan. */
+  const selectConnectionModel = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "select_model" }>, at: Date): Promise<ConnectionResultV1> => {
+    verifyDatabaseIdentity();
+    const revision = nextAuthorityRevision(database);
+    selectModelConnection(database, {
+      connectionId: change.connectionId,
+      generation: change.generation,
+      currentRevision: change.revision,
+      revision,
+      modelKey: change.modelKey,
+      planId: plan.planId,
+      planDigest: plan.planDigest,
+    }, at.toISOString());
+    writeDefaultModelRoute(database, {
+      connectionId: change.connectionId,
+      connectionGeneration: change.generation,
+      modelKey: change.modelKey,
+      revision,
+      planId: plan.planId,
+      planDigest: plan.planDigest,
+    }, at.toISOString());
+    pending.delete(plan.planId);
+    const applied = currentState();
+    return {
+      schema: "ConnectionResultV1",
+      status: "applied",
+      planId: plan.planId,
+      planDigest: plan.planDigest,
+      currentGeneration: authorityRevision(applied),
+      currentStateDigest: authorityDigest(applied),
+    };
+  };
+
   return {
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();
@@ -613,15 +668,15 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "disconnect") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
-      const credential = command.kind === "disconnect" ? { kind: "none" as const } : command.credential;
+      const credential = command.kind === "disconnect" || command.kind === "select_model" ? { kind: "none" as const } : command.credential;
       if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
       const secret = credential.kind === "api_key" ? credential.value : undefined;
 
-      const outcome = buildConnectionPlan({ database, protocolRegistry, state: currentState(), command, secret });
+      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command, secret });
       if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
 
       const state = currentState();
@@ -673,7 +728,7 @@ export const createLocalConnections = ({
 
         const at = now();
         let plan = pending.get(planId);
-        const resumed = plan === undefined;
+        let resumed = plan === undefined;
         if (plan === undefined) {
           const restored = await recoverOAuthPlan(database, oauth, planId, confirmation.planDigest);
           if (restored !== undefined) plan = {
@@ -684,6 +739,15 @@ export const createLocalConnections = ({
           };
         }
         if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
+        // The first approved OAuth apply intentionally creates this plan's
+        // staging row before opening the system browser. Its second approval
+        // settles that same row after the callback; it is not a conflicting
+        // authority change. Treat the row as durable OAuth recovery whether
+        // this daemon still has the original plan in memory or reconstructed
+        // it after a restart.
+        const stagedOAuth = plan.change.kind === "add" && plan.change.oauth !== undefined
+          && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging";
+        resumed ||= stagedOAuth;
         if (!resumed && expired(plan, elapsedMs(), at.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
         if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
         // An approval carries the instant it was made. One from before the plan
@@ -699,6 +763,7 @@ export const createLocalConnections = ({
         if (!resumed && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
         if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
+        if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
         return addConnection(plan, plan.change, state, at);
       });
     },

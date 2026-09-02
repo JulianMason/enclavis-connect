@@ -5,6 +5,10 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild";
 
 const root = new URL("..", import.meta.url).pathname;
+// The desktop bundle consumes the same lockfile-derived licence inventory as
+// the daemon package. Generate its canonical resource directory here so a
+// clean package:daemon -> desktop build has no hidden checked-out prerequisite.
+execFileSync(process.execPath, [join(root, "scripts/generate-rust-license-inventory.mjs")], { cwd: root, stdio: "inherit" });
 if (!existsSync(join(root, "packages/connect/THIRD_PARTY_NOTICES"))) throw new Error("packaging requires generated bundled-runtime licence notices");
 const artifacts = join(root, "artifacts");
 const seaNode = process.env.ENCLAVIS_CONNECT_SEA_NODE ?? execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { encoding: "utf8" }).trim();

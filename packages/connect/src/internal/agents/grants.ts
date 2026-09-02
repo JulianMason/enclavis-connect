@@ -54,6 +54,8 @@ export interface GrantRegister {
   issueHeld(agentId: string): HeldGrant;
   /** True while this token is one this daemon issued and has not expired. */
   holds(token: string | undefined): boolean;
+  /** The attached agent a live token was issued for, when it is still live. */
+  ownerOf(token: string | undefined): string | undefined;
   /** How much longer this token may be used, in milliseconds. Zero when it may not. */
   remainingMs(token: string | undefined): number;
   /** Ends this one grant, for work that is over and must not be continued. */
@@ -147,6 +149,11 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
       return { token, release: () => { held.delete(token); owners.delete(token); } };
     },
     holds: (token) => left(token) > 0,
+    ownerOf: (token) => {
+      if (token === undefined) return undefined;
+      left(token);
+      return owners.get(token);
+    },
     revoke: (token) => { grants.delete(token); held.delete(token); owners.delete(token); },
     revokeFor: (agentId) => {
       revocations.set(agentId, (revocations.get(agentId) ?? 0n) + 1n);

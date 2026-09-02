@@ -203,6 +203,55 @@ describe("the endpoint an agent talks to", () => {
     expect(server.seen[0]?.path).toBe("/v1/chat/completions");
   });
 
+  it("normalizes strict Codex Responses request fields only for its subscription", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify({ accessToken: "codex-token", accountId: "acct-123" }), oauth });
+    const grant = connect.grants.issue();
+
+    const response = await fetch(`${connect.origin}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({
+        model: "small",
+        stream: true,
+        input: [{ type: "message", role: "system", content: [{ type: "input_text", text: "system" }] }, { type: "message", role: "user", content: [{ type: "input_text", text: "hello" }] }],
+        max_output_tokens: 17,
+        max_completion_tokens: 18,
+        temperature: 0.2,
+        top_p: 0.8,
+        truncation: "auto",
+        prompt_cache_options: { retention: "24h" },
+        context_management: { compact_threshold: 1000 },
+        service_tier: "default",
+        user: "owner",
+        custom: "preserved",
+      }),
+    });
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(response.status).toBe(200);
+    expect(forwarded).toMatchObject({
+      model: "small",
+      stream: true,
+      input: [{ type: "message", role: "developer" }, { type: "message", role: "user" }],
+      store: false,
+      parallel_tool_calls: true,
+      include: ["reasoning.encrypted_content"],
+      custom: "preserved",
+    });
+    expect(forwarded).not.toHaveProperty("max_output_tokens");
+    expect(forwarded).not.toHaveProperty("max_completion_tokens");
+    expect(forwarded).not.toHaveProperty("temperature");
+    expect(forwarded).not.toHaveProperty("top_p");
+    expect(forwarded).not.toHaveProperty("truncation");
+    expect(forwarded).not.toHaveProperty("prompt_cache_options");
+    expect(forwarded).not.toHaveProperty("context_management");
+    expect(forwarded).not.toHaveProperty("service_tier");
+    expect(forwarded).not.toHaveProperty("user");
+  });
+
   it("maintains a Claude subscription and sends OAuth Bearer identity, not x-api-key", async () => {
     const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
     cleanup.push(() => server.close());
@@ -220,9 +269,18 @@ describe("the endpoint an agent talks to", () => {
     const connect = await daemon(server.origin);
     const grant = connect.grants.issue();
 
-    const listed = await (await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).json() as { data: Array<{ id: string; owned_by: string }> };
+    const listed = await (await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).json() as { data: Array<{ id: string; slug: string; display_name: string; owned_by: string; base_instructions: string; experimental_supported_tools: unknown[]; truncation_policy: { mode: string; limit: number } }> };
 
-    expect(listed.data).toEqual([{ id: "small", object: "model", owned_by: "enclavis-connect" }]);
+    expect(listed.data).toMatchObject([{
+      id: "small",
+      slug: "small",
+      display_name: "small",
+      object: "model",
+      owned_by: "enclavis-connect",
+      base_instructions: "You are Codex operating through Enclavis Connect.",
+      experimental_supported_tools: [],
+      truncation_policy: { mode: "tokens", limit: 10_000 },
+    }]);
   });
 
   it("delivers an immutable artifact only to a live local grant", async () => {
@@ -275,6 +333,11 @@ describe("the endpoint an agent talks to", () => {
       expect(response.status).toBe(200);
       return await response.json() as { result: { structuredContent: Record<string, unknown> } };
     };
+
+    const textWithOpenCodeOmission = await askMcp(0, "artifact_create", { content: "first version", contentBase64: "", mediaType: "text/plain", label: "OpenCode artifact" });
+    const textArtifact = textWithOpenCodeOmission.result.structuredContent.output as { mediaType: string };
+    expect(await (await fetch(String(textWithOpenCodeOmission.result.structuredContent.uri), { headers: { authorization: `Bearer ${token}` } })).text()).toBe("first version");
+    expect(textArtifact.mediaType).toBe("text/plain");
 
     const binary = Buffer.alloc(300 * 1024, 0x5a);
     const created = await askMcp(1, "artifact_create", { contentBase64: binary.toString("base64"), mediaType: "application/octet-stream", label: "Agent binary" });
@@ -387,6 +450,86 @@ describe("the endpoint an agent talks to", () => {
     expect(body).toContain("event: response.completed");
     expect(body).toContain('"name":"probe"');
     expect(body).toContain('"namespace":"mcp__enclavis_connect"');
+  });
+
+  it("uses the opencode-owned grant for the Codex Chat-to-Responses bridge", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end([
+        'data: {"type":"response.created","response":{"id":"resp-owner","model":"small","created_at":1}}',
+        'data: {"type":"response.output_text.delta","delta":"ok"}',
+        'data: {"type":"response.completed","response":{"id":"resp-owner","model":"small","created_at":1}}',
+        "",
+      ].join("\n\n"));
+    });
+    cleanup.push(() => server.close());
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify({ accessToken: "codex-token", accountId: "acct-123" }), oauth });
+    const grant = connect.grants.issue("opencode");
+    connect.witness.watch(grant.token);
+
+    const response = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, messages: [{ role: "user", content: "say ok" }] }),
+    });
+    const body = await response.text();
+    const forwarded = JSON.parse(server.seen[0]?.body ?? "{}");
+
+    expect(response.status).toBe(200);
+    expect(server.seen[0]?.path).toBe("/v1/responses");
+    expect(forwarded).toMatchObject({ model: "small", stream: true, instructions: "", input: [{ type: "message", role: "user" }] });
+    expect(body).toContain('"content":"ok"');
+    expect(body).toContain('"finish_reason":"stop"');
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(true);
+  });
+
+  it("does not count a failed Codex Responses stream through the OpenCode bridge", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"type":"response.failed","response":{"status":"failed"}}\n\n');
+    });
+    cleanup.push(() => server.close());
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify({ accessToken: "codex-token", accountId: "acct-123" }), oauth });
+    const grant = connect.grants.issue("opencode");
+    connect.witness.watch(grant.token);
+
+    const response = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, messages: [{ role: "user", content: "fail" }] }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('"type":"upstream_invalid"');
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
+  });
+
+  it("does not count a malformed Codex Responses stream through the OpenCode bridge", async () => {
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end([
+        'data: {"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","arguments":"{}"}}',
+        'data: {"type":"response.completed","response":{"status":"completed"}}',
+        "",
+      ].join("\n\n"));
+    });
+    cleanup.push(() => server.close());
+    const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
+    const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify({ accessToken: "codex-token", accountId: "acct-123" }), oauth });
+    const grant = connect.grants.issue("opencode");
+    connect.witness.watch(grant.token);
+
+    const response = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", stream: true, messages: [{ role: "user", content: "malformed" }] }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain('"type":"upstream_invalid"');
+    expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
   it("finishes a buffered OpenCode compatibility stream at [DONE] when the upstream keeps its socket open", async () => {
@@ -569,7 +712,7 @@ describe("the endpoint an agent talks to", () => {
     const body = await response.text();
     const completed = body.split("\n\n").find((event) => event.startsWith("event: response.completed"));
 
-    expect(completed).toContain('"usage":{"input_tokens":11,"output_tokens":7,"total_tokens":18}');
+    expect(completed).toContain('"usage":{"input_tokens":11,"input_tokens_details":{"cached_tokens":0},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":18}');
   });
 
   it("lowers Codex additional_tools into Ollama's native Responses tools", async () => {

@@ -79,7 +79,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
       `base_url = ${baseUrl}`,
       `name = ${model}`,
       `env_key = ${envKey}`,
-      `api_backend = "responses"`,
+      `api_backend = "chat_completions"`,
       ...(toolUrl === undefined ? [] : [
         "",
         `[${mcpTable}]`,

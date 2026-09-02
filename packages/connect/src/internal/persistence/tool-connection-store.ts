@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { ResourceSummaryV1, ToolProtocolV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 
 /**
@@ -23,6 +23,10 @@ export interface ToolConnectionRow {
   readonly accountLabel: string | undefined;
   readonly planId: string;
   readonly planDigest: string;
+  /** Exact Package authority for executable sources; legacy sources are unbound. */
+  readonly packageId?: string;
+  readonly packageRevision?: number;
+  readonly trustGrantDigest?: string;
 }
 
 export interface CatalogueToolRow {
@@ -38,60 +42,135 @@ export interface CatalogueToolRow {
   readonly appArtifactId?: string;
 }
 
-interface RawRow {
-  readonly connection_id: string;
-  readonly protocol: string;
-  readonly source: string;
-  readonly label: string;
-  readonly enabled: number;
-  readonly generation: number;
-  readonly revision: number;
-  readonly lifecycle_state: string;
-  readonly credential_kind: string;
-  readonly credential_locator: string | null;
-  readonly account_label: string | null;
-  readonly plan_id: string;
-  readonly plan_digest: string;
-}
+type SqliteRow = Readonly<Record<string, SQLOutputValue>>;
+const isSqliteText = (value: SQLOutputValue | undefined): value is string =>
+  value !== undefined && Object(value) !== value && String(value) === value;
+const isSqliteSafeInteger = (value: SQLOutputValue | undefined): value is number =>
+  value !== undefined && Object(value) !== value && Number(value) === value && Number.isSafeInteger(Number(value));
+const rowText = (row: SqliteRow, key: string): string => {
+  const value = row[key];
+  if (!isSqliteText(value)) throw new Error(`tool connection row has no text ${key}`);
+  return value;
+};
+const rowNumber = (row: SqliteRow, key: string): number => {
+  const value = row[key];
+  if (!isSqliteSafeInteger(value)) throw new Error(`tool connection row has no integer ${key}`);
+  return value;
+};
+const rowOptionalText = (row: SqliteRow, key: string): string | undefined => {
+  const value = row[key];
+  if (value === null) return undefined;
+  if (!isSqliteText(value)) throw new Error(`tool connection row has no optional text ${key}`);
+  return value;
+};
+const protocol = (value: string): ToolProtocolV1 => {
+  if (value === "mcp" || value === "openapi" || value === "graphql" || value === "discovery" || value === "website" || value === "custom" || value === "executable") return value;
+  throw new Error("tool connection row has an invalid protocol");
+};
+const lifecycleState = (value: string): ToolConnectionRow["lifecycleState"] => {
+  if (value === "staging" || value === "connected" || value === "disabled" || value === "verification_required" || value === "disconnected") return value;
+  throw new Error("tool connection row has an invalid lifecycle state");
+};
+const credentialKind = (value: string): ToolConnectionRow["credentialKind"] => {
+  if (value === "api_key" || value === "none") return value;
+  throw new Error("tool connection row has an invalid credential kind");
+};
 
-const toRow = (raw: RawRow): ToolConnectionRow => ({
-  connectionId: raw.connection_id,
-  protocol: raw.protocol as ToolProtocolV1,
-  source: raw.source,
-  label: raw.label,
-  enabled: raw.enabled === 1,
-  generation: Number(raw.generation),
-  revision: Number(raw.revision),
-  lifecycleState: raw.lifecycle_state as ToolConnectionRow["lifecycleState"],
-  credentialKind: raw.credential_kind as ToolConnectionRow["credentialKind"],
-  credentialLocator: raw.credential_locator ?? undefined,
-  accountLabel: raw.account_label ?? undefined,
-  planId: raw.plan_id,
-  planDigest: raw.plan_digest,
+const packageBinding = (row: SqliteRow): Pick<ToolConnectionRow, "packageId" | "packageRevision" | "trustGrantDigest"> => {
+  const packageId = rowOptionalText(row, "package_id");
+  const packageRevision = row["package_revision"] === null ? undefined : rowNumber(row, "package_revision");
+  const trustGrantDigest = rowOptionalText(row, "trust_grant_digest");
+  const present = packageId !== undefined || packageRevision !== undefined || trustGrantDigest !== undefined;
+  if (present && (packageId === undefined || packageRevision === undefined || trustGrantDigest === undefined)) throw new Error("tool connection row has an incomplete Package binding");
+  return packageId === undefined ? {} : { packageId, packageRevision, trustGrantDigest };
+};
+
+const toRow = (raw: SqliteRow): ToolConnectionRow => ({
+  connectionId: rowText(raw, "connection_id"),
+  protocol: protocol(rowText(raw, "protocol")),
+  source: rowText(raw, "source"),
+  label: rowText(raw, "label"),
+  enabled: rowNumber(raw, "enabled") === 1,
+  generation: rowNumber(raw, "generation"),
+  revision: rowNumber(raw, "revision"),
+  lifecycleState: lifecycleState(rowText(raw, "lifecycle_state")),
+  credentialKind: credentialKind(rowText(raw, "credential_kind")),
+  credentialLocator: rowOptionalText(raw, "credential_locator"),
+  accountLabel: rowOptionalText(raw, "account_label"),
+  planId: rowText(raw, "plan_id"),
+  planDigest: rowText(raw, "plan_digest"),
+  ...packageBinding(raw),
 });
 
-const selectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
+const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
+  connectionId: rowText(raw, "connection_id"),
+  connectionGeneration: rowNumber(raw, "connection_generation"),
+  operationKey: rowText(raw, "operation_key"),
+  label: rowText(raw, "label"),
+  description: rowText(raw, "description"),
+  inputSchema: rowText(raw, "input_schema"),
+  deliveryRecipe: rowText(raw, "delivery_recipe"),
+  appArtifactId: rowOptionalText(raw, "app_artifact_id"),
+});
+
+const baseSelectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
+const hasPackageBindingColumns = (db: DatabaseSync): boolean =>
+  // SAFETY: PRAGMA table_info returns rows with the documented `name` field.
+  (db.prepare("PRAGMA table_info(tool_connections)").all() as Array<{ name?: string }>).some((column) => column.name === "package_id");
+const selectColumns = (db: DatabaseSync): string => hasPackageBindingColumns(db)
+  ? `${baseSelectColumns}, package_id, package_revision, trust_grant_digest`
+  : baseSelectColumns;
 
 /** The rows that are connections. The model table's `live` predicate, for the same reasons. */
 const live = "lifecycle_state NOT IN ('staging', 'disconnected')";
 
 export const listToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE ${live} ORDER BY revision, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE ${live} ORDER BY revision, connection_id`).all().map(toRow);
+
+/**
+ * Finds an executable source by its durable Package authority, not by the
+ * user-facing source alias or its current lifecycle state.  Package removal
+ * must see verification_required, disconnected, and staged rows too: those
+ * rows still retain the binding until their own recovery/cleanup settles.
+ */
+export const hasBoundExecutableToolConnection = (db: DatabaseSync, binding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string }): boolean =>
+  hasPackageBindingColumns(db) && db.prepare("SELECT 1 FROM tool_connections WHERE protocol = 'executable' AND package_id = ? AND package_revision = ? AND trust_grant_digest = ? LIMIT 1").get(binding.packageId, binding.packageRevision, binding.trustGrantDigest) !== undefined;
+
+/**
+ * Retires every Connection admitted by one executable Package registration.
+ * The host supplies only the immutable binding; Connections owns the row and
+ * catalogue lifecycle, so a child failure cannot leave a ready source behind.
+ */
+export const markExecutableIntegrationsUnavailable = (db: DatabaseSync, binding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string }, at: string): void => {
+  if (!hasPackageBindingColumns(db)) return;
+  db.prepare("UPDATE tool_connections SET lifecycle_state = 'verification_required', updated_at = ? WHERE protocol = 'executable' AND package_id = ? AND package_revision = ? AND trust_grant_digest = ? AND lifecycle_state IN ('connected', 'verification_required')").run(at, binding.packageId, binding.packageRevision, binding.trustGrantDigest);
+};
 
 export const listStagedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all().map(toRow);
 
 export const findToolConnectionByPlan = (db: DatabaseSync, planId: string): ToolConnectionRow | undefined => {
-  const raw = db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE plan_id = ?`).get(planId) as unknown as RawRow | undefined;
+  const raw = db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE plan_id = ?`).get(planId);
   return raw === undefined ? undefined : toRow(raw);
 };
 
 export const insertStagedToolConnection = (db: DatabaseSync, row: ToolConnectionRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused a tool source generation outside the safe integer range");
   if (!Number.isSafeInteger(row.revision) || row.revision < 1) throw new Error("connectd refused a tool source revision outside the safe integer range");
+  const bound = row.packageId !== undefined && row.packageRevision !== undefined && row.trustGrantDigest !== undefined;
+  if (row.protocol !== "executable" && (row.packageId !== undefined || row.packageRevision !== undefined || row.trustGrantDigest !== undefined)) throw new Error("legacy tool sources cannot carry a Package binding");
+  if (row.protocol === "executable" && !bound) throw new Error("executable tool sources require an exact Package binding");
+  if (!hasPackageBindingColumns(db)) {
+    if (row.protocol === "executable") throw new Error("connectd executable sources require the C2 Package binding schema");
+    db.prepare(
+      "INSERT INTO tool_connections (connection_id, authority_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at)"
+      + " VALUES (?, 'local', ?, ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?)",
+    ).run(row.connectionId, row.protocol, row.source, row.label, row.enabled ? 1 : 0, row.generation, row.revision, row.credentialKind, row.credentialLocator ?? null, row.accountLabel ?? null, row.planId, row.planDigest, at, at);
+    return;
+  }
   db.prepare(
-    "INSERT INTO tool_connections (connection_id, authority_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at)"
-    + " VALUES (?, 'local', ?, ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO tool_connections (connection_id, authority_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, package_id, package_revision, trust_grant_digest, created_at, updated_at)"
+    + " VALUES (?, 'local', ?, ?, ?, ?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.connectionId,
     row.protocol,
@@ -105,6 +184,9 @@ export const insertStagedToolConnection = (db: DatabaseSync, row: ToolConnection
     row.accountLabel ?? null,
     row.planId,
     row.planDigest,
+    row.packageId ?? null,
+    row.packageRevision ?? null,
+    row.trustGrantDigest ?? null,
     at,
     at,
   );
@@ -161,23 +243,13 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
 
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
-  (db.prepare(
+  db.prepare(
     "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
-  ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; input_schema: string; delivery_recipe: string; app_artifact_id: string | null }>)
-    .map((raw) => ({
-      connectionId: raw.connection_id,
-      connectionGeneration: Number(raw.connection_generation),
-      operationKey: raw.operation_key,
-      label: raw.label,
-      description: raw.description,
-      inputSchema: raw.input_schema,
-      deliveryRecipe: raw.delivery_recipe,
-      appArtifactId: raw.app_artifact_id ?? undefined,
-    }));
+  ).all().map(catalogueRow);
 
 /** Makes a tool source ineligible, durably, before anything is removed. The model table's twin. */
 export const disconnectToolConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {
@@ -190,12 +262,15 @@ export const disconnectToolConnection = (db: DatabaseSync, row: { readonly conne
 
 /** Records that a disconnected source's credential is gone. The model table's twin. */
 export const clearToolConnectionCredential = (db: DatabaseSync, connectionId: string, at: string): void => {
-  db.prepare("UPDATE tool_connections SET credential_kind = 'none', credential_locator = NULL, updated_at = ? WHERE connection_id = ? AND lifecycle_state = 'disconnected'").run(at, connectionId);
+  // A completed disconnect has released the Package reference as well as its
+  // credential. Until this write succeeds, the disconnected row deliberately
+  // keeps the binding so Package disable/update/uninstall remains blocked.
+  db.prepare("UPDATE tool_connections SET credential_kind = 'none', credential_locator = NULL, package_id = NULL, package_revision = NULL, trust_grant_digest = NULL, updated_at = ? WHERE connection_id = ? AND lifecycle_state = 'disconnected'").run(at, connectionId);
 };
 
 /** The disconnects that still name credential material. Recovery finishes these. */
 export const listUnpurgedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
-  (db.prepare(`SELECT ${selectColumns} FROM tool_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
+  db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all().map(toRow);
 
 export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 => ({
   connectionId: row.connectionId,

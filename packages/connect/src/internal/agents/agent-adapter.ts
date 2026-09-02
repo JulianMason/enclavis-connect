@@ -87,6 +87,8 @@ export interface ManagedRemovalOptionsV1 {
   readonly restoreBytes?: string;
   /** The current source is exactly the managed bytes this attachment wrote. */
   readonly sourceMatchesManaged?: boolean;
+  /** Active local origin, used only for strict legacy-table cleanup. */
+  readonly modelOrigin?: string;
 }
 
 /** The file with Connect's own lines taken out. Nothing means the file itself goes. */

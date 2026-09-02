@@ -28,7 +28,11 @@ const pretty = (value: Record<string, unknown>, source: string | undefined): str
   return source?.endsWith("\n") === false ? rendered.slice(0, -1) : rendered;
 };
 const originAt = (value: unknown, origin: string): boolean => { try { return typeof value === "string" && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
-const configMap = (value: unknown): Record<string, unknown> | undefined => value === undefined ? {} : record(value) ? value : undefined;
+const configMap = (value: unknown): Record<string, unknown> | undefined => value === undefined || value === null ? {} : record(value) ? value : undefined;
+const diagnostic = (value: string, grantToken: string): string => value.trim().slice(-4_096)
+  .replaceAll(grantToken, "[redacted]")
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:\b(?:api[_-]?key|token|authorization)\b)\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
 
 const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
   && value.name === "Enclavis Connect"
@@ -122,6 +126,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
     let done = false;
     let stdout = "";
+    let stderr = "";
     const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
     const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
       ? `Use the attached Enclavis Connect MCP tool to invoke the operation with exactly these JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`
@@ -129,14 +134,24 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     const toolsets = kind === "tool" ? ownName : "hermes-cli";
     const child = spawn(request.installation.binaryPath, ["-z", prompt, "--provider", ownName, "--model", request.surface.modelKey, "--toolsets", toolsets], {
       cwd: tmpdir(),
-      stdio: ["ignore", "pipe", "ignore"],
+      stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), HERMES_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
     });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
+    child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
     child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-    child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+    child.on("close", (code) => {
+      const stderrDiagnostic = diagnostic(stderr, request.grantToken);
+      const stdoutDiagnostic = diagnostic(stdout, request.grantToken);
+      const detail = code === 0 && stdout.trim().length > 0 ? "the agent returned a model reply" : `the agent exited without a model reply (code ${String(code ?? -1)})`;
+      const diagnostics = [
+        stderrDiagnostic.length === 0 ? undefined : `stderr: ${stderrDiagnostic}`,
+        stdoutDiagnostic.length === 0 ? undefined : `stdout: ${stdoutDiagnostic}`,
+      ].filter((value): value is string => value !== undefined);
+      finish({ ran: code === 0 && stdout.trim().length > 0, detail: diagnostics.length === 0 ? detail : `${detail}; ${diagnostics.join("; ")}` });
+    });
   });
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, runCanary };
 };

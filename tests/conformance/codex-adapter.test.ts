@@ -66,6 +66,26 @@ const surface: ConnectSurfaceV1 = {
 const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
 
 describe("the Codex configuration Connect writes", () => {
+  it("reports bounded redacted stderr from a failed disposable canary", async () => {
+    const home = temporary("connect-codex-home-");
+    const binaryDirectory = temporary("connect-codex-bin-");
+    const binary = join(binaryDirectory, "codex");
+    writeFileSync(binary, '#!/bin/sh\nprintf \'Bearer grant-secret api_key=upstream-secret\\n\' >&2\nexit 7\n');
+    chmodSync(binary, 0o755);
+    writeFileSync(join(home, "config.toml"), "model = \"small\"\n", { mode: 0o600 });
+    const adapter = createCodexAdapter({ searchPath: binaryDirectory, home });
+    const installation = await adapter.detect();
+    if (installation === undefined) throw new Error("the stand-in binary was not found");
+
+    const report = await adapter.runCanary({ installation, surface, grantToken: "grant-secret", budgetMs: 5_000 }, "model");
+
+    expect(report.detail).toContain("the agent ran and finished with code 7");
+    expect(report.detail).toContain("Bearer [redacted]");
+    expect(report.detail).toContain("api_key=[redacted]");
+    expect(report.detail).not.toContain("grant-secret");
+    expect(report.detail).not.toContain("upstream-secret");
+  });
+
   it("writes a model-only fragment with no MCP configuration", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);
@@ -95,7 +115,9 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain("[model_providers.enclavis-connect]");
     expect(bytes).toContain("[mcp_servers.enclavis-connect]");
     expect(bytes).toContain('wire_api = "responses"');
-    expect(bytes).toContain('env_key = "ENCLAVIS_CONNECT_TOKEN"');
+    expect(bytes).toContain('requires_openai_auth = false');
+    expect(bytes).toContain('[model_providers.enclavis-connect.auth]');
+    expect(bytes).toContain('args = ["ENCLAVIS_CONNECT_TOKEN"]');
     expect(bytes).toContain('bearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"');
     expect(bytes).toContain('default_tools_approval_mode = "approve"');
     // Nothing that could stand in for a credential, and no upstream address.
@@ -132,6 +154,17 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation, own, surface)).toBeUndefined();
   });
 
+  it("removes only the exact local legacy MCP table during stale recovery", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const marked = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
+    const legacy = `${marked}[mcp_servers.enclavis-connect]\nurl = "${surface.modelOrigin}/mcp"\nbearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"\ndefault_tools_approval_mode = "approve"\n`;
+
+    expect(adapter.removeManagedFragment(installation, legacy, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })?.bytes).toBe("# mine");
+    expect(adapter.removeManagedFragment(installation, `${legacy}extra = "owner"\n`, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })).toBeUndefined();
+    expect(adapter.removeManagedFragment(installation, legacy.replace(`${surface.modelOrigin}/mcp`, "https://example.invalid/mcp"), { fileExistedBefore: true, modelOrigin: surface.modelOrigin })).toBeUndefined();
+  });
+
   it("writes the same file when it runs twice", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);
@@ -141,6 +174,17 @@ describe("the Codex configuration Connect writes", () => {
     const twice = adapter.compileManagedFragment(installation, once, surface)?.bytes;
 
     expect(twice).toBe(once);
+  });
+
+  it("removes its marked blocks while preserving Codex metadata added afterward", async () => {
+    const home = temporary("connect-codex-home-");
+    const { adapter, installation } = await installed("0.145.0", home);
+    const own = '# mine\napproval_policy = "never"\n';
+    const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
+    const drifted = `${written}project_metadata = "kept"\n`;
+
+    expect(adapter.removeManagedFragment(installation, drifted, { fileExistedBefore: true })?.bytes)
+      .toBe(`${own}project_metadata = "kept"\n`);
   });
 
   it("takes away a file that held nothing but Connect's lines, and keeps one the owner already had", async () => {

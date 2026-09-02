@@ -200,7 +200,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       }
     } catch { return { outcome: "refused", message: "The OpenAPI operation could not form a safe request URL." }; }
     try {
-      const headers: Record<string, string> = { accept: "application/json", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) };
+      const headers: Record<string, string> = { accept: "application/json, text/plain;q=0.9, */*;q=0.1", ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) };
       for (const parameter of operation.parameters.filter((entry) => entry.location === "header")) {
         const value = input[parameter.name];
         if (value === undefined && parameter.required) return { outcome: "refused", message: `The OpenAPI operation requires header field ${parameter.name}.` };
@@ -212,7 +212,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);
-      return result === undefined ? { outcome: "refused", message: "The OpenAPI server did not return a JSON object." } : { outcome: "answered", result };
+      return { outcome: "answered", result: result ?? { contentType: answer.headers["content-type"] ?? "", body: answer.body } };
     } catch { return { outcome: "unreachable", message: "The OpenAPI server did not answer." }; }
   },
 });

@@ -1,41 +1,65 @@
 import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
+import { join, resolve } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageManifestV1, PackagePlanV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
-import { deleteDisabledPackage, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
-import { normalizeExternalPackageDescriptor } from "./external-descriptor-normalizer.js";
+import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
 import { resolveExecutorDescriptor } from "./executor-directory.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import type { PackageExecutionHostV1 } from "../internal/host/package-execution-host-v1.js";
 
 const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const now = (): string => new Date().toISOString();
 const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
-interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string }
-const resolveSource = (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): ResolvedPackageSourceV1 => {
+interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
+const executableTrust = (manifest: PackageManifestV1, rootArtifactId: string, at: string) => {
+  const contribution = manifest.contributions.find((entry) => entry.kind === "executable_integration");
+  if (contribution === undefined) return undefined;
+  const grant = {
+    schema: "PackageTrustGrantV1" as const, packageId: manifest.packageId, packageRevision: manifest.revision, rootArtifactId,
+    contentSha256: manifest.rootSha256, dependencyLockSha256: contribution.dependencyLockDigest, sbomSha256: contribution.sbomDigest,
+    grantDigest: "", entryPoint: contribution.entryPoint, runtimeIdentity: `${contribution.runtime.kind}@${contribution.runtime.version}`,
+    allowedHosts: contribution.allowedHosts, filesystemNeeds: contribution.filesystem, storageNeeds: contribution.storage,
+    credentialFields: contribution.credentialFields, rawSecretFields: contribution.rawSecretFields, oauthCallback: contribution.oauthCallback,
+    mode: "trusted_local" as const, approvedAt: at, integrationId: contribution.integrationId, manifestSha256: contribution.manifestDigest,
+    admittedTreeSha256: contribution.admittedTreeDigest, bundleSha256: contribution.bundleDigest, contractSha256: contribution.contractDigest,
+    compatibilitySha256: contribution.compatibilityDigest, operations: contribution.operations,
+  };
+  const canonical = canonicalPackageTrustDocument(grant);
+  return { grant: canonical.grant, documentJson: canonical.documentJson, digest: canonical.digest, createdAt: at };
+};
+const hasReferencedExecutableConnection = (database: DatabaseSync, installation: { readonly installationId: string; readonly packageId: string; readonly revision: number }): boolean => {
+  const trust = findPackageInstallationTrust(database, installation.installationId);
+  return trust !== undefined && hasBoundExecutableToolConnection(database, { packageId: installation.packageId, packageRevision: installation.revision, trustGrantDigest: trust.grant.grantDigest });
+};
+const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
   if (source.kind === "generated_descriptor") return { manifest: normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(source.capabilityId)) };
   if (source.kind === "claude_plugin_directory") {
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
   }
   if (source.kind === "external_descriptor") {
-    const manifest = normalizeExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
+    const admitted = await admitExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
+    const manifest = admitted.manifest;
     if (manifest.source.kind !== "external_descriptor") throw new Error("missing external Package source");
-    return { manifest, snapshotRootPath: manifest.source.rootPath };
+    return { manifest, snapshotRootPath: manifest.source.rootPath, admittedExternal: admitted };
   }
   return { manifest: normalizeSkillDirectory({ rootPath: source.rootPath, locator: source.locator, packageId: metadata.packageId, label: metadata.label, license: metadata.license }), snapshotRootPath: source.rootPath };
 };
 
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
-export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly now?: () => string }): Packages => {
+export const createLocalPackages = (options: { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly artifacts?: ArtifactStore; readonly now?: () => string; readonly executionHost?: Pick<PackageExecutionHostV1, "sync"> & Partial<Pick<PackageExecutionHostV1, "rehydrate">> }): Packages => {
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
@@ -61,7 +85,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {
-        manifest = resolveSource(command.source, { label: command.label, license: command.license }).manifest;
+        manifest = (await resolveSource(command.source, { label: command.label, license: command.license })).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -69,7 +93,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
       if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
       try {
-        manifest = resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license }).manifest;
+        manifest = (await resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license })).manifest;
       } catch {
         return rejected(planId, "invalid_command");
       }
@@ -94,31 +118,49 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         pending.set(planId, recoveryPlan);
         return recoveryPlan;
       }
-      if (command.kind === "enable" && installation.lifecycleState === "enabled") return rejected(planId, "conflict");
+      if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
-      if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") return rejected(planId, "conflict");
+      if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
     const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
-    const frozenManifest = Object.freeze({ ...manifest, revision });
+    // Revision is part of immutable Package identity. Recompute the root over
+    // the exact revision that will be persisted and later bound to trust.
+    const frozenManifest = Object.freeze({ ...manifest, revision, rootSha256: digest(canonicalJson({ ...manifest, revision, rootSha256: undefined }) ?? "") });
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
     pending.set(planId, plan);
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
-        if (contributions.length === 0) throw new Error("missing projectable contribution");
+        const executableContributions = manifest.contributions.filter((entry): entry is PackageExecutableIntegrationContributionV1 => entry.kind === "executable_integration");
+        if (contributions.length === 0 && executableContributions.length === 0) throw new Error("missing Package contribution");
         if (manifest.source.kind !== "local_directory" && manifest.source.kind !== "external_descriptor") throw new Error("missing filesystem Package source");
         const sourceRootPath = manifest.source.rootPath;
-        pendingSnapshots.set(planId, contributions.flatMap((contribution) => contribution.files.map((file) => {
+        const resolved = await resolveSource(command.source, { packageId: command.kind === "update" ? command.packageId : undefined, label: command.label, license: command.license });
+        const projectedSnapshots = contributions.flatMap((contribution) => contribution.files.map((file) => {
           const sourceRelativePath = file.sourcePath ?? file.path;
           const sourcePath = join(sourceRootPath, sourceRelativePath);
           const sourceStat = lstatSync(sourcePath);
           const bytes = readFileSync(sourcePath);
           if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("source changed");
           return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable === true };
-        })));
+        }));
+        const executableSnapshots = executableContributions.flatMap((contribution) => {
+          const root = resolved.admittedExternal?.executableRoots.get(contribution.contributionId);
+          if (root === undefined) throw new Error("missing admitted executable root");
+          const manifestBytes = readFileSync(join(root, "manifest.json"));
+          if (digest(manifestBytes) !== contribution.manifestDigest) throw new Error("admitted executable manifest changed");
+          return [{ contributionId: contribution.contributionId, path: "manifest.json", bytes: manifestBytes, sha256: contribution.manifestDigest, size: manifestBytes.byteLength, executable: false }, ...contribution.admittedFiles.map((file) => {
+            const sourcePath = resolve(root, file.path);
+            const sourceStat = lstatSync(sourcePath);
+            const bytes = readFileSync(sourcePath);
+            if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("admitted executable source changed");
+            return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable };
+          })];
+        });
+        pendingSnapshots.set(planId, [...projectedSnapshots, ...executableSnapshots]);
       } catch {
         pending.delete(planId);
         return rejected(planId, "source_changed");
@@ -180,7 +222,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
         const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
         const lifecycleState = choice === "rollback_original_generation" ? (updatingGeneration || retargetingGeneration ? installation.desiredState : "disabled") : installation.desiredState;
-        if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock());
+        if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
         else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState };
@@ -191,8 +233,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     if (plan.command.kind === "install" || plan.command.kind === "update") {
       try {
-        const current = resolveSource(plan.command.source, { packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license }).manifest;
-        if (current.rootSha256 !== plan.manifest.rootSha256) return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
+        const current = (await resolveSource(plan.command.source, { packageId: plan.command.kind === "update" ? plan.command.packageId : undefined, label: plan.command.label, license: plan.command.license })).manifest;
+        const currentRootSha256 = digest(canonicalJson({ ...current, revision: plan.manifest.revision, rootSha256: undefined }) ?? "");
+        if (currentRootSha256 !== plan.manifest.rootSha256) return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
       } catch {
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
       }
@@ -204,6 +247,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (plan.command.kind === "update" && (existing === undefined || (existing.lifecycleState !== "enabled" && existing.lifecycleState !== "disabled"))) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const desiredState = plan.command.kind === "install" ? plan.command.desiredState : plan.command.kind === "update" || plan.command.kind === "retarget" ? existing!.desiredState : plan.command.kind === "enable" ? "enabled" : "disabled";
     if (lifecycleCommand !== undefined && existing === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    const existingTrust = existing === undefined ? undefined : findPackageInstallationTrust(options.database, existing.installationId);
+    const existingRevision = existing === undefined ? undefined : findPackageRevision(options.database, existing.packageId, existing.revision);
+    if ((lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall" || lifecycleCommand?.kind === "update") && existing !== undefined && hasReferencedExecutableConnection(options.database, existing)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
     if (lifecycleCommand?.kind === "uninstall" && existing?.lifecycleState === "disabled") {
@@ -222,28 +268,60 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled" };
     }
     const snapshotFiles = pendingSnapshot ?? listPackageRevisionFiles(options.database, manifest.packageId, revision);
-    const hasProjection = manifest.contributions.some((contribution) => contribution.kind !== "connection_recipe");
+    const hasProjection = manifest.contributions.some((contribution) => contribution.kind === "skill" || contribution.kind === "engine_extension");
     if (snapshotFiles.length === 0 && hasProjection) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    // Artifact metadata and the revision/trust rows share one transaction. If
+    // any authority check or insert fails, rollback removes the metadata and
+    // reconcile removes any content-addressed bytes written by put().
     options.database.exec("BEGIN IMMEDIATE");
     try {
+    const executable = manifest.contributions.find((entry): entry is PackageExecutableIntegrationContributionV1 => entry.kind === "executable_integration");
+    const bindsExecutableTrust = executable !== undefined && (lifecycleCommand === undefined || lifecycleCommand.kind === "update" || lifecycleCommand.kind === "enable");
+    let rootArtifactId: string | undefined;
+    let installationTrust: ReturnType<typeof executableTrust>;
+    if (bindsExecutableTrust) {
+      if (options.artifacts === undefined) throw new Error("Package executable trust requires an artifact store");
+      rootArtifactId = lifecycleCommand?.kind === "enable" ? existingRevision?.rootArtifactId : options.artifacts.put(Buffer.from(canonicalJson({ ...manifest, rootSha256: undefined }) ?? "", "utf8"), "application/vnd.enclavis.package+json", `${manifest.label} Package root`, clock()).artifactId;
+      if (rootArtifactId === undefined) throw new Error("Package executable trust has no root artifact");
+      installationTrust = executableTrust(manifest, rootArtifactId, clock());
+      if (installationTrust === undefined) throw new Error("Package executable trust binding is unavailable");
+    }
       if (lifecycleCommand === undefined) {
-        insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
+        insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license, rootArtifactId }, clock());
         insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
         stagePackageInstallation(options.database, { installationId, packageId: manifest.packageId, revision, generation, desiredState }, clock());
+        if (installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust binding was rejected");
       } else if (lifecycleCommand.kind === "update") {
-        insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license }, clock());
+        insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license, rootArtifactId }, clock());
         insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
-        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision);
+        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision, existingTrust);
+        if (installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust binding was rejected");
       } else {
-        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), lifecycleCommand?.kind === "retarget" ? revision : undefined);
+        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), lifecycleCommand?.kind === "retarget" ? revision : undefined, lifecycleCommand?.kind === "retarget" ? existingTrust : undefined);
+        if (lifecycleCommand?.kind === "enable" && installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust rebind was rejected");
       }
       if (lifecycleCommand?.kind === "update" || lifecycleCommand?.kind === "retarget") markPackageInstallationUpdating(options.database, installationId, clock());
       else setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
       options.database.exec("COMMIT");
     } catch {
       options.database.exec("ROLLBACK");
+      try { options.artifacts?.reconcile(); } catch { /* leave explicit artifact recovery to the next owner start */ }
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
     }
+    const syncExecutionHost = async (): Promise<void> => {
+      if (options.executionHost !== undefined) await options.executionHost.sync();
+    };
+    const compensateFinalStateFailure = async (): Promise<void> => {
+      try {
+        if (plan.command.kind === "update" && existing !== undefined) {
+          const predecessorState = existing.desiredState === "enabled" ? "enabled" : "disabled";
+          settlePackageInstallationRollback(options.database, installationId, predecessorState, clock(), generation, existing.desiredState);
+        } else {
+          setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+        }
+        await syncExecutionHost();
+      } catch { /* preserve durable recovery evidence for startup reconciliation */ }
+    };
     // A disabled install is a durable immutable revision only. It must not
     // probe, remove or otherwise touch a native target until enablement.
     if ((plan.command.kind === "install" || plan.command.kind === "update") && desiredState === "disabled") {
@@ -251,8 +329,28 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "disabled" };
     }
     if (!hasProjection) {
-      setPackageInstallationState(options.database, installationId, "enabled", revision, clock());
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "enabled" };
+      try {
+        await syncExecutionHost();
+      } catch {
+        try {
+          if (plan.command.kind === "update" && existing !== undefined) settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState);
+          else setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+        } catch { /* preserve primary failure; startup reconciliation retains the staged evidence */ }
+        return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
+      }
+      if (plan.command.kind === "uninstall") {
+        try {
+          setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
+          options.database.exec("BEGIN IMMEDIATE");
+          if (!deleteDisabledPackage(options.database, installationId, manifest.packageId)) throw new Error("Package uninstall generation changed");
+          options.database.exec("COMMIT");
+        } catch { try { options.database.exec("ROLLBACK"); } catch {} await compensateFinalStateFailure(); return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" }; }
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled" };
+      }
+      const lifecycleState = desiredState === "enabled" ? "enabled" : "disabled";
+      try { setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock()); }
+      catch { await compensateFinalStateFailure(); return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" }; }
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState };
     }
     let prepared: import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1 | undefined;
     let preparedReceipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest"> | undefined;
@@ -395,12 +493,23 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           options.database.exec("COMMIT");
         } catch (error) { options.database.exec("ROLLBACK"); throw error; }
       }
+      // Host publication is part of the lifecycle transition: the Package
+      // operation cannot report success while the private host still serves
+      // the prior candidate or has not registered the new one.
+      await syncExecutionHost();
       options.database.exec("BEGIN IMMEDIATE");
       try {
         const lifecycleState = lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState === "enabled" ? "enabled" : settled.status === "removed" ? "disabled" : "disabled";
         setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock());
         options.database.exec("COMMIT");
-      } catch (error) { options.database.exec("ROLLBACK"); throw error; }
+      } catch {
+        options.database.exec("ROLLBACK");
+        // If durable publication fails after the host cutover, restore the
+        // predecessor ledger/trust first, then make the host converge back to
+        // that exact registration before reporting rejection.
+        await compensateFinalStateFailure();
+        return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
+      }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
     } catch {
       const recovery = plan.command.kind === "update" || plan.command.kind === "retarget" ? "recovery_required" as const : "rolled_back" as const;
@@ -440,7 +549,20 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
       if (revision === undefined) continue;
       const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
-      for (const intent of listPackageProjectionIntents(options.database, installation.installationId)) {
+      const intents = listPackageProjectionIntents(options.database, installation.installationId);
+      const hasExecutable = revision.manifest.contributions.some((entry) => entry.kind === "executable_integration");
+      // A process can stop after durable staging but before host publication.
+      // Executable-only transitions have no AgentAccess receipt to inspect, so
+      // settle the staged enablement or restore its predecessor explicitly;
+      // rehydrate then sees exactly one enabled, trusted generation.
+      if (hasExecutable && intents.length === 0 && (installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating")) {
+        try {
+          if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState);
+          else setPackageInstallationState(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", installation.revision, clock());
+        } catch { /* preserve the durable staged row for a later recovery attempt */ }
+        continue;
+      }
+      for (const intent of intents) {
         const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
         if (receipt === undefined) continue;
         const inspectionCommand = sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: revision.manifest.packageId, packageRevision: revision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: revision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, revision.manifest.packageId, revision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });

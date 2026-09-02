@@ -9,6 +9,7 @@ import { ownerLockIsHeld } from "../../../packages/connect/src/internal/lifecycl
 import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMarkerPath, ensureOwnedDataDirectory, inspectConnectDataDirectory, isConnectOwnedDataEntry, listExistingConnectOwnedDataPaths, ownershipMarker } from "../../../packages/connect/src/internal/lifecycle/data-directory.js";
 import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
+import packageManifest from "../../../package.json" with { type: "json" };
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
 const launchAgentLabel = (() => {
@@ -27,7 +28,10 @@ const sidecarPath = (): string => {
   throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
 };
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? "0.1.0-c3.2";
+// A SEA cannot read its checked-out package manifest at runtime, so esbuild
+// embeds this one authoritative build-time identity.  The environment remains
+// the explicit override used by isolated lifecycle tests.
+const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? packageManifest.version;
 // GUI services do not inherit an interactive shell's PATH. These are the
 // ordinary user, Homebrew, and system locations in which the supported native
 // agents are installed; no caller-controlled search path is persisted.
@@ -79,7 +83,9 @@ export const launchAgentPlist = (): string => {
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
-<key>ProcessType</key><string>Background</string>
+<!-- Connect owns browser authorization and the user's Keychain material. It is
+     a user-session agent, not an unattended system daemon. -->
+<key>ProcessType</key><string>Interactive</string>
 <key>StandardOutPath</key><string>${xml(join(data, "connectd.log"))}</string>
 <key>StandardErrorPath</key><string>${xml(join(data, "connectd.error.log"))}</string>
 </dict></plist>
@@ -152,7 +158,7 @@ const waitForSocket = async (timeout = 5_000): Promise<void> => {
   const deadline = Date.now() + timeout;
   while (Date.now() < deadline) {
     try {
-      await requestStatus(socketPath(), Math.max(1, Math.min(2_000, deadline - Date.now())));
+      await requestStatus(socketPath(), Math.max(1, Math.min(10_000, deadline - Date.now())));
       return;
     } catch {}
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -176,7 +182,7 @@ const withLifecycleLock = async <T>(operation: () => Promise<T>): Promise<T> => 
   try { return await operation(); } finally { try { database.exec("ROLLBACK"); } finally { database.close(); } }
 };
 
-const install = async (socketTimeout = 5_000): Promise<void> => {
+const install = async (socketTimeout = 30_000): Promise<void> => {
   ensureOwnedDataDirectory();
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
@@ -191,6 +197,12 @@ const install = async (socketTimeout = 5_000): Promise<void> => {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);
       await waitForLoaded();
+    } else {
+      // A registered LaunchAgent can be present after a crash while its socket
+      // is gone. Restart it before waiting; otherwise `start` never reaches
+      // its own recovery branch because this install path times out first.
+      try { await requestStatus(socketPath()); }
+      catch { await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]); }
     }
     await waitForSocket(socketTimeout);
     return;

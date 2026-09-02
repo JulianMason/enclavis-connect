@@ -43,12 +43,18 @@ const markerName = "ENCLAVIS_CONNECT_ATTACHED";
 /** Makes a missing MCP file an explicit model-first configuration, rather
  * than mistaking a damaged full attachment for a successful one. */
 const toolModeName = "ENCLAVIS_CONNECT_TOOL_MODE";
+/** Claude Code's documented opt-out for its local model-name allowlist. */
+const unknownModelWindowName = "CLAUDE_CODE_DISABLE_UNKNOWN_MODEL_WINDOW_ENFORCEMENT";
+/** Claude Code requires this explicit safe context window with the 1M switch enabled. */
+const autoCompactWindowName = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+/** A model name Claude Code recognises before it reaches Connect's gateway. */
+const localModelAlias = "claude-sonnet-4-6";
 /** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
 const helperCommand = `/bin/sh -c 'printf %s "$${connectTokenEnvName}"'`;
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
 const headerValue = `Bearer \${${connectTokenEnvName}}`;
 /** The keys Connect writes, named rather than matched. */
-const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolModeName] as const;
+const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolModeName, unknownModelWindowName, autoCompactWindowName] as const;
 /**
  * Settings that would send the owner's own credential to Connect, or send Claude
  * Code somewhere else.
@@ -58,6 +64,15 @@ const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolMo
  * not happen.
  */
 const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+/**
+ * A prior local CLIProxyAPI route is the one migration Connect can recognise
+ * precisely.  Its complete settings are retained as the attachment's restore
+ * bytes, so detaching returns the owner's prior route exactly.
+ */
+const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<string, unknown>): boolean =>
+  env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317"
+  && typeof settings.apiKeyHelper === "string"
+  && settings.apiKeyHelper.includes("cli-proxy-api");
 /** The first version this was proved against by running the real binary. */
 const provedFrom = [2, 1, 235] as const;
 /** Past this, the file format is not one Connect has run. */
@@ -200,7 +215,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const env = objectAt(held, "env");
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
-    if (!marked && (held.apiKeyHelper !== undefined || clashingEnvNames.some((name) => env[name] !== undefined))) return undefined;
+    const carriesOtherProviderRoute = held.apiKeyHelper !== undefined || clashingEnvNames.some((name) => env[name] !== undefined);
+    if (!marked && carriesOtherProviderRoute && !isLocalCliProxyRoute(held, env)) return undefined;
     // A tool server of the owner's already stands under this name. Connect will
     // not take it out to stand there itself.
     const standing = sourceFrom(source).tools;
@@ -208,7 +224,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const value = {
       ...held,
       apiKeyHelper: helperCommand,
-      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: surface.modelKey, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp" },
+      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: localModelAlias, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
     };
     return {
       bytes: sourceBytes({
@@ -218,7 +234,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
+        ...(!marked && isLocalCliProxyRoute(held, env) ? ["Replaces the existing local CLIProxyAPI Claude route; detaching restores it exactly."] : []),
         "Sends Claude Code to Connect for models, and names the model you chose.",
+        "Lets Claude Code use a recognised local model name; Connect maps it to the model you chose with its standard 200k context window.",
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
         "Sets the command Claude Code runs to fetch its pass. It reads the pass from your environment.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
@@ -360,6 +378,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     try {
       return await new Promise<CanaryReportV1>((resolve) => {
         let done = false;
+        let diagnostic = "";
+        let reply = "";
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
         const allowedTool = request.surface.toolKey === undefined ? undefined : `mcp__${ownName}__${request.surface.toolKey}`;
         const child = spawn(
@@ -369,16 +389,23 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // files Connect owns are then supplied explicitly, so this remains
           // a real Claude invocation of exactly the model and MCP settings we
           // just wrote.
-          ["--bare", "--settings", request.installation.configPath, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
-          { stdio: ["ignore", "ignore", "ignore"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
+          ["--bare", "--verbose", "--settings", request.installation.configPath, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
+          { stdio: ["ignore", "pipe", "pipe"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
+        child.stdout?.on("data", (chunk: Buffer) => { if (reply.length < 128) reply += chunk.toString("utf8"); });
+        child.stderr?.on("data", (chunk: Buffer) => { if (diagnostic.length < 512) diagnostic += chunk.toString("utf8"); });
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
         clock.unref();
         child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        // What the agent printed is deliberately not read and not reported. It
-        // is the owner's content, and it is not evidence: whether this canary
-        // passed is decided by what connectd saw arrive.
-        child.on("close", (code) => finish({ ran: true, detail: `the agent ran and finished with code ${String(code ?? -1)}` }));
+        child.on("close", (code) => {
+          const suffix = diagnostic.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
+          const output = reply.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
+          // The canary prompt permits exactly one reply. The observed request
+          // at Connect remains the proof; this only distinguishes a Claude
+          // warning exit from an invocation that made no reply at all.
+          const replied = reply.trim().toLowerCase() === "ok";
+          finish({ ran: replied, detail: `${replied ? "the agent returned its canary reply" : `the agent ran and finished with code ${String(code ?? -1)}`}${output.length === 0 ? "" : `: ${output}`}${suffix.length === 0 ? "" : `: ${suffix}`}` });
+        });
       });
     } finally {
       rmSync(workDir, { recursive: true, force: true });
@@ -401,12 +428,15 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // A credential of the owner's own alongside ours would be the one Claude
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
-    if (settings.apiKeyHelper !== helperCommand || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin)) return false;
+    if (settings.apiKeyHelper !== helperCommand || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
     const headers = record(held.tools.headers) ? held.tools.headers : undefined;
     return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headers?.Authorization === headerValue;
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
+  // Claude Code owns and may normalize its MCP file while a real canary runs.
+  // Its exact Connect route is still independently checked here, so that
+  // harmless rewrite is not mistaken for a foreign configuration change.
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, runCanary };
 };

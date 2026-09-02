@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
@@ -8,6 +12,35 @@ import { createAgentAdapters } from "./internal/agents/adapters/index.js";
 import { prepareAgentLaunchEnvironment } from "./internal/agents/launch-environment.js";
 
 const command = process.argv[2] ?? "open";
+
+/**
+ * Codex gives an existing ChatGPT login precedence over a custom provider.
+ * Connect's launch uses a disposable copy of its attached configuration, so
+ * the short-lived local grant can select Connect without altering that login.
+ */
+const isolatedCodexHome = (agentId: string, configPath: string): string | undefined => {
+  if (agentId !== "codex") return undefined;
+  const home = mkdtempSync(join(tmpdir(), "enclavis-connect-codex-"));
+  try {
+    const source = readFileSync(configPath, "utf8");
+    const blocks = source.match(/# >>> enclavis-connect: managed lines, do not edit >>>[\s\S]*?# <<< enclavis-connect: end of managed lines <<</g);
+    if (blocks === null || blocks.length === 0) throw new Error("missing Connect-managed Codex configuration");
+    // The launch profile needs only the configuration Connect owns. Copying the
+    // owner's complete profile would make its unrelated plugins and login state
+    // part of a Connect session.
+    writeFileSync(join(home, "config.toml"), `${blocks.join("\n")}\n`, { mode: 0o600 });
+    return home;
+  } catch (error) {
+    void rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    throw error;
+  }
+};
+
+const removeIsolatedCodexHome = async (home: string | undefined): Promise<void> => {
+  if (home === undefined) return;
+  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+};
+
 if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"].includes(command)) {
   console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
@@ -60,15 +93,23 @@ if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"]
                 console.error(`${adapter.displayName} launch environment could not select its Enclavis Connect model.`);
                 process.exitCode = 1;
               } else {
-                const child = spawn(installation.binaryPath, arguments_, {
-                  stdio: "inherit",
-                  // The owner's own environment, because this is the owner's own agent
-                  // doing the owner's own work, plus the one thing Connect adds.
-                  env: launchEnvironment,
-                });
-                handedOver = true;
-                child.on("error", () => { held.release(); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
-                child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
+                let profile: string | undefined;
+                try {
+                  profile = isolatedCodexHome(adapter.agentId, installation.configPath);
+                  const child = spawn(installation.binaryPath, arguments_, {
+                    stdio: "inherit",
+                    // The owner's own environment, because this is the owner's own agent
+                    // doing the owner's own work, plus the one thing Connect adds.
+                    env: profile === undefined ? launchEnvironment : { ...launchEnvironment, HOME: profile, CODEX_HOME: profile },
+                  });
+                  handedOver = true;
+                  child.on("error", () => { held.release(); void removeIsolatedCodexHome(profile); console.error(`Connect could not start ${adapter.displayName}.`); process.exitCode = 1; });
+                  child.on("close", (code) => { held.release(); void removeIsolatedCodexHome(profile).finally(() => { process.exitCode = code ?? 1; }); });
+                } catch {
+                  await removeIsolatedCodexHome(profile);
+                  console.error(`${adapter.displayName} launch profile could not be prepared.`);
+                  process.exitCode = 1;
+                }
               }
             }
           }

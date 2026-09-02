@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { request } from "node:http";
 import { startOAuthCallbackServer } from "../../packages/connect/src/internal/credentials/oauth-callback-server.js";
 
@@ -30,11 +30,13 @@ describe("the OAuth callback listener", () => {
     const callbacks = await startOAuthCallbackServer({
       begin: async () => { throw new Error("not used"); },
       status: async () => ({ status: "rejected", reason: "unknown_operation" }),
-      reconcile: async () => undefined,
+      pendingSubscriptionProfiles: () => ["codex_subscription"],
+      reconcileExpiredAuthorizations: async () => undefined, reconcile: async () => undefined,
       completeByState: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: "op-1", provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
       complete: async (value) => { calls.push(value); return value.state === "right-state" ? { status: "succeeded", operationId: value.operationId, provider: "google" } : { status: "rejected", reason: "invalid_callback" }; },
-    });
+    }, ["codex_subscription"] as const);
     try {
+      await expect(getAtLoopback("127.0.0.1", 1455, "/auth/callback")).resolves.toMatchObject({ status: 400 });
       await callbacks.prepareProfile("generic_oauth");
       await callbacks.releaseProfile("generic_oauth");
       expect(callbacks.origin).toMatch(/^http:\/\/localhost:\d+$/);
@@ -49,6 +51,29 @@ describe("the OAuth callback listener", () => {
       await expect(get(`${callbacks.origin}/v1/ui/session`)).resolves.toMatchObject({ status: 404 });
     } finally {
       await callbacks.close();
+    }
+  });
+
+  it("re-arms a restored fixed listener before its old expiry", async () => {
+    vi.useFakeTimers();
+    const operations = {
+      begin: async () => { throw new Error("not used"); },
+      status: async () => ({ status: "rejected", reason: "unknown_operation" as const }),
+      pendingSubscriptionProfiles: () => ["codex_subscription" as const],
+      reconcileExpiredAuthorizations: async () => undefined,
+      reconcile: async () => undefined,
+      completeByState: async () => ({ status: "rejected" as const, reason: "invalid_callback" as const }),
+      complete: async () => ({ status: "rejected" as const, reason: "invalid_callback" as const }),
+    };
+    const callbacks = await startOAuthCallbackServer(operations, ["codex_subscription"] as const);
+    try {
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      await callbacks.prepareProfile("codex_subscription");
+      await vi.advanceTimersByTimeAsync(2 * 60_000);
+      await expect(getAtLoopback("127.0.0.1", 1455, "/auth/callback")).resolves.toMatchObject({ status: 400 });
+    } finally {
+      await callbacks.close();
+      vi.useRealTimers();
     }
   });
 });

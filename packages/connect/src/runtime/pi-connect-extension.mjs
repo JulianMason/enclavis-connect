@@ -97,7 +97,7 @@ export default function (pi) {
   pi.registerTool({
     name: "enclavis_connect_execute",
     label: "Run Enclavis Connect code",
-    description: "Run bounded JavaScript that can search, describe, and invoke connected Enclavis Connect resources.",
+    description: "Run bounded JavaScript with catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }) as its only API.",
     parameters: Type.Object({ code: Type.String(), clientRequestId: Type.Optional(Type.String()) }),
     execute: (_id, parameters, signal) => answer("execute", invocationArguments(parameters), signal),
   });

@@ -347,3 +347,44 @@ export const tomlUrlAtOrigin = (value: string | undefined, origin: string): bool
  */
 export const holdsTomlFragment = (source: string | undefined): boolean =>
   source !== undefined && source.split("\n").some((line) => line.trim() === opens);
+
+/**
+ * Remove one known legacy table, but only when its complete body is the exact
+ * shape Connect used to write.  This is intentionally stricter than the
+ * marked-fragment stripper: an unmarked table has no ownership marker, so an
+ * unknown key or value makes it somebody else's configuration.
+ */
+export const stripExactUnmarkedTomlTable = (source: string | undefined, tableName: string, expected: Readonly<Record<string, string>>): string | undefined => {
+  if (source === undefined) return source;
+  const lines = source.split("\n");
+  const expectedKeys = new Set(Object.keys(expected));
+  let start = -1;
+  let end = lines.length;
+  let active = false;
+  let insideMarked = false;
+  const seen = new Set<string>();
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (trimmed === opens) { insideMarked = true; if (active) return undefined; continue; }
+    if (trimmed === closes) { insideMarked = false; if (active) return undefined; continue; }
+    const table = tableOn(line);
+    if (table !== undefined) {
+      if (active) { end = index; active = false; }
+      if (table.name !== tableName) continue;
+      if (insideMarked || table.array || start >= 0 || trimmed !== `[${tableName}]`) return undefined;
+      start = index;
+      active = true;
+      continue;
+    }
+    if (!active) continue;
+    if (trimmed.length === 0) continue;
+    if (trimmed.startsWith("#") || line.includes("#")) return undefined;
+    const key = keyOn(line);
+    if (key === undefined || !expectedKeys.has(key) || seen.has(key) || !wholeLine(line) || valueOn(line) !== expected[key]) return undefined;
+    seen.add(key);
+  }
+  if (active) end = lines.length;
+  if (start < 0) return source;
+  if (seen.size !== expectedKeys.size) return undefined;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+};

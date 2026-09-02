@@ -1,4 +1,4 @@
-import type { ToolProtocolV1 } from "../../contracts/types.js";
+import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolCallResult, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 
 /**
@@ -12,12 +12,23 @@ import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChan
 export interface ProtocolRegistry {
   supports(protocol: ToolProtocolV1): boolean;
   discover(protocol: ToolProtocolV1, source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number, credentialAudience?: string): Promise<ToolCallResult>;
+  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ToolCallResult>;
+}
+
+/**
+ * Invocation identity supplied by Catalogue at the one dispatch boundary.
+ * Adapters must not invent a second invocation identity for a source call.
+ */
+export interface ToolInvocationContextV1 {
+  readonly invocationId: string;
+  readonly connectionId: string;
+  readonly connectionGeneration: number;
+  readonly deadlineAtMs?: number;
 }
 
 export interface ProtocolAdapter {
   discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: Readonly<Record<string, unknown>>, budgetMs?: number, credentialAudience?: string): Promise<ToolCallResult>;
+  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ToolCallResult>;
 }
 
 export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
@@ -30,9 +41,9 @@ export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpTool
 export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegistry => ({
   supports: (protocol) => adapters[protocol] !== undefined,
   discover: async (protocol, source, secret) => adapters[protocol]?.discoverTools(source, secret),
-  invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
+  invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const adapter = adapters[protocol];
     if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
-    return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience);
+    return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context);
   },
 });

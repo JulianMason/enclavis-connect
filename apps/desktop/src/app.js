@@ -135,7 +135,7 @@ const renderApprovals = (items = []) => {
     const deny = document.createElement("button"); deny.type = "button"; deny.textContent = "Deny";
     const decide = async (decision) => {
       approve.disabled = true; deny.disabled = true; approvalMessage.textContent = decision === "approve" ? "Continuing the approved request…" : "Denying this request…";
-      try { const result = await host.resumeInvocation(item.invocationId, item.continuationId, decision); approvalMessage.textContent = result.status === "completed" ? "The approved request completed." : result.status === "failed" && result.reason === "permission_denied" ? "The request was denied before it reached the source." : "Connect could not complete that request."; refreshController.reconcile(); }
+      try { const result = await host.resumeInvocation(item.invocationId, item.continuationId, decision); approvalMessage.textContent = result.status === "completed" ? "The approved request completed." : result.status === "failed" && result.reason === "permission_denied" ? "The request was denied before it reached the source." : result.status === "failed" ? `Connect could not complete that request: ${result.message}` : "Connect could not determine whether that request completed."; refreshController.reconcile(); }
       catch (error) { approvalMessage.textContent = `Connect could not settle that approval: ${failureText(error)}`; refreshController.reconcile(); }
       finally { approve.disabled = false; deny.disabled = false; }
     };
@@ -478,6 +478,7 @@ const disconnectRejectionText = {
   // of it not been written. So the owner is told what is certain, and told to
   // look, rather than told a state Connect does not know.
   apply_failed: "That connection is ended. Connect could not confirm your key left the macOS keychain, so check it yourself.",
+  model_selection_required: "Choose one of the discovered models before connecting an agent.",
 };
 
 /**
@@ -622,7 +623,8 @@ const connectionCredential = (name) => {
   const provider = value(`#${name}-oauth-provider`).trim(); const authorizationEndpoint = value(`#${name}-oauth-authorization-endpoint`).trim(); const tokenEndpoint = value(`#${name}-oauth-token-endpoint`).trim(); const clientId = value(`#${name}-oauth-client-id`).trim();
   const scopes = value(`#${name}-oauth-scopes`).split(/[\s,]+/).filter(Boolean);
   if (!provider || !authorizationEndpoint || !tokenEndpoint || !clientId || scopes.length === 0) throw new Error("Choose a complete OAuth provider profile before reviewing this connection.");
-  const credential = { kind: "oauth", provider, authorizationEndpoint, tokenEndpoint, clientId, scopes, subscriptionProfile: value(`#${name}-oauth-profile`).trim() || "generic_oauth" };
+  const clientSecret = value(`#${name}-oauth-client-secret`);
+  const credential = { kind: "oauth", provider, authorizationEndpoint, tokenEndpoint, clientId, ...(clientSecret ? { clientSecret } : {}), scopes, subscriptionProfile: value(`#${name}-oauth-profile`).trim() || "generic_oauth" };
   const parameters = document.querySelector(`#${name}-oauth-fields`)?.dataset.authorizationParameters;
   if (parameters) { try { const parsed = JSON.parse(parameters); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) credential.authorizationParameters = parsed; } catch { /* stale profile is ignored */ } }
   return credential;
@@ -665,6 +667,7 @@ connectPanel({
       authorizationEndpoint: value("#tool-oauth-authorization-endpoint").trim(),
       tokenEndpoint: value("#tool-oauth-token-endpoint").trim(),
       clientId: value("#tool-oauth-client-id").trim(),
+      ...(() => { const clientSecret = value("#tool-oauth-client-secret"); return clientSecret ? { clientSecret } : {}; })(),
       scopes: value("#tool-oauth-scopes").split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean),
       ...(() => { const deliveryAudience = value("#tool-oauth-delivery-audience").trim(); return deliveryAudience ? { deliveryAudience } : {}; })(),
     };
@@ -906,9 +909,8 @@ const agentPanel = () => {
 /**
  * The connections panel.
  *
- * The same review then approve shape as the agents panel. The only change on
- * offer from a row is ending it, because that is the only change Connect makes
- * to a connection so far.
+ * The same review then approve shape as the agents panel. A model row can also
+ * submit a discovered model choice through the same Connection plan.
  */
 const connectionPanel = () => {
   const list = document.querySelector("#connection-list");
@@ -934,7 +936,7 @@ const connectionPanel = () => {
     for (const button of list.querySelectorAll("button")) {
       const busy = working !== undefined && button.dataset.connectionId === working.connectionId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : "Disconnect";
+      button.textContent = busy ? working.label : button.dataset.modelSelect === "true" ? "Use model" : "Disconnect";
     }
   };
 
@@ -943,12 +945,13 @@ const connectionPanel = () => {
   // sent.
   const decide = async (decision) => {
     if (!pending || working !== undefined) return;
-    const { planId, planDigest, connectionId, name } = pending;
+    const { planId, planDigest, connectionId, name, action, modelKey } = pending;
     approve.disabled = true;
     cancel.disabled = true;
-    working = { connectionId, label: decision === "approve" ? "Disconnecting…" : "Cancelling…" };
+    const selecting = action === "select_model";
+    working = { connectionId, label: decision === "approve" ? selecting ? "Selecting…" : "Disconnecting…" : "Cancelling…" };
     reflect();
-    message.textContent = decision === "approve" ? `Ending ${name}…` : "Cancelling…";
+    message.textContent = decision === "approve" ? selecting ? `Selecting ${modelKey} for ${name}…` : `Ending ${name}…` : "Cancelling…";
     try {
       const result = await host.applyConnection(planId, planDigest, decision);
       clearPlan();
@@ -958,7 +961,7 @@ const connectionPanel = () => {
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
       }
-      if (result.status === "applied") message.textContent = `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
+      if (result.status === "applied") message.textContent = selecting ? `${name} will use ${modelKey}.` : `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
       else message.textContent = disconnectRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {
       // The daemon may have ended it before the answer was lost, so the owner is
@@ -977,16 +980,19 @@ const connectionPanel = () => {
     const button = event.target.closest("button[data-connection-id]");
     if (!button || working !== undefined) return;
     const { connectionId, connectionName: name } = button.dataset;
+    const action = button.dataset.modelSelect === "true" ? "select_model" : "disconnect";
+    const modelKey = action === "select_model" ? button.closest("li")?.querySelector("select")?.value : undefined;
+    if (action === "select_model" && !modelKey) { message.textContent = "Choose a discovered model first."; return; }
     void (async () => {
       clearPlan();
       working = { connectionId, label: "Preparing…" };
       reflect();
       message.textContent = "Preparing this change…";
       try {
-        const plan = await host.prepareConnection({ kind: "disconnect", connectionId });
+        const plan = await host.prepareConnection(action === "select_model" ? { kind: "select_model", connectionId, modelKey } : { kind: "disconnect", connectionId });
         if (plan.status !== "ready") { message.textContent = disconnectRejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
-        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name };
+        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name, action, modelKey };
         changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
           const item = document.createElement("li");
           item.textContent = text;
@@ -1017,7 +1023,7 @@ const modelProviderPicker = () => {
   if (!options || !summary || !advanced || !kind || !authorization || !oauthProfile || !oauthFields || !wireProfile || !provider || !endpoint) return;
   const custom = { id: "custom", label: "Custom endpoint", description: "Use another OpenAI-compatible endpoint" }; const profiles = [...modelProviderProfiles, custom]; let active;
   const set = (selector, next) => { const field = document.querySelector(selector); if (field) field.value = next ?? ""; };
-  const clearSecrets = () => ["#model-key", "#model-oauth-provider", "#model-oauth-authorization-endpoint", "#model-oauth-token-endpoint", "#model-oauth-client-id", "#model-oauth-scopes"].forEach((selector) => set(selector, ""));
+  const clearSecrets = () => ["#model-key", "#model-oauth-provider", "#model-oauth-authorization-endpoint", "#model-oauth-token-endpoint", "#model-oauth-client-id", "#model-oauth-client-secret", "#model-oauth-scopes"].forEach((selector) => set(selector, ""));
   const apply = (profile) => {
     active = profile.id; const customMode = profile.id === custom.id; advanced.hidden = !customMode; provider.disabled = !customMode; endpoint.disabled = !customMode; advanced.querySelectorAll("input, select, textarea").forEach((field) => { field.disabled = !customMode; }); clearSecrets(); wireProfile.value = profile.wireProfile ?? "openai_compatible";
     if (customMode) { set("#model-provider", ""); set("#model-endpoint", ""); set("#model-name", ""); kind.value = "api_key"; oauthProfile.value = "generic_oauth"; delete oauthFields.dataset.authorizationParameters; }

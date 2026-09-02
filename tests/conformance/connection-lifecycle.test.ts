@@ -436,10 +436,12 @@ describe("an OAuth connection", () => {
       begin: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z", authorizationUrl: "https://accounts.example/authorize?state=redacted" }),
       complete: async () => ({ status: "rejected", reason: "invalid_callback" }),
       completeByState: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      pendingSubscriptionProfiles: () => [],
       status: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z" }),
       statusForConnection: async () => ({ status: "authorization_pending", operationId: "oauth-status", provider: "google", expiresAt: "2030-01-01T00:00:00.000Z" }),
       challengeForConnection: async () => undefined,
       maintain: async () => ({ status: "current" }),
+      reconcileExpiredAuthorizations: async () => undefined,
       reconcile: async () => { reconciliations += 1; },
     };
     try {
@@ -479,10 +481,12 @@ describe("an OAuth connection", () => {
     const oauth: OAuthOperations = {
       begin: async (request) => { begins += 1; connectionId = request.connectionId ?? ""; await credentials.put(request.grantLocator!, JSON.stringify({ accessToken: "oauth-access-token" })); return challenge; },
       complete: async () => ({ status: "rejected", reason: "invalid_callback" }), completeByState: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      pendingSubscriptionProfiles: () => [],
       status: async () => complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
       statusForConnection: async (id) => id === connectionId && complete ? { status: "succeeded", operationId: "oauth-1", provider: "google" } : challenge,
       challengeForConnection: async (id) => id === connectionId && !complete ? challenge : undefined,
       maintain: async () => { maintenance += 1; return { status: "current" as const }; },
+      reconcileExpiredAuthorizations: async () => undefined,
       reconcile: async () => undefined,
     };
     const observed: string[] = [];

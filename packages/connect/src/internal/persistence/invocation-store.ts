@@ -4,6 +4,7 @@ import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1,
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
   readonly invocation_id: string; readonly attachment_id: string; readonly client_request_id: string; readonly resource_address: string; readonly catalogue_revision: number; readonly input_digest: string; readonly request_inline: string | null;
+  readonly policy_context: string;
   readonly parent_invocation_id: string | null; readonly child_ordinal: number | null; readonly lifecycle_state: LifecycleState;
   readonly continuation_id: string | null; readonly continuation_kind: "approval" | "authorization" | null; readonly continuation_digest: string | null; readonly continuation_prompt: string | null; readonly approval_decision: OwnerDecisionV1 | null;
   readonly result_inline: string | null; readonly result_artifact_id: string | null; readonly result_sha256: string | null; readonly result_media_type: string | null; readonly result_size: number | null;
@@ -12,13 +13,14 @@ interface InvocationRow {
 export interface InvocationIdentity {
   readonly invocationId: string; readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
   readonly resourceAddress: string; readonly inputDigest: string; /** Bounded request input/program source needed for durable resume. */ readonly requestInline: string;
+  readonly policyContext: string;
   readonly parentInvocationId?: string; readonly childOrdinal?: number;
 }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
 
-const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason";
+const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason";
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
 const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
@@ -44,7 +46,7 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
     if (existing.lifecycle_state === "accepted" && existing.request_inline === null) db.prepare("UPDATE invocations SET request_inline = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND request_inline IS NULL").run(identity.requestInline, at, identity.invocationId);
     return existing.lifecycle_state === "accepted" ? { status: "accepted", invocationId: identity.invocationId } : { status: "replay", outcome: replay(existing) };
   }
-  db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
+  db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.policyContext, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
   return { status: "accepted", invocationId: identity.invocationId };
 };
 
@@ -78,6 +80,11 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
 };
 
+export const rejectInvocationForPolicyChange = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string }, at: string): InvocationOutcomeV1 | undefined => {
+  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'policy_changed', failure_message = 'the Toolkit policy became more restrictive while this approval was pending', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
+  return changed === 1 ? replayInvocation(db, input.invocationId) : undefined;
+};
+
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
 export const resolvePendingCodeChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
   const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
@@ -85,7 +92,11 @@ export const resolvePendingCodeChild = (db: DatabaseSync, parentInvocationId: st
   return resolveInvocationApproval(db, { invocationId: children[0].invocation_id, continuationId: children[0].continuation_id, decision }, at);
 };
 
-export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
+export const pendingCodeChildInvocation = (db: DatabaseSync, parentInvocationId: string): Pick<InvocationRow, "invocation_id" | "attachment_id" | "resource_address" | "policy_context" | "continuation_id"> | undefined => {
+  const rows = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal`).all(parentInvocationId) as unknown as InvocationRow[];
+  return rows.length === 1 ? rows[0] : undefined;
+};
+export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline" | "policy_context"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
 /** The owner projection exposes only redacted, content-bound pending approvals. */
 export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 

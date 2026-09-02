@@ -1,5 +1,5 @@
 import { StringDecoder } from "node:string_decoder";
-import { restoreOllamaAdditionalToolNamespaces } from "./opencode-responses-compat.js";
+import { restoreOllamaAdditionalToolNamespaces, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { parseWireObject, type WireInput } from "./wire-value.js";
 
 /**
@@ -14,6 +14,7 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
   const wireAsked = parseWireObject(asked) ?? {};
   const decoder = new StringDecoder("utf8");
   let pending = "";
+  let finished = false;
 
   const rewrite = (record: string): string => {
     const lines = record.split("\n");
@@ -38,10 +39,13 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
     for (;;) {
       const boundary = pending.indexOf("\n\n");
       if (boundary < 0) break;
-      records.push(`${rewrite(pending.slice(0, boundary))}\n\n`);
+      const record = pending.slice(0, boundary);
+      if (/^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(record) || /^data:\s*\[DONE\]\s*$/m.test(record)) finished = true;
+      records.push(`${rewrite(record)}\n\n`);
       pending = pending.slice(boundary + 2);
     }
     if (final && pending.length > 0) {
+      if (/^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(pending) || /^data:\s*\[DONE\]\s*$/m.test(pending)) finished = true;
       records.push(rewrite(pending));
       pending = "";
     }
@@ -57,5 +61,7 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
       pending += decoder.end();
       return drain(true);
     },
-  };
+    done: (): boolean => finished,
+    succeeded: (): boolean => finished,
+  } satisfies ModelStreamRewriter;
 };

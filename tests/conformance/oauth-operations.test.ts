@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
-import { createOAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
+import { createOAuthOperations, OAuthCleanupPendingError } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 import type { CredentialLocator, CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import type { OAuthExchangeRequest } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 
@@ -54,6 +54,8 @@ describe("durable local OAuth operations", () => {
       expect(url.searchParams.get("prompt")).toBe("login");
       expect(url.searchParams.get("organization")).toBe("true");
       expect(state).toBeTruthy();
+      await expect(owner.reconcileExpiredAuthorizations()).resolves.toBeUndefined();
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
       const stored = JSON.stringify(database.database.prepare("SELECT * FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId));
       expect(stored).not.toContain("access-secret");
       expect(stored).not.toContain("refresh-secret");
@@ -112,11 +114,47 @@ describe("durable local OAuth operations", () => {
       if (!state) throw new Error("OAuth challenge omitted state");
       const completing = owner.completeByState({ state, code: "dispatch-code" });
       await started;
+      const reconciling = owner.reconcile();
       await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
       await expect(owner.challengeForConnection("connection-dispatch")).resolves.toMatchObject({ authorizationUrl: challenge.authorizationUrl, operationId: challenge.operationId });
       if (!release) throw new Error("OAuth exchange did not reach its durable dispatch fence");
       release();
       await expect(completing).resolves.toMatchObject({ status: "succeeded" });
+      await expect(reconciling).resolves.toBeUndefined();
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("serializes concurrent provider denial behind a successful callback and never downgrades it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    let releaseExchange: (() => void) | undefined;
+    let signalExchange: (() => void) | undefined;
+    const exchangeStarted = new Promise<void>((resolve) => { signalExchange = resolve; });
+    const exchangeGate = new Promise<void>((resolve) => { releaseExchange = resolve; });
+    try {
+      const owner = createOAuthOperations({
+        database: database.database,
+        credentials,
+        exchange: async () => {
+          signalExchange?.();
+          await exchangeGate;
+          return { accessToken: "concurrent-access" };
+        },
+      });
+      const challenge = await owner.begin({ connectionId: "connection-concurrent", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+      const succeeding = owner.completeByState({ state, code: "success-code" });
+      await exchangeStarted;
+      const denied = owner.complete({ operationId: challenge.operationId, state, error: "access_denied" });
+      releaseExchange?.();
+      await expect(succeeding).resolves.toMatchObject({ status: "succeeded", operationId: challenge.operationId });
+      await expect(denied).resolves.toMatchObject({ status: "succeeded", operationId: challenge.operationId });
+      expect(database.database.prepare("SELECT lifecycle_state, failure_code FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "succeeded", failure_code: null });
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -189,6 +227,160 @@ describe("durable local OAuth operations", () => {
       reopened.close();
     } finally {
       try { database.close(); } catch { /* closed for restart */ }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lets a current refresh finish before startup reconciliation inspects its dispatch", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    let clock = Date.parse("2026-08-21T12:00:00.000Z");
+    let releaseRefresh: (() => void) | undefined;
+    let signalRefresh: (() => void) | undefined;
+    const refreshStarted = new Promise<void>((resolve) => { signalRefresh = resolve; });
+    const refreshGate = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    try {
+      const owner = createOAuthOperations({
+        database: database.database,
+        credentials,
+        now: () => new Date(clock),
+        newId: (() => { let next = 0; return () => `operation-${++next}`; })(),
+        exchange: async (request) => {
+          if (request.kind === "authorization_code") return { accessToken: "initial-access", refreshToken: "refresh-secret", expiresAt: new Date(clock + 1_000).toISOString() };
+          signalRefresh?.();
+          await refreshGate;
+          return { accessToken: "refreshed-access", expiresAt: new Date(clock + 3_600_000).toISOString() };
+        },
+      });
+      const challenge = await owner.begin({ connectionId: "connection-refresh-race", provider: "microsoft", authorizationEndpoint: "https://login.example/authorize", tokenEndpoint: "https://login.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["User.Read"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+      await expect(owner.completeByState({ state, code: "owner-code" })).resolves.toMatchObject({ status: "succeeded" });
+      const row = database.database.prepare("SELECT grant_locator FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId) as { grant_locator?: unknown };
+      if (typeof row.grant_locator !== "string") throw new Error("OAuth operation omitted grant locator");
+      clock += 2_000;
+      const refreshing = owner.maintain({ connectionId: "connection-refresh-race", grantLocator: { kind: "oauth_grant", account: row.grant_locator } });
+      await refreshStarted;
+      const reconciling = owner.reconcile();
+      releaseRefresh?.();
+      await expect(refreshing).resolves.toEqual({ status: "refreshed" });
+      await expect(reconciling).resolves.toBeUndefined();
+      expect([...credentials.held.values()].join(" ")).toContain("refreshed-access");
+      expect(database.database.prepare("SELECT lifecycle_state FROM oauth_operations WHERE operation_id = 'operation-2'").get()).toEqual({ lifecycle_state: "succeeded" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("settles an expired authorization without violating the lifecycle failure invariant", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    let clock = Date.parse("2026-08-21T12:00:00.000Z");
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange: async () => ({ accessToken: "unused" }), now: () => new Date(clock) });
+      const challenge = await owner.begin({ connectionId: "connection-expired", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      clock += 11 * 60_000;
+      await expect(owner.reconcile()).resolves.toBeUndefined();
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "failed", reason: "expired" });
+      expect(database.database.prepare("SELECT lifecycle_state, failure_code FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "expired", failure_code: null });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("reports expired OAuth cleanup when its transient credential cannot be removed", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    const remove = credentials.remove;
+    credentials.remove = async (locator) => {
+      if (locator.kind === "oauth_operation") throw new Error("keychain unavailable");
+      await remove(locator);
+    };
+    let clock = Date.parse("2026-08-21T12:00:00.000Z");
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange: async () => ({ accessToken: "unused" }), now: () => new Date(clock) });
+      const challenge = await owner.begin({ connectionId: "connection-cleanup-pending", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      clock += 11 * 60_000;
+      await expect(owner.reconcileExpiredAuthorizations()).rejects.toBeInstanceOf(OAuthCleanupPendingError);
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
+      expect(database.database.prepare("SELECT lifecycle_state FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "pending_callback" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("clears orphaned staging after restart without affecting a completed authorization", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange: async () => ({ accessToken: "unused" }), newId: () => "orphan-operation" });
+      const challenge = await owner.begin({ connectionId: "connection-orphan", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      const operationLocator = database.database.prepare("SELECT operation_locator FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId) as { operation_locator?: unknown };
+      if (typeof operationLocator.operation_locator !== "string") throw new Error("OAuth operation omitted operation locator");
+      database.database.prepare("UPDATE oauth_operations SET lifecycle_state = 'staging' WHERE operation_id = ?").run(challenge.operationId);
+      database.close();
+      const reopened = openOwnerDatabase(join(directory, "connect.sqlite"));
+      const restarted = createOAuthOperations({ database: reopened.database, credentials, exchange: async () => ({ accessToken: "unused" }) });
+      await expect(restarted.reconcile()).resolves.toBeUndefined();
+      expect(await credentials.present({ kind: "oauth_operation", account: operationLocator.operation_locator })).toBe(false);
+      expect(reopened.database.prepare("SELECT lifecycle_state, failure_code FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "failed", failure_code: "exchange_failed" });
+      reopened.close();
+    } finally {
+      try { database.close(); } catch { /* closed for restart */ }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not expire an authorization that completes while cleanup is in flight", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    const read = credentials.read;
+    let readBlocked = true;
+    let releaseRead: (() => void) | undefined;
+    let signalRead: (() => void) | undefined;
+    const readStarted = new Promise<void>((resolve) => { signalRead = resolve; });
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    credentials.read = async (locator) => {
+      if (locator.kind === "oauth_operation" && readBlocked) { signalRead?.(); await readGate; }
+      return read(locator);
+    };
+    let releaseExchange: (() => void) | undefined;
+    let signalExchange: (() => void) | undefined;
+    const exchangeStarted = new Promise<void>((resolve) => { signalExchange = resolve; });
+    const exchangeGate = new Promise<void>((resolve) => { releaseExchange = resolve; });
+    let clock = Date.parse("2026-08-21T12:00:00.000Z");
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange: async (request) => {
+        if (request.kind === "authorization_code") { signalExchange?.(); await exchangeGate; }
+        return { accessToken: "race-access" };
+      }, now: () => new Date(clock) });
+      const challenge = await owner.begin({ connectionId: "connection-race", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      const state = new URL(challenge.authorizationUrl).searchParams.get("state");
+      if (!state) throw new Error("OAuth challenge omitted state");
+      const completing = owner.completeByState({ state, code: "race-code" });
+      await readStarted;
+      clock += 11 * 60_000;
+      const reconciling = owner.reconcileExpiredAuthorizations();
+      readBlocked = false;
+      releaseRead?.();
+      await exchangeStarted;
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "authorization_pending" });
+      releaseExchange?.();
+      await expect(completing).resolves.toMatchObject({ status: "succeeded" });
+      await expect(reconciling).resolves.toBeUndefined();
+      await expect(owner.status(challenge.operationId)).resolves.toMatchObject({ status: "succeeded" });
+      expect([...credentials.held.values()].join(" ")).toContain("race-access");
+      expect(database.database.prepare("SELECT lifecycle_state FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "succeeded" });
+    } finally {
+      database.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

@@ -1,7 +1,7 @@
 import { chmodSync, closeSync, existsSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
-import { latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { classifyOwnerSchema, latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
 import { homedir } from "node:os";
 
 export interface OwnerDatabase {
@@ -18,6 +18,19 @@ export interface OwnerDatabase {
 }
 
 const applicationId = 0x45434f4e;
+type SqliteRow = Readonly<Record<string, SQLOutputValue>>;
+
+const sqliteNumber = (row: SqliteRow | undefined, column: string): number => Number(row?.[column] ?? 0);
+const sqliteText = (row: SqliteRow | undefined, column: string): string => String(row?.[column] ?? "");
+const sqliteTableNames = (rows: readonly SqliteRow[]): readonly string[] => rows.map((row) => sqliteText(row, "name"));
+const sqliteErrorCode = (error: Error): string | undefined => {
+  const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+  return Object.prototype.toString.call(code) === "[object String]" ? String(code) : undefined;
+};
+const classifyExistingSchema = (db: DatabaseSync, version: number): void => {
+  if (version < 1) return;
+  if (classifyOwnerSchema(db, version) === "unknown") throw new Error(`connectd refused unknown schema lineage before metadata mutation (user_version=${version})`);
+};
 export const plannedTableNames = [
   "model_connections",
   "tool_connections",
@@ -25,13 +38,17 @@ export const plannedTableNames = [
   "model_catalogue",
   "tool_catalogue",
   "attachments",
+  "agent_installations",
   "invocations",
   "artifacts",
   "package_revisions",
   "package_installations",
+  "package_installation_predecessor_trust",
   "package_projection_receipts",
   "package_revision_files",
   "package_projection_intents",
+  "toolkit_generations",
+  "model_route_generations",
 ] as const;
 
 const defaultDataDirectory = (): string =>
@@ -48,12 +65,19 @@ export const isConnectDatabase = (path: string): boolean => {
   if (!existsSync(path)) return false;
   try {
     const db = new DatabaseSync(path, { readOnly: true });
-    const version = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
-    const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
-    const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all();
-    db.close();
+    const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+    const actualApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
+    const userTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all());
     const planned = new Set<string>(plannedTableNames);
-    return version >= 1 && version <= latestSchemaVersion && actualApplicationId === applicationId && userTables.every((table) => planned.has(String(table.name)));
+    if (version < 1 || version > latestSchemaVersion || actualApplicationId !== applicationId || userTables.some((table) => !planned.has(table))) {
+      db.close();
+      return false;
+    }
+    try {
+      return classifyOwnerSchema(db, version) !== "unknown";
+    } finally {
+      db.close();
+    }
   } catch {
     return false;
   }
@@ -75,25 +99,34 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     closeSync(openSync(path, "wx", 0o600));
     created = true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (!(error instanceof Error) || sqliteErrorCode(error) !== "EEXIST") throw error;
   }
   const existed = !created;
   const db = new DatabaseSync(path);
-  const versionBefore = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
-  const applicationIdBefore = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
-  const userTablesBefore = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
+  const versionBefore = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+  const applicationIdBefore = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
+  const userTablesBefore = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all());
   const planned = new Set<string>(plannedTableNames);
-  const foreignTablesBefore = userTablesBefore.filter((table) => !planned.has(table.name));
+  const foreignTablesBefore = userTablesBefore.filter((table) => !planned.has(table));
   // An existing file may carry application id zero for one reason only: a
   // previous start created the file and died before branding it. Such a file is
   // still empty of bytes, so nothing can be lost by claiming it. A file at id
   // zero that holds anything at all belongs to someone else.
-  const schemaObjectsBefore = Number((db.prepare("SELECT count(*) AS present FROM sqlite_master").get() as { present?: number }).present ?? 0);
+  const schemaObjectsBefore = sqliteNumber(db.prepare("SELECT count(*) AS present FROM sqlite_master").get(), "present");
   const emptyBefore = existed && statSync(path).size === 0 && versionBefore === 0 && schemaObjectsBefore === 0;
+  const schemaBearingVersionZero = existed && versionBefore === 0 && schemaObjectsBefore !== 0;
   const ownedBefore = applicationIdBefore === applicationId || (applicationIdBefore === 0 && emptyBefore);
-  if (existed && (!ownedBefore || versionBefore < 0 || versionBefore > latestSchemaVersion || foreignTablesBefore.length !== 0)) {
+  if (existed && (!ownedBefore || schemaBearingVersionZero || versionBefore < 0 || versionBefore > latestSchemaVersion || foreignTablesBefore.length !== 0)) {
     db.close();
-    throw new Error(`connectd refused existing foreign database before metadata mutation (application_id=${applicationIdBefore}, user_version=${versionBefore}, tables=${foreignTablesBefore.map((table) => table.name).join(",") || "none"})`);
+    throw new Error(`connectd refused existing foreign database before metadata mutation (application_id=${applicationIdBefore}, user_version=${versionBefore}, tables=${foreignTablesBefore.join(",") || "none"})`);
+  }
+  if (existed) {
+    try {
+      classifyExistingSchema(db, versionBefore);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
   }
   db.exec(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF; PRAGMA application_id = ${applicationId};`);
   chmodSync(path, 0o600);
@@ -103,14 +136,14 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     db.close();
     throw error;
   }
-  const version = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
-  const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
+  const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+  const actualApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
   if (version !== latestSchemaVersion || actualApplicationId !== applicationId) { db.close(); throw new Error("connectd database metadata pragmas are invalid"); }
-  const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as Array<{ name: string }>;
-  const unexpectedTables = userTables.filter((table) => !planned.has(table.name));
+  const userTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all());
+  const unexpectedTables = userTables.filter((table) => !planned.has(table));
   if (unexpectedTables.length !== 0) {
     db.close();
-    throw new Error(`connectd database contains tables outside the planned eight-table migration chain: ${unexpectedTables.map((table) => table.name).join(", ")}`);
+    throw new Error(`connectd database contains tables outside the planned migration chain: ${unexpectedTables.join(", ")}`);
   }
   // The version number is a claim about the schema. A file that says version 2
   // but holds no model_connections table, or one built by another hand, would
@@ -142,26 +175,27 @@ export const prepareOwnerDatabaseForPreservation = (path: string): void => {
     // Ownership is judged through the same handle that then writes. Validating
     // one open file and checkpointing another would convert a database Connect
     // never made if the path changed between the two.
-    const openedVersion = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
-    const openedApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
-    const openedTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+    const openedVersion = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+    const openedApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
+    const openedTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all());
     const plannedNames = new Set<string>(plannedTableNames);
-    if (openedApplicationId !== applicationId || openedVersion < 1 || openedVersion > latestSchemaVersion || openedTables.some((table) => !plannedNames.has(table.name))) {
+    if (openedApplicationId !== applicationId || openedVersion < 1 || openedVersion > latestSchemaVersion || openedTables.some((table) => !plannedNames.has(table))) {
       throw new Error("cannot prepare a foreign or invalid Connect database for preservation");
     }
-    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy?: number; log?: number; checkpointed?: number };
-    const busy = Number(checkpoint.busy);
-    const log = Number(checkpoint.log);
-    const checkpointed = Number(checkpoint.checkpointed);
+    classifyExistingSchema(db, openedVersion);
+    const checkpoint = db.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get();
+    const busy = sqliteNumber(checkpoint, "busy");
+    const log = sqliteNumber(checkpoint, "log");
+    const checkpointed = sqliteNumber(checkpoint, "checkpointed");
     if (busy !== 0 || !((log === 0 && checkpointed === 0) || (log === -1 && checkpointed === -1))) throw new Error("Connect owner database WAL checkpoint did not complete");
-    const mode = String((db.prepare("PRAGMA journal_mode=DELETE").get() as { journal_mode?: string }).journal_mode ?? "").toLowerCase();
+    const mode = sqliteText(db.prepare("PRAGMA journal_mode=DELETE").get(), "journal_mode").toLowerCase();
     if (mode !== "delete") throw new Error(`Connect owner database journal conversion returned ${mode || "no mode"}`);
-    const version = Number((db.prepare("PRAGMA user_version").get() as { user_version?: number }).user_version ?? 0);
-    const actualApplicationId = Number((db.prepare("PRAGMA application_id").get() as { application_id?: number }).application_id ?? 0);
-    const userTables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all() as Array<{ name: string }>;
+    const version = sqliteNumber(db.prepare("PRAGMA user_version").get(), "user_version");
+    const actualApplicationId = sqliteNumber(db.prepare("PRAGMA application_id").get(), "application_id");
+    const userTables = sqliteTableNames(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all());
     const planned = new Set<string>(plannedTableNames);
-    const integrity = String((db.prepare("PRAGMA integrity_check").get() as { integrity_check?: string }).integrity_check ?? "");
-    if (actualApplicationId !== applicationId || version < 1 || version > latestSchemaVersion || userTables.some((table) => !planned.has(table.name)) || integrity !== "ok") throw new Error("Connect owner database preservation validation failed");
+    const integrity = sqliteText(db.prepare("PRAGMA integrity_check").get(), "integrity_check");
+    if (actualApplicationId !== applicationId || version < 1 || version > latestSchemaVersion || userTables.some((table) => !planned.has(table)) || integrity !== "ok") throw new Error("Connect owner database preservation validation failed");
   } finally {
     db.close();
   }
