@@ -12,6 +12,7 @@ import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstall
 const maxArchiveBytes = 400 * 1024 * 1024;
 const maxExtractedBytes = 450 * 1024 * 1024;
 const versionBudgetMs = 10_000;
+const ownershipFile = ".connect-agent-owner";
 
 export interface AgentAcquisitionManager {
   prepare(agentId: string, planId: string, expiresAt: string): Promise<AgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
@@ -105,8 +106,17 @@ const runVersion = (binary: string, expected: string): Promise<void> => new Prom
   process.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
   process.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
   process.on("error", reject);
-  process.on("close", (code) => { clearTimeout(timer); if (code !== 0 || !output.includes(expected)) reject(new Error("acquired agent failed its exact version check")); else resolvePromise(); });
+  process.on("close", (code) => {
+    clearTimeout(timer);
+    const version = /(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$)/m.exec(output)?.[1];
+    if (code !== 0 || version !== expected) reject(new Error("acquired agent failed its exact version check")); else resolvePromise();
+  });
 });
+
+const targetBelongsTo = (target: string, installationId: string): boolean => {
+  try { return lstatSync(target).isDirectory() && readFileSync(join(target, ownershipFile), "utf8") === `${ownershipMarker}${installationId}\n`; }
+  catch { return false; }
+};
 
 export const createAgentAcquisitionManager = ({ database, root, now, newId }: Options): AgentAcquisitionManager => {
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -166,11 +176,12 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
     const installationId = newId();
     const generation = lastAgentInstallationGeneration(database, record.agentId) + 1;
     let staged = false;
+    let targetInstalled = false;
     try {
       const main = await download(mainUrl, record.packageIntegrity);
       const platform = await download(platformUrl, record.platformPackageIntegrity);
       const artifactSha256 = digest([main, platform]);
-      const receipt: AgentAcquisitionReceiptV1 = { ...plan, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
+      const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
       stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${record.packageVersion}`, publisher: "OpenAI", version: record.packageVersion, artifactSha256, ownershipMarker, receipt }, now().toISOString());
       staged = true;
       extract(main, join(staging, "main"));
@@ -182,14 +193,16 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
       mkdirSync(join(staging, "install"), { recursive: true, mode: 0o700 });
       renameSync(join(staging, "main"), join(staging, "install", "main"));
       renameSync(join(staging, "platform"), join(staging, "install", "platform"));
+      writeFileSync(join(staging, "install", ownershipFile), `${ownershipMarker}${installationId}\n`, { mode: 0o600 });
       mkdirSync(join(root, record.agentId), { recursive: true, mode: 0o700 });
       if (existsSync(plan.targetDirectory)) throw new Error("Connect acquisition target appeared during approval");
       renameSync(join(staging, "install"), plan.targetDirectory);
+      targetInstalled = true;
       await runVersion(plan.executablePath, plan.packageVersion);
       settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString());
       return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: plan.packageVersion, executablePath: plan.executablePath, normalAttachmentRequired: true };
     } catch (error) {
-      if (existsSync(plan.targetDirectory)) rmSync(plan.targetDirectory, { recursive: true, force: true });
+      if (targetInstalled && targetBelongsTo(plan.targetDirectory, installationId)) rmSync(plan.targetDirectory, { recursive: true, force: true });
       if (staged) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     } finally { rmSync(staging, { recursive: true, force: true }); }
@@ -198,12 +211,15 @@ export const createAgentAcquisitionManager = ({ database, root, now, newId }: Op
   const recover = async (): Promise<void> => {
     for (const row of stagedAgentInstallations(database)) {
       const receipt = row.receipt;
-      if (receipt === undefined) continue;
+      if (receipt === undefined) {
+        settleAgentInstallation(database, row.installationId, "failed", "staged acquisition receipt is malformed; cleanup skipped", now().toISOString());
+        continue;
+      }
       const target = resolve(receipt.targetDirectory);
       const base = resolve(root);
       const child = relative(base, target);
       if (child.length === 0 || child.startsWith(`..${sep}`) || child === ".." || !target.startsWith(`${base}${sep}`)) continue;
-      if (existsSync(target)) rmSync(target, { recursive: true, force: true });
+      if (targetBelongsTo(target, receipt.installationId)) rmSync(target, { recursive: true, force: true });
       settleAgentInstallation(database, row.installationId, "failed", "acquisition recovered after interrupted install", now().toISOString());
     }
   };

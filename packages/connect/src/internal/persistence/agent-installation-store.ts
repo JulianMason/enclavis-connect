@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1 } from "../../contracts/types.js";
 
 export interface AgentAcquisitionReceiptV1 extends AgentAcquisitionPlanV1 {
+  readonly installationId: string;
   readonly planId: string;
   readonly generation: number;
   readonly artifactSha256: string;
@@ -50,6 +51,7 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const candidate = Object.fromEntries(Object.entries(parsed instanceof Object ? parsed : {}));
     const stringField = (key: string): string | undefined => Object.prototype.toString.call(candidate[key]) === "[object String]" ? String(candidate[key]) : undefined;
     const planId = stringField("planId");
+    const installationId = stringField("installationId");
     const agentId = stringField("agentId");
     const displayName = stringField("displayName");
     const officialUrl = stringField("officialUrl");
@@ -65,7 +67,7 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const artifactSha256 = stringField("artifactSha256");
     const ownershipMarker = stringField("ownershipMarker");
     const installedAt = stringField("installedAt");
-    const strings = [planId, agentId, displayName, officialUrl, registryUrl, packageIdentity, packageVersion, packageIntegrity, platformPackageIdentity, platformPackageVersion, platformPackageIntegrity, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
+    const strings = [installationId, planId, agentId, displayName, officialUrl, registryUrl, packageIdentity, packageVersion, packageIntegrity, platformPackageIdentity, platformPackageVersion, platformPackageIntegrity, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
     if (!strings || candidate.normalAttachmentRequired !== true || packageIntegrity === undefined || platformPackageIntegrity === undefined || !packageIntegrity.startsWith("sha512-") || !platformPackageIntegrity.startsWith("sha512-")) return undefined;
     const generation = Number(candidate.generation);
     if (!Number.isSafeInteger(generation) || generation < 1) return undefined;
@@ -75,7 +77,7 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const packageSRI = packageIntegrity as `sha512-${string}`;
     // SAFETY: the prefix check immediately above establishes the SRI template.
     const platformPackageSRI = platformPackageIntegrity as `sha512-${string}`;
-    return { planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageSRI, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageSRI, targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt) };
+    return { installationId: required(installationId), planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageSRI, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageSRI, targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt) };
   } catch { return undefined; }
 };
 
