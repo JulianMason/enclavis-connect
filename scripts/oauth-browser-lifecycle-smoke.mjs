@@ -20,6 +20,7 @@ let evidenceFinalized = false;
 let releaseBinding = { error: "daemon release binding unavailable" };
 let liveStage = "initialization";
 let staging;
+let latestPrepareEvidence;
 try {
 const root = new URL("..", import.meta.url).pathname;
 const orchestrated = process.env.C2_LIVE_C2_ARTIFACT_ROOT !== undefined || process.env.C2_LIVE_C2_INVENTORY_PATH !== undefined;
@@ -341,6 +342,7 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   }
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
+const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_${phase}`;
 const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
@@ -517,7 +519,19 @@ const restartDaemon = async (message) => {
     const text = textValue(value);
     return text !== undefined && /^[A-Za-z0-9_.-]{1,96}$/.test(text) ? text : undefined;
   };
-  const rememberPrepareResponse = (value) => { if (agentPrepareResponses.length < 128) agentPrepareResponses.push(value); };
+  const projectPrepareResponse = (value) => ({
+    status: Number.isSafeInteger(value?.status) ? value.status : undefined,
+    schema: prepareText(value?.schema),
+    planStatus: prepareText(value?.planStatus),
+    commandKind: prepareText(value?.commandKind),
+    agentId: prepareText(value?.agentId),
+    plan_observed: value?.plan_observed === true,
+  });
+  const rememberPrepareResponse = (value) => {
+    const projected = projectPrepareResponse(value);
+    latestPrepareEvidence = projected;
+    if (agentPrepareResponses.length < 128) agentPrepareResponses.push(projected);
+  };
   const agentPrepareRequests = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
     try {
@@ -630,7 +644,7 @@ const restartDaemon = async (message) => {
     if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner completed system-browser OAuth authorization for the reviewed source", stdout: { provider: externalOAuthProfile.provider, system_browser: true, authorized: true } });
   }
   const attach = async (agentId, displayName) => {
-    liveStage = "agent_prepare";
+    liveStage = agentStage(agentId, "prepare");
     await eventually(async () => await observer.cdp.evaluate("JSON.stringify([...document.querySelectorAll('#agent-list li')].map((row) => ({ id: row.querySelector('button')?.dataset.agentId, actions: [...row.querySelectorAll('button')].map((button) => button.dataset.agentAction) })))").then((value) => {
       const agents = JSON.parse(value);
       return agents.some((agent) => agent.id === agentId && agent.actions.includes("attach"));
@@ -644,9 +658,8 @@ const restartDaemon = async (message) => {
       if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ") && !message.startsWith("Preparing")) throw new TerminalOutcomeError("terminal agent prepare outcome");
       return false;
     }, `browser did not reach a terminal ${displayName} attach state`, attachBudgetMs);
-    liveStage = "agent_apply";
+    liveStage = agentStage(agentId, "apply");
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
-    liveStage = "agent_human";
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
@@ -684,8 +697,8 @@ const restartDaemon = async (message) => {
     await attach("opencode", "OpenCode");
     if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
     if (exerciseOpenCodeHuman) {
-      liveStage = "opencode_human";
       await initializeOpenCodeProject();
+      liveStage = "opencode_human";
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
@@ -747,15 +760,14 @@ const restartDaemon = async (message) => {
     writeFileSync(piConfigPath, driftedBytes, { mode: 0o600 });
 
     const repairPi = async (expectation) => {
-      liveStage = "agent_prepare";
+      liveStage = agentStage("pi", "prepare");
       await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]') !== null") === true, "Desktop did not offer Pi repair");
       await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]')?.click()");
       await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not show the Pi repair review");
       if (expectation === "fail") await stopProvider();
-      liveStage = "agent_apply";
+      liveStage = agentStage("pi", "apply");
       await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
       if (expectation === "fail") {
-        liveStage = "agent_human";
         await eventually(async () => {
           const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
           if (message?.includes("passed the model check but did not complete the tool check")) return true;
@@ -768,7 +780,6 @@ const restartDaemon = async (message) => {
         if (pi?.attached !== true || pi?.toolsAttached !== true) throw new Error("failed Pi repair did not reinstate the prior attached generation");
         return;
       }
-      liveStage = "agent_human";
       await eventually(async () => {
         const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
         if (message?.includes("Pi is connected.")) return true;
@@ -1028,7 +1039,7 @@ const restartDaemon = async (message) => {
     detached_target_count: Array.isArray(observer.targetDetachments) ? observer.targetDetachments.length : 0,
     status_request_count: Array.isArray(observer.requestTrace) ? observer.requestTrace.length : 0,
   };
-  const failure = { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", daemon_binding_verified: releaseBinding.error === undefined, diagnostics };
+  const failure = { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", daemon_binding_verified: releaseBinding.error === undefined, ...(latestPrepareEvidence === undefined ? {} : { prepare: latestPrepareEvidence }), diagnostics };
   if (!evidenceFinalized) {
     try { evidence?.record({ leg: "runner_failure", source: "system", command: "record bounded runner failure", stdout: failure }); } catch {}
     try { finalizeEvidence({ runnerStatus: "fail", summary: failure }); } catch {}
