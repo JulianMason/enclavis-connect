@@ -32,6 +32,7 @@ export interface ToolConnectionRow {
 export interface CatalogueToolRow {
   readonly connectionId: string;
   readonly connectionGeneration: number;
+  readonly source?: string;
   readonly operationKey: string;
   readonly label: string;
   readonly description: string;
@@ -105,6 +106,7 @@ const toRow = (raw: SqliteRow): ToolConnectionRow => ({
 const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   connectionId: rowText(raw, "connection_id"),
   connectionGeneration: rowNumber(raw, "connection_generation"),
+  source: rowOptionalText(raw, "source"),
   operationKey: rowText(raw, "operation_key"),
   label: rowText(raw, "label"),
   description: rowText(raw, "description"),
@@ -244,7 +246,7 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
   db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`

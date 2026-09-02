@@ -19,7 +19,7 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
   } catch { return false; }
 };
 
-type CanaryTool = { readonly inputSchema: string; readonly deliveryRecipe?: string };
+type CanaryTool = { readonly inputSchema: string; readonly operationKey: string; readonly source?: string; readonly deliveryRecipe?: string };
 export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
 
 /**
@@ -35,6 +35,7 @@ const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined 
   try {
     // SAFETY: this view is read-only and every field used below is checked against its expected literal.
     const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly method?: unknown; readonly endpoint?: unknown; readonly path?: unknown; readonly server?: unknown; readonly kind?: unknown; readonly query?: unknown; readonly argumentNames?: unknown; readonly requiredArgumentNames?: unknown };
+    if (tool.source === "https://mcp.deepwiki.com/mcp" && tool.operationKey === "read_wiki_structure" && recipe.schema === "McpDeliveryRecipeV1" && recipe.operationKey === "read_wiki_structure") return { repoName: "openai/codex" };
     if (recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === "rate-limit/get" && recipe.method === "GET" && recipe.path === "/rate_limit" && recipe.server === "https://api.github.com") return {};
     // Countries is the pinned public GraphQL source used by the C2 journey.
     // Validate the complete adapter-owned recipe, including the generated
@@ -54,6 +55,7 @@ const retrySafeRead = (tool: CanaryTool): boolean => {
   try {
     // SAFETY: this view is read-only and every field used below is checked against its expected literal.
     const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly method?: unknown; readonly kind?: unknown; readonly operationKey?: unknown };
+    if (tool.source === "https://mcp.deepwiki.com/mcp" && tool.operationKey === "read_wiki_structure" && recipe.schema === "McpDeliveryRecipeV1" && recipe.operationKey === "read_wiki_structure") return true;
     if ((recipe.schema === "OpenApiDeliveryRecipeV1" || recipe.schema === "GoogleDiscoveryDeliveryRecipeV1" || recipe.schema === "CustomManifestDeliveryRecipeV1") && (recipe.method === "GET" || recipe.method === "HEAD")) return true;
     if (recipe.schema === "GraphqlDeliveryRecipeV1" && recipe.kind === "query") return true;
     return recipe.schema === "GovernedWebsiteDeliveryRecipeV1" && recipe.operationKey === "website.read";
