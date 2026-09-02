@@ -1,50 +1,32 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { realpathSync, rmSync } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { AgentAccess } from "./index.js";
-import type {
-  AgentCommandV1,
-  AgentPlanV1,
-  AgentQueryV1,
-  AgentResultV1,
-  ReadyAgentPlanV1,
-  AgentSnapshotV1,
-  AgentSummaryV1,
-  PackageManifestV1,
-  OwnerConfirmationV1,
-  PlanRejectReasonV1,
-  ResultRejectReasonV1,
-} from "../contracts/types.js";
-import { defaultToolkitId } from "../contracts/types.js";
+import type { AgentAccess, AgentAttachmentLeafV1 } from "./index.js";
+import type { Toolkits } from "../toolkits/index.js";
+import { defaultToolkitId, type AgentCommandV1, AgentPlanV1, ReadyAgentPlanV1, AgentQueryV1, AgentResultV1, AgentSnapshotV1, AgentSummaryV1, PackageManifestV1, OwnerConfirmationV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { grantLifetimeMs, type GrantRegister } from "../internal/agents/grants.js";
 import {
   findAttachmentByPlan,
   findLiveAttachment,
-  detachedAttachments,
-  insertStagedAttachment,
   lastAttachmentGeneration,
   liveAttachments,
   nextAttachmentGeneration,
-  recordAttachmentCanaries,
   releaseAttachment,
-  reinstateSupersededAttachment,
-  settleStagedAttachment,
-  supersedeAttachment,
   stagedAttachments,
   type AttachmentRow,
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
-import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
-import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
+import { listModelConnections, listModelRoutes } from "../internal/persistence/model-connection-store.js";
 import { listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { selectCanaryTool } from "./canary-tool.js";
-import { proveToolCanary } from "./tool-canary-retry.js";
 import {
   createNativeSkillsPackageProjectionEffect,
   canonicalProjectionTarget,
@@ -58,59 +40,32 @@ import {
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
 import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { CODEX_PREVIOUS_ACQUISITION, codexInstallPlan, installCodex, reconcileCodexInstallations, type CodexInstallPlan } from "../internal/agents/codex-installation.js";
+import { OPENCODE_PREVIOUS_ACQUISITION, openCodeInstallPlan, installOpenCode, reconcileOpenCodeInstallations, type OpenCodeInstallPlan } from "../internal/agents/opencode-installation.js";
+import { grokInstallPlan, installGrok, reconcileGrokInstallations, type GrokInstallPlan } from "../internal/agents/grok-installation.js";
+import { resolveOwnedInstallation } from "../internal/agents/owned-installation-target.js";
+import { runAttachmentEffect as runExtractedAttachmentEffect, sourceDigest, type AttachmentPlan } from "../internal/agents/attachment-effect.js";
+import { nextAgentInstallationGeneration, updateAgentInstallation } from "../internal/persistence/agent-installation-store.js";
+import { dataDirectory } from "../internal/persistence/owner-database.js";
+import { createAgentDiscovery } from "./agent-discovery.js";
+import { packageProjectionIsCurrent, projectionRecoveryRequired } from "./package-projection-fencing.js";
+import { withinBudget } from "./within-budget.js";
 
-/**
- * The one attachment transition.
- *
- * Every supported agent goes through exactly this path: find the binary and the
- * file it reads, take the exact bytes that are there, show the owner only the
- * lines Connect would add, and stop. Nothing is written until the owner
- * approves. After approval the durable record is written first, then the file,
- * then the agent's own binary is run twice: once for a model and once for a
- * tool. The attachment becomes real only when this daemon saw both of those
- * calls arrive. Otherwise the file goes back exactly as it was found.
- *
- * An adapter supplies format and version knowledge. It never decides any of
- * this.
- */
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-
-/**
- * The digest of a configuration source.
- *
- * A file that does not exist and an empty file are different states, and an
- * adapter treats them differently, so they cannot share a digest.
- */
-const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
-
-/** A bounded adapter diagnostic; canary reports never carry raw credentials. */
-const canaryDiagnosticDetail = (value: unknown, grantToken: string): string => typeof value !== "string" ? "" : value.trim().slice(-4_096)
-  .replaceAll(grantToken, "[redacted]")
-  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
-  .replace(/((?:"(?:api[_-]?key|token|authorization)"|(?:api[_-]?key|token|authorization))\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
-
 const planTimeToLiveMs = 5 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
 const sweepIntervalMs = 30 * 1000;
-/**
- * The longest a confirmed change may wait for its turn before it is given up on.
- *
- * One change runs at a time, so a confirmation that arrives while another is
- * running waits. The owner is waiting too, and their window gives up after
- * seven minutes. A change that starts later than this cannot finish inside that
- * window, and a change that lands after the owner was told their answer was
- * lost is worse than one that never happened. Thirty seconds of waiting, six
- * minutes of checks and half a minute for everything else is the whole of the
- * seven minutes the owner waits.
- */
 const longestWaitBeforeStartMs = 30 * 1000;
+const herdrKinds: Readonly<Record<string, string>> = { pi: "pi", hermes: "hermes", "claude-code": "claude", codex: "codex", opencode: "opencode", "grok-build": "grok", "kimi-code": "kimi", "kilo-code": "kilo", "cursor-cli": "cursor", droid: "droid" };
 /**
  * The longest a canary may take. An agent that has not called by now is not attached.
  *
- * A subscription-backed agent may need time to establish its upstream session.
- * Two minutes remains bounded while avoiding a false rollback of a real call.
+ * An agent answering on a model the owner runs on this machine is the slow
+ * case, and the one this must fit: a small local model measured here takes
+ * most of a minute to answer once the agent has started. A budget cut to the
+ * fast case would refuse an attachment that works.
  */
-const defaultCanaryBudgetMs = 2 * 60 * 1000;
+const defaultCanaryBudgetMs = 3 * 60 * 1000;
 /** The largest configuration file Connect will take responsibility for putting back. */
 const longestRestorableSource = 1024 * 1024;
 /**
@@ -123,29 +78,9 @@ const longestRestorableSource = 1024 * 1024;
  * slower probes keep refreshing in the background.
  */
 const discoveryReadBudgetMs = 150;
-
-
-/**
- * Gives up on work that has taken its whole budget.
- *
- * An adapter runs somebody else's binary. One that never comes back would hold
- * this transition, and with it every other agent operation, until the daemon is
- * restarted. Waiting is bounded here rather than trusted to the adapter.
- */
-const within = async <T>(work: Promise<T>, budgetMs: number): Promise<T | undefined> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const clock = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), budgetMs);
-    timer.unref?.();
-  });
-  try { return await Promise.race([work.catch(() => undefined), clock]); }
-  finally { if (timer !== undefined) clearTimeout(timer); }
-};
-
 /** Elapsed time no clock change can move. A plan's five minutes are five real minutes. */
 const elapsedMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
 
-/** Everything a plan says, before it is given an identity and a life. */
 interface PreparedPlan {
   readonly command: AgentCommandV1;
   readonly installation: AgentInstallationV1;
@@ -156,7 +91,6 @@ interface PreparedPlan {
   readonly bytes: string | undefined;
   /** The bytes that are there now, kept so a rollback restores what was found. */
   readonly restoreBytes: string | undefined;
-  /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
   /**
    * The address and names these bytes were composed against.
@@ -176,13 +110,9 @@ interface PendingPlan extends PreparedPlan {
 }
 
 /**
- * The owner-local AgentAccess, plus the one thing a host must do at startup.
- *
- * Recovery is not a public product operation. It is what a new run of the
- * daemon owes the last one, so it is offered here and nowhere else.
+ * The owner-local AgentAccess exposes startup recovery to its composition root.
  */
 export interface LocalAgentAccess extends AgentAccess {
-  /** Undoes any change the last run of this daemon did not finish. */
   recover(): Promise<void>;
 }
 
@@ -191,20 +121,19 @@ export interface LocalAgentAccessOptions {
   readonly adapters: readonly AgentAdapter[];
   readonly grants: GrantRegister;
   readonly witness: CanaryWitness;
-  /** The address this daemon serves agents on, known only once it is listening. */
   readonly modelOrigin: () => string;
+  readonly toolkits?: Toolkits;
   readonly verifyDatabaseIdentity?: () => void;
   readonly canaryBudgetMs?: number;
-  /** How long a confirmed change may wait for its turn before it is given up on. */
   readonly startWaitBudgetMs?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  readonly installationRoot?: string;
 }
 
 const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason });
 
-/** Which canary failed, said the way the owner is told. */
 const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>
   (model === "pass" || model === "skipped") && tool === "fail" ? "mcp_canary_failed" : model === "fail" && tool === "fail" ? "both_canaries_failed" : "model_canary_failed";
 
@@ -214,83 +143,52 @@ export const createLocalAgentAccess = ({
   grants,
   witness,
   modelOrigin,
+  toolkits,
   verifyDatabaseIdentity = () => undefined,
   canaryBudgetMs = defaultCanaryBudgetMs,
   startWaitBudgetMs = longestWaitBeforeStartMs,
   now = () => new Date(),
   newId = randomUUID,
+  // Agent binaries are Connect-owned state.  Their root must follow the same
+  // explicit data-directory override as the database, runtime and receipts;
+  // otherwise a disposable or relocated daemon could write into the owner's
+  // ordinary Application Support directory.
+  installationRoot = process.env.ENCLAVIS_CONNECT_AGENT_ROOT ?? join(dataDirectory(), "agents"),
 }: LocalAgentAccessOptions): LocalAgentAccess => {
-  // Each check runs under a pass of its own, so its budget must end before that
-  // pass does. This is a mistake in the numbers, not a condition of the machine,
-  // so it is refused where it is written rather than reported to an owner as an
-  // agent that would not answer.
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
+  type TrustedInstallPlan = CodexInstallPlan | OpenCodeInstallPlan | GrokInstallPlan;
+  const pendingInstallations = new Map<string, { readonly plan: TrustedInstallPlan; readonly installationId: string; readonly installationGeneration: number; readonly planDigest: string; readonly expiresAtMs: number; readonly issuedAtMs: number; readonly attachment?: PreparedPlan }>();
+  const pendingUninstalls = new Map<string, { readonly installationId: string; readonly generation: number; readonly installation: AgentInstallationV1; readonly planDigest: string; readonly expiresAtMs: number; readonly issuedAtMs: number; readonly detach?: PreparedPlan }>();
+  const pendingRepairs = new Map<string, { readonly plan: TrustedInstallPlan; readonly installationId: string; readonly generation: number; readonly binaryPath: string; readonly planDigest: string; readonly expiresAtMs: number; readonly issuedAtMs: number }>();
+  const pendingUpdates = new Map<string, { readonly plan: TrustedInstallPlan; readonly previousInstallationId: string; readonly previousGeneration: number; readonly previousVersion: string; readonly previousBinaryPath: string; readonly newInstallationId: string; readonly newGeneration: number; readonly planDigest: string; readonly expiresAtMs: number; readonly issuedAtMs: number }>();
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
-  // A refusal changes nothing durable, so it is remembered for this run only. A
-  // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, AgentResultV1>();
-  // A detach leaves no row of its own, so a repeated confirmation is answered
-  // from here. After a restart the owner is told the plan is unknown, and the
-  // snapshot already shows the agent detached.
   const answered = new Map<string, AgentResultV1>();
   const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
-  const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
-  type Discovery =
-    | { readonly status: "pending"; readonly work: Promise<void> }
-    | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined }
-    | { readonly status: "failed" };
-  const discoveries = new Map<string, Discovery>();
-
-  /** Start one probe per agent and retain its last settled answer for reads. */
-  const discover = (adapter: AgentAdapter): Promise<void> => {
-    const current = discoveries.get(adapter.agentId);
-    if (current?.status === "pending") return current.work;
-    let finish: () => void = () => undefined;
-    const work = new Promise<void>((resolve) => { finish = resolve; });
-    discoveries.set(adapter.agentId, { status: "pending", work });
-    void adapter.detect().then(
-      (installation) => discoveries.set(adapter.agentId, { status: "ready", installation }),
-      () => discoveries.set(adapter.agentId, { status: "failed" }),
-    ).finally(finish);
-    return work;
+  const capabilities = (adapter: AgentAdapter) => adapter.capabilities ?? { model: true, tools: true };
+  const resolveInstallation = async (command: AgentCommandV1, adapter: AgentAdapter): Promise<AgentInstallationV1 | undefined> => {
+    const external = await adapter.detect();
+    if (command.installationId === undefined && command.installationGeneration === undefined) return external;
+    if (command.installationId === undefined || command.installationGeneration === undefined) return undefined;
+    return resolveOwnedInstallation(database, adapter, command.installationId, command.installationGeneration);
   };
-
+  const trustedPlan = (agentId: string): TrustedInstallPlan | undefined => agentId === "codex" ? codexInstallPlan(installationRoot) : agentId === "opencode" ? openCodeInstallPlan(installationRoot) : agentId === "grok-build" ? grokInstallPlan(installationRoot) : undefined;
+  const previousTrustedVersion = (agentId: string): string | undefined => agentId === "codex" ? CODEX_PREVIOUS_ACQUISITION.version : agentId === "opencode" ? OPENCODE_PREVIOUS_ACQUISITION.version : undefined;
+  const trustedBinary = (plan: TrustedInstallPlan): string => plan.agentId === "codex" ? join(plan.targetRoot, "codex", plan.version, "vendor", "aarch64-apple-darwin", "bin", "codex") : plan.agentId === "opencode" ? join(plan.targetRoot, "opencode", plan.version, "opencode") : join(plan.targetRoot, "grok-build", plan.version, "grok");
+  const trustedVersionRoot = (installation: AgentInstallationV1): string => installation.agentId === "codex" ? dirname(dirname(dirname(dirname(installation.binaryPath)))) : dirname(installation.binaryPath);
+  const installTrusted = async (plan: TrustedInstallPlan, installationId: string, at: string, options?: { readonly repairGeneration?: number }): Promise<{ readonly binaryPath: string; readonly version: string }> => plan.agentId === "codex" ? installCodex(database, plan, installationId, at, options) : plan.agentId === "opencode" ? installOpenCode(database, plan, installationId, at, options) : installGrok(database, plan, installationId, at, options);
+  const isExactOwnedTarget = (installation: AgentInstallationV1, version: string): boolean => {
+    const versionRoot = trustedVersionRoot(installation);
+    try {
+      const ownedRoot = realpathSync(resolve(installationRoot));
+      const target = installation.agentId === "codex" ? resolve(ownedRoot, "codex", version, "vendor", "aarch64-apple-darwin", "bin", "codex") : installation.agentId === "opencode" ? resolve(ownedRoot, "opencode", version, "opencode") : resolve(ownedRoot, "grok-build", version, "grok");
+      return (installation.agentId === "codex" || installation.agentId === "opencode" || installation.agentId === "grok-build") && realpathSync(versionRoot) === resolve(ownedRoot, installation.agentId, version) && realpathSync(installation.binaryPath) === target;
+    } catch { return false; }
+  };
   // Begin discovery with the daemon, rather than making its first status read
   // the point at which arbitrary native binaries are launched.
-  const initialDiscovery = Promise.all(adapters.map(discover));
-
-  /**
-   * The settled answer for one adapter, sharing the daemon's discovery work.
-   *
-   * Prepare must not launch a second version probe while startup discovery is
-   * still running: a slow or temporarily unavailable executable used to be
-   * reported as an unsupported version. One fresh retry is enough to recover a
-   * transient probe failure without turning prepare into an unbounded loop.
-   */
-  const installationFor = async (adapter: AgentAdapter, retryFailed = true): Promise<AgentInstallationV1 | { readonly reason: "conflict" }> => {
-    const settled = async (): Promise<Discovery | undefined> => {
-      await discover(adapter);
-      const current = discoveries.get(adapter.agentId);
-      if (current?.status === "pending") await current.work;
-      return discoveries.get(adapter.agentId);
-    };
-    let current = await settled();
-    if (retryFailed && current?.status === "failed") current = await settled();
-    if (current?.status !== "ready" || current.installation === undefined) {
-      console.error(JSON.stringify({ event: "agent_discovery_unavailable", agentId: adapter.agentId, status: current?.status ?? "missing" }));
-      return { reason: "conflict" };
-    }
-    // An unknown version means the bounded probe did not produce a parseable
-    // answer. Only a real, parsed version outside the adapter's proved range
-    // is an unsupported agent.
-    if (!current.installation.supported && !/^\d+\.\d+\.\d+$/.test(current.installation.binaryVersion)) {
-      console.error(JSON.stringify({ event: "agent_discovery_unusable_version", agentId: adapter.agentId, binaryVersion: current.installation.binaryVersion }));
-      return { reason: "conflict" };
-    }
-    return current.installation;
-  };
-
+  const discoveries = createAgentDiscovery(adapters);
   /**
    * When each confirmation that is still waiting its turn arrived.
    *
@@ -343,10 +241,7 @@ export const createLocalAgentAccess = ({
    */
   const change = <T>(work: () => Promise<T>): Promise<T> => {
     const run = serialize(work);
-    // A completed change can leave only a staged row of its own.  Do not make
-    // the next owner action wait while every unrelated installed agent is
-    // probed for old, detached configuration.
-    const tidy = () => { void serialize(recoverStaged).catch(() => undefined); };
+    const tidy = () => { void serialize(recover).catch(() => undefined); };
     run.then(tidy, tidy);
     return run;
   };
@@ -363,36 +258,20 @@ export const createLocalAgentAccess = ({
    * returned or threw. So a read that skips is never the last chance to find
    * what a change left behind.
    */
-  const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-
-  /**
-   * The address and names an agent is given.
-   *
-   * Nothing here is a secret. The pass an agent needs is read from its own
-  * environment when it runs, so a configuration file Connect writes grants
-  * nothing to anyone who copies it.
-  */
-  const surfaceNow = (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
-    const models = listCatalogueModels(database);
+  const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recover); };
+  /** Agent configuration holds an address only; the launch-time pass holds authority. */
+  const surfaceNow = (withTools: boolean, toolkitId = defaultToolkitId, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
+    const models = listModelRoutes(database);
     const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
-    const route = readDefaultModelRoute(database);
-    const routed = route === undefined ? undefined : models.find((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey);
-    // A connection label can intentionally name one advertised model. Honour
-    // that choice before the catalogue fallback: providers need not publish
-    // their usable models first.  A connection whose label names an advertised
-    // model is that explicit choice.  A one-model connection needs no further
-    // question.  More than one otherwise has no safe default: choosing an
-    // arbitrary row can send an agent to a model that the owner's credential
-    // cannot use and make a good connection look broken.
     const selected = models.filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
-    // Keep the original explicit label convention for connections created
-    // before model selection existed. New multi-model sources must use the
-    // persisted modelKey above; they are never auto-picked.
-    const named = selected.length === 1 ? selected[0] : models.find((candidate) => {
+    const legacyNamed = models.filter((candidate) => {
       const connection = connections.get(candidate.connectionId);
-      return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
+      return connection?.modelKey === undefined && connection?.label === candidate.operationKey;
     });
-    const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
+    // A selected route is explicit owner input.  An unselected multi-model
+    // connection remains a question rather than silently borrowing its first
+    // catalogue row; `listModelRoutes` has already removed ambiguous names.
+    const model = selected.length === 1 ? selected[0] : selected.length === 0 && legacyNamed.length === 1 ? legacyNamed[0] : selected.length === 0 && legacyNamed.length === 0 && models.length === 1 ? models[0] : undefined;
     // The agent calls Connect's stable `invoke`; the source operation stays an
     // address argument, so catalogue breadth never changes its MCP vocabulary.
     const selectedTool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined; const tool = selectedTool?.tool;
@@ -400,9 +279,13 @@ export const createLocalAgentAccess = ({
     if (withTools && tool === undefined) return undefined;
     const origin = modelOrigin();
     if (origin.length === 0) return undefined;
-    if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+    if (model === undefined) {
+      const toolUrl = toolkitId === defaultToolkitId ? `${origin}/mcp` : `${origin}/mcp/toolkits/${toolkitId}`;
+      return { modelOrigin: origin, toolUrl, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+    }
     if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+    const toolUrl = toolkitId === defaultToolkitId ? `${origin}/mcp` : `${origin}/mcp/toolkits/${toolkitId}`;
+    return { modelOrigin: origin, toolUrl, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
   };
   /**
    * Puts an agent's file back exactly as Connect found it.
@@ -413,16 +296,16 @@ export const createLocalAgentAccess = ({
    * landed is still Connect's to take back, so the adapter is asked to take its
    * own fragment out of whatever is there now.
    *
-   * The only bytes this writes are either the bytes Connect found or the
-   * adapter's verified fragment-only removal. The latter is needed when the
-   * agent has added harmless metadata after Connect wrote its fragment: the
-   * owner change is preserved and the marked Connect block still comes out.
-   * A file with no mark of Connect's remains untouched.
+   * The only bytes this writes are the bytes Connect found. A file that carries
+   * no mark of Connect's is left alone, and so is a file that taking Connect's
+   * part out would not return to the state Connect found: both hold work of
+   * somebody else's, and neither is Connect's to write over. Either one is
+   * reported as a conflict, which leaves the record open for the owner to
+   * decide, rather than as a restoration.
    */
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return "restored";
-    let bytesToRestore = row.restoreBytes;
     if (sourceDigest(current) !== row.managedDigest) {
       if (!adapter.holdsOwnFragment(current)) return "changed";
       // Whether the owner had this file before Connect wrote in it is recorded
@@ -433,34 +316,30 @@ export const createLocalAgentAccess = ({
         restoreBytes: row.restoreBytes,
         sourceMatchesManaged: sourceDigest(current) === row.managedDigest,
       });
-      if (removal === undefined) return "changed";
-      // The adapter only returns this value after validating the exact
-      // Connect-owned fragment. If unrelated owner bytes were added, keeping
-      // them is safer than forcing the old whole-file pre-image and makes
-      // recovery converge instead of leaving a stale managed mark.
-      bytesToRestore = sourceDigest(removal.bytes) === row.restoreDigest ? row.restoreBytes : removal.bytes;
+      if (removal === undefined || sourceDigest(removal.bytes) !== row.restoreDigest) return "changed";
     }
     // The bytes just read are handed back to the adapter, so a file saved in
     // the moment between reading and writing is not overwritten.
-    try { await adapter.applyManagedFragment(installation, bytesToRestore, current); } catch { return "changed"; }
+    try { await adapter.applyManagedFragment(installation, row.restoreBytes, current); } catch { return "changed"; }
     // A file that still does not read back as Connect found it was written in
     // by somebody else in the moment since. It is theirs now, and the record
-    // stays open: a file Connect cannot return to the owner or its verified
-    // fragment-only removal is not a file Connect decides about.
-    return sourceDigest(await adapter.readSource(installation)) === sourceDigest(bytesToRestore) ? "restored" : "changed";
+    // stays open: a file Connect cannot return to the owner is not a file
+    // Connect decides about.
+    return sourceDigest(await adapter.readSource(installation)) === row.restoreDigest ? "restored" : "changed";
   };
-
-  /**
-   * Finishes what a stopped daemon left half done.
-   *
-   * A staged row means connectd died between writing an agent's file and
-   * proving the agent could use it. Nothing here guesses that it worked. The
-   * generation is revoked and the managed fragment is taken back out, whether
-   * all of it landed or only part of it, so the owner is never shown a half
-   * verified attachment, never left with an agent pointing at a daemon that
-   * does not know it, and no second generation is issued behind their back.
-   */
-  const recoverStaged = async (): Promise<void> => {
+  const runAttachmentEffect = (input: {
+    readonly plan: PendingPlan;
+    readonly adapter: AgentAdapter;
+    readonly installation: AgentInstallationV1;
+    readonly source: string | undefined;
+    readonly live: AttachmentRow | undefined;
+    readonly at: Date;
+  }): Promise<AgentResultV1> => {
+    // SAFETY: PendingPlan contains AttachmentPlan's required fields.
+    return runExtractedAttachmentEffect({ database, grants, witness, canaryBudgetMs, newId, verifyDatabaseIdentity, pendingDelete: (planId) => pending.delete(planId), proves, restore, refused, answered }, input as { readonly plan: AttachmentPlan; readonly adapter: AgentAdapter; readonly installation: AgentInstallationV1; readonly source: string | undefined; readonly live: AttachmentRow | undefined; readonly at: Date });
+  };
+  const recover = async (): Promise<void> => {
+    reconcileCodexInstallations(database, installationRoot); reconcileOpenCodeInstallations(database, installationRoot); reconcileGrokInstallations(database, installationRoot);
     for (const row of stagedAttachments(database)) {
       try {
         const adapter = byId.get(row.agentId);
@@ -485,48 +364,11 @@ export const createLocalAgentAccess = ({
         }
       } catch { /* left staged, so the next call tries again */ }
     }
-
   };
-
-  /**
-   * Reconcile the one legacy case where an old daemon released a row after
-   * writing its fragment. It is invoked only for the requested agent, so an
-   * ordinary owner action never waits on unrelated CLIs.
-   */
-  const reconcileDetached = async (agentId?: string): Promise<void> => {
-    // A failed pre-recovery implementation could release its row after the
-    // file write, leaving a valid marked fragment with only detached history.
-    // Reconcile that narrow case once: a current, version-certified install;
-    // the same path recorded by the row; and both adapter ownership checks.
-    // Detached rows are otherwise historical and must never be replayed.
-    for (const adapter of adapters) {
-      if (agentId !== undefined && adapter.agentId !== agentId) continue;
-      if (findLiveAttachment(database, adapter.agentId) !== undefined) continue;
-      try {
-        const discovered = await installationFor(adapter, false);
-        if ("reason" in discovered) continue;
-        const row = detachedAttachments(database, adapter.agentId).find((candidate) => candidate.binaryPath === discovered.binaryPath && candidate.binaryVersion === discovered.binaryVersion && candidate.configPath === discovered.configPath);
-        if (row === undefined) continue;
-        const source = await adapter.readSource(discovered);
-        if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
-        const removal = adapter.removeManagedFragment(discovered, source, {
-          fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
-          restoreBytes: row.restoreBytes,
-          sourceMatchesManaged: sourceDigest(source) === row.managedDigest,
-          modelOrigin: modelOrigin(),
-        });
-        if (removal === undefined) continue;
-        await adapter.applyManagedFragment(discovered, removal.bytes, source);
-        const after = await adapter.readSource(discovered);
-        if (sourceDigest(after) !== sourceDigest(removal.bytes)) continue;
-      } catch { /* leave the marked file and history for an explicit repair */ }
-    }
-  };
-
   const findPackageProjectionEffect = async (manifest: PackageManifestV1, _installationId: string, _installationGeneration: number, requestedAttachmentId?: string, requestedAttachmentGeneration?: number, requestedContributionId?: string, consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[]): Promise<PackageProjectionEffectV1 | undefined> => {
     // A discovered executable is not an eligible target by itself. Packages
     // may project only into an attachment that AgentAccess has already proved.
-    await initialDiscovery;
+    await discoveries.initial;
     // Keep one durable Package/intents store. Select the first attached native
     // Skills leaf whose exact installation still matches its attachment. Codex
     // remains first for compatibility; Claude is the grounded fallback.
@@ -556,7 +398,6 @@ export const createLocalAgentAccess = ({
     }
     return undefined;
   };
-
   /**
    * Return every already-attached, version-certified native Skills consumer.
    * The Package owner still prepares and applies each target separately; this
@@ -564,7 +405,7 @@ export const createLocalAgentAccess = ({
    * Packages about binaries, paths, or adapter formats.
    */
   const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]> => {
-    await initialDiscovery;
+    await discoveries.initial;
     const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
     const extensionRequested = contribution?.kind === "engine_extension";
     const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[] }>();
@@ -595,13 +436,8 @@ export const createLocalAgentAccess = ({
     return [...targets.values()].map((target) => ({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]) }));
   };
 
-  /**
-   * Package projection deliberately enters through the same AgentAccess
-   * prepare/apply seam as a host transition. The adapter effect is selected
-   * here, never returned to Packages, and the prepared effect is retained only
-   * behind the opaque plan id until its matching sealed authorization arrives.
-   */
-  const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => {
+  const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => serialize(async () => {
+    await recover();
     if (!isSealedPackageProjectionCommand(command)) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId: newId(), status: "rejected", planDigest: "", reason: "invalid_command" });
     const planId = newId();
     const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration, command.attachmentId === "pending" ? undefined : command.attachmentId, command.attachmentGeneration > 0 ? command.attachmentGeneration : undefined, command.contributionId, command.consumerAttachmentGenerations);
@@ -626,15 +462,19 @@ export const createLocalAgentAccess = ({
     } catch {
       return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
     }
-  };
-
-  const applyPackageProjection = async (planId: string, authorization: import("../internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1> => {
+  });
+  const applyPackageProjection = async (planId: string, authorization: import("../internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1> => change(async () => {
+    await recover();
     if (!isSealedPackageAuthorization(authorization)) throw new Error("invalid sealed Package authorization");
     const pendingProjection = pendingPackageProjections.get(planId);
     if (pendingProjection === undefined || pendingProjection.plan.status !== "ready" || authorization.planDigest !== pendingProjection.plan.planDigest || authorization.packageId !== pendingProjection.command.packageId || authorization.packageRevision !== pendingProjection.command.packageRevision || authorization.installationGeneration !== pendingProjection.command.installationGeneration || (authorization.installationId !== undefined && authorization.installationId !== pendingProjection.command.installationId) || (authorization.targetId !== undefined && authorization.targetId !== pendingProjection.plan.receipt?.attachmentId) || (authorization.contributionId !== undefined && authorization.contributionId !== pendingProjection.plan.receipt?.contributionId) || (authorization.projectionIntentId !== undefined && authorization.projectionIntentId !== pendingProjection.command.projectionIntentId)) throw new Error("invalid sealed Package authorization");
-    pendingPackageProjections.delete(planId);
     const prepared = pendingProjection.prepared;
     if (prepared === undefined) throw new Error("Package inspection cannot be applied");
+    if (!packageProjectionIsCurrent(database, pendingProjection)) {
+      pendingPackageProjections.delete(planId);
+      return projectionRecoveryRequired(prepared);
+    }
+    pendingPackageProjections.delete(planId);
     try {
       const settled = await pendingProjection.effect.apply(prepared);
       return { ...settled, receiptDigest: settled.receiptDigest || packageReceiptDigest({ ...settled, status: settled.status }) };
@@ -643,34 +483,17 @@ export const createLocalAgentAccess = ({
       const receipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
       return receipt;
     }
-  };
-
-  /**
-   * Whether one canary proved what it was meant to prove.
-   *
-   * The adapter's report is not the evidence. What this daemon saw arrive, on
-   * this exact pass and for this exact name, is: a command can print a
-   * convincing transcript without one call reaching connectd. Each canary gets
-   * a fresh window, so a call the other one made can never stand in for it.
-   */
-  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
+  });
+  const safeCanaryDetail = (value: string | undefined): string | undefined => value === undefined ? undefined : value
+    .replace(/Bearer\s+[A-Za-z0-9._~+/=-]+/gi, "Bearer [redacted]")
+    .replace(/((?:["']?)(?:api[_-]?key|authorization|token|key)(?:["']?)(?:\s*[:=]\s*)["'])(?:[^"']*)(["'])/gi, "$1[redacted]$2")
+    .replace(/(api[_-]?key|authorization|token|key)(\s*[:=]\s*)[^,\s}]+/gi, "$1$2[redacted]")
+    .replace(/([?&](?:api[_-]?key|authorization|token|key)=)[^&#\s]+/gi, "$1[redacted]")
+    .slice(-500);
+  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string }> => {
     witness.watch(request.grantToken);
-    const report = await within(adapter.runCanary(request, kind), request.budgetMs);
-    const observed = witness.sawCall(request.grantToken, kind, operationKey);
-    if (report?.ran !== true || !observed) {
-      console.error(JSON.stringify({
-        event: "agent_canary_failed",
-        agentId: adapter.agentId,
-        kind,
-        operationKey,
-        report: report === undefined ? "missing" : { ran: report.ran, detail: canaryDiagnosticDetail(report.detail, request.grantToken) },
-        witnessObserved: observed,
-      }));
-    }
-    // The child process is only a driver. A matching request observed by this
-    // daemon is the proof; completion of its stderr/exit report can race the
-    // bounded canary window after that request has already succeeded.
-    return observed ? "pass" : "fail";
+    const report = await withinBudget(adapter.runCanary(request, kind), request.budgetMs);
+    return { outcome: report?.ran === true && witness.sawCall(request.grantToken, kind, operationKey) ? "pass" : "fail", detail: safeCanaryDetail(report?.detail) };
   };
 
   interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
@@ -684,11 +507,11 @@ export const createLocalAgentAccess = ({
       // A slow probe is deliberately not an outage. Its answer is not used to
       // approve an edit, and the next status read will render its settled
       // result. A failed probe is different: the owner needs that surfaced.
-      if (discovery === undefined) { void discover(adapter); }
+      if (discovery === undefined) { void discoveries.discover(adapter); }
       // Discovery is advisory until the owner asks to attach. A slow `--version`
       // must not turn the whole daemon degraded merely because a newly added
       // agent takes longer to start than the existing adapters.
-      const detecting = discovery === undefined || discovery.status === "pending";
+      if (discovery === undefined || discovery.status === "pending") { /* shown as not installed until settled */ }
       if (discovery?.status === "failed") degraded = true;
       const installation = discovery?.status === "ready" ? discovery.installation : undefined;
       // A version Connect cannot safely edit stays visible, because the owner
@@ -698,15 +521,12 @@ export const createLocalAgentAccess = ({
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
-        // An existing attachment remains actionable while a new process probe
-        // is in flight. Never turn a known connected agent into a false
-        // "missing" state during daemon startup.
-        installed: installation !== undefined || row?.lifecycleState === "attached",
+        installed: installation !== undefined,
+        installationCapability: adapter.installationCapability ?? "attach_only",
         attached: row?.lifecycleState === "attached",
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
-      if (detecting) summary = { ...summary, detecting: true };
       if (row?.lifecycleState === "attached") summary = { ...summary, modelAttached: row.modelCanary === "pass", toolsAttached: row.toolCanary === "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
       agents.push(summary);
     }
@@ -742,12 +562,14 @@ export const createLocalAgentAccess = ({
    * Every reason a change cannot happen is found here, so a ready plan is a
    * plan that can actually be applied.
    */
-  const planned = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1 }> => {
+  const prepareAttachmentTransition = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1 }> => {
+    if (command.kind === "install_agent" || command.kind === "repair_agent_installation" || command.kind === "update_agent" || command.kind === "uninstall_agent") return { reason: "unsupported_in_c0" };
     const adapter = byId.get(command.agentId);
     if (adapter === undefined) return { reason: "invalid_command" };
-    const discovered = await installationFor(adapter);
-    if ("reason" in discovered) return discovered;
-    const installation = discovered;
+    if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && command.toolkitId !== undefined) { const selected = toolkits === undefined ? [] : (await toolkits.snapshot({ toolkitId: command.toolkitId })).toolkits; if (selected.length !== 1 || selected[0]?.lifecycleState !== "active") return { reason: "invalid_command" }; }
+    let installation: AgentInstallationV1 | undefined;
+    try { installation = await resolveInstallation(command, adapter); } catch { return { reason: "conflict" }; }
+    if (installation === undefined) return { reason: "invalid_command" };
     if (!installation.supported) return { reason: "unsupported_in_c0" };
 
     const live = findLiveAttachment(database, command.agentId);
@@ -759,6 +581,7 @@ export const createLocalAgentAccess = ({
     // Connect will not edit a file it could not put back byte for byte.
     if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
     const expectedSourceDigest = sourceDigest(source);
+    if (modelOnlyUpgrade && sourceDigest(source) !== live?.managedDigest) return { reason: "conflict" };
     // A repair is the same transition against a file that has drifted. With no
     // drift there is nothing to repair, and rewriting it would be a change the
     // owner did not ask for.
@@ -803,44 +626,296 @@ export const createLocalAgentAccess = ({
       if (removal === undefined) return { reason: "conflict" };
       return { ...shared, bytes: removal.bytes, changes: removal.redactedChanges, surface: undefined };
     }
-    // A model-only attachment may have been normalized by the agent after its
-    // canary (Pi, for example, adds harmless provider defaults).  The old raw
-    // managed-digest check treated that agent-owned normalization as an
-    // arbitrary edit and blocked the later tools upgrade.  Recompose the
-    // complete surface Connect originally installed and accept the source only
-    // when the adapter reproduces it byte-for-byte.  This keeps the guard
-    // fail-closed while allowing only the adapter's own recognized shape.
-    if (modelOnlyUpgrade) {
-      // The existing model fragment must still be the live Connect route. Some
-      // agents normalize that fragment after a successful model proof, so
-      // recompiling an append-style adapter over it is not a valid equality
-      // check. The adapter is the only component that recognises that route.
-      if (!adapter.holdsConnect(source, modelOrigin())) return { reason: "conflict" };
-    }
     // A model-first plan intentionally omits tools. It still runs a real model
     // canary; tool absence is recorded as `not_configured`, never as a pass.
-    const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
+    const selectedToolkit = command.kind === "attach" || command.kind === "repair" ? command.toolkitId ?? defaultToolkitId : defaultToolkitId;
+    const surface = surfaceNow(command.kind !== "attach_model", selectedToolkit, adapterCapabilities.model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const fragment = adapter.compileManagedFragment(installation, source, surface);
+    const fragment = adapter.compileManagedFragment(installation, modelOnlyUpgrade ? live.restoreBytes : source, surface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };
 
-  return {
-    // Startup recovery is limited to durable staged work. Legacy detached
-    // cleanup is safely targeted when its owner next asks to attach, so it
-    // cannot delay the control socket behind unrelated executable probes.
-    recover: () => serialize(recoverStaged),
-    packageProjectionTargets,
+  /** Build the four Connect-owned binary lifecycle plans, if this is one. */
+  const prepareInstallationPlan = async (planId: string, command: AgentCommandV1, at: Date): Promise<AgentPlanV1 | undefined> => {
+    if (command.kind === "update_agent") {
+      const previousVersion = previousTrustedVersion(command.agentId);
+      if (previousVersion === undefined || command.installationId === undefined || command.installationGeneration === undefined) return rejectedPlan(planId, "invalid_command");
+      const adapter = byId.get(command.agentId);
+      if (adapter === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const installation = await resolveOwnedInstallation(database, adapter, command.installationId, command.installationGeneration);
+      if (installation === undefined || installation.binaryVersion !== previousVersion || !isExactOwnedTarget(installation, previousVersion)) return rejectedPlan(planId, "conflict");
+      const live = findLiveAttachment(database, command.agentId);
+      if (live !== undefined && (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath)) return rejectedPlan(planId, "conflict");
+      const acquisition = trustedPlan(command.agentId);
+      if (acquisition === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      const newInstallationId = newId(); const newGeneration = nextAgentInstallationGeneration(database, command.agentId);
+      const planDigest = digest(JSON.stringify({ planId, command, acquisition, previousInstallationId: command.installationId, previousGeneration: command.installationGeneration, previousVersion: installation.binaryVersion, previousBinaryPath: installation.binaryPath, newInstallationId, newGeneration, expiresAtMs }));
+      pendingUpdates.set(planId, { plan: acquisition, previousInstallationId: command.installationId, previousGeneration: command.installationGeneration, previousVersion: installation.binaryVersion, previousBinaryPath: installation.binaryPath, newInstallationId, newGeneration, planDigest, expiresAtMs, issuedAtMs: at.getTime() });
+      return { schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt: new Date(expiresAtMs).toISOString(), expectedGeneration: live?.generation ?? 0, nextGeneration: live?.generation ?? 0, expectedSourceDigest: sourceDigest(await adapter.readSource(installation)), changeSummary: { redactedChanges: [`Acquires and verifies pinned ${adapter.displayName} ${acquisition.version}.`, `Retains the previous Connect-owned ${adapter.displayName} leaf until the new receipt settles; attachment configuration is unchanged.`] } };
+    }
+    if (command.kind === "repair_agent_installation") {
+      if (trustedPlan(command.agentId) === undefined || command.installationId === undefined || command.installationGeneration === undefined) return rejectedPlan(planId, "invalid_command");
+      const adapter = byId.get(command.agentId);
+      if (adapter === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const installation = await resolveOwnedInstallation(database, adapter, command.installationId, command.installationGeneration);
+      if (installation === undefined || !isExactOwnedTarget(installation, installation.binaryVersion)) return rejectedPlan(planId, "conflict");
+      const live = findLiveAttachment(database, command.agentId);
+      if (live !== undefined && (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath)) return rejectedPlan(planId, "conflict");
+      const acquisition = trustedPlan(command.agentId);
+      if (acquisition === undefined || acquisition.version !== installation.binaryVersion) return rejectedPlan(planId, "conflict");
+      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      const planDigest = digest(JSON.stringify({ planId, command, acquisition, installationId: command.installationId, generation: command.installationGeneration, binaryPath: installation.binaryPath, expiresAtMs }));
+      pendingRepairs.set(planId, { plan: acquisition, installationId: command.installationId, generation: command.installationGeneration, binaryPath: installation.binaryPath, planDigest, expiresAtMs, issuedAtMs: at.getTime() });
+      return { schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt: new Date(expiresAtMs).toISOString(), expectedGeneration: live?.generation ?? 0, nextGeneration: live?.generation ?? 0, expectedSourceDigest: sourceDigest(await adapter.readSource(installation)), changeSummary: { redactedChanges: [`Re-downloads and verifies the pinned ${adapter.displayName} ${acquisition.version} archive.`, `Atomically replaces only the Connect-owned ${adapter.displayName} binary; attachment configuration is unchanged.`] } };
+    }
+    if (command.kind === "uninstall_agent") {
+      if (trustedPlan(command.agentId) === undefined || command.installationId === undefined || command.installationGeneration === undefined) return rejectedPlan(planId, "invalid_command");
+      const adapter = byId.get(command.agentId);
+      if (adapter === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const installation = await resolveOwnedInstallation(database, adapter, command.installationId, command.installationGeneration);
+      if (installation === undefined || !isExactOwnedTarget(installation, installation.binaryVersion)) return rejectedPlan(planId, "conflict");
+      const source = await adapter.readSource(installation);
+      const live = findLiveAttachment(database, command.agentId);
+      if (live !== undefined && (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath)) return rejectedPlan(planId, "conflict");
+      let detach: PreparedPlan | undefined;
+      if (live !== undefined) {
+        if (command.detachAttachment !== true) return rejectedPlan(planId, "conflict");
+        const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: live.sourceDigest !== sourceDigest(undefined), restoreBytes: live.restoreBytes, sourceMatchesManaged: sourceDigest(source) === live.managedDigest && live.restoreDigest !== live.managedDigest });
+        if (removal === undefined) return rejectedPlan(planId, "conflict");
+        detach = { command: { kind: "detach", agentId: command.agentId, installationId: command.installationId, installationGeneration: command.installationGeneration }, installation, expectedGeneration: live.generation, nextGeneration: live.generation, expectedSourceDigest: sourceDigest(source), bytes: removal.bytes, restoreBytes: source, changes: removal.redactedChanges, surface: undefined };
+      }
+      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      const planDigest = digest(JSON.stringify({ planId, command, installationId: command.installationId, generation: command.installationGeneration, detach, expiresAtMs }));
+      pendingUninstalls.set(planId, { installationId: command.installationId, generation: command.installationGeneration, installation, planDigest, expiresAtMs, issuedAtMs: at.getTime(), detach });
+      return { schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt: new Date(expiresAtMs).toISOString(), expectedGeneration: live?.generation ?? 0, nextGeneration: live?.generation ?? 0, expectedSourceDigest: sourceDigest(source), changeSummary: { redactedChanges: [...(detach?.changes ?? []), `Removes the exact Connect-owned ${adapter.displayName} binary after receipt and digest reinspection.`] } };
+    }
+    if (command.kind !== "install_agent") return undefined;
+    const acquisition = trustedPlan(command.agentId);
+    const adapter = byId.get(command.agentId);
+    if (acquisition === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+    const installationId = newId();
+    const installationGeneration = nextAgentInstallationGeneration(database, command.agentId);
+    if (command.desiredAttachment === "attached") {
+      const surface = surfaceNow(true);
+      if (surface === undefined || surface === "model_selection_required") return rejectedPlan(planId, surface === "model_selection_required" ? "model_selection_required" : "conflict");
+      if (adapter === undefined || adapter.fromVerifiedInstallation === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const binaryPath = trustedBinary(acquisition);
+      const installation = adapter.fromVerifiedInstallation(binaryPath, acquisition.version);
+      if (installation === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const source = await adapter.readSource(installation);
+      if (source !== undefined && source.length > longestRestorableSource) return rejectedPlan(planId, "unsupported_in_c0");
+      const fragment = adapter.compileManagedFragment(installation, source, surface);
+      if (fragment === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+      const attachment: PreparedPlan = { command, installation, expectedGeneration: 0, nextGeneration: nextAttachmentGeneration(database, command.agentId), expectedSourceDigest: sourceDigest(source), bytes: fragment.bytes, restoreBytes: source, changes: fragment.redactedChanges, surface };
+      const expiresAtMs = at.getTime() + planTimeToLiveMs;
+      const planDigest = digest(JSON.stringify({ planId, command, acquisition, installationId, installationGeneration, attachment, expiresAtMs }));
+      pendingInstallations.set(planId, { plan: acquisition, installationId, installationGeneration, planDigest, expiresAtMs, issuedAtMs: at.getTime(), attachment });
+      return { schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt: new Date(expiresAtMs).toISOString(), expectedGeneration: 0, nextGeneration: 1, expectedSourceDigest: sourceDigest(source), changeSummary: { redactedChanges: [...fragment.redactedChanges, `Downloads and verifies the pinned ${adapter.displayName} ${acquisition.version} before applying this attachment.`] } };
+    }
+    const expiresAtMs = at.getTime() + planTimeToLiveMs;
+    if (adapter === undefined) return rejectedPlan(planId, "unsupported_in_c0");
+    const planDigest = digest(JSON.stringify({ planId, command, acquisition, installationId, expiresAtMs }));
+    pendingInstallations.set(planId, { plan: acquisition, installationId, installationGeneration, planDigest, expiresAtMs, issuedAtMs: at.getTime() });
+    return { schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt: new Date(expiresAtMs).toISOString(), expectedGeneration: 0, nextGeneration: 1, expectedSourceDigest: sourceDigest(undefined), changeSummary: { redactedChanges: [`Downloads the pinned ${adapter.displayName} ${acquisition.version} archive into Connect-owned storage.`, `Verifies archive and binary digests, ${acquisition.agentId === "opencode" ? "published ad-hoc signing state" : "Developer ID signature"}, and binary --version before activation.`] } };
+  };
 
+  /** Settle an approved Connect-owned binary lifecycle plan, if one is pending. */
+  const applyInstallationPlan = async (planId: string, confirmation: OwnerConfirmationV1, at: Date, arrivedMs: number): Promise<AgentResultV1 | undefined> => {
+    const expiredBeforeStart = (expiresAtMs: number): boolean => Date.now() > expiresAtMs || elapsedMs() - arrivedMs > startWaitBudgetMs;
+    const deny = (): AgentResultV1 => {
+      const result = rejectedResult(planId, "owner_denied");
+      refused.set(planId, result);
+      return result;
+    };
+    const updatePlan = pendingUpdates.get(planId);
+    if (updatePlan !== undefined) {
+      if (confirmation.planDigest !== updatePlan.planDigest || expiredBeforeStart(updatePlan.expiresAtMs)) { pendingUpdates.delete(planId); return rejectedResult(planId, "plan_expired"); }
+      if (confirmation.decision === "deny") { pendingUpdates.delete(planId); return deny(); }
+      pendingUpdates.delete(planId);
+      const adapter = byId.get(updatePlan.plan.agentId);
+      const old = adapter === undefined ? undefined : await resolveOwnedInstallation(database, adapter, updatePlan.previousInstallationId, updatePlan.previousGeneration);
+      const live = findLiveAttachment(database, updatePlan.plan.agentId);
+      if (adapter === undefined || old === undefined || old.binaryVersion !== updatePlan.previousVersion || old.binaryPath !== updatePlan.previousBinaryPath || !isExactOwnedTarget(old, updatePlan.previousVersion) || (live !== undefined && (live.binaryPath !== old.binaryPath || live.binaryVersion !== old.binaryVersion || live.configPath !== old.configPath))) return rejectedResult(planId, "generation_conflict");
+      let newInstalled = false;
+      try {
+        updateAgentInstallation(database, updatePlan.previousInstallationId, "update_pending", at.toISOString());
+        const updated = await installTrusted(updatePlan.plan, updatePlan.newInstallationId, at.toISOString());
+        newInstalled = true;
+        const newOwned = await resolveOwnedInstallation(database, adapter, updatePlan.newInstallationId, updatePlan.newGeneration);
+        if (newOwned === undefined || newOwned.binaryPath !== updated.binaryPath || !isExactOwnedTarget(newOwned, updated.version)) throw new Error("new acquisition receipt did not resolve to its activated target");
+        rmSync(trustedVersionRoot(old), { recursive: true, force: false });
+        updateAgentInstallation(database, updatePlan.previousInstallationId, "removed", at.toISOString());
+        const result: AgentResultV1 = { schema: "AgentResultV1", status: "updated", planId, planDigest: updatePlan.planDigest, previousInstallationId: updatePlan.previousInstallationId, installationId: updatePlan.newInstallationId, version: updated.version, binaryPath: updated.binaryPath, binaryVersionCheck: "pass" };
+        answered.set(planId, result);
+        return result;
+      } catch {
+        if (!newInstalled) updateAgentInstallation(database, updatePlan.previousInstallationId, "installed", at.toISOString());
+        return rejectedResult(planId, "apply_failed");
+      }
+    }
+    const repairPlan = pendingRepairs.get(planId);
+    if (repairPlan !== undefined) {
+      if (confirmation.planDigest !== repairPlan.planDigest || expiredBeforeStart(repairPlan.expiresAtMs)) { pendingRepairs.delete(planId); return rejectedResult(planId, "plan_expired"); }
+      if (confirmation.decision === "deny") { pendingRepairs.delete(planId); return deny(); }
+      pendingRepairs.delete(planId);
+      const adapter = byId.get(repairPlan.plan.agentId);
+      const owned = adapter === undefined ? undefined : await resolveOwnedInstallation(database, adapter, repairPlan.installationId, repairPlan.generation);
+      const live = findLiveAttachment(database, repairPlan.plan.agentId);
+      if (adapter === undefined || owned === undefined || owned.binaryPath !== repairPlan.binaryPath || !isExactOwnedTarget(owned, repairPlan.plan.version) || (live !== undefined && (live.binaryPath !== owned.binaryPath || live.binaryVersion !== owned.binaryVersion || live.configPath !== owned.configPath))) return rejectedResult(planId, "generation_conflict");
+      try {
+        const repaired = await installTrusted(repairPlan.plan, repairPlan.installationId, at.toISOString(), { repairGeneration: repairPlan.generation });
+        const result: AgentResultV1 = { schema: "AgentResultV1", status: "repaired", planId, planDigest: repairPlan.planDigest, installationId: repairPlan.installationId, version: repaired.version, binaryPath: repaired.binaryPath, binaryVersionCheck: "pass" };
+        answered.set(planId, result);
+        return result;
+      } catch { return rejectedResult(planId, "apply_failed"); }
+    }
+    const uninstallPlan = pendingUninstalls.get(planId);
+    if (uninstallPlan !== undefined) {
+      if (confirmation.planDigest !== uninstallPlan.planDigest || expiredBeforeStart(uninstallPlan.expiresAtMs)) { pendingUninstalls.delete(planId); return rejectedResult(planId, "plan_expired"); }
+      if (confirmation.decision === "deny") { pendingUninstalls.delete(planId); return deny(); }
+      pendingUninstalls.delete(planId);
+      const adapter = byId.get(uninstallPlan.installation.agentId);
+      const owned = adapter === undefined ? undefined : await resolveOwnedInstallation(database, adapter, uninstallPlan.installationId, uninstallPlan.generation);
+      if (adapter === undefined || owned === undefined || owned.binaryPath !== uninstallPlan.installation.binaryPath || owned.binaryVersion !== uninstallPlan.installation.binaryVersion || owned.configPath !== uninstallPlan.installation.configPath) return rejectedResult(planId, "generation_conflict");
+      const source = await adapter.readSource(owned);
+      if (uninstallPlan.detach !== undefined) {
+        if (sourceDigest(source) !== uninstallPlan.detach.expectedSourceDigest) return rejectedResult(planId, "generation_conflict");
+        const detached = await runAttachmentEffect({ plan: { ...uninstallPlan.detach, planId, planDigest: uninstallPlan.planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: uninstallPlan.issuedAtMs, expiresAtMs: uninstallPlan.expiresAtMs }, adapter, installation: owned, source, live: findLiveAttachment(database, owned.agentId), at });
+        if (detached.status !== "detached") return detached;
+      }
+      if (!isExactOwnedTarget(owned, owned.binaryVersion)) return rejectedResult(planId, "generation_conflict");
+      try {
+        updateAgentInstallation(database, uninstallPlan.installationId, "uninstall_pending", at.toISOString());
+        rmSync(trustedVersionRoot(owned), { recursive: true, force: false });
+        updateAgentInstallation(database, uninstallPlan.installationId, "removed", at.toISOString());
+        const result: AgentResultV1 = { schema: "AgentResultV1", status: "uninstalled", planId, planDigest: uninstallPlan.planDigest, installationId: uninstallPlan.installationId, removedBinaryPath: owned.binaryPath };
+        answered.set(planId, result);
+        return result;
+      } catch { return rejectedResult(planId, "apply_failed"); }
+    }
+    const installationPlan = pendingInstallations.get(planId);
+    if (installationPlan === undefined) return undefined;
+    if (confirmation.planDigest !== installationPlan.planDigest || expiredBeforeStart(installationPlan.expiresAtMs)) { pendingInstallations.delete(planId); return rejectedResult(planId, "plan_expired"); }
+    if (confirmation.decision === "deny") { pendingInstallations.delete(planId); return deny(); }
+    pendingInstallations.delete(planId);
+    try {
+      const installed = await installTrusted(installationPlan.plan, installationPlan.installationId, at.toISOString());
+      if (installationPlan.attachment === undefined) {
+        const result: AgentResultV1 = { schema: "AgentResultV1", status: "installed", planId, planDigest: installationPlan.planDigest, installationId: installationPlan.installationId, version: installed.version, binaryPath: installed.binaryPath, binaryVersionCheck: "pass" };
+        answered.set(planId, result);
+        return result;
+      }
+      const adapter = byId.get(installationPlan.plan.agentId);
+      const owned = adapter === undefined ? undefined : await resolveOwnedInstallation(database, adapter, installationPlan.installationId, installationPlan.installationGeneration);
+      if (adapter === undefined || owned === undefined || owned.binaryPath !== installed.binaryPath || owned.binaryVersion !== installed.version) throw new Error("installed acquisition receipt did not resolve to the activated target");
+      const source = await adapter.readSource(owned);
+      if (sourceDigest(source) !== installationPlan.attachment.expectedSourceDigest) throw new Error("agent attachment source changed during installation");
+      const attachmentPlan: PendingPlan = { ...installationPlan.attachment, installation: owned, planId, planDigest: installationPlan.planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: installationPlan.issuedAtMs, expiresAtMs: installationPlan.expiresAtMs };
+      const attachmentResult = await runAttachmentEffect({ plan: attachmentPlan, adapter, installation: owned, source, live: findLiveAttachment(database, installationPlan.plan.agentId), at });
+      if (attachmentResult.status === "applied") {
+        answered.set(planId, attachmentResult);
+        return attachmentResult;
+      }
+      if (attachmentResult.status === "rolled_back") {
+        const root = join(installationPlan.plan.targetRoot, installationPlan.plan.agentId, installationPlan.plan.version);
+        if (owned.binaryPath.startsWith(`${root}/`) && owned.binaryPath === installed.binaryPath) {
+          rmSync(root, { recursive: true, force: false });
+          updateAgentInstallation(database, installationPlan.installationId, "removed", at.toISOString());
+        }
+      }
+      return attachmentResult;
+    } catch {
+      const failed = rejectedResult(planId, "apply_failed");
+      refused.set(planId, failed);
+      return failed;
+    }
+  };
+
+  /** Re-check an approved attachment before touching its configuration file. */
+  const applyAttachmentPlan = async (planId: string, confirmation: OwnerConfirmationV1, at: Date, arrivedMs: number, arrivedAt: Date): Promise<AgentResultV1> => {
+    const plan = pending.get(planId);
+    if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
+    if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) {
+      pending.delete(planId);
+      return rejectedResult(planId, "plan_expired");
+    }
+    if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
+    const confirmedAtMs = Date.parse(confirmation.confirmedAt);
+    if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
+    if (confirmation.decision === "deny") {
+      pending.delete(planId);
+      const denied = rejectedResult(planId, "owner_denied");
+      refused.set(planId, denied);
+      return denied;
+    }
+
+    const adapter = byId.get(plan.command.agentId);
+    if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
+    const installation = await resolveInstallation(plan.command, adapter);
+    if (installation === undefined || installation.binaryPath !== plan.installation.binaryPath || installation.binaryVersion !== plan.installation.binaryVersion || installation.configPath !== plan.installation.configPath) {
+      pending.delete(planId);
+      return rejectedResult(planId, "generation_conflict");
+    }
+    const source = await adapter.readSource(installation);
+    if (sourceDigest(source) !== plan.expectedSourceDigest) {
+      pending.delete(planId);
+      return rejectedResult(planId, "generation_conflict");
+    }
+    const live = findLiveAttachment(database, plan.command.agentId);
+    if ((live?.generation ?? 0) !== plan.expectedGeneration) {
+      pending.delete(planId);
+      return rejectedResult(planId, "generation_conflict");
+    }
+    return runAttachmentEffect({ plan, adapter, installation, source, live, at });
+  };
+
+  return {
+    recover: () => serialize(recover),
+    packageProjectionTargets,
+    isAttached: async (agentId: string): Promise<boolean> => findLiveAttachment(database, agentId)?.lifecycleState === "attached",
+    attachmentLeaf: async (agentId: string, requestedCwd?: string): Promise<AgentAttachmentLeafV1 | undefined> => {
+      const herdrKind = herdrKinds[agentId];
+      const adapter = byId.get(agentId);
+      const live = findLiveAttachment(database, agentId);
+      if (herdrKind === undefined || adapter === undefined || live?.lifecycleState !== "attached") return undefined;
+      let installation: AgentInstallationV1 | undefined;
+      try { installation = await adapter.detect(); } catch { return undefined; }
+      if (installation === undefined || !installation.supported || installation.binaryPath !== live.binaryPath || installation.binaryVersion !== live.binaryVersion || installation.configPath !== live.configPath) return undefined;
+      let executablePath: string;
+      try {
+        if (!isAbsolute(installation.binaryPath) || !(await stat(installation.binaryPath)).isFile()) return undefined;
+        executablePath = await realpath(installation.binaryPath);
+        if (executablePath !== installation.binaryPath) return undefined;
+      } catch { return undefined; }
+      let source: string | undefined;
+      try { source = await adapter.readSource(installation); } catch { return undefined; }
+      if (sourceDigest(source) !== live.managedDigest) return undefined;
+      try {
+        if (!adapter.holdsConnect(source, modelOrigin())) return undefined;
+      } catch { return undefined; }
+      let supplied: readonly string[] | undefined;
+      try { supplied = adapter.launchArguments?.(installation, source, []); } catch { return undefined; }
+      if (adapter.launchArguments !== undefined && supplied === undefined) return undefined;
+      const argv = [executablePath, ...(supplied ?? [])];
+      if (argv.some((value) => typeof value !== "string" || value.length === 0)) return undefined;
+      const cwdInput = requestedCwd ?? process.cwd();
+      let cwd: string;
+      try {
+        if (!isAbsolute(cwdInput) || !(await stat(cwdInput)).isDirectory()) return undefined;
+        cwd = await realpath(cwdInput);
+      } catch { return undefined; }
+      return { attachmentGeneration: live.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv, cwd };
+    },
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await recoverWhenIdle();
       dropExpired(elapsedMs(), now().getTime());
       // Give normal, cheap version checks one bounded chance to settle.  The
       // timeout does not cancel discovery: a later read gets its real answer.
       await Promise.race([
-        initialDiscovery,
+        discoveries.initial,
         new Promise<void>((resolve) => {
           const timer = setTimeout(resolve, discoveryReadBudgetMs);
           timer.unref?.();
@@ -856,20 +931,15 @@ export const createLocalAgentAccess = ({
     // package brand before host commands enter this function.
     prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
-      await serialize(recoverStaged);
-      // A legacy detached fragment is relevant only to the agent the owner is
-      // preparing. Keep that compatibility repair targeted; probing every
-      // installed CLI here is what made an ordinary prepare hang.
-      if (command.agentId !== undefined) await serialize(() => reconcileDetached(command.agentId));
+      await serialize(recover);
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      const installationPlan = await prepareInstallationPlan(planId, command, at);
+      if (installationPlan !== undefined) return installationPlan;
       if (command.kind !== "attach" && command.kind !== "attach_model" && command.kind !== "repair" && command.kind !== "detach") return rejectedPlan(planId, "invalid_command");
-      const outcome = await planned(command);
-      if ("reason" in outcome) {
-        console.error(JSON.stringify({ event: "agent_plan_rejected", agentId: command.agentId, kind: command.kind, reason: outcome.reason }));
-        return rejectedPlan(planId, outcome.reason);
-      }
+      const outcome = await prepareAttachmentTransition(command);
+      if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
 
       const expiresAtMs = at.getTime() + planTimeToLiveMs;
       const expiresAt = new Date(expiresAtMs).toISOString();
@@ -919,192 +989,20 @@ export const createLocalAgentAccess = ({
         return await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
           // reads the world, so no plan is judged against a half changed state.
-          await recoverStaged();
+          await recover();
           // What the owner confirmed is read before anything is looked up, so no
           // durable record can answer for a change that was never approved.
           if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return rejectedResult(planId, "invalid_confirmation");
           // The database answers next, so a lost response is answered with the
           // accepted outcome across a restart rather than repeated as a second
           // ambiguous change to the same file.
-          const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
+          const already = answered.get(planId) ?? refused.get(planId) ?? settledResult(planId, confirmation.planDigest);
           if (already !== undefined) return already;
 
           const at = now();
-          const plan = pending.get(planId);
-          if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
-          // The wait is judged as well as the plan. A change that has waited
-          // this long can no longer finish inside the window the owner is
-          // waiting on, and connectd will not touch an agent's file after the
-          // owner has been told their answer was lost.
-          if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
-          if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
-          const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-          if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
-          if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
-
-          const adapter = byId.get(plan.command.agentId);
-          if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
-          // The world is read again, after the approval. An agent that has been
-          // upgraded, or a file that has changed since the owner looked, is not
-          // the thing they agreed to.
-          const installation = await adapter.detect();
-          if (installation === undefined || installation.binaryPath !== plan.installation.binaryPath || installation.binaryVersion !== plan.installation.binaryVersion || installation.configPath !== plan.installation.configPath) {
-            pending.delete(planId);
-            return rejectedResult(planId, "generation_conflict");
-          }
-          const source = await adapter.readSource(installation);
-          if (sourceDigest(source) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          const live = findLiveAttachment(database, plan.command.agentId);
-          if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          pending.delete(planId);
-
-          if (plan.command.kind === "detach") {
-            if (live === undefined) return rejectedResult(planId, "generation_conflict");
-            try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
-            catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
-            releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
-            // The file is back, so the passes that file was for end here. An
-            // agent already running would otherwise keep reaching this daemon
-            // on a pass issued while it was attached, which is not what the
-            // owner asked for when they detached it.
-            grants.revokeFor(plan.command.agentId);
-            const after = await adapter.readSource(installation);
-            // Read off the file that is there now, not off what was planned. A
-            // detach that could not take Connect's lines out says so, so the
-            // owner is never told their settings were put back when they were
-            // not.
-            const leftBehind = adapter.holdsOwnBody(after);
-            let detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
-            if (leftBehind) detached = { ...detached, settingsLeftBehind: true };
-            answered.set(planId, detached);
-            return detached;
-          }
-
-          // The durable record is written before the file is touched. From here
-          // on, a daemon that dies has everything it needs to put the file back.
-          verifyDatabaseIdentity();
-          const row: AttachmentRow = {
-            attachmentId: newId(),
-            toolkitId: defaultToolkitId,
-            agentId: plan.command.agentId,
-            generation: nextAttachmentGeneration(database, plan.command.agentId),
-            lifecycleState: "staging",
-            binaryPath: installation.binaryPath,
-            binaryVersion: installation.binaryVersion,
-            configPath: installation.configPath,
-            sourceDigest: plan.expectedSourceDigest,
-            managedDigest: sourceDigest(plan.bytes),
-            restoreDigest: plan.expectedSourceDigest,
-            restoreBytes: plan.restoreBytes,
-            modelCanary: capabilities(adapter).model ? "pending" : "skipped",
-            toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
-            planId,
-            planDigest: plan.planDigest,
-          };
-          try {
-            if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
-            else supersedeAttachment(database, live, row, at.toISOString());
-          }
-          catch { return rejectedResult(planId, "generation_conflict"); }
-
-          let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
-          let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
-          try {
-            // The surface is the one the owner's plan was composed against. The
-            // canaries must prove the model and the tool this file names, not
-            // whatever the catalogue happens to hold now.
-            const surface = plan.surface;
-            if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
-            await adapter.applyManagedFragment(installation, plan.bytes, source);
-            // One pass for each check, never one pass for both.
-            //
-            // A pass is minted here and never written to a file: the agent reads
-            // it from its own environment for the length of one check. Each check
-            // may take its whole budget, and two whole budgets outlast a pass, so
-            // one pass covering both would end while the second check was still
-            // working and an agent that answered would be recorded as silent.
-            //
-            // The pass ends with its own check rather than five minutes later, so
-            // nothing that ran for this proof keeps any authority.
-            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<CanaryOutcomeV1> => {
-              const grant = grants.issue(plan.command.agentId);
-              try { return await proves(adapter, { installation, surface: proofSurface, grantToken: grant.token, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
-              finally { witness.forget(grant.token); grants.revoke(grant.token); }
-            };
-            if (capabilities(adapter).model) model = await prove("model", surface.modelKey);
-            if (surface.toolKey !== undefined && (model === "pass" || model === "skipped")) {
-              // A catalogue revision is intentionally a snapshot boundary. A
-              // model canary is long enough for a background source refresh to
-              // advance that boundary, so do not hand the subsequent tool
-              // canary the address captured before the model ran. The generic
-              // MCP server and the configured model must still be exactly the
-              // planned ones; only its safe, read-only probe is re-read.
-              const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
-                const current = surfaceNow(true);
-                if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
-                  || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) return "fail";
-                return await prove("tool", current.toolKey, current);
-              };
-              tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
-            }
-            else if (surface.toolKey !== undefined) tool = "skipped";
-          } catch {
-            model = model === "pass" || model === "skipped" ? model : "fail";
-            tool = tool === "skipped" ? "skipped" : "fail";
-          }
-
-          let holds = false;
-          if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            // The file is read once more before anything is called attached. An
-            // agent that rewrote it while proving itself would leave the owner
-            // told they are attached through a file that no longer says so.
-            const after = await adapter.readSource(installation).catch(() => undefined);
-            holds = sourceDigest(after) === row.managedDigest
-              || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
-            if (holds) {
-              // A repair's source is the owner's current drifted file. Once
-              // its canaries pass, that is the exact pre-image a later detach
-              // owes the owner. Carrying an older attachment's pre-image here
-              // would make a successful repair silently erase their edits on
-              // detach. A model-only tools upgrade is different: it starts
-              // from the exact previous managed file and retains that earlier
-              // owner pre-image.
-              const restore = plan.command.kind === "repair"
-                ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
-                : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
-              settleStagedAttachment(database, row.attachmentId, model, tool, {
-                ...restore,
-              }, at.toISOString());
-              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : "model_and_tools" } };
-            }
-          }
-
-          // Nothing was proved, so nothing stays. What the canaries said is
-          // recorded before the file is touched, so a daemon that dies here still
-          // finds the truth. The generation is spent either way: it is never
-          // handed out again, so a stale file can always be told from a live one.
-          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString());
-          let restored: "restored" | "changed" = "changed";
-          try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
-          if (restored === "changed") {
-            // The file is not what Connect wrote and not what it found. It is not
-            // Connect's to overwrite, so the record stays open: the owner still
-            // sees the change, and a detach can still take the fragment out.
-            const failed = rejectedResult(planId, "apply_failed");
-            refused.set(planId, failed);
-            return failed;
-          }
-          releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-          reinstateSupersededAttachment(database, row, at.toISOString());
-          // Nothing was proved and the file is back, so nothing this attempt
-          // issued may still be used.
-          grants.revokeFor(plan.command.agentId);
-          if (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            const changed = rejectedResult(planId, "generation_conflict");
-            refused.set(planId, changed);
-            return changed;
-          }
-          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest };
+          const installationResult = await applyInstallationPlan(planId, confirmation, at, arrivedMs);
+          if (installationResult !== undefined) return installationResult;
+          return applyAttachmentPlan(planId, confirmation, at, arrivedMs, arrivedAt);
         });
       } finally {
         // The hold ends with the wait, so a plan whose confirmation never came
