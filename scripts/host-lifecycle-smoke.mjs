@@ -62,9 +62,9 @@ const waitForLaunchdPid = async (timeout = 5_000) => {
   return undefined;
 };
 try {
-  execFileSync("tar", ["-xzf", tarball, "-C", staging]);
-  packageRoot = join(staging, "package");
-  cli = join(packageRoot, "dist/public/cli.js");
+  execFileSync("npm", ["install", "--ignore-scripts", "--prefix", staging, tarball], { cwd: root, stdio: "ignore" });
+  packageRoot = join(staging, "node_modules", "enclavis-connect");
+  cli = join(staging, "node_modules", ".bin", "enclavis-connect");
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   const runtimeVersion = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version;
   if (typeof runtimeVersion !== "string" || runtimeVersion.length === 0 || runtimeVersion === "." || runtimeVersion === ".." || /[\\/\0]/.test(runtimeVersion)) throw new Error("extracted npm package runtime version must be a safe non-empty path segment");

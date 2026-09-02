@@ -81,6 +81,9 @@ importers:
         specifier: 0.31.0
         version: 0.31.0
     devDependencies:
+      '@enclavis/connect-sdk':
+        specifier: workspace:*
+        version: link:../connect-sdk
       '@types/js-yaml':
         specifier: 4.0.9
         version: 4.0.9

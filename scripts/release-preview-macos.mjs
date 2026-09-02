@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { assertCleanTrackedTree } from "./release-source.mjs";
 
@@ -36,6 +36,16 @@ const assertPrivatePathsAbsent = () => {
   if (findings.length) throw new Error(`preview app contains private build paths:\n${findings.join("\n")}`);
 };
 const run = (file, args) => execFileSync(file, args, { cwd: root, stdio: "inherit" });
+const verifyFreshInstall = () => {
+  const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-release-install-"));
+  try {
+    execFileSync("npm", ["install", "--ignore-scripts", "--prefix", staging, npm], { cwd: root, stdio: "inherit" });
+    const installedRoot = join(staging, "node_modules", "enclavis-connect");
+    const installedCli = join(staging, "node_modules", ".bin", "enclavis-connect");
+    const installedSidecar = join(installedRoot, "dist", "runtime", "connectd-macos-arm64");
+    if (!existsSync(installedCli) || !existsSync(installedSidecar)) throw new Error("fresh npm release install is missing executable CLI or packaged sidecar");
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+};
 const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
 assertCleanTrackedTree(root, "before generation");
@@ -55,6 +65,7 @@ copyFileSync(appSidecar, canonicalSidecar);
 copyFileSync(appSidecar, join(root, "packages/connect/dist/runtime/connectd-macos-arm64"));
 run("pnpm", ["--filter", "enclavis-connect", "pack", "--pack-destination", "artifacts"]);
 if (!existsSync(npm)) throw new Error("npm preview tarball was not produced");
+verifyFreshInstall();
 const npmSidecar = execFileSync("tar", ["-xOf", npm, "package/dist/runtime/connectd-macos-arm64"], { maxBuffer: 256 * 1024 * 1024 });
 if (hash(npmSidecar) !== fileHash(appSidecar) || fileHash(canonicalSidecar) !== fileHash(appSidecar)) throw new Error("Tauri app, canonical sidecar and npm tarball do not contain identical daemon bytes");
 const previewDmg = join(artifacts, `Enclavis-Connect-${version}-macos-arm64.dmg`);
