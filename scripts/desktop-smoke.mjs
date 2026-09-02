@@ -12,6 +12,7 @@ const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Encla
 const binary = join(app, "Contents/MacOS/enclavis-connect-desktop");
 const sidecar = join(app, "Contents/MacOS/connectd");
 if (!existsSync(binary) || !existsSync(sidecar)) throw new Error("desktop smoke requires the built Tauri .app and packaged sidecar resource");
+execFileSync(process.execPath, [join(root, "scripts/inspect-desktop-artifact.mjs")], { cwd: root, stdio: "inherit" });
 const hash = (path) => {
   const stat = lstatSync(path);
   if (stat.isFile()) return createHash("sha256").update(readFileSync(path)).digest("hex");
