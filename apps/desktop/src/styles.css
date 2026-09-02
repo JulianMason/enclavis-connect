@@ -42,3 +42,5 @@ button:disabled { opacity: .55; cursor: default; }
 .mcp-app-frame { width: 100%; min-height: 360px; border: 1px solid #52685a; border-radius: .35rem; background: #fff; }
 @media (max-width: 700px) { form { grid-template-columns: 1fr; } }
 @media (max-width: 700px) { .home-actions { grid-template-columns: 1fr; } }
+:where(.model-provider-options) { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.model-provider-options button { text-align: left; padding: 10px 12px; }

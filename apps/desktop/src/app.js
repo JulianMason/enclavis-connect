@@ -145,6 +145,8 @@ const providerOptions = document.querySelector("#model-provider-options");
 const providerInput = document.querySelector("#model-provider");
 const endpointInput = document.querySelector("#model-endpoint");
 for (const profile of modelProviderProfiles) { const card = Object.assign(document.createElement("button"), { type: "button", textContent: profile.label }); card.addEventListener("click", () => { if (providerInput) providerInput.value = profile.provider; if (endpointInput) endpointInput.value = profile.endpoint; document.querySelector("#model-provider-summary").textContent = profile.description; }); providerOptions?.append(card); }
+const defaultProvider = modelProviderProfiles[0];
+if (defaultProvider && providerOptions) providerOptions.querySelector("button")?.click();
 const transport = document.querySelector("#transport");
 const approvalList = document.querySelector("#approval-list");
 const approvalMessage = document.querySelector("#approval-message");
@@ -508,6 +510,7 @@ const connectionCredential = (name) => {
   // preserve their historical optional-key behaviour.
   if (!kind) { const key = value(`#${name}-key`); return key ? { kind: "api_key", value: key } : { kind: "none" }; }
   if (kind === "api_key") { const key = value(`#${name}-key`); return key ? { kind, value: key } : { kind: "none" }; }
+  if (kind === "oauth") return { kind, provider: value(`#${name}-oauth-provider`), authorizationEndpoint: value(`#${name}-oauth-authorization-endpoint`), tokenEndpoint: value(`#${name}-oauth-token-endpoint`), clientId: value(`#${name}-oauth-client-id`), scopes: value(`#${name}-oauth-scopes`).split(/\s+/).filter(Boolean), subscriptionProfile: value(`#${name}-oauth-profile`) };
   if (kind === "file") { const path = value(`#${name}-file-path`).trim(); return path ? { kind, path } : { kind: "none" }; }
   if (kind === "onepassword") {
     const reference = value(`#${name}-onepassword-reference`).trim();
