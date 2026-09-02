@@ -438,6 +438,7 @@ try {
     await observer.cdp.evaluate(`(() => {
       const set = (id, value) => { document.getElementById(id).value = value; };
       set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
+      set("model-credential-kind", ${JSON.stringify(localModelKey === undefined ? "none" : "api_key")}); document.getElementById("model-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
       ${localModelKey === undefined ? "" : `set("model-key", ${JSON.stringify(localModelKey)});`}
       document.getElementById("model-review").click();
     })()`);
