@@ -409,9 +409,10 @@ const schemaFingerprint = (db: DatabaseSync): string => {
 
 /** The legacy C1 shape is the only non-C2 lineage accepted by the classifier. */
 const C1_V31_SCHEMA_FINGERPRINT = "0dfc483731d548ac9d9feaf50ed553ad80ec27e6362ef26e74da4efe5962577e";
+const C1_V37_SCHEMA_FINGERPRINT = "b30f0153d5fe93402387fd5189dec60d4176486359122d4d31facf54d49f4528";
 const C1_BRIDGED_V44_SCHEMA_FINGERPRINT = "1ed9468f3460a340718a512420e71e416699344b08ebba0cf72df642b4ea9709";
 
-export type OwnerSchemaLineage = "c1-v31" | "c2" | "unknown";
+export type OwnerSchemaLineage = "c1-v31" | "c1-v37" | "c2" | "unknown";
 
 const canonicalFingerprints = new Map<number, string>();
 const canonicalSchemaFingerprint = (version: number): string => {
@@ -441,6 +442,7 @@ export const classifyOwnerSchema = (db: DatabaseSync, version: number): OwnerSch
   if (version < 1 || version > latestSchemaVersion) return "unknown";
   const fingerprint = schemaFingerprint(db);
   if (version === 31 && fingerprint === C1_V31_SCHEMA_FINGERPRINT) return "c1-v31";
+  if (version === 37 && fingerprint === C1_V37_SCHEMA_FINGERPRINT) return "c1-v37";
   if (version === 44 && fingerprint === C1_BRIDGED_V44_SCHEMA_FINGERPRINT) return "c2";
   return fingerprint === canonicalSchemaFingerprint(version) ? "c2" : "unknown";
 };
@@ -463,6 +465,17 @@ const migrateC1V31ToV44 = (db: DatabaseSync): void => {
   } catch (error) {
     db.exec("ROLLBACK");
     throw new Error(`connectd C1 v31 compatibility bridge failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+};
+const migrateC1V37ToV44 = (db: DatabaseSync): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const version of [36, 37, 38, 39, 40, 41, 42, 43, 44]) for (const statement of MIGRATION_CHAIN.find((step) => step.version === version)?.statements ?? []) db.exec(statement);
+    db.exec("PRAGMA user_version = 44");
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw new Error(`connectd C1 v37 compatibility bridge failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 };
 /**
@@ -982,6 +995,10 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
   if (lineage === "unknown") throw new Error(`connectd refused an unknown schema lineage at version ${currentVersion}`);
   if (lineage === "c1-v31") {
     migrateC1V31ToV44(db);
+    return latestSchemaVersion;
+  }
+  if (lineage === "c1-v37") {
+    migrateC1V37ToV44(db);
     return latestSchemaVersion;
   }
   let version = currentVersion;
