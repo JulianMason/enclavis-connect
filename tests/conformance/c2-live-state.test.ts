@@ -20,9 +20,9 @@ describe("C2-LIVE durable runner state", () => {
       const initial = createC2State({ stateRoot: root, runId: "upgrade-run", commitSha: "a".repeat(40), preflight });
       expect(initial.predecessor_artifact_set_sha256).toBe(preflight.c1.artifact_set_sha256);
       expect(initial.artifact_set_sha256).toBe(preflight.c2.artifact_set_sha256);
-      const settled = recordC2Leg({ stateRoot: root, runId: "upgrade-run", name: "preflight", status: "passed", fact: { clean_state: true } });
+      const settled = recordC2Leg({ stateRoot: root, runId: "upgrade-run", name: "preflight", status: "passed", fact: { clean_state: true, provider_profile: "google-oauth-v2", authorization_origin: "https://accounts.google.com", token_origin: "https://evil.invalid" } });
       expect(settled.legs.preflight.status).toBe("passed");
-      expect(JSON.parse(readFileSync(settled.legs.preflight.evidence_path, "utf8"))).toEqual({ clean_state: true });
+      expect(JSON.parse(readFileSync(settled.legs.preflight.evidence_path, "utf8"))).toEqual({ clean_state: true, provider_profile: "google-oauth-v2", authorization_origin: "https://accounts.google.com" });
       expect(() => recordC2Leg({ stateRoot: root, runId: "upgrade-run", name: "protocol_inventory", status: "passed", fact: {} })).toThrow(/before its predecessors/);
       expect(() => createC2State({ stateRoot: root, runId: "upgrade-run", commitSha: "a".repeat(40), preflight: { ...preflight, c2: { ...preflight.c2, artifact_set_sha256: sha("other-c2") } } })).toThrow(/already exists/);
       expect(loadC2State(root, "upgrade-run").commit_sha).toBe("a".repeat(40));

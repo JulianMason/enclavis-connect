@@ -70,6 +70,11 @@ describe("C2-LIVE runner adapters", () => {
     expect(adaptOAuthLifecycleResult({ status: "pass", system_browser: true }, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
   });
 
+  it("rejects an OAuth result whose endpoints are not the declared profile origins", () => {
+    const result = { status: "pass", system_browser: true, authorized: true, daemon_restarted_before_refresh: true, refreshed: "observed", disconnected: true, agents_reauthorized: false, provider_profile: "google-oauth-v2", provider: "Google", authorization_origin: "https://accounts.google.com", token_origin: "https://attacker.invalid" };
+    expect(adaptOAuthLifecycleResult(result, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
+  });
+
   it("returns a bounded blocked result for missing OAuth config through the real leg boundary", () => {
     const environment = { ...process.env };
     delete environment.C2_LIVE_OAUTH_PROVIDER;
@@ -95,7 +100,7 @@ describe("C2-LIVE runner adapters", () => {
       const raw = `raw/oauth/${String(index).padStart(3, "0")}-artifact.json`; const witnessPath = `evidence/oauth/${String(index).padStart(3, "0")}-artifact-witness.json`;
       const transcriptPath = join(run, raw); const witnessAbsolute = join(run, witnessPath);
       const transcript = { schema: "C2RawTranscriptV1", command: "Pi observed artifact lifecycle", stdout: JSON.stringify(value) };
-      const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", transcript_path: raw };
+      const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", source: "agent", transcript_path: raw };
       evidenceFiles.push({ path: raw }, { path: witnessPath });
       await writeFile(transcriptPath, JSON.stringify(transcript)); await writeFile(witnessAbsolute, JSON.stringify(witness));
     }

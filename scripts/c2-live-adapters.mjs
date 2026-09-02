@@ -15,6 +15,10 @@ const digest = (value) => string(value) && /^[0-9a-f]{64}$/.test(value);
 const blocked = (reason) => ({ status: "blocked", reason });
 const pass = (fact) => ({ status: "pass", fact });
 const requiredProtocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+const oauthProfiles = {
+  "google-oauth-v2": { provider: "Google", authorization_origin: "https://accounts.google.com", token_origin: "https://oauth2.googleapis.com" },
+  "microsoft-graph-v1": { provider: "Microsoft Graph", authorization_origin: "https://login.microsoftonline.com", token_origin: "https://login.microsoftonline.com" },
+};
 
 export const adaptUpgradeResult = (result) => {
   if (!record(result) || result.status !== "pass") return blocked("packaged Desktop upgrade runner did not return a passing observation");
@@ -59,10 +63,12 @@ export const adaptRevisionOutageResult = (result) => {
 
 export const adaptOAuthLifecycleResult = (result, context) => {
   if (record(result) && result.status === "blocked" && string(result.reason)) return blocked(result.reason);
-  if (!record(result) || result.status !== "pass" || result.system_browser !== true || result.authorized !== true || result.daemon_restarted_before_refresh !== true || result.refreshed !== true || result.disconnected !== true || result.agents_reauthorized !== false || !string(result.provider_profile) || !string(result.provider) || !string(result.authorization_origin) || !string(result.token_origin)) return blocked("OAuth runner did not return a complete external system-browser authorization, refresh, and disconnect observation");
+  const profile = oauthProfiles[result?.provider_profile];
+  const refreshObserved = result?.refreshed === true || result?.refreshed === "observed";
+  if (!record(result) || result.status !== "pass" || result.system_browser !== true || result.authorized !== true || result.daemon_restarted_before_refresh !== true || !refreshObserved || result.disconnected !== true || result.agents_reauthorized !== false || profile === undefined || result.provider !== profile.provider || result.authorization_origin !== profile.authorization_origin || result.token_origin !== profile.token_origin) return blocked("OAuth runner did not return a complete profile-bound external system-browser authorization, refresh, and disconnect observation");
   const observations = rawRecords({ ...context, leg: "oauth_lifecycle" });
   if (!observations.some(({ witness }) => witness.source === "desktop" && witness.leg === "oauth_lifecycle") || !observations.some(({ witness }) => witness.source === "upstream" && witness.leg === "oauth_lifecycle")) return blocked("OAuth runner did not seal both Desktop authorization/disconnect and upstream refresh observations");
-  return pass({ system_browser: true, provider_profile: result.provider_profile, provider: result.provider, authorization_origin: result.authorization_origin, token_origin: result.token_origin, authorized: true, daemon_restarted_before_refresh: true, refreshed: true, disconnected: true, agents_reauthorized: false });
+  return pass({ system_browser: true, provider_profile: result.provider_profile, provider: profile.provider, authorization_origin: profile.authorization_origin, token_origin: profile.token_origin, authorized: true, daemon_restarted_before_refresh: true, refreshed: true, disconnected: true, agents_reauthorized: false });
 };
 
 const protocolAgentRecords = ({ rawEvidenceRoot, runId, leg }) => rawRecords({ rawEvidenceRoot, runId, leg })

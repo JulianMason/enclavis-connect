@@ -11,7 +11,7 @@ const assert = (condition, message) => { if (!condition) throw new Error(message
 const tag = (value) => Object.prototype.toString.call(value);
 const isString = (value) => tag(value) === "[object String]";
 const isRecord = (value) => tag(value) === "[object Object]";
-const proofKey = /^(?:clean_state|c1_live_accepted|predecessor_artifact_set_sha256|from_c1_artifact|to_c2_artifact|surface|seeded_development_data|sources|protocol|identity|source_sha256|operation_count|expected_operation_count|source_operation_count|reconciled_operation_count|unclassified_operation_count|silently_dropped_operation_count|protocols|search|describe|invoke|agent|witness|real_source_revision_changed|stale_cursor_rejected|stale_invocation_rejected|network_interrupted|source_unavailable|last_complete_revision_retained|agents|name|model_exchange|tool_invocation|codex_config_rewritten|claude_config_rewritten|provider_profile|provider|system_browser|authorized|daemon_restarted_before_refresh|refreshed|disconnected|agents_reauthorized|first_sha256|second_sha256|created|updated|daemon_restarted_before_replay|replayed_same_bytes|tombstoned|action|artifact_id|prior_artifact_id|version|lifecycle_state|tombstone_version|schema|status|reason)$/;
+const proofKey = /^(?:clean_state|c1_live_accepted|predecessor_artifact_set_sha256|from_c1_artifact|to_c2_artifact|surface|seeded_development_data|sources|protocol|identity|source_sha256|operation_count|expected_operation_count|source_operation_count|reconciled_operation_count|unclassified_operation_count|silently_dropped_operation_count|protocols|search|describe|invoke|agent|witness|real_source_revision_changed|stale_cursor_rejected|stale_invocation_rejected|network_interrupted|source_unavailable|last_complete_revision_retained|agents|name|model_exchange|tool_invocation|codex_config_rewritten|claude_config_rewritten|provider_profile|provider|authorization_origin|token_origin|system_browser|authorized|daemon_restarted_before_refresh|refreshed|disconnected|agents_reauthorized|first_sha256|second_sha256|created|updated|daemon_restarted_before_replay|replayed_same_bytes|tombstoned|action|artifact_id|prior_artifact_id|version|lifecycle_state|tombstone_version|schema|status|reason)$/;
 const secretKey = /(?:error|message|stderr|stdout|transcript|source_url|configured_source|endpoint|path|command|prompt|request|response|config|stack|cause|diagnostic)/i;
 const digestKey = /(?:sha256|digest)$/i;
 const stringPatterns = {
@@ -27,16 +27,25 @@ const stringPatterns = {
   status: /^(?:pass|fail|passed|failed|blocked|completed|ready|connected|disconnected)$/,
   witness: /^witness-present$/,
 };
+const oauthOrigins = {
+  "google-oauth-v2": { authorization_origin: "https://accounts.google.com", token_origin: "https://oauth2.googleapis.com" },
+  "microsoft-graph-v1": { authorization_origin: "https://login.microsoftonline.com", token_origin: "https://login.microsoftonline.com" },
+};
 const projectFact = (value, key = "") => {
   if (secretKey.test(key)) return undefined;
   if (key === "reason") return isString(value) ? "PROOF_REASON" : undefined;
   if (digestKey.test(key)) return isString(value) && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
   if (Array.isArray(value)) return value.slice(0, 32).map((entry) => projectFact(entry, key)).filter((entry) => entry !== undefined);
-  if (isRecord(value)) return Object.fromEntries(Object.entries(value).slice(0, 64).flatMap(([name, entry]) => {
+  if (isRecord(value)) {
+    const profile = stringPatterns.provider_profile.test(value.provider_profile ?? "") ? value.provider_profile : undefined;
+    return Object.fromEntries(Object.entries(value).slice(0, 64).flatMap(([name, entry]) => {
     if (!proofKey.test(name)) return [];
-    const projected = projectFact(entry, name);
+    const projected = name === "authorization_origin" || name === "token_origin"
+      ? (oauthOrigins[profile]?.[name] === entry ? entry : undefined)
+      : projectFact(entry, name);
     return projected === undefined ? [] : [[name, projected]];
-  }));
+    }));
+  }
   if (typeof value === "boolean") return value;
   if (Number.isSafeInteger(value) && value >= 0) return value;
   if (isString(value) && proofKey.test(key) && value.length <= 128 && !/[\r\n]/.test(value)) {

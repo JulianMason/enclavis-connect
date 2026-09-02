@@ -91,11 +91,14 @@ const externalOAuthProfile = externalOAuthProvider === "google-oauth-v2"
   : externalOAuthProvider === "microsoft-graph-v1"
     ? { provider: "Microsoft Graph", protocol: "openapi", source: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", scopes: "offline_access User.Read", deliveryAudience: "https://graph.microsoft.com", profile: "microsoft-graph-v1" }
     : undefined;
+const configuredExternalAuthorizationEndpoint = externalOAuthAuthorizationEndpoint ?? externalOAuthProfile?.authorizationEndpoint;
+const configuredExternalTokenEndpoint = externalOAuthTokenEndpoint ?? externalOAuthProfile?.tokenEndpoint;
 const configuredExternalSource = externalOAuthSource ?? externalOAuthProfile?.source;
 if (externalOAuth && externalOAuthProfile === undefined) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires C2_LIVE_OAUTH_PROVIDER=google-oauth-v2 or microsoft-graph-v1");
 if (externalOAuth && (externalOAuthClientId === undefined || externalOAuthClientId.trim().length === 0)) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires the public OAuth client ID in C2_LIVE_OAUTH_CLIENT_ID");
 if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.trim().length === 0) throw new Error("C2_LIVE_OAUTH_SCOPES must not be empty when supplied");
 if (externalOAuth && externalOAuthProfile?.profile === "microsoft-graph-v1" && configuredExternalSource !== externalOAuthProfile.source) throw new Error("Microsoft Graph live path requires the pinned Microsoft Graph source");
+if (externalOAuth && (new URL(configuredExternalAuthorizationEndpoint).origin !== new URL(externalOAuthProfile.authorizationEndpoint).origin || new URL(configuredExternalTokenEndpoint).origin !== new URL(externalOAuthProfile.tokenEndpoint).origin)) throw new Error("external OAuth endpoint origins must match the declared provider profile");
 // These adapters are deliberately exercised through the same visible Desktop
 // attachment transaction. Their adapters own the actual child model and MCP
 // canaries, so a successful attachment is a real agent exchange, not merely a
@@ -548,7 +551,7 @@ const restartDaemon = async (message) => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("tool-protocol", ${JSON.stringify(externalOAuth ? externalOAuthProfile.protocol : "openapi")}); set("tool-source", ${JSON.stringify(externalOAuth ? configuredExternalSource : `${origin}/openapi.json`)}); set("tool-name", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source")});
     set("tool-credential-kind", "oauth"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
-    set("tool-oauth-provider", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Smoke provider")}); set("tool-oauth-authorization-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint) : `${origin}/authorize`)}); set("tool-oauth-token-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint) : `${origin}/token`)}); set("tool-oauth-client-id", ${JSON.stringify(externalOAuth ? externalOAuthClientId : "browser-smoke-public-client")}); set("tool-oauth-scopes", ${JSON.stringify(externalOAuth ? (externalOAuthScopes ?? externalOAuthProfile.scopes) : "profile")}); set("tool-oauth-delivery-audience", ${JSON.stringify(externalOAuth ? externalOAuthProfile.deliveryAudience : "")});
+    set("tool-oauth-provider", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Smoke provider")}); set("tool-oauth-authorization-endpoint", ${JSON.stringify(externalOAuth ? configuredExternalAuthorizationEndpoint : `${origin}/authorize`)}); set("tool-oauth-token-endpoint", ${JSON.stringify(externalOAuth ? configuredExternalTokenEndpoint : `${origin}/token`)}); set("tool-oauth-client-id", ${JSON.stringify(externalOAuth ? externalOAuthClientId : "browser-smoke-public-client")}); set("tool-oauth-scopes", ${JSON.stringify(externalOAuth ? (externalOAuthScopes ?? externalOAuthProfile.scopes) : "profile")}); set("tool-oauth-delivery-audience", ${JSON.stringify(externalOAuth ? externalOAuthProfile.deliveryAudience : "")});
     document.getElementById("tool-review").click();
   })()`);
   await wait(500);
@@ -573,7 +576,7 @@ const restartDaemon = async (message) => {
   } else {
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
     const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
-    const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint).origin : origin;
+    const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthProfile.authorizationEndpoint).origin : origin;
     if (authorizationUrl === undefined || !authorizationUrl.startsWith(expectedAuthorizationOrigin)) throw new Error("browser did not receive the reviewed authorization URL");
     if (externalOAuth) await openExternalAuthorization(authorizationUrl);
     else await observer.cdp.evaluate(`void window.open(${JSON.stringify(authorizationUrl)}, "enclavis-oauth-smoke")`);
@@ -916,8 +919,8 @@ const restartDaemon = async (message) => {
     result.system_browser = true;
     result.provider_profile = externalOAuthProfile.profile;
     result.provider = externalOAuthProfile.provider;
-    result.authorization_origin = new URL(externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint).origin;
-    result.token_origin = new URL(externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint).origin;
+    result.authorization_origin = new URL(externalOAuthProfile.authorizationEndpoint).origin;
+    result.token_origin = new URL(externalOAuthProfile.tokenEndpoint).origin;
     result.authorized = true;
     result.daemon_restarted_before_refresh = true;
     result.refreshed = externalRefreshOperations > 0 ? "observed" : "not_due_within_window";
