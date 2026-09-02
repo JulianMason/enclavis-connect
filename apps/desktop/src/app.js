@@ -1,4 +1,5 @@
 import { createVisibleRefreshController } from "./refresh-controller.js";
+import { modelProviderProfiles } from "./model-provider-directory.js";
 import { createAgentPanel } from "./agent-panel.js";
 import { oauthPublicClients } from "./oauth-public-clients.js";
 import { executorPresetDirectory } from "./preset-directory.js";
@@ -140,6 +141,8 @@ const workbenchPanel = (() => {
   };
 })();
 const status = document.querySelector("#daemon-status");
+const providerSelect = document.querySelector("#model-provider");
+if (providerSelect?.tagName === "SELECT") for (const profile of modelProviderProfiles) providerSelect.append(Object.assign(document.createElement("option"), { value: profile.provider, textContent: profile.label }));
 const transport = document.querySelector("#transport");
 const approvalList = document.querySelector("#approval-list");
 const approvalMessage = document.querySelector("#approval-message");

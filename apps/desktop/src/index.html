@@ -49,7 +49,7 @@
         <h2>Connect a model</h2>
         <p class="hint">Point Connect at an OpenAI compatible endpoint. Your key is kept in the macOS keychain on this machine. Connect shows you the exact change before anything is saved.</p>
         <form id="add-model" autocomplete="off">
-          <label>Provider<input id="model-provider" type="text" required="" placeholder="ollama" maxlength="64"></label>
+          <label>Provider<select id="model-provider" required=""><option value="">Choose a provider</option></select></label>
           <label>Endpoint<input id="model-endpoint" type="text" required="" placeholder="http://127.0.0.1:11434/v1" maxlength="2048"></label>
           <label>Name<span class="optional">optional</span><input id="model-name" type="text" maxlength="128" aria-describedby="model-name-hint"></label>
           <span id="model-name-hint" class="hint">If this endpoint offers several models, enter the exact model ID here to choose the one agents will use.</span>
