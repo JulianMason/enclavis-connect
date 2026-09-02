@@ -202,8 +202,12 @@ describe("lifecycle data-directory ownership", () => {
     expect(lifecycleSource).toContain("`${path}.tmp-${process.pid}`");
     expect(policySource).toContain('value === "runtime" || value.startsWith(`runtime${sep}`)');
     expect(policySource).toContain('value === "artifacts" || value.startsWith(`artifacts${sep}`)');
+    expect(policySource).toContain('value === "agents" || value.startsWith(`agents${sep}`)');
     expect(policySource).toContain("ownershipClaimPattern");
     expect(policySource).toContain("listExistingConnectOwnedDataPaths");
+    const data = join(tmpdir(), "connect-data");
+    expect(isConnectOwnedDataPath(join(data, "agents"), data)).toBe(true);
+    expect(isConnectOwnedDataPath(join(data, "agents", "acquired-agent", "state.json"), data)).toBe(true);
   });
 
   it("discovers every path produced by an install through the shared policy", async () => {
