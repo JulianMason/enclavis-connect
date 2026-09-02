@@ -79,9 +79,11 @@ const externalOAuthProfile = externalOAuthProvider === "google-oauth-v2"
   : externalOAuthProvider === "microsoft-graph-v1"
     ? { provider: "Microsoft Graph", protocol: "openapi", source: "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml", authorizationEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize", tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token", scopes: "offline_access User.Read", deliveryAudience: "https://graph.microsoft.com", profile: "microsoft-graph-v1" }
     : undefined;
+const configuredExternalSource = externalOAuthSource ?? externalOAuthProfile?.source;
 if (externalOAuth && externalOAuthProfile === undefined) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires C2_LIVE_OAUTH_PROVIDER=google-oauth-v2 or microsoft-graph-v1");
 if (externalOAuth && (externalOAuthClientId === undefined || externalOAuthClientId.trim().length === 0)) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires the public OAuth client ID in C2_LIVE_OAUTH_CLIENT_ID");
 if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.trim().length === 0) throw new Error("C2_LIVE_OAUTH_SCOPES must not be empty when supplied");
+if (externalOAuth && externalOAuthProfile?.profile === "microsoft-graph-v1" && configuredExternalSource !== externalOAuthProfile.source) throw new Error("Microsoft Graph live path requires the pinned Microsoft Graph source");
 // These adapters are deliberately exercised through the same visible Desktop
 // attachment transaction. Their adapters own the actual child model and MCP
 // canaries, so a successful attachment is a real agent exchange, not merely a
@@ -480,7 +482,7 @@ try {
     document.getElementById("tool-review").click();
   })()` : `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
-    set("tool-protocol", ${JSON.stringify(externalOAuth ? externalOAuthProfile.protocol : "openapi")}); set("tool-source", ${JSON.stringify(externalOAuth ? (externalOAuthSource ?? externalOAuthProfile.source) : `${origin}/openapi.json`)}); set("tool-name", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source")});
+    set("tool-protocol", ${JSON.stringify(externalOAuth ? externalOAuthProfile.protocol : "openapi")}); set("tool-source", ${JSON.stringify(externalOAuth ? configuredExternalSource : `${origin}/openapi.json`)}); set("tool-name", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source")});
     set("tool-credential-kind", "oauth"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
     set("tool-oauth-provider", ${JSON.stringify(externalOAuth ? externalOAuthProfile.provider : "Smoke provider")}); set("tool-oauth-authorization-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint) : `${origin}/authorize`)}); set("tool-oauth-token-endpoint", ${JSON.stringify(externalOAuth ? (externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint) : `${origin}/token`)}); set("tool-oauth-client-id", ${JSON.stringify(externalOAuth ? externalOAuthClientId : "browser-smoke-public-client")}); set("tool-oauth-scopes", ${JSON.stringify(externalOAuth ? (externalOAuthScopes ?? externalOAuthProfile.scopes) : "profile")}); set("tool-oauth-delivery-audience", ${JSON.stringify(externalOAuth ? externalOAuthProfile.deliveryAudience : "")});
     document.getElementById("tool-review").click();
@@ -814,11 +816,15 @@ try {
     try {
       const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
       externalRefreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
-      const candidates = database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected'").all(externalOAuthProfile.provider);
-      const graphGetMe = candidates.map((candidate) => { try { return { operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me");
-      const invocation = graphGetMe?.operationKey === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE resource_address LIKE ? AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(`%${graphGetMe.operationKey}%`);
-      if (graphGetMe === undefined || invocation?.lifecycle_state !== "succeeded") throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
-      evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: graphGetMe.recipe.method, path: graphGetMe.recipe.path, endpoint: graphGetMe.recipe.server, invocation: "succeeded" } });
+      const candidates = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, operation_key, delivery_recipe FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.source = ? AND tool_connections.lifecycle_state = 'connected'").all(externalOAuthProfile.provider, configuredExternalSource);
+      if (externalOAuthProfile.profile !== "microsoft-graph-v1") {
+        evidence?.record({ leg: "oauth_external_witness", source: "upstream", command: "Attached agent used the configured external OAuth source", stdout: { provider: externalOAuthProfile.provider, configured_source: configuredExternalSource, invocation: "observed" } });
+      } else {
+        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com");
+        const invocation = graphGetMe?.operationKey === undefined || graphGetMe.connectionId === undefined || graphGetMe.connectionGeneration === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE resource_address LIKE ? AND resource_address LIKE ? AND resource_address LIKE ? AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(`%${graphGetMe.connectionId}%`, `%${graphGetMe.connectionGeneration}%`, `%${graphGetMe.operationKey}%`);
+        if (graphGetMe === undefined || invocation?.lifecycle_state !== "succeeded") throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
+        evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: graphGetMe.recipe.method, path: graphGetMe.recipe.path, endpoint: graphGetMe.recipe.server, connection_generation: graphGetMe.connectionGeneration, invocation: "succeeded" } });
+      }
     } finally { database.close(); }
   } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
