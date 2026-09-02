@@ -5,6 +5,7 @@ artifacts/
 !packages/connect/src/internal/artifacts/**
 .cache/
 *.tsbuildinfo
+__pycache__/
 apps/desktop/src-tauri/target/
 apps/desktop/src-tauri/icons/
 apps/desktop/src-tauri/resources/
