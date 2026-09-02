@@ -78,8 +78,8 @@ const uninstallOwned = (target) => {
   let loaded = false;
   try { execFileSync("/bin/launchctl", ["print", service], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 5_000 }); loaded = true; }
   catch (error) {
-    const text = errorText(error);
-    const notFound = error?.signal == null && error?.code !== "ETIMEDOUT" && Number.isInteger(error?.status) && /could not find (?:service|specified service)|no such service|service .*not found|unknown service/i.test(text) && (text.includes(target.label) || text.includes(domain));
+    const diagnostic = error?.stderr?.toString?.("utf8") ?? "";
+    const notFound = error?.signal == null && error?.code !== "ETIMEDOUT" && Number.isInteger(error?.status) && /could not find (?:service|specified service)|no such service|service .*not found|unknown service/i.test(diagnostic) && (diagnostic.includes(target.label) || diagnostic.includes(domain));
     if (!notFound) throw new Error(`exact test LaunchAgent absence probe failed for ${target.label}: ${failureMessage(error)}`, { cause: error });
   }
   if (loaded) throw new Error(`exact test LaunchAgent teardown left ${target.label} loaded`);
