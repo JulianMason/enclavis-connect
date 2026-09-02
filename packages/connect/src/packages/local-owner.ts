@@ -12,6 +12,7 @@ import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
+import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
 import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
 import { resolveExecutorDescriptor } from "./executor-directory.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
@@ -49,6 +50,7 @@ const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly 
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
   }
+  if (source.kind === "codex_plugin_directory") { const resolved = normalizeCodexPluginDirectory(source); return { manifest: resolved.manifest, snapshotRootPath: resolved.manifest.source.rootPath }; }
   if (source.kind === "external_descriptor") {
     const admitted = await admitExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
     const manifest = admitted.manifest;
@@ -131,7 +133,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest }) ?? "");
     const plan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
     pending.set(planId, plan);
-    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "external_descriptor")) {
+    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
         const executableContributions = manifest.contributions.filter((entry): entry is PackageExecutableIntegrationContributionV1 => entry.kind === "executable_integration");
