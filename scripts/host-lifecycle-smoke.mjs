@@ -65,11 +65,15 @@ try {
   execFileSync("npm", ["install", "--ignore-scripts", "--prefix", staging, tarball], { cwd: root, stdio: "ignore" });
   packageRoot = join(staging, "node_modules", "enclavis-connect");
   cli = join(staging, "node_modules", ".bin", "enclavis-connect");
-  sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
+  const packageRuntime = join(packageRoot, "dist/runtime");
+  sidecar = join(packageRuntime, "connectd-macos-arm64");
   const runtimeVersion = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version;
   if (typeof runtimeVersion !== "string" || runtimeVersion.length === 0 || runtimeVersion === "." || runtimeVersion === ".." || /[\\/\0]/.test(runtimeVersion)) throw new Error("extracted npm package runtime version must be a safe non-empty path segment");
-  if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256 || !existsSync(join(packageRoot, "dist/runtime/conductor-runtime.cjs")) || sha256(readFileSync(join(packageRoot, "dist/runtime/conductor-runtime.cjs"))) !== inventory.conductor_runtime_sha256) throw new Error("extracted npm daemon or Conductor runtime differs from inventory");
+  const conductorRuntime = join(packageRuntime, "conductor-runtime.cjs");
+  const conductorManifest = join(packageRuntime, "conductor-runtime-manifest.json");
+  if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256 || !existsSync(conductorRuntime) || sha256(readFileSync(conductorRuntime)) !== inventory.conductor_runtime_sha256 || !existsSync(conductorManifest) || sha256(readFileSync(conductorManifest)) !== inventory.conductor_manifest_sha256) throw new Error("extracted npm daemon or Conductor runtime differs from inventory");
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
+  env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR = packageRuntime;
   const concurrentInstallRounds = 5;
   const concurrentInstallers = 8;
   let concurrentRefusals = 0;
