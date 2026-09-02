@@ -6,8 +6,8 @@
  * These functions never infer a live fact from a label, URL, or expected
  * operation count.
  */
-import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { adaptRawEvidenceRecords, c2EvidenceProducer } from "./c2-raw-evidence.mjs";
 
 const record = (value) => Object.prototype.toString.call(value) === "[object Object]";
 const string = (value) => Object.prototype.toString.call(value) === "[object String]";
@@ -20,13 +20,15 @@ const oauthProfiles = {
   "microsoft-graph-v1": { provider: "Microsoft Graph", authorization_origin: "https://login.microsoftonline.com", token_origin: "https://login.microsoftonline.com" },
 };
 
-export const adaptUpgradeResult = (result) => {
+const sourceCommit = (value) => string(value) && /^[0-9a-f]{40}$/.test(value);
+
+export const adaptUpgradeResult = (result, context = {}) => {
   if (!record(result) || result.status !== "pass") return blocked("packaged Desktop upgrade runner did not return a passing observation");
   const journey = result.journey;
-  if (result.c2_live_claim !== true || journey?.from_c1_artifact !== true || journey?.to_c2_artifact !== true || journey?.surface !== "desktop" || journey?.seeded_development_data !== false) {
+  if (result.c2_live_claim !== true || journey?.from_c1_artifact !== true || journey?.to_c2_artifact !== true || journey?.surface !== "desktop" || journey?.seeded_development_data !== false || !sourceCommit(journey.source_commit) || journey.source_commit !== context.admittedCommitSha || !digest(journey.c1_artifact_set_sha256) || journey.c1_artifact_set_sha256 !== context.admittedC1ArtifactSetSha256 || !digest(journey.c2_artifact_set_sha256) || journey.c2_artifact_set_sha256 !== context.admittedC2ArtifactSetSha256) {
     return blocked("the packaged browser runner is not a physical C1-to-C2 upgrade proof; run the explicit packaged upgrade journey");
   }
-  return pass({ from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false });
+  return pass({ from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, commit_sha: journey.source_commit, predecessor_artifact_set_sha256: journey.c1_artifact_set_sha256, artifact_set_sha256: journey.c2_artifact_set_sha256 });
 };
 
 const sourceFact = (source) => record(source) && string(source.protocol) && source.surface === "desktop" && string(source.identity) && source.identity.length > 0 && digest(source.source_sha256) && Number.isSafeInteger(source.operation_count) && source.operation_count > 0 ? {
@@ -49,8 +51,8 @@ export const adaptReconciliationResult = (result) => {
   const fact = result.reconciliation;
   if (!record(fact)) return blocked("reconciliation runner did not return a sealed reconciliation fact");
   const required = ["source_operation_count", "reconciled_operation_count", "unclassified_operation_count", "silently_dropped_operation_count"];
-  if (!required.every((key) => Number.isSafeInteger(fact[key])) || !digest(fact.source_sha256)) return blocked("reconciliation observation lacks the source content digest required for C2 proof");
-  return pass({ ...fact });
+  if (!required.every((key) => Number.isSafeInteger(fact[key]) && fact[key] >= 0) || !digest(fact.source_sha256)) return blocked("reconciliation observation lacks the bounded source counts and content digest required for C2 proof");
+  return pass(Object.fromEntries([...required, "source_sha256"].map((key) => [key, fact[key]])));
 };
 
 export const adaptRevisionOutageResult = (result) => {
@@ -101,27 +103,7 @@ export const adaptPiOpenCodeEvidence = ({ rawEvidenceRoot, runId }) => {
   return pass({ agents, codex_config_rewritten: false, claude_config_rewritten: false });
 };
 
-const rawRecords = ({ rawEvidenceRoot, runId, leg }) => {
-  if (!string(rawEvidenceRoot) || !string(runId)) return [];
-  const runRoot = join(rawEvidenceRoot, runId);
-  if (!existsSync(runRoot) || !existsSync(join(runRoot, "partial"))) return [];
-  try {
-    const manifests = readdirSync(join(runRoot, "partial"), { withFileTypes: true }).filter((entry) => entry.name.endsWith(".manifest.json"));
-    const records = [];
-    for (const manifestEntry of manifests) {
-      const manifest = JSON.parse(readFileSync(join(runRoot, "partial", manifestEntry.name), "utf8"));
-      for (const path of manifest.evidence_files ?? []) {
-        const witness = path.path?.includes("witness") ? JSON.parse(readFileSync(join(runRoot, path.path), "utf8")) : undefined;
-        if (witness?.leg !== leg) continue;
-        const transcript = JSON.parse(readFileSync(join(runRoot, witness.transcript_path), "utf8"));
-        records.push({ witness, transcript, value: JSON.parse(transcript.stdout) });
-      }
-    }
-    return records;
-  } catch {
-    return [];
-  }
-};
+const rawRecords = ({ rawEvidenceRoot, runId, leg }) => adaptRawEvidenceRecords({ rawEvidenceRoot, runId, leg, producer: c2EvidenceProducer });
 
 export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
   const observations = rawRecords({ rawEvidenceRoot, runId, leg: "artifact_lifecycle" });
@@ -135,7 +117,7 @@ export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
 };
 
 export const adaptC2LegResult = (leg, result, context = {}) => ({
-  upgrade: adaptUpgradeResult,
+  upgrade: (value) => adaptUpgradeResult(value, context),
   protocol_inventory: adaptProtocolInventoryResult,
   reconciliation: adaptReconciliationResult,
   revision_outage: adaptRevisionOutageResult,

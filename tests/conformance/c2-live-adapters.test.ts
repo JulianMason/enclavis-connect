@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
 import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
 
 const digest = "a".repeat(64);
+const fileSha = (value: string) => createHash("sha256").update(value).digest("hex");
 
 describe("C2-LIVE runner adapters", () => {
   it("does not promote the existing package smoke, which explicitly is not C2 upgrade proof", () => {
@@ -47,9 +49,9 @@ describe("C2-LIVE runner adapters", () => {
   });
 
   it("adapts a raw physical upgrade runner through the executable leg wrapper", () => {
-    const raw = { status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } };
-    const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(raw))})`], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
-    expect(JSON.parse(output)).toEqual({ status: "pass", fact: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } });
+    const raw = { status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, source_commit: "a".repeat(40), c1_artifact_set_sha256: "b".repeat(64), c2_artifact_set_sha256: "c".repeat(64) } };
+    const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", `console.log(${JSON.stringify(JSON.stringify(raw))})`], { cwd: new URL("../..", import.meta.url).pathname, env: { ...process.env, C2_LIVE_ADMITTED_COMMIT_SHA: "a".repeat(40), C2_LIVE_ADMITTED_C1_ARTIFACT_SET_SHA256: "b".repeat(64), C2_LIVE_ADMITTED_C2_ARTIFACT_SET_SHA256: "c".repeat(64) }, encoding: "utf8" });
+    expect(JSON.parse(output)).toEqual({ status: "pass", fact: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "b".repeat(64), artifact_set_sha256: "c".repeat(64) } });
   });
 
   it("wires the artifact leg to the real Pi browser smoke with isolated-run flags", () => {
@@ -95,14 +97,15 @@ describe("C2-LIVE runner adapters", () => {
     const root = await mkdtemp("/tmp/c2-adapter-"); const run = join(root, "adapter-test");
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "evidence", "oauth"), { recursive: true }); await mkdir(join(run, "raw", "oauth"), { recursive: true });
     const values = [{ agent: "Pi", action: "create", sha256: digest }, { agent: "Pi", action: "update", sha256: "b".repeat(64) }, { agent: "Pi", action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned" }];
-    const evidenceFiles: Array<{ path: string }> = [];
+    const evidenceFiles: Array<{ path: string; sha256: string }> = [];
     for (const [index, value] of values.entries()) {
       const raw = `raw/oauth/${String(index).padStart(3, "0")}-artifact.json`; const witnessPath = `evidence/oauth/${String(index).padStart(3, "0")}-artifact-witness.json`;
       const transcriptPath = join(run, raw); const witnessAbsolute = join(run, witnessPath);
-      const transcript = { schema: "C2RawTranscriptV1", command: "Pi observed artifact lifecycle", stdout: JSON.stringify(value) };
-      const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", source: "agent", transcript_path: raw };
-      evidenceFiles.push({ path: raw }, { path: witnessPath });
-      await writeFile(transcriptPath, JSON.stringify(transcript)); await writeFile(witnessAbsolute, JSON.stringify(witness));
+      const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: "adapter-test", recorded_at: "2026-01-01T00:00:00.000Z", command: "record-artifact_lifecycle", exit_code: 0, stdout: JSON.stringify(value), stderr: "" };
+      const transcriptText = JSON.stringify(transcript); const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", run_id: "adapter-test", source: "agent", observed_at: "2026-01-01T00:00:00.000Z", transcript_path: raw, transcript_sha256: fileSha(transcriptText) };
+      const witnessText = JSON.stringify(witness);
+      evidenceFiles.push({ path: raw, sha256: fileSha(transcriptText) }, { path: witnessPath, sha256: fileSha(witnessText) });
+      await writeFile(transcriptPath, transcriptText); await writeFile(witnessAbsolute, witnessText);
     }
     await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
     expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: root, runId: "adapter-test" })).toMatchObject({ status: "pass", fact: { first_sha256: digest, second_sha256: "b".repeat(64), daemon_restarted_before_replay: true } });
@@ -113,7 +116,7 @@ describe("C2-LIVE runner adapters", () => {
     const { join } = await import("node:path");
     const root = await mkdtemp("/tmp/c2-agent-adapter-"); const run = join(root, "agent-test");
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "raw", "protocol-integration"), { recursive: true }); await mkdir(join(run, "evidence", "protocol-integration"), { recursive: true });
-    const evidenceFiles: Array<{ path: string }> = [];
+    const evidenceFiles: Array<{ path: string; sha256: string }> = [];
     const records: Array<{ leg: string; source: string; command: string; value: unknown }> = [];
     for (const agent of ["Pi", "OpenCode"]) {
       records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready" } });
@@ -122,9 +125,9 @@ describe("C2-LIVE runner adapters", () => {
     for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, tool_called: true, status_completed: tool === "enclavis_connect_invoke" } });
     for (const [index, record] of records.entries()) {
       const raw = `raw/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}.json`; const witnessPath = `evidence/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}-witness.json`;
-      const transcript = { schema: "C2RawTranscriptV1", command: record.command, stdout: JSON.stringify(record.value) };
-      const witness = { schema: "C2RawWitnessV1", leg: record.leg, source: record.source, transcript_path: raw };
-      await writeFile(join(run, raw), JSON.stringify(transcript)); await writeFile(join(run, witnessPath), JSON.stringify(witness)); evidenceFiles.push({ path: raw }, { path: witnessPath });
+      const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: "agent-test", recorded_at: "2026-01-01T00:00:00.000Z", command: `record-${record.leg}`, exit_code: 0, stdout: JSON.stringify(record.value), stderr: "" };
+      const transcriptText = JSON.stringify(transcript); const witness = { schema: "C2RawWitnessV1", leg: record.leg, run_id: "agent-test", source: record.source, observed_at: "2026-01-01T00:00:00.000Z", transcript_path: raw, transcript_sha256: fileSha(transcriptText) };
+      const witnessText = JSON.stringify(witness); await writeFile(join(run, raw), transcriptText); await writeFile(join(run, witnessPath), witnessText); evidenceFiles.push({ path: raw, sha256: fileSha(transcriptText) }, { path: witnessPath, sha256: fileSha(witnessText) });
     }
     await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
     expect(adaptPiOpenCodeEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi" }, { name: "opencode" }] } });

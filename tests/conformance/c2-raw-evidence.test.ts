@@ -11,7 +11,7 @@ describe("C2 raw evidence recorder", () => {
   it("seals independent raw transcript and witness files without claiming C2-LIVE", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-"));
     try {
-      const evidence = openC2RawEvidence({ root, producer: "test" });
+      const evidence = openC2RawEvidence({ root });
       evidence.record({ leg: "protocol_inventory", source: "desktop", command: "Desktop approved OpenAPI", stdout: { source: "public-openapi", operations: 1 } });
       const result = evidence.finish({ runnerStatus: "pass", summary: { attached_agents: ["Pi"] } });
       const manifest = JSON.parse(readFileSync(join(result.path, "manifest.json"), "utf8"));
@@ -27,8 +27,8 @@ describe("C2 raw evidence recorder", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-shared-evidence-"));
     try {
       const runId = "c2-live-proof-run";
-      const desktop = openC2RawEvidence({ root, producer: "desktop-journey", runId, segment: "desktop" });
-      const upstream = openC2RawEvidence({ root, producer: "upstream-journey", runId, segment: "upstream" });
+      const desktop = openC2RawEvidence({ root, runId, segment: "desktop" });
+      const upstream = openC2RawEvidence({ root, runId, segment: "upstream" });
       const desktopWitness = desktop.record({ leg: "oauth_lifecycle", source: "desktop", command: "Desktop completed browser authorization", stdout: { authorized: true } });
       const upstreamWitness = upstream.record({ leg: "oauth_lifecycle", source: "upstream", command: "Provider completed token refresh", stdout: { refreshed: true } });
       const desktopResult = desktop.finish({ runnerStatus: "pass", summary: { browser: "Chrome CDP" } });
@@ -50,7 +50,7 @@ describe("C2 raw evidence recorder", () => {
   it("projects raw observations to typed proof fields before writing", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-boundary-"));
     try {
-      const evidence = openC2RawEvidence({ root, producer: "test" });
+      const evidence = openC2RawEvidence({ root });
       evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, reason: "secret", source: "https://secret.invalid", provider: "https://secret.invalid", agent: "https://secret.invalid", name: "https://secret.invalid", status: "https://secret.invalid", action: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
       const result = evidence.finish({ runnerStatus: "pass", summary: { authorized: true, reason: "secret" } });
       const rawPath = join(result.path, "raw/000-oauth_lifecycle.json");
@@ -65,7 +65,7 @@ describe("C2 raw evidence recorder", () => {
   it("fails closed when the witness budget is exhausted", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-budget-"));
     try {
-      const evidence = openC2RawEvidence({ root, producer: "test" });
+      const evidence = openC2RawEvidence({ root });
       for (let index = 0; index < 128; index += 1) evidence.record({ leg: "agent_attach", source: "agent", command: "bounded", stdout: { observed: true } });
       expect(() => evidence.record({ leg: "agent_attach", source: "agent", command: "overflow", stdout: { observed: true } })).toThrow(/budget/);
     } finally { rmSync(root, { recursive: true, force: true }); }

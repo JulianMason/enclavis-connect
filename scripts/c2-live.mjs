@@ -21,8 +21,9 @@ const assert = (condition, message) => { if (!condition) throw new Error(`C2-LIV
 const isString = (value) => Object.prototype.toString.call(value) === "[object String]";
 const currentCommit = () => execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 
-export const admitC2LiveRun = ({ stateRoot, runId, commitSha = currentCommit(), c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot, verify = verifyC2UpgradePreflight }) => {
+export const admitC2LiveRun = ({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot, verify = verifyC2UpgradePreflight }) => {
   for (const [name, value] of Object.entries({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot })) assert(isString(value) && value.length > 0, `requires ${name}`);
+  const commitSha = currentCommit();
   const preflight = verify({ c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot, currentCommit: commitSha });
   return createC2State({ stateRoot, runId, commitSha, preflight });
 };

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const timestamp = () => new Date().toISOString();
@@ -12,6 +12,17 @@ const MAX_ENTRIES = 256;
 const MAX_WITNESSES = 128;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;
+export const c2EvidenceProducer = "c2-proof";
+export const c2EvidenceLimits = Object.freeze({ maxEntries: MAX_ENTRIES, maxWitnesses: MAX_WITNESSES, maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES });
+const safeRelative = (value) => isString(value) && value.length > 0 && !value.startsWith("/") && !value.includes("\\") && value.split("/").every((part) => part.length > 0 && part !== "." && part !== "..");
+const inside = (base, target) => target === base || target.startsWith(`${base}${sep}`);
+const assertNoSymlinkDescendant = (base, target) => {
+  let current = base;
+  for (const part of relative(base, target).split(sep).filter(Boolean)) {
+    current = join(current, part);
+    if (lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("C2 evidence path contains a symlink");
+  }
+};
 const digestName = /(?:sha256|digest)$/i;
 const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "command_kind", "credential", "daemon_restarted", "disconnected", "invocation", "lifecycle_state", "live_stage", "method", "plan_status", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "token_exchange", "restart", "disconnect"]);
 const countNames = /(?:count|calls|operations|version|size|generation|revision|exit_code|expected_operation_count|operation_count|tombstone_version)$/i;
@@ -67,7 +78,8 @@ const projectProof = (value) => {
  * intentionally a partial-evidence format: producing it never asserts that
  * the complete C2-LIVE acceptance journey has passed.
  */
-export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-smoke", runId: requestedRunId, segment }) => {
+export const openC2RawEvidence = ({ root, producer, runId: requestedRunId, segment }) => {
+  assert(producer === undefined || producer === c2EvidenceProducer, "C2 evidence producer is fixed");
   assert(isString(root) && isAbsolute(root), "C2 evidence root must be an absolute path");
   assert(requestedRunId === undefined || sharedRunId(requestedRunId), "C2 shared evidence run id is invalid");
   assert(segment === undefined || segmentName(segment), "C2 shared evidence segment is invalid");
@@ -78,6 +90,8 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
   const runId = requestedRunId ?? `c2-protocol-${randomUUID()}`;
   const runRoot = join(evidenceRoot, runId);
   assert(relative(evidenceRoot, runRoot) !== "" && !relative(evidenceRoot, runRoot).startsWith(".."), "C2 evidence run escapes its root");
+  if (lstatSync(evidenceRoot).isSymbolicLink()) throw new Error("C2 evidence root must not be a symlink");
+  if (lstatSync(runRoot, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error("C2 evidence run must not be a symlink");
   const rawRoot = segment === undefined ? join(runRoot, "raw") : join(runRoot, "raw", segment);
   const observationRoot = segment === undefined ? join(runRoot, "evidence") : join(runRoot, "evidence", segment);
   if (segment === undefined) {
@@ -99,12 +113,14 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
   let totalBytes = 0;
   const write = (path, value) => {
     const text = `${JSON.stringify(value, null, 2)}\n`;
-    assert(text.length <= MAX_FILE_BYTES, "C2 evidence file exceeds its bounded size");
-    assert(entries.length < MAX_ENTRIES && totalBytes + text.length <= MAX_TOTAL_BYTES, "C2 evidence record budget exceeded");
+    const bytes = Buffer.byteLength(text);
+    assert(bytes <= MAX_FILE_BYTES, "C2 evidence file exceeds its bounded size");
+    assert(entries.length < MAX_ENTRIES && totalBytes + bytes <= MAX_TOTAL_BYTES, "C2 evidence record budget exceeded");
     const absolute = join(runRoot, path);
-    assert(relative(runRoot, absolute) !== "" && !relative(runRoot, absolute).startsWith(".."), "C2 evidence file escapes its run");
+    assert(safeRelative(path) && inside(runRoot, resolve(runRoot, path)), "C2 evidence file path is unsafe");
+    assertNoSymlinkDescendant(runRoot, absolute);
     writeFileSync(absolute, text, { mode: 0o600, flag: "wx" });
-    totalBytes += text.length;
+    totalBytes += bytes;
     entries.push({ path, sha256: sha256(text) });
     return { path, text };
   };
@@ -119,7 +135,7 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
     const ordinal = String(sequence).padStart(3, "0"); sequence += 1;
     const serializedStdout = JSON.stringify(projectProof(stdout));
     assert(isString(serializedStdout) && serializedStdout.length > 0, "C2 evidence transcript needs serializable stdout");
-    const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: runId, recorded_at: timestamp(), command: `record-${leg}`, exit_code: Number.isSafeInteger(exitCode) ? exitCode : 1, stdout: serializedStdout, stderr: "" };
+    const transcript = { schema: "C2RawTranscriptV1", producer: c2EvidenceProducer, run_id: runId, recorded_at: timestamp(), command: `record-${leg}`, exit_code: Number.isSafeInteger(exitCode) ? exitCode : 1, stdout: serializedStdout, stderr: "" };
     const raw = write(`${segment === undefined ? "raw" : `raw/${segment}`}/${ordinal}-${leg}.json`, transcript);
     const witness = { schema: "C2RawWitnessV1", leg, run_id: runId, source, observed_at: timestamp(), transcript_path: raw.path, transcript_sha256: sha256(raw.text) };
     const witnessFile = write(`${segment === undefined ? "evidence" : `evidence/${segment}`}/${ordinal}-${leg}-witness.json`, witness);
@@ -135,7 +151,7 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
     const manifest = {
       schema: "C2PartialRawEvidenceV1",
       run_id: runId,
-      producer,
+      producer: c2EvidenceProducer,
       started_at: startedAt,
       finished_at: timestamp(),
       runner_status: runnerStatus,
@@ -146,10 +162,64 @@ export const openC2RawEvidence = ({ root, producer = "c2-protocol-integration-sm
     };
     const manifestPath = segment === undefined ? "manifest.json" : `partial/${segment}.manifest.json`;
     const manifestText = `${JSON.stringify(manifest, null, 2)}\n`;
-    assert(manifestText.length <= MAX_FILE_BYTES && totalBytes + manifestText.length <= MAX_TOTAL_BYTES, "C2 evidence manifest exceeds its bounded size");
+    assert(Buffer.byteLength(manifestText) <= MAX_FILE_BYTES && totalBytes + Buffer.byteLength(manifestText) <= MAX_TOTAL_BYTES, "C2 evidence manifest exceeds its bounded size");
     writeFileSync(join(runRoot, manifestPath), manifestText, { mode: 0o600, flag: "wx" });
     return { run_id: runId, path: runRoot, manifest_path: manifestPath, manifest_sha256: sha256(readFileSync(join(runRoot, manifestPath))) };
   };
 
   return { runId, record, finish };
+};
+
+const sealedFile = (runRoot, path, expectedBytes) => {
+  if (!safeRelative(path)) return undefined;
+  const absolute = resolve(runRoot, path);
+  if (!inside(runRoot, absolute)) return undefined;
+  let current = runRoot;
+  for (const part of relative(runRoot, absolute).split(sep)) {
+    current = join(current, part);
+    const info = lstatSync(current, { throwIfNoEntry: false });
+    if (info === undefined || info.isSymbolicLink()) return undefined;
+  }
+  const info = lstatSync(absolute);
+  if (!info.isFile() || info.size > MAX_FILE_BYTES || (expectedBytes !== undefined && info.size !== expectedBytes)) return undefined;
+  const text = readFileSync(absolute);
+  return { absolute, text, value: JSON.parse(text) };
+};
+
+/** Read only canonical, run-bound, sealed evidence emitted by this producer. */
+export const adaptRawEvidenceRecords = ({ rawEvidenceRoot, runId, leg, producer = c2EvidenceProducer }) => {
+  if (!isString(rawEvidenceRoot) || !isString(runId) || !safeRelative(leg) || producer !== c2EvidenceProducer) return [];
+  try {
+    const evidenceRoot = resolve(rawEvidenceRoot); const runRoot = resolve(evidenceRoot, runId); const partialRoot = join(runRoot, "partial");
+    const rootInfo = lstatSync(runRoot); const partialInfo = lstatSync(partialRoot);
+    if (!rootInfo.isDirectory() || rootInfo.isSymbolicLink() || !partialInfo.isDirectory() || partialInfo.isSymbolicLink()) return [];
+    const manifestEntries = readdirSync(partialRoot, { withFileTypes: true });
+    if (manifestEntries.some((entry) => !entry.isFile() || entry.isSymbolicLink() || !/^[a-z0-9-]{1,64}\.manifest\.json$/.test(entry.name)) || manifestEntries.length > 32) return [];
+    const manifests = manifestEntries;
+    const records = []; const paths = new Set(); let totalBytes = 0;
+    for (const manifestEntry of manifests) {
+      const manifestPath = `partial/${manifestEntry.name}`; const sealedManifest = sealedFile(runRoot, manifestPath);
+      if (sealedManifest === undefined || Buffer.byteLength(sealedManifest.text) > MAX_FILE_BYTES) return [];
+      totalBytes += Buffer.byteLength(sealedManifest.text);
+      const manifest = sealedManifest.value;
+      if (manifest?.schema !== "C2PartialRawEvidenceV1" || manifest.run_id !== runId || manifest.producer !== c2EvidenceProducer || !Array.isArray(manifest.evidence_files) || !Array.isArray(manifest.witness_paths) || manifest.evidence_files.length > MAX_ENTRIES || manifest.witness_paths.length > MAX_WITNESSES || new Set(manifest.witness_paths).size !== manifest.witness_paths.length) return [];
+      const entries = new Map();
+      for (const entry of manifest.evidence_files) {
+        if (!safeRelative(entry?.path) || !/^[0-9a-f]{64}$/.test(entry?.sha256 ?? "") || entries.has(entry.path) || paths.has(entry.path)) return [];
+        const sealed = sealedFile(runRoot, entry.path); if (sealed === undefined || sha256(sealed.text) !== entry.sha256) return [];
+        totalBytes += Buffer.byteLength(sealed.text); if (totalBytes > MAX_TOTAL_BYTES) return [];
+        entries.set(entry.path, sealed); paths.add(entry.path);
+      }
+      for (const witnessPath of manifest.witness_paths) {
+        if (!entries.has(witnessPath)) return [];
+        const witnessEntry = entries.get(witnessPath); const witness = witnessEntry.value; const transcriptPath = witness?.transcript_path; const transcriptEntry = entries.get(transcriptPath); const transcript = transcriptEntry?.value;
+        if (witness?.schema !== "C2RawWitnessV1" || witness.run_id !== runId || !safeRelative(witness.leg) || !["desktop", "agent", "upstream", "system"].includes(witness.source) || !Number.isFinite(Date.parse(witness.observed_at)) || !safeRelative(transcriptPath) || !/^[0-9a-f]{64}$/.test(witness.transcript_sha256 ?? "") || transcriptEntry === undefined || sha256(transcriptEntry.text) !== witness.transcript_sha256) return [];
+        if (transcript?.schema !== "C2RawTranscriptV1" || transcript.producer !== c2EvidenceProducer || transcript.run_id !== runId || !Number.isFinite(Date.parse(transcript.recorded_at)) || transcript.command !== `record-${witness.leg}` || !Number.isInteger(transcript.exit_code) || typeof transcript.stdout !== "string" || transcript.stderr !== "") return [];
+        if (witness.leg === leg) records.push({ witness, transcript, value: JSON.parse(transcript.stdout) });
+      }
+    }
+    return records;
+  } catch {
+    return [];
+  }
 };

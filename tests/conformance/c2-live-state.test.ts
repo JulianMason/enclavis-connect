@@ -36,14 +36,13 @@ describe("C2-LIVE durable runner state", () => {
       const state = admitC2LiveRun({
         stateRoot: root,
         runId: "admission-run",
-        commitSha: "b".repeat(40),
         c1ProofRoot: "/proof/c1",
         c1ArtifactRoot: "/artifacts/c1",
         c2InventoryPath: "/inventory/c2.json",
         c2ArtifactRoot: "/artifacts/c2",
         verify: (input: { c1ProofRoot: string; c1ArtifactRoot: string; c2InventoryPath: string; c2ArtifactRoot: string; currentCommit: string }) => { observed = input; return preflight; },
       });
-      expect(observed).toMatchObject({ c1ProofRoot: "/proof/c1", c1ArtifactRoot: "/artifacts/c1", c2InventoryPath: "/inventory/c2.json", c2ArtifactRoot: "/artifacts/c2", currentCommit: "b".repeat(40) });
+      expect(observed).toMatchObject({ c1ProofRoot: "/proof/c1", c1ArtifactRoot: "/artifacts/c1", c2InventoryPath: "/inventory/c2.json", c2ArtifactRoot: "/artifacts/c2", currentCommit: expect.stringMatching(/^[0-9a-f]{40}$/) });
       expect(state.legs.preflight.status).toBe("pending");
       expect(state.artifact_set_sha256).toBe(preflight.c2.artifact_set_sha256);
     } finally { rmSync(root, { recursive: true, force: true }); }

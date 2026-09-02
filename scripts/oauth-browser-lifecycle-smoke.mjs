@@ -97,7 +97,7 @@ const configuredExternalSource = externalOAuthSource ?? externalOAuthProfile?.so
 if (externalOAuth && externalOAuthProfile === undefined) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires C2_LIVE_OAUTH_PROVIDER=google-oauth-v2 or microsoft-graph-v1");
 if (externalOAuth && (externalOAuthClientId === undefined || externalOAuthClientId.trim().length === 0)) throw new Error("C2_LIVE_EXTERNAL_OAUTH requires the public OAuth client ID in C2_LIVE_OAUTH_CLIENT_ID");
 if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.trim().length === 0) throw new Error("C2_LIVE_OAUTH_SCOPES must not be empty when supplied");
-if (externalOAuth && externalOAuthProfile?.profile === "microsoft-graph-v1" && configuredExternalSource !== externalOAuthProfile.source) throw new Error("Microsoft Graph live path requires the pinned Microsoft Graph source");
+if (externalOAuth && configuredExternalSource !== externalOAuthProfile.source) throw new Error("external OAuth live path requires the pinned provider source");
 if (externalOAuth && (new URL(configuredExternalAuthorizationEndpoint).origin !== new URL(externalOAuthProfile.authorizationEndpoint).origin || new URL(configuredExternalTokenEndpoint).origin !== new URL(externalOAuthProfile.tokenEndpoint).origin)) throw new Error("external OAuth endpoint origins must match the declared provider profile");
 // These adapters are deliberately exercised through the same visible Desktop
 // attachment transaction. Their adapters own the actual child model and MCP
@@ -186,7 +186,7 @@ const localModelKey = localModelKeyPath === undefined
     })()
   : readFileSync(localModelKeyPath, "utf8").trim();
 if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
-const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "oauth-browser-lifecycle-smoke" };
+const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
 if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "oauth-browser"; }
 evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 const finalizeEvidence = (value) => { const result = evidence?.finish(value); evidenceFinalized = true; return result; };

@@ -37,7 +37,7 @@ const modelKey = modelKeyPath === undefined
   })()
   : readFileSync(modelKeyPath, "utf8").trim();
 if (modelKey !== undefined && modelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
-const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR, producer: "revision-outage-browser-smoke" };
+const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
 if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "revision-outage"; }
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 let evidenceFinalized = false;

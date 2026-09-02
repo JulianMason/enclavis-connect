@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultExecute, runC2Live } from "../../scripts/c2-live-runner.mjs";
 
-const state = { run_id: "runner-test", predecessor_artifact_set_sha256: "a".repeat(64), artifact_set_sha256: "b".repeat(64) };
+const state = { run_id: "runner-test", commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "a".repeat(64), artifact_set_sha256: "b".repeat(64) };
 
 describe("C2-LIVE journey orchestrator", () => {
   it("records real preflight and blocks clearly when external OAuth is not configured", async () => {
@@ -40,7 +40,7 @@ describe("C2-LIVE journey orchestrator", () => {
 
   it("records a real wrapped raw runner observation through the default CLI executor", async () => {
     const legs: string[] = [];
-    const raw = JSON.stringify({ status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false } });
+    const raw = JSON.stringify({ status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, source_commit: state.commit_sha, c1_artifact_set_sha256: state.predecessor_artifact_set_sha256, c2_artifact_set_sha256: state.artifact_set_sha256 } });
     const wrapper = [process.execPath, "scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", `console.log(${JSON.stringify(raw)})`];
     const result = await runC2Live({
       stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw",

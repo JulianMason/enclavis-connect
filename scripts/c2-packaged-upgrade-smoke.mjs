@@ -27,7 +27,7 @@ const artifactBindings = ({ artifactRoot, inventory, label }) => {
   const npm = inventoryArtifactPath({ root: artifactRoot, inventory, suffix: ".tgz" });
   const dmg = inventoryArtifactPath({ root: artifactRoot, inventory, suffix: ".dmg" });
   assert(digestHex(inventory.daemon_sidecar_sha256), `${label} inventory has no daemon digest`);
-  return { npm, dmg, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, app_executable_sha256: inventory.app_executable_sha256, ui_build_sha256: inventory.ui_build_sha256, artifact_set_sha256: inventory.artifact_set_sha256 };
+  return { npm, dmg, source_commit: inventory.source_commit, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, app_executable_sha256: inventory.app_executable_sha256, ui_build_sha256: inventory.ui_build_sha256, artifact_set_sha256: inventory.artifact_set_sha256 };
 };
 
 export const verifyPhysicalUpgradeBindings = ({ c1ArtifactRoot, c1Inventory, c2ArtifactRoot, c2Inventory }) => {
@@ -213,6 +213,12 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
   assert(process.platform === "darwin", "requires macOS Desktop packaging");
   for (const [value, label] of [[c1ArtifactRoot, "--c1-artifact-root"], [c1InventoryPath, "--c1-inventory"], [c2ArtifactRoot, "--c2-artifact-root"], [c2InventoryPath, "--c2-inventory"]]) assert(string(value) && value.startsWith("/"), `requires an absolute ${label}`);
   const c1Inventory = readInventory(c1InventoryPath); const c2Inventory = readInventory(c2InventoryPath);
+  const admittedCommit = process.env.C2_LIVE_ADMITTED_COMMIT_SHA;
+  const admittedC1 = process.env.C2_LIVE_ADMITTED_C1_ARTIFACT_SET_SHA256;
+  const admittedC2 = process.env.C2_LIVE_ADMITTED_C2_ARTIFACT_SET_SHA256;
+  if (admittedCommit !== undefined) assert(c2Inventory.source_commit === admittedCommit, "C2 inventory is not bound to the admitted source commit");
+  if (admittedC1 !== undefined) assert(c1Inventory.artifact_set_sha256 === admittedC1, "C1 inventory is not the admitted predecessor");
+  if (admittedC2 !== undefined) assert(c2Inventory.artifact_set_sha256 === admittedC2, "C2 inventory is not the admitted candidate");
   const releases = verifyPhysicalUpgradeBindings({ c1ArtifactRoot, c1Inventory, c2ArtifactRoot, c2Inventory });
   if (validatePreflight !== undefined) validatePreflight();
   const staging = await mkdtemp(join(tmpdir(), "ec-c2-packaged-upgrade-"));
@@ -244,7 +250,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const c2 = await start(releases.c2, "c2");
     assert(c2.status.database?.owner === "connectd", "C2 did not reopen the C1 durable state");
     const observation = await verifyRetainedC1State({ socket, expected: c1State });
-    return { status: "pass", c2_live_claim: true, journey: { ...observation, c1_state_reproduced: c1State, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
+    return { status: "pass", c2_live_claim: true, journey: { ...observation, c1_state_reproduced: c1State, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, source_commit: releases.c2.source_commit, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
   } finally {
     if (activeSidecar !== undefined) await runOwnedCommand(activeSidecar, ["lifecycle", "uninstall", "--remove"], { cwd: staging, env: environment, stdio: "ignore", timeoutMs: 20_000, label: "C2 remove its owned launch service and disposable state" }).catch(() => undefined);
     if (activeCli !== undefined) { try { execFileSync(activeCli, ["stop"], { cwd: staging, env: environment, encoding: "utf8", timeout: 15_000, stdio: "ignore" }); } catch { /* cleanup remains bounded and owned below */ } }
@@ -256,9 +262,10 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const arg = (name) => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
   try {
-    const c1ProofRoot = arg("--c1-proof-root");
-    const c1ArtifactRoot = arg("--c1-artifact-root"); const c2ArtifactRoot = arg("--c2-artifact-root"); const c2InventoryPath = arg("--c2-inventory");
-    const result = await runPackagedUpgrade({ c1ArtifactRoot, c1InventoryPath: arg("--c1-inventory") ?? (c1ProofRoot === undefined ? undefined : join(c1ProofRoot, "artifact_inventory.json")), c2ArtifactRoot, c2InventoryPath, validatePreflight: c1ProofRoot === undefined ? undefined : () => verifyC2UpgradePreflight({ c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot }) });
+    const c1ProofRoot = arg("--c1-proof-root") ?? process.env.C2_LIVE_C1_PROOF_ROOT;
+    const c1ArtifactRoot = process.env.C2_LIVE_C1_ARTIFACT_ROOT ?? arg("--c1-artifact-root"); const c2ArtifactRoot = process.env.C2_LIVE_C2_ARTIFACT_ROOT ?? arg("--c2-artifact-root"); const c2InventoryPath = process.env.C2_LIVE_C2_INVENTORY_PATH ?? arg("--c2-inventory");
+    const c1InventoryPath = process.env.C2_LIVE_C1_INVENTORY_PATH ?? arg("--c1-inventory") ?? (c1ProofRoot === undefined ? undefined : join(c1ProofRoot, "artifact_inventory.json"));
+    const result = await runPackagedUpgrade({ c1ArtifactRoot, c1InventoryPath, c2ArtifactRoot, c2InventoryPath, validatePreflight: c1ProofRoot === undefined ? undefined : () => verifyC2UpgradePreflight({ c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot }) });
     process.stdout.write(`${JSON.stringify(result)}\n`);
   } catch (error) {
     process.stdout.write(`${JSON.stringify({ status: "blocked", reason: error instanceof Error ? error.message : "packaged upgrade could not be observed" })}\n`);

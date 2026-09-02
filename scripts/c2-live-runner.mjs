@@ -15,9 +15,12 @@ import { recordC2Leg } from "./c2-live-state.mjs";
 
 const execFileAsync = promisify(execFile);
 const commandLegs = c2Legs.slice(1);
+const integrationRoot = new URL("..", import.meta.url).pathname;
 const tag = (value) => Object.prototype.toString.call(value);
 const isRecord = (value) => tag(value) === "[object Object]";
 const isString = (value) => tag(value) === "[object String]";
+const isCommit = (value) => isString(value) && /^[0-9a-f]{40}$/.test(value);
+const isDigest = (value) => isString(value) && /^[0-9a-f]{64}$/.test(value);
 const assert = (condition, message) => { if (!condition) throw new Error(`C2-LIVE runner ${message}`); };
 
 class RunnerOutputError extends Error {}
@@ -49,7 +52,7 @@ const parseResult = (stdout, leg) => {
 export const defaultExecute = async ({ command, env, leg, timeoutMs }) => {
   const [file, ...args] = command;
   try {
-    const result = await execFileAsync(file, args, { cwd: env.C2_LIVE_REPOSITORY_ROOT, env, timeout: timeoutMs, maxBuffer: 512 * 1024 });
+    const result = await execFileAsync(file, args, { cwd: integrationRoot, env: { ...env, C2_LIVE_REPOSITORY_ROOT: integrationRoot }, timeout: timeoutMs, maxBuffer: 512 * 1024 });
     return parseResult(result.stdout, leg);
   } catch (error) {
     if (error instanceof RunnerOutputError) throw error;
@@ -67,7 +70,6 @@ export const runC2Live = async ({
   c1ArtifactRoot,
   c2InventoryPath,
   c2ArtifactRoot,
-  repositoryRoot = new URL("..", import.meta.url).pathname,
   commands = {},
   rawEvidenceRoot,
   timeoutMs = 30 * 60 * 1000,
@@ -78,6 +80,7 @@ export const runC2Live = async ({
   try {
     assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
     const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
+    assert(isCommit(state.commit_sha) && isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256) && state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "admission did not return exact artifact bindings");
     record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
     const deadline = Date.now() + timeoutMs;
     for (const leg of commandLegs) {
@@ -93,12 +96,16 @@ export const runC2Live = async ({
       if (remaining <= 0) throw new Error(`C2-LIVE runner overall timeout before ${leg}`);
       const env = {
         ...process.env,
-        C2_LIVE_REPOSITORY_ROOT: repositoryRoot,
+        C2_LIVE_REPOSITORY_ROOT: integrationRoot,
+        C2_LIVE_ADMITTED_COMMIT_SHA: state.commit_sha,
+        C2_LIVE_ADMITTED_C1_ARTIFACT_SET_SHA256: state.predecessor_artifact_set_sha256,
+        C2_LIVE_ADMITTED_C2_ARTIFACT_SET_SHA256: state.artifact_set_sha256,
         C2_LIVE_STATE_ROOT: stateRoot,
         C2_LIVE_RUN_ID: runId,
         C2_LIVE_EVIDENCE_DIR: rawEvidenceRoot,
         C2_LIVE_C1_PROOF_ROOT: c1ProofRoot,
         C2_LIVE_C1_ARTIFACT_ROOT: c1ArtifactRoot,
+        C2_LIVE_C1_INVENTORY_PATH: `${c1ProofRoot}/artifact_inventory.json`,
         C2_LIVE_C2_INVENTORY_PATH: c2InventoryPath,
         C2_LIVE_C2_ARTIFACT_ROOT: c2ArtifactRoot,
       };

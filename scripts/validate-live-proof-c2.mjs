@@ -26,7 +26,7 @@ const timestamp = (value) => Number.isFinite(Date.parse(value));
 
 export const c2LegFacts = {
   preflight: [["a clean C1 accepted baseline", (fact) => fact.clean_state === true && digest(fact.predecessor_artifact_set_sha256) && fact.c1_live_accepted === true]],
-  upgrade: [["the packaged C1 artifact was upgraded through public Desktop actions", (fact) => fact.from_c1_artifact === true && fact.to_c2_artifact === true && fact.surface === "desktop" && fact.seeded_development_data === false]],
+  upgrade: [["the packaged C1 artifact was upgraded through public Desktop actions", (fact) => fact.from_c1_artifact === true && fact.to_c2_artifact === true && fact.surface === "desktop" && fact.seeded_development_data === false && /^[0-9a-f]{40}$/.test(fact.commit_sha ?? "") && digest(fact.predecessor_artifact_set_sha256) && digest(fact.artifact_set_sha256)]],
   protocol_inventory: [["one Desktop-connected real source of every C2 protocol", (fact) => Array.isArray(fact.sources) && fact.sources.length === protocols.length && protocols.every((protocol) => fact.sources.some((source) => source?.protocol === protocol && source.surface === "desktop" && typeof source.identity === "string" && source.identity.length > 0 && digest(source.source_sha256) && nonNegative(source.operation_count) && source.operation_count > 0))]],
   oauth_lifecycle: [["a system-browser grant from a declared Google or Microsoft profile refreshed after restart and disconnected without agent reauthorization", (fact) => {
     const profile = oauthProfiles[fact.provider_profile];
@@ -89,6 +89,8 @@ export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, s
   if (verdict !== "pass") return verdict;
   if (read(manifest.legs.preflight.evidence_path).predecessor_artifact_set_sha256 !== manifest.predecessor_artifact_set_sha256) fail("C2 preflight evidence is not bound to the named accepted C1 artifact set");
   if (manifest.predecessor_artifact_set_sha256 === manifest.artifact_set_sha256) fail("C2 proof does not name a distinct accepted C1 predecessor artifact set");
+  const upgradeFact = read(manifest.legs.upgrade.evidence_path);
+  if (upgradeFact.commit_sha !== manifest.commit_sha || upgradeFact.predecessor_artifact_set_sha256 !== manifest.predecessor_artifact_set_sha256 || upgradeFact.artifact_set_sha256 !== manifest.artifact_set_sha256) fail("C2 upgrade evidence is not bound to the admitted source and artifact sets");
   if (!Array.isArray(manifest.agents) || !exactly(manifest.agents, ["codex", "claude-code", "pi", "opencode"])) fail("C2 proof does not seal all four attached agent identities");
   if (!Array.isArray(manifest.upstreams) || manifest.upstreams.length !== protocols.length || !protocols.every((protocol) => manifest.upstreams.some((upstream) => upstream.protocol === protocol && typeof upstream.identity === "string" && upstream.identity.length > 0))) fail("C2 proof does not seal all seven protocol sources");
   if (!tierB) return "structural";

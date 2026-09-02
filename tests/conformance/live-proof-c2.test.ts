@@ -68,7 +68,7 @@ const fixture = () => {
     const sources = witnessSources[name];
     for (let index = 0; index < count; index += 1) {
       const transcriptPath = `raw/${name}-${index}.json`;
-      const transcript = { schema: "C2RawTranscriptV1", producer: "test", run_id: runId, recorded_at: "2026-01-01T00:00:00.000Z", command: `real-${name}-${index}`, exit_code: 0, stdout: `raw observation ${name} ${index}`, stderr: "" };
+      const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: runId, recorded_at: "2026-01-01T00:00:00.000Z", command: `record-${name}`, exit_code: 0, stdout: `raw observation ${name} ${index}`, stderr: "" };
       const transcriptText = `${JSON.stringify(transcript)}\n`;
       writeFileSync(join(bundle, transcriptPath), transcriptText);
       evidence_files.push({ path: transcriptPath, sha256: sha(transcriptText) });
@@ -81,7 +81,8 @@ const fixture = () => {
       witness_paths.push(witnessPath);
     }
     const path = `evidence/${name}.json`;
-    const text = `${JSON.stringify({ schema: "C2LegObservationV1", leg: name, run_id: runId, ...facts[name] })}\n`;
+    const fact = name === "upgrade" ? { ...facts[name], commit_sha: sourceCommit, predecessor_artifact_set_sha256: sha("c1"), artifact_set_sha256: inventory.artifact_set_sha256 } : facts[name];
+    const text = `${JSON.stringify({ schema: "C2LegObservationV1", leg: name, run_id: runId, ...fact })}\n`;
     writeFileSync(join(bundle, path), text);
     evidence_files.push({ path, sha256: sha(text) });
     return [name, { status: "passed", evidence_path: path, witness_paths }];
@@ -116,7 +117,7 @@ describe("C2-LIVE proof validation", () => {
       const rawRoot = join(value.temp, "raw-evidence");
       for (const name of legNames) {
         const fact = facts[name];
-        const evidence = openC2RawEvidence({ root: rawRoot, producer: "publisher-test", runId, segment: name.replaceAll("_", "-") });
+        const evidence = openC2RawEvidence({ root: rawRoot, runId, segment: name.replaceAll("_", "-") });
         const sources = witnessSources[name];
         for (let index = 0; index < witnessCount[name]; index += 1) evidence.record({ leg: name, source: sources[index % sources.length], command: `packaged ${name} observation ${index}`, stdout: { index } });
         evidence.finish({ runnerStatus: "pass", summary: { name } });
