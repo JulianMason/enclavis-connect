@@ -481,6 +481,7 @@ export const createLocalAgentAccess = ({
         // Only a file actually put back ends the record. Anything else stays
         // staged, so the owner still sees the change and can detach it.
         if (await restore(adapter, staged, row) === "restored") {
+          rejectPendingForAttachmentRelease(database, row.attachmentId, now().toISOString());
           releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
           grants.revokeFor(row.agentId);
         }
@@ -966,6 +967,7 @@ export const createLocalAgentAccess = ({
             if (live === undefined) return rejectedResult(planId, "generation_conflict");
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
             catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
+            rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
             // The file is back, so the passes that file was for end here. An
             // agent already running would otherwise keep reaching this daemon

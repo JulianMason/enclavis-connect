@@ -28,6 +28,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
+import { rejectPendingForReleasedAttachments } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -188,6 +189,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
+    rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await packageHost.rehydrate();
     browser = await startBrowserServer(projection, database, connections, agentAccess, agent, catalogue, artifacts, packages, toolkits, herdr);
