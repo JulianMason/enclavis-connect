@@ -17,6 +17,9 @@ import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mj
 const root = new URL("..", import.meta.url).pathname;
 const requiredAgents = ["pi", "hermes", "claude-code", "codex", "opencode", "grok-build", "kimi-code", "kilo-code", "cursor-cli", "droid", "deepseek-harness"];
 const blocked = (reason) => ({ status: "blocked", c3_live_claim: false, reason });
+const errorText = (error) => [error?.message, error?.stderr, error?.stdout].map((value) => typeof value === "string" ? value : value?.toString?.("utf8") ?? "").filter(Boolean).join(" ");
+const failureMessage = (error) => error instanceof AggregateError ? error.errors.map(failureMessage).filter(Boolean).join("; ") : errorText(error).replace(/\s+/g, " ").trim().slice(0, 512);
+const escapedRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return sha256(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`artifact is not a regular file or directory: ${path}`); return sha256(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
 const json = (path, label) => { if (!existsSync(path)) throw new Error(`${label} is missing: ${path}`); try { return JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`${label} is not JSON: ${path}`); } };
@@ -66,8 +69,14 @@ const stopOwned = (cli, environment) => { execFileSync(cli, ["stop"], { cwd: env
 const uninstallOwned = (target) => {
   execFileSync(target.cli, ["uninstall", "--remove"], { cwd: target.environment.HOME, env: target.environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 });
   if (existsSync(target.plist) || existsSync(target.environment.ENCLAVIS_CONNECT_DATA_DIR)) throw new Error(`exact test LaunchAgent teardown left owned state for ${target.label}`);
-  try { execFileSync("/bin/launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${target.label}`], { stdio: "ignore", timeout: 5_000 }); throw new Error(`exact test LaunchAgent teardown left ${target.label} loaded`); }
-  catch (error) { if (error instanceof Error && error.message.includes("left loaded")) throw error; }
+  const service = `gui/${process.getuid?.() ?? ""}/${target.label}`;
+  let loaded = false;
+  try { execFileSync("/bin/launchctl", ["print", service], { encoding: "utf8", stdio: ["ignore", "ignore", "pipe"], timeout: 5_000 }); loaded = true; }
+  catch (error) {
+    const notFound = error?.signal == null && error?.code !== "ETIMEDOUT" && Number.isInteger(error?.status) && new RegExp(`could not find service [\\"']?${escapedRegExp(service)}[\\"']?`, "i").test(errorText(error));
+    if (!notFound) throw new Error(`exact test LaunchAgent absence probe failed for ${target.label}: ${failureMessage(error)}`, { cause: error });
+  }
+  if (loaded) throw new Error(`exact test LaunchAgent teardown left ${target.label} loaded`);
 };
 const waitFor = async (label, read, predicate, timeoutMs = 120_000) => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await read(); if (predicate(value)) return value; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} did not settle`); };
 const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({ sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()), modelPlan: document.querySelector("#model-plan")?.hidden === false, toolPlan: document.querySelector("#tool-plan")?.hidden === false, modelMessage: document.querySelector("#model-message")?.textContent ?? "", toolMessage: document.querySelector("#tool-message")?.textContent ?? "" })`).then((value) => JSON.parse(value));
@@ -220,7 +229,11 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
   }
   const failures = testFailure === undefined ? teardownFailures : [testFailure, ...teardownFailures];
   if (failures.length === 1) throw failures[0];
-  if (failures.length > 1) throw new AggregateError(failures, "C3 packaged matrix test or exact LaunchAgent teardown failed");
+  if (failures.length > 1) {
+    const primary = testFailure === undefined ? undefined : `primary: ${failureMessage(testFailure)}`;
+    const teardown = teardownFailures.length === 0 ? undefined : `teardown: ${teardownFailures.map(failureMessage).join(" | ")}`;
+    throw new AggregateError(failures, [primary, teardown].filter(Boolean).join("; "));
+  }
   return result;
 };
 
@@ -228,5 +241,5 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   try {
     const result = await runC3PackagedMatrix({ c2ProofRoot: arg("--c2-proof-root"), c2ArtifactRoot: arg("--c2-artifact-root"), c2InventoryPath: arg("--c2-inventory"), c3InventoryPath: arg("--c3-inventory") ?? join(root, "artifacts", "release-inventory.json"), c3ArtifactRoot: arg("--c3-artifact-root") ?? root, staging: arg("--staging") });
     process.stdout.write(`${JSON.stringify(result)}\n`);
-  } catch (error) { process.stdout.write(`${JSON.stringify(blocked(error instanceof Error ? error.message : "C3 matrix runner blocked"))}\n`); }
+  } catch (error) { process.stdout.write(`${JSON.stringify(blocked(failureMessage(error) || "C3 matrix runner blocked"))}\n`); }
 }
