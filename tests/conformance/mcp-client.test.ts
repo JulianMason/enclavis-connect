@@ -24,10 +24,9 @@ const body = async (request: IncomingMessage): Promise<Record<string, unknown>> 
 const upstream = async (answer: (message: Record<string, unknown>, response: ServerResponse, seen: Recorded[]) => void): Promise<Upstream> => {
   const seen: Recorded[] = [];
   const server: Server = createServer((request, response) => {
-    // The current Streamable HTTP SDK probes the optional server-to-client SSE
-    // channel before its JSON-RPC conversation. This fixture intentionally
-    // provides request/response transport only, so it advertises that truth in
-    // the standard 405 shape instead of letting a GET be mistaken for JSON.
+    // This fixture intentionally provides request/response transport only. It
+    // advertises that truth in the standard 405 shape instead of letting a GET
+    // be mistaken for JSON.
     if (request.method !== "POST") { response.writeHead(405).end(); return; }
     void (async () => {
       const message = await body(request);
@@ -112,7 +111,7 @@ describe("the outbound tool source reader", () => {
     } finally { await server.close(); }
   });
 
-  it("uses the official MCP SDK through Connect's HTTP adapter in the shipped JIT-less runtime", async () => {
+  it("uses Connect's bounded HTTP MCP seam in the shipped JIT-less runtime", async () => {
     const server = await upstream((message, response) => {
       if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
       const result = message.method === "initialize" ? opening : message.method === "tools/call" ? { content: [{ type: "text", text: "hello" }] } : { tools: [echoTool] };

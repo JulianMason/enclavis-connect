@@ -1,9 +1,6 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isMcpAppDocument } from "../artifacts/mcp-app.js";
-import { mayCarryCredential, sendOutbound } from "./http-request.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import type { FetchLike } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 
 /**
  * The one outbound reader of a tool source.
@@ -69,60 +66,100 @@ const maximumSchemaLength = 65536;
 const maximumPages = 128;
 const maximumMcpAppResourceUriLength = 2048;
 
-/**
- * Adapts the official MCP SDK to Connect's one outbound HTTP boundary.
- *
- * The bundled daemon runs JIT-less, where platform fetch cannot perform an
- * outbound request. Supplying this Fetch-shaped adapter keeps the SDK's current
- * protocol implementation while preserving Connect's redirect, byte, timeout
- * and credential rules. It intentionally does not carry OAuth: that belongs to
- * Connections' durable lifecycle, not to an adapter-local SDK provider.
- */
-const sdkFetch = (deadline: number | undefined): FetchLike => async (url, init) => {
-  if (init?.signal?.aborted === true) throw Object.assign(new Error("the call was stopped"), { name: "AbortError" });
-  const target = typeof url === "string" ? url : url.toString();
-  const method = String(init?.method ?? "GET").toUpperCase();
-  if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "DELETE" && method !== "PATCH" && method !== "HEAD" && method !== "OPTIONS") throw new Error("the MCP SDK asked for an unsupported HTTP method");
-  const headers = Object.fromEntries(new Headers(init?.headers).entries());
-  const body = init?.body === undefined || init.body === null ? undefined : typeof init.body === "string" ? init.body : await new Response(init.body).text();
-  const remaining = timeLeft(deadline, callTimeoutMs);
-  if (remaining <= 0) throw new Error("the pass that started this call has run out");
-  const answer = await sendOutbound({
-    url: target,
-    method,
-    headers,
-    body,
-    timeoutMs: remaining,
-    overallTimeoutMs: remaining,
-    maximumBytes: maximumAnswerBytes,
-    stop: init?.signal ?? undefined,
-    // Streamable HTTP may return a single JSON-RPC response as SSE and leave
-    // the stream open. The SDK can consume that whole event after the core
-    // client releases this socket; it does not need the server to close it.
-    complete: typeof body === "string" && /"id"\s*:\s*\d+/.test(body)
-      ? (soFar) => /\n\r?\n/.test(soFar) && /"id"\s*:\s*\d+/.test(soFar)
-      : undefined,
-  });
-  return new Response(answer.body, { status: answer.status, headers: answer.headers });
-};
-
-const openSdkConversation = async (source: string, secret: string | undefined, endsAt: number | undefined): Promise<{ readonly client: Client; readonly transport: StreamableHTTPClientTransport }> => {
-  const transport = new StreamableHTTPClientTransport(new URL(source), {
-    requestInit: { headers: secret === undefined ? {} : { authorization: `Bearer ${secret}` } },
-    fetch: sdkFetch(endsAt),
-    // Connect owns liveness and retries. An SDK reconnect is an implicit second
-    // network action outside a Connection or invocation lifecycle, so it is off.
-    reconnectionOptions: { initialReconnectionDelay: 1_000, maxReconnectionDelay: 1_000, reconnectionDelayGrowFactor: 1, maxRetries: 0 },
-  });
-  const client = new Client({ name: "Enclavis Connect", version: "0.1.0" }, { capabilities: {} });
-  await client.connect(transport);
-  return { client, transport };
-};
-
 const asRecord = (value: unknown): Record<string, unknown> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
 const text = (value: unknown): string | undefined => (typeof value === "string" && value.length !== 0 ? value : undefined);
+
+const parseJson = (body: string): unknown => {
+  try { return JSON.parse(body) as unknown; } catch { return undefined; }
+};
+
+const supportedProtocolVersions = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
+
+/** Every complete SSE message, including a final event without a blank line. */
+const eventEnvelopes = (body: string): Array<Record<string, unknown>> => body.replace(/\r\n/g, "\n").split("\n\n").flatMap((block) => {
+  const data = block.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trimStart()).join("\n");
+  const envelope = asRecord(parseJson(data));
+  return envelope === undefined ? [] : [envelope];
+});
+
+const answerFor = (response: OutboundResponse, id: number): Record<string, unknown> | undefined => {
+  const contentType = (response.headers["content-type"] ?? "").toLowerCase();
+  if (contentType.includes("text/event-stream")) return eventEnvelopes(response.body).find((envelope) => envelope.id === id);
+  if (!contentType.includes("application/json")) return undefined;
+  const envelope = asRecord(parseJson(response.body));
+  return envelope?.id === id ? envelope : undefined;
+};
+
+interface Conversation {
+  readonly source: string;
+  readonly secret: string | undefined;
+  sessionId?: string;
+  negotiatedVersion: string;
+  readonly endsAt: number | undefined;
+}
+
+const responseComplete = (id: number) => (body: string): boolean => /\n\r?\n/.test(body) && eventEnvelopes(body).some((envelope) => envelope.id === id);
+
+const post = async (talk: Conversation, payload: Record<string, unknown>, id?: number): Promise<OutboundResponse> => {
+  const body = JSON.stringify(payload);
+  if (Buffer.byteLength(body) > maximumAnswerBytes) throw new Error("the MCP request is larger than this call accepts");
+  const budget = timeLeft(talk.endsAt, callTimeoutMs);
+  if (budget <= 0) throw new Error("the pass that started this call has run out");
+  const response = await sendOutbound({
+    url: talk.source,
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+      "mcp-protocol-version": talk.negotiatedVersion,
+      ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }),
+      ...(talk.sessionId === undefined ? {} : { "mcp-session-id": talk.sessionId }),
+    },
+    body,
+    timeoutMs: budget,
+    overallTimeoutMs: budget,
+    maximumBytes: maximumAnswerBytes,
+    complete: id === undefined ? undefined : responseComplete(id),
+  });
+  const session = response.headers["mcp-session-id"];
+  if (session !== undefined && session.length !== 0) talk.sessionId = session;
+  return response;
+};
+
+const ask = async (talk: Conversation, id: number, method: string, params: Record<string, unknown>): Promise<Record<string, unknown> | undefined> => {
+  const response = await post(talk, { jsonrpc: "2.0", id, method, params }, id);
+  if (response.status >= 400 && response.status < 500) throw Object.assign(new Error(`the tool source answered ${response.status}`), { code: -32000 });
+  if (response.status < 200 || response.status > 299 || (talk.secret !== undefined && carriesSecret(response.body, talk.secret))) return undefined;
+  const envelope = answerFor(response, id);
+  if (envelope?.jsonrpc !== "2.0") return undefined;
+  if (envelope.error !== undefined) {
+    const error = asRecord(envelope.error);
+    const message = text(error?.message) ?? "the tool source returned a JSON-RPC error";
+    const code = typeof error?.code === "number" ? error.code : undefined;
+    throw Object.assign(new Error(message), code === undefined ? {} : { code });
+  }
+  return asRecord(envelope.result);
+};
+
+const openConversation = async (talk: Conversation): Promise<{ readonly serverLabel: string } | undefined> => {
+  const opening = await ask(talk, 1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "Enclavis Connect", version: "0.1.0" } });
+  if (opening === undefined) return undefined;
+  const negotiated = text(opening.protocolVersion);
+  const serverLabel = text(asRecord(opening.serverInfo)?.name);
+  if (negotiated === undefined || !supportedProtocolVersions.has(negotiated) || serverLabel === undefined) return undefined;
+  talk.negotiatedVersion = negotiated;
+  const initialized = await post(talk, { jsonrpc: "2.0", method: "notifications/initialized" });
+  return initialized.status >= 200 && initialized.status <= 299 ? { serverLabel } : undefined;
+};
+
+const closeConversation = async (talk: Conversation): Promise<void> => {
+  if (talk.sessionId === undefined) return;
+  const budget = timeLeft(talk.endsAt, callTimeoutMs);
+  if (budget <= 0) return;
+  await sendOutbound({ url: talk.source, method: "DELETE", headers: { accept: "application/json", "mcp-protocol-version": talk.negotiatedVersion, "mcp-session-id": talk.sessionId, ...(talk.secret === undefined ? {} : { authorization: `Bearer ${talk.secret}` }) }, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: maximumAnswerBytes }).catch(() => undefined);
+};
 
 /**
  * One tool, as this product can store it.
@@ -176,10 +213,11 @@ const mcpAppResourceUri = (value: unknown): string | undefined => {
  * declared app to another URI, return a bundle of surprise resources, or make
  * a non-HTML/blob document look like a browser-capable app.
  */
-const readMcpAppResource = async (client: Client, uri: string): Promise<NonNullable<McpToolDescriptor["appResource"]> | undefined> => {
-  const result = await client.readResource({ uri });
-  if (!Array.isArray(result.contents) || result.contents.length !== 1) return undefined;
-  const content = asRecord(result.contents[0]);
+const readMcpAppResource = async (talk: Conversation, uri: string, id: number): Promise<NonNullable<McpToolDescriptor["appResource"]> | undefined> => {
+  const result = await ask(talk, id, "resources/read", { uri });
+  const contents = result?.contents;
+  if (!Array.isArray(contents) || contents.length !== 1) return undefined;
+  const content = asRecord(contents[0]);
   const returnedUri = text(content?.uri);
   const mediaType = text(content?.mimeType);
   const html = typeof content?.text === "string" ? content.text : undefined;
@@ -194,19 +232,17 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
     // source's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
     if (secret !== undefined && !mayCarryCredential(source)) return undefined;
-    let client: Client | undefined;
-    let transport: StreamableHTTPClientTransport | undefined;
+    const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt: undefined };
     try {
-      ({ client, transport } = await openSdkConversation(source, secret, undefined));
-      const server = client.getServerVersion();
-      if (server?.name === undefined || server.name.length === 0) return undefined;
+      const opened = await openConversation(talk);
+      if (opened === undefined) return undefined;
 
       const tools: McpToolDescriptor[] = [];
       const appResources = new Map<string, NonNullable<McpToolDescriptor["appResource"]>>();
       let cursor: string | undefined;
       for (let page = 0; page < maximumPages; page += 1) {
-        const listing = await client.listTools(cursor === undefined ? {} : { cursor });
-        const offered = listing.tools;
+        const listing = await ask(talk, page + 2, "tools/list", cursor === undefined ? {} : { cursor });
+        const offered = listing?.tools;
         if (!Array.isArray(offered)) return undefined;
         for (const entry of offered) {
           const tool = readTool(source, entry);
@@ -225,7 +261,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
           }
           let appResource = appResources.get(appUri);
           if (appResource === undefined) {
-            appResource = await readMcpAppResource(client, appUri);
+            appResource = await readMcpAppResource(talk, appUri, maximumPages + tools.length + 2);
             if (appResource === undefined) return undefined;
             appResources.set(appUri, appResource);
           }
@@ -234,17 +270,16 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
         // Refusing is honest where truncating is not. A source larger than this
         // would be saved as a catalogue that claims to be complete.
         if (tools.length > maximumTools) return undefined;
-        cursor = text(listing.nextCursor);
-        if (cursor === undefined) return { serverLabel: server.name, protocolVersion: clientProtocolVersion, tools };
+        cursor = text(listing?.nextCursor);
+        if (cursor === undefined) return { serverLabel: opened.serverLabel, protocolVersion: talk.negotiatedVersion, tools };
       }
       return undefined;
     } catch {
       return undefined;
     } finally {
-      // The SDK may have created a server session while listing. Discovery is a
-      // bounded probe, not a pool: close it before Connections publishes a row.
-      await transport?.terminateSession().catch(() => undefined);
-      await client?.close().catch(() => undefined);
+      // Discovery is a bounded probe, not a pool: close its server session
+      // before Connections publishes a row.
+      await closeConversation(talk);
     }
   },
 });
@@ -287,27 +322,21 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
     if (secret !== undefined && !mayCarryCredential(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
     if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
-    let client: Client | undefined;
-    let transport: StreamableHTTPClientTransport | undefined;
+    const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt };
     try {
       // A conversation is opened for every operation rather than pooled. No
       // tool has run while this handshake happens, so its failure is an honest
       // refusal before effect; the actual tool call below remains uncertain if
       // its answer is lost.
-      ({ client, transport } = await openSdkConversation(source, secret, endsAt));
+      if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
     } catch (error) {
       return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session" };
     }
     try {
       const remaining = timeLeft(endsAt, toolCallTimeoutMs);
       if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
-      const result = await client.callTool({ name: operationKey, arguments: input }, undefined, { timeout: remaining });
-      const received = asRecord(result);
+      const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input });
       if (received === undefined) return { outcome: "uncertain", message: "the tool source answered without a result" };
-      // The SDK parsed the full protocol envelope. The answer still remains
-      // source-controlled data, so it crosses the same credential echo fence
-      // before an agent can see it.
-      if (secret !== undefined && carriesSecret(JSON.stringify(received), secret)) return { outcome: "uncertain", message: "the tool source sent your key back in its answer, so Connect could not pass that answer on" };
       if (received.isError === true) return { outcome: "refused", message: "the tool source refused this call" };
       return { outcome: "answered", result: received };
     } catch (error) {
@@ -320,8 +349,7 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       }
       return failureOf(error);
     } finally {
-      await transport?.terminateSession().catch(() => undefined);
-      await client?.close().catch(() => undefined);
+      await closeConversation(talk);
     }
   },
 });
