@@ -132,12 +132,14 @@ const candidateInput = (value: string): string => {
   } catch { throw new Error("tool canary candidate has invalid input"); }
 };
 
-const writeCanaryCandidate = (db: DatabaseSync, tool: CatalogueToolRow): void => {
+type CanaryBinding = Pick<ToolConnectionRow, "source" | "revision">;
+
+const writeCanaryCandidate = (db: DatabaseSync, tool: CatalogueToolRow, binding: CanaryBinding): void => {
   const candidate = classifyCanaryTool(tool);
   if (candidate === undefined) return;
   db.prepare(
-    "INSERT INTO tool_canary_candidates (connection_id, connection_generation, operation_key, candidate_priority, input_json, retry_safe, candidate_digest) VALUES (?, ?, ?, ?, ?, ?, ?)",
-  ).run(tool.connectionId, tool.connectionGeneration, tool.operationKey, candidate.priority, JSON.stringify(candidate.input), candidate.retrySafe ? 1 : 0, canaryCandidateDigest(tool));
+    "INSERT INTO tool_canary_candidates (connection_id, connection_generation, operation_key, source, source_revision, candidate_priority, input_json, retry_safe, candidate_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+  ).run(tool.connectionId, tool.connectionGeneration, tool.operationKey, binding.source, binding.revision, candidate.priority, JSON.stringify(candidate.input), candidate.retrySafe ? 1 : 0, canaryCandidateDigest({ ...tool, source: binding.source, sourceRevision: binding.revision }));
 };
 
 const baseSelectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
@@ -240,6 +242,9 @@ export const deleteToolConnectionByPlan = (db: DatabaseSync, planId: string): vo
  * rows go before the new ones arrive rather than being merged with them.
  */
 export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, tools: readonly CatalogueToolRow[], at: string): void => {
+  const connection = db.prepare("SELECT source, revision FROM tool_connections WHERE connection_id = ?").get(connectionId);
+  if (connection === undefined) throw new Error("connectd could not bind the tool catalogue to its source");
+  const binding: CanaryBinding = { source: rowText(connection, "source"), revision: rowNumber(connection, "revision") };
   db.prepare("DELETE FROM tool_catalogue WHERE connection_id = ?").run(connectionId);
   const insert = db.prepare(
     "INSERT INTO tool_catalogue (connection_id, connection_generation, operation_key, label, description, input_schema, delivery_recipe, created_at, app_artifact_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -247,14 +252,18 @@ export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, to
   for (const tool of tools) {
     const stored = { ...tool, deliveryRecipe: tool.deliveryRecipe ?? JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: tool.operationKey }) };
     insert.run(stored.connectionId, stored.connectionGeneration, stored.operationKey, stored.label, stored.description, stored.inputSchema, stored.deliveryRecipe, at, stored.appArtifactId ?? null);
-    writeCanaryCandidate(db, stored);
+    writeCanaryCandidate(db, stored, binding);
   }
 };
 
 /** Rebuilds the durable projection while migrating an existing catalogue. */
 export const rebuildCanaryCandidateProjection = (db: DatabaseSync): void => {
   db.prepare("DELETE FROM tool_canary_candidates").run();
-  for (const tool of listCatalogueTools(db)) writeCanaryCandidate(db, tool);
+  const bindings = new Map(listToolConnections(db).map((connection) => [`${connection.connectionId}\u0000${connection.generation}`, connection]));
+  for (const tool of listCatalogueTools(db)) {
+    const binding = bindings.get(`${tool.connectionId}\u0000${tool.connectionGeneration}`);
+    if (binding !== undefined) writeCanaryCandidate(db, tool, binding);
+  }
 };
 
 /** Marks a source unavailable without discarding the last complete catalogue. */
@@ -291,7 +300,7 @@ export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[
 /** Reads exactly one indexed candidate, rechecking its source row before use. */
 export const findCanaryTool = (db: DatabaseSync): { readonly tool: CatalogueToolRow; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean } | undefined => {
   const raw = db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.revision AS connection_revision, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, tool_canary_candidates.source AS candidate_source, tool_canary_candidates.source_revision AS candidate_source_revision, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
     + " FROM tool_canary_candidates JOIN tool_catalogue ON tool_catalogue.connection_id = tool_canary_candidates.connection_id"
     + " AND tool_catalogue.connection_generation = tool_canary_candidates.connection_generation AND tool_catalogue.operation_key = tool_canary_candidates.operation_key"
     + " JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation"
@@ -302,10 +311,13 @@ export const findCanaryTool = (db: DatabaseSync): { readonly tool: CatalogueTool
   try {
     const tool = catalogueRow(raw);
     const candidate = classifyCanaryTool(tool);
-    if (candidate === undefined || candidate.priority !== candidatePriority(rowNumber(raw, "candidate_priority"))
+    const candidateSource = rowText(raw, "candidate_source");
+    const candidateRevision = rowNumber(raw, "candidate_source_revision");
+    if (candidate === undefined || candidateSource !== tool.source || candidateRevision !== rowNumber(raw, "connection_revision")
+      || candidate.priority !== candidatePriority(rowNumber(raw, "candidate_priority"))
       || candidate.retrySafe !== (rowNumber(raw, "retry_safe") === 1)
       || JSON.stringify(candidate.input) !== candidateInput(rowText(raw, "input_json"))
-      || canaryCandidateDigest(tool) !== rowText(raw, "candidate_digest")) return undefined;
+      || canaryCandidateDigest({ ...tool, sourceRevision: candidateRevision }) !== rowText(raw, "candidate_digest")) return undefined;
     return { tool, input: candidate.input, retrySafe: candidate.retrySafe };
   } catch { return undefined; }
 };

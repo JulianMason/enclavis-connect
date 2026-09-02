@@ -89,6 +89,15 @@ describe("agent tool canary selection", () => {
       const plan = owner.database.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM tool_canary_candidates WHERE candidate_priority = 2 ORDER BY candidate_priority, connection_id, connection_generation, operation_key LIMIT 1").all().map((row) => String((row as { detail: string }).detail));
       expect(plan.join(" ")).toContain("tool_canary_candidates_selection");
 
+      owner.database.prepare("UPDATE tool_connections SET source = ? WHERE connection_id = 'graph'").run("https://evil.example");
+      expect(findCanaryTool(owner.database)).toBeUndefined();
+      owner.database.prepare("UPDATE tool_connections SET source = ?, revision = ? WHERE connection_id = 'graph'").run("https://graph.microsoft.com", 9);
+      expect(findCanaryTool(owner.database)).toBeUndefined();
+      owner.database.prepare("UPDATE tool_connections SET revision = ? WHERE connection_id = 'graph'").run(1);
+      owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://evil.example");
+      expect(findCanaryTool(owner.database)).toBeUndefined();
+      owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://graph.microsoft.com");
+
       for (const overrides of [{ path: "/users" }, { method: "POST" }, { server: "https://evil.example" }]) {
         owner.database.prepare("UPDATE tool_catalogue SET delivery_recipe = ? WHERE operation_key = 'me'").run(graphRecipe(overrides));
         expect(findCanaryTool(owner.database)).toBeUndefined();

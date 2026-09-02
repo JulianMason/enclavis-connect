@@ -102,6 +102,12 @@ CREATE TABLE tool_canary_candidates (
   FOREIGN KEY (connection_id, connection_generation, operation_key) REFERENCES tool_catalogue (connection_id, connection_generation, operation_key) ON DELETE CASCADE
 ) STRICT
 `.trim();
+
+/** v47 binds each projected choice to the exact source row that published it. */
+export const toolCanaryCandidatesTableWithSourceBinding = toolCanaryCandidatesTable.replace(
+  "  candidate_priority     INTEGER NOT NULL CHECK (candidate_priority BETWEEN 1 AND 3),",
+  `  source                 TEXT    NOT NULL CHECK (length(source) BETWEEN 1 AND 2048),\n  source_revision       INTEGER NOT NULL CHECK (source_revision BETWEEN 0 AND ${maximumSafeInteger}),\n  candidate_priority     INTEGER NOT NULL CHECK (candidate_priority BETWEEN 1 AND 3),`,
+);
 /**
  * `model_catalogue` is what one model upstream said it serves, at one generation
  * of that connection. It is the same kind of thing as `tool_catalogue`: a copy

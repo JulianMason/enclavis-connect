@@ -20,13 +20,13 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
   } catch { return false; }
 };
 
-type CanaryTool = { readonly inputSchema: string; readonly operationKey: string; readonly source?: string; readonly deliveryRecipe?: string };
+type CanaryTool = { readonly inputSchema: string; readonly operationKey: string; readonly source?: string; readonly sourceRevision?: number; readonly deliveryRecipe?: string };
 export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
 export interface CanaryToolCandidate { readonly priority: 1 | 2 | 3; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
 
 /** Detects any catalogue recipe or schema mutation after publication. */
 export const canaryCandidateDigest = (tool: CanaryTool): string =>
-  createHash("sha256").update(`${tool.deliveryRecipe ?? ""}\u0000${tool.inputSchema}`).digest("hex");
+  createHash("sha256").update(JSON.stringify([tool.source ?? null, tool.sourceRevision ?? null, tool.deliveryRecipe ?? null, tool.inputSchema])).digest("hex");
 
 /**
  * Fixed public reads are the only source-specific probes declared today.
