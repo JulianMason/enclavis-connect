@@ -63,6 +63,7 @@ const copyDmgApp = (dmg, destination) => {
 const statusFrom = (cli, environment) => { try { return JSON.parse(execFileSync(cli, ["status"], { cwd: environment.HOME, env: environment, encoding: "utf8", timeout: 30_000 })); } catch { return undefined; } };
 const waitHealthy = async (cli, environment, label) => { const deadline = Date.now() + 60_000; while (Date.now() < deadline) { const status = statusFrom(cli, environment); if (status?.database?.owner === "connectd" && status.product?.daemon?.status === "healthy") return status; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} daemon did not become healthy`); };
 const stopOwned = (cli, environment) => { execFileSync(cli, ["stop"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 }); };
+const uninstallOwned = (cli, environment) => { execFileSync(cli, ["uninstall", "--remove"], { cwd: environment.HOME, env: environment, stdio: ["ignore", "pipe", "pipe"], timeout: 45_000 }); };
 const waitFor = async (label, read, predicate, timeoutMs = 120_000) => { const deadline = Date.now() + timeoutMs; while (Date.now() < deadline) { const value = await read(); if (predicate(value)) return value; await new Promise((resolve) => setTimeout(resolve, 250)); } throw new Error(`${label} did not settle`); };
 const pageState = (observer) => observer.cdp.evaluate(`JSON.stringify({ sources: [...document.querySelectorAll("#connection-list li")].map((row) => row.textContent.replace(/\\s+/g, " ").trim()), modelPlan: document.querySelector("#model-plan")?.hidden === false, toolPlan: document.querySelector("#tool-plan")?.hidden === false, modelMessage: document.querySelector("#model-message")?.textContent ?? "", toolMessage: document.querySelector("#tool-message")?.textContent ?? "" })`).then((value) => JSON.parse(value));
 export const c3ReplayConfig = (environment = process.env) => {
@@ -133,10 +134,17 @@ const physicalUpgrade = async ({ predecessor, candidate, staging }) => {
   copyDmgApp(predecessor.dmg, join(staging, "c2-app")); copyDmgApp(candidate.dmg, join(staging, "c3-app"));
   const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: join(staging, "data"), ENCLAVIS_CONNECT_SOCKET: join(staging, "data", "connectd.sock"), ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.c3-upgrade-${process.pid}-${randomUUID().slice(0, 8)}` };
   mkdirSync(environment.ENCLAVIS_CONNECT_DATA_DIR, { recursive: true, mode: 0o700 });
-  execFileSync(c2.cli, ["start"], { cwd: environment.HOME, env: environment, timeout: 45_000 });
-  const c2Status = await waitHealthy(c2.cli, environment, "C2");
-  const c2State = await replayC2State(environment.ENCLAVIS_CONNECT_SOCKET);
-  return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
+  let started = false;
+  try {
+    execFileSync(c2.cli, ["start"], { cwd: environment.HOME, env: environment, timeout: 45_000 });
+    started = true;
+    const c2Status = await waitHealthy(c2.cli, environment, "C2");
+    const c2State = await replayC2State(environment.ENCLAVIS_CONNECT_SOCKET);
+    return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
+  } catch (error) {
+    if (started) { try { uninstallOwned(c2.cli, environment); } catch {} }
+    throw error;
+  }
 };
 
 const detectAgents = async () => {
@@ -190,7 +198,7 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
     const retained = await verifyC3State(upgraded.environment.ENCLAVIS_CONNECT_SOCKET, upgraded.c2_state);
     const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar);
     return { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
-  } finally { try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch {} try { if (upgraded?.c3) stopOwned(upgraded.c3.cli, upgraded.environment); } catch {} rmSync(staging, { recursive: true, force: true }); }
+  } finally { try { if (desktop) await terminateOwnedChild(desktop, { label: "C3 exact packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); } catch {} try { if (upgraded?.c3) uninstallOwned(upgraded.c3.cli, upgraded.environment); } catch {} rmSync(staging, { recursive: true, force: true }); }
 };
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {

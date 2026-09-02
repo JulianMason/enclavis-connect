@@ -278,10 +278,11 @@ const openBrowser = async (): Promise<void> => {
 
 const stop = async (ownedData: boolean): Promise<void> => {
   if (ownedData) assertOwnedDataDirectory();
-  if (await loaded()) {
-    await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
-    await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
-  }
+  // `print` can lose a race with launchd while the exact service is still
+  // registered. Always address this label directly so disposable runs cannot
+  // leave an active registration behind when status is already unavailable.
+  await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`], true);
+  await launchctl(["bootout", `${launchDomain()}/${launchAgentLabel}`], true);
   await waitForSettlement(15_000, true, ownedData);
 };
 
