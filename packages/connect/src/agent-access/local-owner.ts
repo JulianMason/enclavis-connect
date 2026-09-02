@@ -872,6 +872,7 @@ export const createLocalAgentAccess = ({
     prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recoverStaged);
+      if (command.kind === "acquire") return rejectedPlan(newId(), "unsupported_in_c0");
       // A legacy detached fragment is relevant only to the agent the owner is
       // preparing. Keep that compatibility repair targeted; probing every
       // installed CLI here is what made an ordinary prepare hang.

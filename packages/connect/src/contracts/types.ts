@@ -59,6 +59,8 @@ export type RedactedConnectionCommandV1 =
 
 export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string }
+  /** Prepare a user-approved acquisition from Connect's pinned official registry. */
+  | { readonly kind: "acquire"; readonly agentId: string }
   /** Configure and prove only the connected model surface. */
   | { readonly kind: "attach_model"; readonly agentId: string }
   | { readonly kind: "repair"; readonly agentId: string }
