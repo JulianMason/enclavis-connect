@@ -28,7 +28,7 @@ const http = (url, options = {}) => new Promise((resolve, reject) => {
 const json = (response) => JSON.parse(response.body);
 try {
   let control;
-  for (let attempt = 0; attempt < 100; attempt++) { try { control = await unix("/v1/control/status", "GET"); if (control.status === 200) break; } catch {} await wait(25); }
+  for (let attempt = 0; attempt < 100; attempt++) { try { control = await unix("/v1/control/action", "POST", JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} })); if (control.status === 200) break; } catch {} await wait(25); }
   if (!control || control.status !== 200) throw new Error("connectd Unix control status did not become ready");
   const status = json(control);
   const origin = status.browser.origin;

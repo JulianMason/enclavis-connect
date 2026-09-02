@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
+import { controlRequest } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -23,7 +24,7 @@ const eventually = async (operation, message, timeoutMs = 120_000) => {
   }
   throw new Error(`${message}: ${latest instanceof Error ? latest.message : String(latest)}`);
 };
-const control = (path, method = "GET") => requestText({ label: `large catalogue ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `large catalogue ${method} ${path}`, path, method });
 
 let observer;
 try {

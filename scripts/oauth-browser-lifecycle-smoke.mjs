@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
+import { controlRequest } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
@@ -343,7 +344,7 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
 const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_${phase}`;
-const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `OAuth browser ${method} ${path}`, path, method });
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {

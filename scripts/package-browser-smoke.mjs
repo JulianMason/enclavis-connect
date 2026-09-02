@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { controlRequest } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve, wait } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -41,7 +42,9 @@ const startDaemon = () => spawnOwnedChild(process.execPath, [join(root, "apps/da
 let daemon = startDaemon();
 const requestUnix = async (path, method, value) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
-  const response = await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
+  const response = path === "/v1/control/status"
+    ? await controlRequest({ requestText, socketPath: socket, label: `C2 browser ${method} ${path}`, path, method })
+    : await requestText({ label: `C2 browser ${method} ${path}`, timeoutMs: 30_000, requestOptions: { socketPath: socket, path, method, headers: body === undefined ? undefined : { "content-type": "application/json" } }, body });
   if (response.status < 200 || response.status >= 300) throw new Error(`${path} returned HTTP ${response.status}`);
   return JSON.parse(response.body);
 };

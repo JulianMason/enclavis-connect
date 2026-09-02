@@ -119,7 +119,7 @@ const reviewDiagnostic = async (observer) => sanitizeReviewDiagnostic(JSON.parse
 })`)));
 const daemonDiagnostic = async (socket) => {
   try {
-    const response = await requestText({ label: "C1 model review diagnostic status", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/status", method: "GET" } });
+    const response = await requestText({ label: "C1 model review diagnostic status", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/action", method: "POST", headers: { "content-type": "application/json" } }, body: JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }) });
     const value = JSON.parse(response.body);
     return { status_code: response.status, database_owner: value.database?.owner, daemon_status: value.product?.daemon?.status };
   } catch (error) { return { status_code: 0, error: error instanceof Error ? error.message.slice(0, 160) : "status unavailable" }; }

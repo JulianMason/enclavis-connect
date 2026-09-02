@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
+import { controlRequest } from "./control-status.mjs";
 import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
@@ -132,7 +133,7 @@ const startDaemon = () => {
   return child;
 };
 let daemon = startDaemon();
-const control = (path, method = "GET") => requestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
+const control = (path, method = "GET") => controlRequest({ requestText, socketPath: socket, label: `C2 protocol integration ${method} ${path}`, path, method });
 const controlJson = async (path, method = "GET") => { const response = await control(path, method); if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`); return JSON.parse(response.body); };
 const catalogueTargetFor = (label, operationKey, input = {}) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });

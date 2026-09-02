@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { requestText, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { controlRequest } from "./control-status.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi, wait } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
@@ -27,11 +28,7 @@ const startDaemon = () => spawnOwnedChild(join(root, "artifacts/connectd-macos-a
 
 let daemon = startDaemon();
 const control = async (path, method = "GET") => {
-  const answer = await requestText({
-    label: `C2 remote Desktop smoke ${method} ${path}`,
-    timeoutMs: 5_000,
-    requestOptions: { socketPath: socket, path, method },
-  });
+  const answer = await controlRequest({ requestText, socketPath: socket, label: `C2 remote Desktop smoke ${method} ${path}`, path, method });
   if (answer.status !== 200) throw new Error(`${method} ${path} returned ${answer.status}`);
   return JSON.parse(answer.body);
 };

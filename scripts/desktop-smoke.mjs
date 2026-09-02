@@ -29,13 +29,14 @@ const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: launchLabel };
 const status = () => new Promise((resolve, reject) => {
-  const req = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (res) => {
+  const req = request({ socketPath: socket, path: "/v1/control/action", method: "POST", headers: { "content-type": "application/json" } }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     res.on("data", (chunk) => { body += chunk; });
     res.on("end", () => res.statusCode === 200 ? resolve(JSON.parse(body)) : reject(new Error(`status ${res.statusCode}`)));
   });
   req.on("error", reject);
+  req.write(JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }));
   req.end();
 });
 const appProcess = spawn(binary, ["-ApplePersistenceIgnoreState", "YES"], { cwd: staging, env, stdio: ["ignore", "pipe", "pipe"] });
