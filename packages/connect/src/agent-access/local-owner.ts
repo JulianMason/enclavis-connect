@@ -59,6 +59,10 @@ import {
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
 import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { createAgentAcquisitionManager } from "./acquisition-installer.js";
+import { dataDirectory } from "../internal/persistence/owner-database.js";
+import { findAgentAcquisition } from "./acquisition-registry.js";
+import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 
 /**
  * The one attachment transition.
@@ -202,6 +206,8 @@ export interface LocalAgentAccessOptions {
   readonly startWaitBudgetMs?: number;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  /** Connect-owned root for immutable acquired agent binaries. */
+  readonly acquisitionRoot?: string;
 }
 
 const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
@@ -222,6 +228,7 @@ export const createLocalAgentAccess = ({
   startWaitBudgetMs = longestWaitBeforeStartMs,
   now = () => new Date(),
   newId = randomUUID,
+  acquisitionRoot = join(dataDirectory(), "agents"),
 }: LocalAgentAccessOptions): LocalAgentAccess => {
   // Each check runs under a pass of its own, so its budget must end before that
   // pass does. This is a mistake in the numbers, not a condition of the machine,
@@ -229,6 +236,7 @@ export const createLocalAgentAccess = ({
   // agent that would not answer.
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
+  const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
   // A refusal changes nothing durable, so it is remembered for this run only. A
   // repeat after a restart is told the plan is unknown, which is the truth.
@@ -279,6 +287,13 @@ export const createLocalAgentAccess = ({
       return discoveries.get(adapter.agentId);
     };
     let current = await settled();
+    // Acquisition can add a Connect-owned binary after startup discovery. A
+    // cached "not found" answer must not hide that new installation from the
+    // next explicit attach request.
+    if (current?.status === "ready" && current.installation === undefined) {
+      discoveries.delete(adapter.agentId);
+      current = await settled();
+    }
     if (retryFailed && current?.status === "failed") current = await settled();
     if (current?.status !== "ready" || current.installation === undefined) {
       console.error(JSON.stringify({ event: "agent_discovery_unavailable", agentId: adapter.agentId, status: current?.status ?? "missing" }));
@@ -464,6 +479,7 @@ export const createLocalAgentAccess = ({
    * does not know it, and no second generation is issued behind their back.
    */
   const recoverStaged = async (): Promise<void> => {
+    await acquisition.recover();
     for (const row of stagedAttachments(database)) {
       try {
         const adapter = byId.get(row.agentId);
@@ -699,17 +715,20 @@ export const createLocalAgentAccess = ({
       // needs to know the agent is there. It is simply never attached.
       if (installation?.supported === false && query.includeUnsupported === false) continue;
       const row = live.get(adapter.agentId);
+      const acquired = currentAgentInstallation(database, adapter.agentId);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
         // An existing attachment remains actionable while a new process probe
         // is in flight. Never turn a known connected agent into a false
         // "missing" state during daemon startup.
-        installed: installation !== undefined || row?.lifecycleState === "attached",
+        installed: installation !== undefined || row?.lifecycleState === "attached" || acquired?.lifecycleState === "installed",
         attached: row?.lifecycleState === "attached",
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
+      const availableAcquisition = findAgentAcquisition(adapter.agentId);
+      if (!summary.installed && availableAcquisition?.platform === process.platform && availableAcquisition.architecture === process.arch) summary = { ...summary, acquisitionAvailable: true };
       if (detecting) summary = { ...summary, detecting: true };
       if (row?.lifecycleState === "attached") summary = { ...summary, modelAttached: row.modelCanary === "pass", toolsAttached: row.toolCanary === "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
       agents.push(summary);
@@ -872,7 +891,6 @@ export const createLocalAgentAccess = ({
     prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recoverStaged);
-      if (command.kind === "acquire") return rejectedPlan(newId(), "unsupported_in_c0");
       // A legacy detached fragment is relevant only to the agent the owner is
       // preparing. Keep that compatibility repair targeted; probing every
       // installed CLI here is what made an ordinary prepare hang.
@@ -880,6 +898,26 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      if (command.kind === "acquire") {
+        const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
+        const acquisitionPlan = await acquisition.prepare(command.agentId, planId, expiresAt);
+        if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason);
+        const planDigest = acquisition.pending(planId)?.planDigest;
+        if (planDigest === undefined) return rejectedPlan(planId, "conflict");
+        return {
+          schema: "AgentPlanV1",
+          planId,
+          status: "ready",
+          command,
+          planDigest,
+          expiresAt,
+          expectedGeneration: 0,
+          nextGeneration: 1,
+          expectedSourceDigest: sourceDigest(undefined),
+          changeSummary: { redactedChanges: [`Install ${acquisitionPlan.displayName} ${acquisitionPlan.packageVersion} from its pinned official npm package into Connect-owned data.`] },
+          acquisition: acquisitionPlan,
+        };
+      }
       if (command.kind !== "attach" && command.kind !== "attach_model" && command.kind !== "repair" && command.kind !== "detach") return rejectedPlan(planId, "invalid_command");
       const outcome = await planned(command);
       if ("reason" in outcome) {
@@ -944,9 +982,20 @@ export const createLocalAgentAccess = ({
           // ambiguous change to the same file.
           const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
           if (already !== undefined) return already;
+          const acquired = acquisition.settled(planId, confirmation.planDigest);
+          if (acquired !== undefined) return acquired;
 
           const at = now();
           const plan = pending.get(planId);
+          const acquisitionPending = acquisition.pending(planId);
+          if (acquisitionPending !== undefined) {
+            if (!Number.isFinite(acquisitionPending.expiresAtMs) || acquisitionPending.expiresAtMs <= at.getTime()) { acquisition.cancel(planId); return rejectedResult(planId, "plan_expired"); }
+            if (confirmation.planDigest !== acquisitionPending.planDigest) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
+            const confirmedAtMs = Date.parse(confirmation.confirmedAt);
+            if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
+            if (confirmation.decision === "deny") { acquisition.cancel(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
+            return await acquisition.apply(planId, confirmation.planDigest);
+          }
           if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
           // The wait is judged as well as the plan. A change that has waited
           // this long can no longer finish inside the window the owner is

@@ -162,7 +162,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   // report. Neither of them takes an agent's word for a canary.
   const witness = createCanaryWitness();
   let agent: ModelEndpoint | undefined;
-  const adapters = createAgentAdapters();
+  const acquisitionRoot = join(dataDirectory(), "agents");
+  const adapters = createAgentAdapters({ acquisitionRoot });
   const toolkits: Toolkits = createLocalToolkits({ database: database.database });
   const agentAccess = createLocalAgentAccess({
     database: database.database,
@@ -171,6 +172,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     witness,
     modelOrigin: () => agent?.origin ?? "",
     verifyDatabaseIdentity: () => database.verifyIdentity(),
+    acquisitionRoot,
   });
   const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: packageHost });
   // Workbench observes the user's running Herdr session and remains fail-closed

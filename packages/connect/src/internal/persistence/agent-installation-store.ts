@@ -1,4 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { AgentAcquisitionPlanV1 } from "../../contracts/types.js";
+
+export interface AgentAcquisitionReceiptV1 extends AgentAcquisitionPlanV1 {
+  readonly planId: string;
+  readonly generation: number;
+  readonly artifactSha256: string;
+  readonly ownershipMarker: string;
+  readonly installedAt: string;
+}
 
 export type AgentInstallationReceipt = {
   readonly installationId: string;
@@ -9,7 +18,88 @@ export type AgentInstallationReceipt = {
   readonly version: string;
   readonly artifactSha256: string;
   readonly ownershipMarker: string;
-  readonly receipt: unknown;
+  readonly receipt: AgentAcquisitionReceiptV1;
+};
+
+export interface AgentInstallationRecord {
+  readonly installationId: string;
+  readonly agentId: string;
+  readonly generation: number;
+  readonly lifecycleState: string;
+  readonly artifactSha256: string;
+  readonly receipt: AgentAcquisitionReceiptV1 | undefined;
+}
+
+interface RawAgentInstallationRecord {
+  readonly installation_id: string;
+  readonly agent_id: string;
+  readonly generation: number;
+  readonly lifecycle_state: string;
+  readonly artifact_sha256: string;
+  readonly receipt_json: string | null;
+}
+
+const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined => {
+  if (value === null) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || Object.prototype.toString.call(parsed) !== "[object Object]") return undefined;
+    // SAFETY: the object-shape check above is the only assertion at this JSON
+    // boundary; each field is converted or checked before entering the typed
+    // receipt returned below.
+    const candidate = Object.fromEntries(Object.entries(parsed instanceof Object ? parsed : {}));
+    const stringField = (key: string): string | undefined => Object.prototype.toString.call(candidate[key]) === "[object String]" ? String(candidate[key]) : undefined;
+    const planId = stringField("planId");
+    const agentId = stringField("agentId");
+    const displayName = stringField("displayName");
+    const officialUrl = stringField("officialUrl");
+    const registryUrl = stringField("registryUrl");
+    const packageIdentity = stringField("packageIdentity");
+    const packageVersion = stringField("packageVersion");
+    const packageIntegrity = stringField("packageIntegrity");
+    const platformPackageIdentity = stringField("platformPackageIdentity");
+    const platformPackageVersion = stringField("platformPackageVersion");
+    const platformPackageIntegrity = stringField("platformPackageIntegrity");
+    const targetDirectory = stringField("targetDirectory");
+    const executablePath = stringField("executablePath");
+    const artifactSha256 = stringField("artifactSha256");
+    const ownershipMarker = stringField("ownershipMarker");
+    const installedAt = stringField("installedAt");
+    const strings = [planId, agentId, displayName, officialUrl, registryUrl, packageIdentity, packageVersion, packageIntegrity, platformPackageIdentity, platformPackageVersion, platformPackageIntegrity, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
+    if (!strings || candidate.normalAttachmentRequired !== true || packageIntegrity === undefined || platformPackageIntegrity === undefined || !packageIntegrity.startsWith("sha512-") || !platformPackageIntegrity.startsWith("sha512-")) return undefined;
+    const generation = Number(candidate.generation);
+    if (!Number.isSafeInteger(generation) || generation < 1) return undefined;
+    const required = (field: string | undefined): string => field ?? "";
+    // SAFETY: the prefix checks immediately above establish both SRI template
+    // values before these two narrow branded conversions.
+    const packageSRI = packageIntegrity as `sha512-${string}`;
+    // SAFETY: the prefix check immediately above establishes the SRI template.
+    const platformPackageSRI = platformPackageIntegrity as `sha512-${string}`;
+    return { planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageSRI, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageSRI, targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt) };
+  } catch { return undefined; }
+};
+
+const toRecord = (raw: RawAgentInstallationRecord): AgentInstallationRecord => ({
+  installationId: raw.installation_id,
+  agentId: raw.agent_id,
+  generation: Number(raw.generation),
+  lifecycleState: raw.lifecycle_state,
+  artifactSha256: raw.artifact_sha256,
+  receipt: receipt(raw.receipt_json),
+});
+
+const records = (database: DatabaseSync, where = "1 = 1", ...args: string[]): readonly AgentInstallationRecord[] => {
+  const rows = database.prepare(`SELECT installation_id, agent_id, generation, lifecycle_state, artifact_sha256, receipt_json FROM agent_installations WHERE ${where} ORDER BY generation, installation_id`).all(...args);
+  return rows.map((row) => toRecord({ installation_id: String(row.installation_id), agent_id: String(row.agent_id), generation: Number(row.generation), lifecycle_state: String(row.lifecycle_state), artifact_sha256: String(row.artifact_sha256), receipt_json: row.receipt_json === null ? null : String(row.receipt_json) }));
+};
+
+export const stagedAgentInstallations = (database: DatabaseSync): readonly AgentInstallationRecord[] => records(database, "lifecycle_state = 'staged'");
+export const currentAgentInstallation = (database: DatabaseSync, agentId: string): AgentInstallationRecord | undefined => records(database, "agent_id = ? AND lifecycle_state NOT IN ('removed', 'failed', 'update_pending')", agentId)[0];
+export const findAgentInstallationByPlan = (database: DatabaseSync, planId: string): AgentInstallationRecord | undefined => records(database).find((row) => row.receipt?.planId === planId);
+export const lastAgentInstallationGeneration = (database: DatabaseSync, agentId: string): number => {
+  // SAFETY: SQLite returns the single named aggregate column below.
+  const row = database.prepare("SELECT COALESCE(MAX(generation), 0) AS generation FROM agent_installations WHERE agent_id = ?").get(agentId) as { generation?: number } | undefined;
+  return Number(row?.generation ?? 0);
 };
 
 /** Durable acquisition receipt; the installer remains owned by AgentAccess. */

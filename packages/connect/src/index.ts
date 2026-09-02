@@ -14,6 +14,8 @@ export type {
   PlanChangeSummaryV1,
   ReadyConnectionPlanV1,
   ReadyAgentPlanV1,
+  AgentAcquisitionPlanV1,
+  AcquiredAgentResultV1,
   AgentVerificationV1,
   ConnectionQueryV1,
   ConnectionResultV1,

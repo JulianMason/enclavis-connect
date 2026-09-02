@@ -426,6 +426,8 @@ export interface AgentSummaryV1 {
   /** Connect is still checking whether this agent is installed on this machine. */
   readonly detecting?: boolean;
   readonly installed: boolean;
+  /** This machine can acquire a pinned official build with an explicit approval. */
+  readonly acquisitionAvailable?: true;
   readonly attached: boolean;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
   readonly toolsAttached?: boolean;
@@ -473,6 +475,23 @@ export interface RejectedConnectionPlanV1 { readonly schema: "ConnectionPlanV1";
 export interface ExpiredConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type ConnectionPlanV1 = ReadyConnectionPlanV1 | RejectedConnectionPlanV1 | ExpiredConnectionPlanV1;
 
+/** Redacted description of a pinned official agent acquisition. */
+export interface AgentAcquisitionPlanV1 {
+  readonly agentId: string;
+  readonly displayName: string;
+  readonly officialUrl: string;
+  readonly registryUrl: string;
+  readonly packageIdentity: string;
+  readonly packageVersion: string;
+  readonly packageIntegrity: `sha512-${string}`;
+  readonly platformPackageIdentity: string;
+  readonly platformPackageVersion: string;
+  readonly platformPackageIntegrity: `sha512-${string}`;
+  readonly targetDirectory: string;
+  readonly executablePath: string;
+  readonly normalAttachmentRequired: true;
+}
+
 export interface ReadyAgentPlanV1 {
   readonly schema: "AgentPlanV1";
   readonly planId: string;
@@ -486,6 +505,8 @@ export interface ReadyAgentPlanV1 {
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
   readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  /** Present only for an approved official acquisition; attaching remains a separate approval. */
+  readonly acquisition?: AgentAcquisitionPlanV1;
 }
 export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1 }
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
@@ -504,6 +525,17 @@ export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_confi
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string }
 export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
+export interface AcquiredAgentResultV1 {
+  readonly schema: "AgentResultV1";
+  readonly status: "acquired";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly agentId: string;
+  readonly version: string;
+  readonly executablePath: string;
+  /** Acquisition never changes an agent's configuration or attachment state. */
+  readonly normalAttachmentRequired: true;
+}
 /** A detach carries no canaries: nothing was verified, the agent's file was put back. */
 /**
  * `settingsLeftBehind` is set where Connect could not take its lines out,
@@ -515,7 +547,7 @@ export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; reado
  * was, so they know whether to open the file themselves.
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
-export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1;
+export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1;
 
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }

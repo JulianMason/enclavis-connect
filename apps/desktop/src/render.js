@@ -76,7 +76,7 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -89,6 +89,16 @@ const agentRows = (agents, unavailable) => {
       state.className = "row-state";
       state.textContent = agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
       item.append(name, state);
+      if (!agent.installed && agent.acquisitionAvailable === true) {
+        const acquire = document.createElement("button");
+        acquire.type = "button";
+        acquire.dataset.agentId = agent.agentId;
+        acquire.dataset.agentName = agent.displayName;
+        acquire.dataset.agentAction = "acquire";
+        acquire.className = "primary";
+        acquire.textContent = `Install ${agent.displayName}`;
+        item.append(acquire);
+      }
       // An agent the owner connected keeps its button even if its own program is
       // later moved or removed. Disconnecting only puts that agent's settings
       // back, and leaving the owner attached with no way to undo it would be the
