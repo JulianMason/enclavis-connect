@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
@@ -11,6 +11,7 @@ import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mj
 
 const root = new URL("..", import.meta.url).pathname;
 const daemonBinary = process.env.C3_LIVE_DAEMON_PATH ?? join(root, "artifacts/connectd-macos-arm64");
+const releaseInventoryPath = process.env.C3_LIVE_RELEASE_INVENTORY ?? join(root, "artifacts/release-inventory.json");
 const attachBudgetMs = 420_000;
 const textValue = (value) => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 const objectValue = (value) => Object.prototype.toString.call(value) === "[object Object]" ? value : undefined;
@@ -176,6 +177,32 @@ if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = proce
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
+const digestFile = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
+const inventoryDigest = (value) => createHash("sha256").update(JSON.stringify({ schema: value.schema, platform: value.platform, source_commit: value.source_commit, release_status: value.release_status, signing: value.signing, notarization: value.notarization, resource_profile_sha256: value.resource_profile_sha256, artifacts: value.artifacts, app_executable_sha256: value.app_executable_sha256, daemon_sidecar_sha256: value.daemon_sidecar_sha256, ui_build_sha256: value.ui_build_sha256, sizes: value.sizes })).digest("hex");
+const redactedDaemonPath = daemonBinary.startsWith(root) ? relative(root, daemonBinary) : `[external]/${daemonBinary.split("/").at(-1)}`;
+let observedBinding;
+const releaseBinding = (() => {
+  try {
+    const inventory = requireJsonObject(readFileSync(releaseInventoryPath, "utf8"), "release inventory");
+    const daemonDigest = digestFile(daemonBinary);
+    const sourceCommit = textValue(inventory.source_commit);
+    const artifactSet = textValue(inventory.artifact_set_sha256);
+    const expectedDigest = textValue(inventory.daemon_sidecar_sha256);
+    const currentCommit = textValue(execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }))?.trim();
+    const binding = { daemon_path: redactedDaemonPath, daemon_sha256: daemonDigest, source_commit: sourceCommit, artifact_set_sha256: artifactSet, inventory_path: releaseInventoryPath.startsWith(root) ? relative(root, releaseInventoryPath) : "[external]" };
+    observedBinding = binding;
+    evidence?.record({ leg: "runtime_binding", source: "system", command: "verify daemon release binding", stdout: binding });
+    if (sourceCommit === undefined || artifactSet === undefined || expectedDigest === undefined) throw new Error("release inventory is missing daemon identity");
+    if (artifactSet !== inventoryDigest(inventory)) throw new Error("release inventory identity digest is invalid");
+    if (sourceCommit !== currentCommit) throw new Error("daemon release source identity is not current");
+    if (daemonDigest !== expectedDigest) throw new Error("daemon executable digest differs from current release inventory");
+    return binding;
+  } catch (error) {
+    return { ...(observedBinding ?? { daemon_path: redactedDaemonPath }), error: error instanceof Error ? error.message : "daemon release binding failed" };
+  }
+})();
+let liveStage = "runtime_binding";
+const safeError = (error) => String(error instanceof Error ? error.message : error).replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]").replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]").replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]").replace(/\s+/g, " ").trim().slice(0, 512);
 const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
   const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -264,7 +291,7 @@ const startDaemon = () => {
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
   return child;
 };
-let daemon = startDaemon();
+let daemon;
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const eventually = async (operation, message, timeoutMs = 20_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
@@ -432,6 +459,13 @@ const restartDaemon = async (message) => {
 };
 let observer;
 try {
+  if (releaseBinding.error !== undefined) {
+    liveStage = "runtime_binding";
+    throw new Error(releaseBinding.error);
+  }
+  liveStage = "provider_ready";
+  daemon = startDaemon();
+  liveStage = "daemon_started";
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
@@ -911,13 +945,17 @@ try {
     detached_targets: observer.targetDetachments,
     status_requests: observer.requestTrace,
   };
-  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed", diagnostics } });
+  const failure = { live_stage: liveStage, error: safeError(error), daemon_binding: { ...releaseBinding, error: releaseBinding.error === undefined ? undefined : safeError(releaseBinding.error) }, daemon_stderr: safeError(daemonError.slice(-2_000)) || undefined, diagnostics };
+  if (!evidenceFinalized) {
+    evidence?.record({ leg: "runner_failure", source: "system", command: "record bounded runner failure", stdout: failure });
+    finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed", ...failure } });
+  }
   throw error;
 } finally {
   await observer?.close().catch(() => undefined);
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
+  daemon?.kill("SIGTERM");
+  if (daemon?.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
+  if (daemon?.exitCode === null) daemon.kill("SIGKILL");
   provider.closeAllConnections();
   if (providerRunning) await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]);
   rmSync(staging, { recursive: true, force: true });

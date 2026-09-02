@@ -179,12 +179,12 @@ export const applyCanaryResult = (agents, result) => {
   const attached = new Set(result.attached_agents ?? []);
   return agents.map((agent) => agent.status !== "available" ? agent : attached.has(agent.displayName) || attached.has(agent.agentId) ? { ...agent, status: "pass", model_canary: agent.agentId !== "cursor-cli", tool_canary: true } : { ...agent, status: "failed", reason: "the packaged C3 canary did not report this agent attached" });
 };
-const runAgentCanaries = (agents, sidecar) => {
+const runAgentCanaries = (agents, sidecar, inventoryPath) => {
   const available = agents.filter((agent) => agent.status === "available");
   if (available.length === 0) return agents;
   const modelConfigured = ["C2_LIVE_MODEL_ENDPOINT", "C2_LIVE_MODEL_PROVIDER", "C2_LIVE_MODEL_NAME"].every((name) => process.env[name]?.trim().length > 0);
   if (!modelConfigured && available.some((agent) => agent.agentId !== "cursor-cli")) return agents.map((agent) => agent.status === "available" ? { ...agent, status: "blocked", reason: "live model endpoint/provider/name are not configured" } : agent);
-  const environment = { ...process.env, C3_LIVE_DAEMON_PATH: sidecar };
+  const environment = { ...process.env, C3_LIVE_DAEMON_PATH: sidecar, C3_LIVE_RELEASE_INVENTORY: inventoryPath };
   delete environment.C2_LIVE_PI;
   delete environment.C2_LIVE_OPENCODE;
   for (const agent of available) if (c3Flag[agent.agentId]) environment[c3Flag[agent.agentId]] = "1";
@@ -216,7 +216,7 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
     desktop = launchPackagedDesktop(upgraded.c3_application, upgraded.environment);
     const desktopObservation = await observePackagedDesktop(desktop);
     const retained = await verifyC3State(upgraded.environment.ENCLAVIS_CONNECT_SOCKET, upgraded.c2_state);
-    const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar);
+    const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar, c3InventoryPath ?? join(root, "artifacts", "release-inventory.json"));
     result = { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
   } catch (error) {
     testFailure = error;
