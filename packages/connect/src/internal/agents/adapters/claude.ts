@@ -435,12 +435,18 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headers?.Authorization === headerValue;
   };
 
-  const launchArguments = (installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+  const launchArguments = (installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     const overridesManagedRoute = supplied.some((value) =>
       value === "--settings" || value.startsWith("--settings=") ||
       value === "--model" || value.startsWith("--model="));
-    if (overridesManagedRoute) return undefined;
-    return ["--settings", installation.configPath, ...supplied];
+    const overridesToolAllowlist = supplied.some((value) => value === "--allowed-tools" || value.startsWith("--allowed-tools="));
+    if (overridesManagedRoute || overridesToolAllowlist) return undefined;
+    const held = sourceFrom(source);
+    const toolArguments = held.tools === undefined ? [] : [
+      "--allowed-tools",
+      ["search", "describe", "invoke", "execute"].map((name) => `mcp__${ownName}__${name}`).join(","),
+    ];
+    return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
   // Claude Code owns and may normalize its MCP file while a real canary runs.
