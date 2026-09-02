@@ -435,8 +435,16 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headers?.Authorization === headerValue;
   };
 
+  const launchArguments = (installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    const overridesManagedRoute = supplied.some((value) =>
+      value === "--settings" || value.startsWith("--settings=") ||
+      value === "--model" || value.startsWith("--model="));
+    if (overridesManagedRoute) return undefined;
+    return ["--settings", installation.configPath, ...supplied];
+  };
+
   // Claude Code owns and may normalize its MCP file while a real canary runs.
   // Its exact Connect route is still independently checked here, so that
   // harmless rewrite is not mistaken for a foreign configuration change.
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
 };
