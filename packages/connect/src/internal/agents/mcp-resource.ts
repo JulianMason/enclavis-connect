@@ -153,6 +153,7 @@ const catalogueTools = [
   { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
+  { name: "result", description: "Read the durable result of an invocation after its Desktop approval decision. This never approves, denies, or re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }); use those exact names. Its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
@@ -260,6 +261,13 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       // OpenCode serializes an omitted optional cursor as an empty string;
       // cursors themselves are authenticated, non-empty continuation tokens.
       return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
+    }
+    if (asked === "result") {
+      const invocationId = arguments_.invocationId;
+      const continuationId = arguments_.continuationId;
+      if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)) return error(id, -32602, "result arguments are invalid.");
+      const outcome = await catalogue.result(invocationId, continuationId, attachmentId);
+      return content(id, outcome, outcome.status !== "completed");
     }
     if (asked === "execute") {
       const clientRequestId = arguments_.clientRequestId;

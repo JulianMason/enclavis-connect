@@ -32,4 +32,7 @@ export const createEmptyCatalogue = (): Catalogue => ({
   resume: async (_request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.resume");
   },
+  result: async (_invocationId: string, _continuationId: string, _attachmentId: string): Promise<InvocationOutcomeV1> => {
+    throw new C0BoundaryError("Catalogue.result");
+  },
 });

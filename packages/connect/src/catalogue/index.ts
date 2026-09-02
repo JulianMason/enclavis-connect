@@ -17,6 +17,7 @@ export interface Catalogue {
   /** Runs bounded code through the same durable invocation ledger as tool calls. */
   execute(request: CodeExecutionRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
+  result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";
