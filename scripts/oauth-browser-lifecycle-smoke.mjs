@@ -202,7 +202,16 @@ const releaseBinding = (() => {
   }
 })();
 let liveStage = "runtime_binding";
-const safeError = (error) => String(error instanceof Error ? error.message : error).replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]").replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]").replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]").replace(/\s+/g, " ").trim().slice(0, 512);
+const safeError = (error) => String(error instanceof Error ? error.message : error)
+  .replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]")
+  .replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]")
+  .replace(/([?&](?:code|state|access_token|refresh_token|token|key)=)[^&#\s]+/gi, "$1[redacted-secret]")
+  .replace(/\b(?:code|state|access_token|refresh_token|token|key)=([^\s&]+)/gi, (_match, name) => `${name}=[redacted-secret]`)
+  .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [redacted-secret]")
+  .replace(/\b(?:api[_-]?key|secret|password)\s*[:=]\s*[^\s,;]+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[redacted-secret]`)
+  .replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]")
+  .replace(/\s+/g, " ").trim().slice(0, 512);
+const daemonDiagnostic = (limit = 2_000) => safeError(daemonError.slice(-limit));
 const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
   const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
@@ -536,7 +545,7 @@ try {
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent"));
       if (message?.includes("Connected. Your agents can use these tools.")) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonDiagnostic(500)}`);
       return false;
     }, `${directSource.label} did not settle through Desktop`, 120_000);
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop connected ${directSource.evidenceProtocol ?? directSource.protocol} source`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, label: directSource.label, source: directSource.source, expected_operation_count: directSource.expectedToolCount } });
@@ -562,9 +571,9 @@ try {
       await wait(1_000);
       lastAuthorizationMessage = textValue(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")) ?? "";
       if (lastAuthorizationMessage.includes("Connected. Your agents can use these tools.")) { authorized = true; break; }
-      if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
+      if (lastAuthorizationMessage.length > 0 && lastAuthorizationMessage !== "Saving this change…" && !lastAuthorizationMessage.includes("Authorize this source")) throw new Error(`${lastAuthorizationMessage}; daemon=${daemonDiagnostic(500)}`);
     }
-    if (!authorized) throw new Error(`authorized source did not settle: ${lastAuthorizationMessage}; daemon=${daemonError.slice(-500)}`);
+    if (!authorized) throw new Error(`authorized source did not settle: ${lastAuthorizationMessage}; daemon=${daemonDiagnostic(500)}`);
     if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner completed system-browser OAuth authorization for the reviewed source", stdout: { provider: externalOAuthProfile.provider, system_browser: true, authorized: true } });
   }
   const attach = async (agentId, displayName) => {
@@ -585,7 +594,7 @@ try {
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonDiagnostic(500)}`);
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, attachBudgetMs);
     await eventually(() => agentPrepareResponses.length > prepareStart, `${displayName} agent prepare response was not observed`, 5_000);
@@ -622,7 +631,7 @@ try {
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
-      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}; transcript=${transcript.slice(0, 4_096)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${JSON.stringify(answers)}; transcript=${transcript.slice(0, 4_096)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
     }
   }
   if (exercisePi) {
@@ -633,12 +642,12 @@ try {
   if (exerciseHermes) {
     await attach("hermes", "Hermes");
     const humanSession = await hermesHumanCommand();
-    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
+    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseOpenClaw) {
     await attach("openclaw", "OpenClaw");
     const humanSession = await openClawHumanCommand();
-    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonError.slice(-4_096)}`);
+    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${JSON.stringify(humanSession.output)}; stderr=${humanSession.errors.slice(0, 4_096)}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseGrok) await attach("grok-build", "Grok Build");
   if (exerciseKimi) await attach("kimi-code", "Kimi Code");
@@ -684,7 +693,7 @@ try {
         await eventually(async () => {
           const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
           if (message?.includes("passed the model check but did not complete the tool check")) return true;
-          if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+          if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonDiagnostic(1_024)}`);
           return false;
         }, "Pi's unavailable-tool repair did not roll back", 420_000);
         if (readFileSync(piConfigPath, "utf8") !== driftedBytes) throw new Error("failed Pi repair did not restore the exact drifted owner configuration");
@@ -696,7 +705,7 @@ try {
       await eventually(async () => {
         const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
         if (message?.includes("Pi is connected.")) return true;
-        if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonError.slice(-1_024)}`);
+        if (message !== undefined && message.length > 0 && !message.startsWith("Rechecking")) throw new Error(`${message}; daemon=${daemonDiagnostic(1_024)}`);
         return false;
       }, "Pi's owner-approved repair did not complete", 420_000);
     };
@@ -751,14 +760,14 @@ try {
       return { search: found.status, description: described.status, reads: [first.status, second.status, third.status] };
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${transcript.slice(-8_192)}; daemon=${daemonError.slice(-4_096)}`);
+    if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${transcript.slice(-8_192)}; daemon=${daemonDiagnostic(4_096)}`);
     evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
     const beforeWrite = approvedWriteCalls;
     const transcript = await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: { body: { message: "approval-visible-write" } } })}. Do not use another tool. After it returns, reply only with ok.`);
-    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${transcript.slice(-8_192)}; daemon=${daemonError.slice(-4_096)}`);
+    if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${transcript.slice(-8_192)}; daemon=${daemonDiagnostic(4_096)}`);
     if (approvedWriteCalls !== beforeWrite) throw new Error("the protected write reached its source before the Desktop owner approved it");
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('approval-list')?.textContent?.includes('Allow write from Desktop approval fixture?')") === true, "Desktop did not render Pi's pending write approval");
     await observer.cdp.evaluate("document.querySelector('#approval-list button.primary')?.click()");
