@@ -75,15 +75,15 @@ const browserHost = async () => {
   const post = (path, value) => call(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(value) });
   const control = (actionId, operation, input) => post("/v1/ui/action", { schema: "connect.control.v1", actionId, operation, input });
   return {
-    status: () => call("/v1/ui/status", { method: "POST" }),
-    lifecycle: (action) => post("/v1/ui/lifecycle", { action }),
+    status: () => control("product.status", "query", {}),
+    lifecycle: (action) => control("product.lifecycle", "commit", { action }),
     prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
     prepareSelectModel: (command) => control("connections.select_model", "prepare", command),
     preparePackageRecipe: (command) => control("packages.recipe", "prepare", command),
     applyConnection: (planId, planDigest, decision, actionId = "connections.add") => control(actionId, "commit", { planId, planDigest, decision }),
-    resumeInvocation: (invocationId, continuationId, decision) => post("/v1/ui/invocations/resume", { invocationId, continuationId, decision }),
-    openMcpApp: (artifactId) => post("/v1/ui/apps/open", { artifactId }),
-      readMcpAppArtifact: (bridgeToken, artifactId) => post("/v1/ui/apps/read", { bridgeToken, artifactId }),
+    resumeInvocation: (invocationId, continuationId, decision) => control("invocations.resume", "commit", { invocationId, continuationId, decision }),
+    openMcpApp: (artifactId) => control("mcp_apps.open", "present", { artifactId }),
+      readMcpAppArtifact: (bridgeToken, artifactId) => control("mcp_apps.read", "query", { bridgeToken, artifactId }),
       openWorkbench: () => Promise.reject(new Error("unsupported_host")),
     openAuthorization: (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
@@ -105,15 +105,15 @@ const browserHost = async () => {
 const host = invoke
   ? {
       control: (actionId, operation, input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation, input } }),
-      status: () => invoke("connect_status"),
-      lifecycle: (action) => invoke("connect_lifecycle", { action }),
+      status: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} } }),
+      lifecycle: (action) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action } } }),
       prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
       prepareSelectModel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "connections.select_model", operation: "prepare", input: command } }),
       preparePackageRecipe: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: command } }),
       applyConnection: (planId, planDigest, decision, actionId = "connections.add") => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation: "commit", input: { planId, planDigest, decision } } }),
-      resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_invocation_resume", { invocationId, continuationId, decision }),
-      openMcpApp: (artifactId) => invoke("connect_mcp_app_open", { artifactId }),
-      readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_mcp_app_read", { bridgeToken, artifactId }),
+      resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "invocations.resume", operation: "commit", input: { invocationId, continuationId, decision } } }),
+      openMcpApp: (artifactId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "mcp_apps.open", operation: "present", input: { artifactId } } }),
+      readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "mcp_apps.read", operation: "query", input: { bridgeToken, artifactId } } }),
       openWorkbench: (command) => invoke("connect_workbench_open", { command }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
       prepareAgent: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: command } }),

@@ -110,6 +110,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const appTickets = new Map<string, AppCapability>();
   let origin = "";
   const status = () => createControlStatus(projection, database, { origin }, agent);
+  const lifecycle = async (raw: string): Promise<CommandResponse> => {
+    let action: unknown;
+    try { action = JSON.parse(raw).action; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) }; }
+    if (action !== "stop" && action !== "uninstall-preserve" && action !== "uninstall-remove") return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) };
+    const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
+    void runOwnedCommand(sidecar, lifecycleCommand(action), { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+    return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
+  };
   const commands = createPostAuthenticationCommandDispatcher({
     connections,
     agents,
@@ -122,6 +130,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
     toolkits,
     herdr,
     productState,
+    status,
+    lifecycle,
   });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
@@ -163,29 +173,13 @@ export const startBrowserServer = async (projection: ProductProjection, database
         send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs })); return;
       }
       if (!valid(sessions, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
-      if (path === "/v1/ui/status") {
-        if (request.method !== "POST") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
-        send(response, 200, JSON.stringify(await status())); return;
-      }
+      if (path === "/v1/ui/status") { send(response, 410, JSON.stringify({ error: "control_required" })); return; }
       if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
         if (path === "/v1/ui/action") { const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser")); if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; } }
-        if (!["/v1/ui/invocations/resume", "/v1/ui/apps/open", "/v1/ui/apps/read"].includes(path)) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
-        const outcome = await answering(request, () => commands.execute(path.slice("/v1/ui".length), raw, "desktop-browser"));
-        if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
+        send(response, 410, JSON.stringify({ error: "control_required" })); return;
       }
-      if (path === "/v1/ui/lifecycle" && request.method === "POST") {
-        let action: unknown;
-        try { action = JSON.parse(await body(request)).action; } catch { send(response, 400, JSON.stringify({ error: "invalid_json" })); return; }
-        if (!["stop", "uninstall-preserve", "uninstall-remove"].includes(String(action))) { send(response, 400, JSON.stringify({ error: "invalid_lifecycle_action" })); return; }
-        const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
-        const args = lifecycleCommand(String(action));
-        // Uninstall/stop can terminate this daemon. A detached short-lived
-        // child must finish the same lifecycle mapping after its parent exits;
-        // it is not a durable owner and carries no alternate product state.
-         void runOwnedCommand(sidecar, args, { detached: true, stdio: "ignore", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${String(action)}` }).catch(console.error);
-        send(response, 202, JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" })); return;
-      }
+      if (path === "/v1/ui/lifecycle") { send(response, 410, JSON.stringify({ error: "control_required" })); return; }
       send(response, 404, JSON.stringify({ error: "not_found" }));
     })().catch((error) => {
       // The rendered owner message must stay redacted, but the daemon log needs

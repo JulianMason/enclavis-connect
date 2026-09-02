@@ -5,10 +5,6 @@ use std::time::Duration;
 use super::socket_path;
 
 /// Sends one bounded request to the one local daemon and decodes its body.
-pub(crate) fn request(request: &[u8]) -> Result<serde_json::Value, String> {
-    request_within(request, Duration::from_secs(5))
-}
-
 pub(crate) fn request_within(request: &[u8], timeout: Duration) -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
     stream.set_write_timeout(Some(timeout)).map_err(|error| error.to_string())?;
@@ -33,8 +29,6 @@ pub(crate) fn answer(response: &str) -> Result<serde_json::Value, String> {
 pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
     if !matches!(path,
         "/v1/control/action" |
-        "/v1/control/invocations/resume" |
-        "/v1/control/apps/open" | "/v1/control/apps/read" |
         "/v1/control/workbench/folder" | "/v1/control/workbench/open",
     ) { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }

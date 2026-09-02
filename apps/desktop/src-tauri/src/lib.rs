@@ -16,7 +16,7 @@ use std::fs::{self, OpenOptions};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
 use sha2::Digest;
-use control_client::{post_request as control_post_request, request as control_request, request_within as control_request_within};
+use control_client::{post_request as control_post_request, request_within as control_request_within};
 
 #[cfg(target_os = "macos")]
 use block2::RcBlock;
@@ -413,22 +413,17 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn connect_status() -> Result<serde_json::Value, String> {
-    control_request(b"GET /v1/control/status HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\n\r\n")
-}
-
-#[tauri::command]
 fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Value, String> {
     let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench agent".to_string())?;
     #[cfg(target_os = "macos")]
     let folder = {
         let marker = MainThreadMarker::new().ok_or_else(|| "Workbench folder picker requires the macOS main thread".to_string())?;
-        let panel = unsafe { NSOpenPanel::openPanel(marker) };
-        unsafe { panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false); }
-        if unsafe { panel.runModal() } != 1 { return Err("workbench_folder_selection_cancelled".to_string()); }
-        let urls = unsafe { panel.URLs() };
-        let url = unsafe { urls.firstObject() }.ok_or_else(|| "workbench_folder_selection_empty".to_string())?;
-        unsafe { url.path() }.ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string()
+        let panel = NSOpenPanel::openPanel(marker);
+        panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false);
+        if panel.runModal() != 1 { return Err("workbench_folder_selection_cancelled".to_string()); }
+        let urls = panel.URLs();
+        let url = urls.firstObject().ok_or_else(|| "workbench_folder_selection_empty".to_string())?;
+        url.path().ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string()
     };
     #[cfg(not(target_os = "macos"))]
     let folder = return Err("unsupported_host".to_string());
@@ -446,30 +441,19 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 
 #[tauri::command]
-fn connect_control(envelope: serde_json::Value) -> Result<serde_json::Value, String> {
+fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
     let object = envelope.as_object().ok_or_else(|| "invalid Product Control envelope".to_string())?;
     if object.get("schema").and_then(serde_json::Value::as_str) != Some("connect.control.v1") {
         return Err("invalid Product Control envelope".to_string());
     }
+    if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
+        let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
+        connect_lifecycle(app, action.to_string())?;
+        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": "settling" }));
+    }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
-
-#[tauri::command]
-fn connect_invocation_resume(invocation_id: String, continuation_id: String, decision: String) -> Result<serde_json::Value, String> {
-    if decision != "approve" && decision != "deny" { return Err("invalid Connect owner decision".to_string()); }
-    let body = serde_json::json!({ "invocationId": invocation_id, "continuationId": continuation_id, "decision": decision }).to_string();
-    control_request_within(&control_post_request("/v1/control/invocations/resume", &body)?, COMMAND_TIMEOUT)
-}
-
-#[tauri::command]
-fn connect_mcp_app_open(artifact_id: String) -> Result<serde_json::Value, String> {
-    if artifact_id.len() != 36 || !artifact_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid Connect app artifact ID".to_string()); }
-    let body = serde_json::json!({ "artifactId": artifact_id.to_ascii_lowercase() }).to_string();
-    control_request_within(&control_post_request("/v1/control/apps/open", &body)?, COMMAND_TIMEOUT)
-}
-#[tauri::command]
-fn connect_mcp_app_read(bridge_token: String, artifact_id: String) -> Result<serde_json::Value, String> { if bridge_token.len() != 43 || !bridge_token.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') || artifact_id.len() != 36 || !artifact_id.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-') { return Err("invalid Connect app bridge request".to_string()); } let body = serde_json::json!({ "bridgeToken": bridge_token, "artifactId": artifact_id.to_ascii_lowercase() }).to_string(); control_request_within(&control_post_request("/v1/control/apps/read", &body)?, COMMAND_TIMEOUT) }
 
 #[tauri::command]
 async fn report_rendered_frame(app: AppHandle, title: String, refresh_count: u64, indicator_state: String, rendered_text: String, indicator_color: String, status: RenderedFrameStatus) -> Result<(), String> {
@@ -598,7 +582,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_status, connect_control, connect_workbench_open, authorization::connect_open_authorization, connect_invocation_resume, connect_mcp_app_open, connect_mcp_app_read, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_workbench_open, authorization::connect_open_authorization, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -654,13 +638,6 @@ mod tests {
         let ok = super::control_post_request("/v1/control/action", "{\"schema\":\"connect.control.v1\"}").expect("known path");
         let text = String::from_utf8(ok).expect("ascii request");
         assert!(text.starts_with("POST /v1/control/action HTTP/1.1\r\n"));
-        for path in [
-            "/v1/control/invocations/resume",
-            "/v1/control/apps/open",
-            "/v1/control/apps/read",
-        ] {
-            assert!(super::control_post_request(path, "{}").is_ok(), "path {path} must reach its registered Desktop handler");
-        }
         for path in ["/v1/control/status".to_string(), "/v1/control/lifecycle".to_string(), format!("/v1/control/{}/prepare", "connections"), format!("/v1/control/{}/apply", "toolkits"), format!("/v1/control/{}/prepare/../status", "connections"), "".to_string()] {
             assert!(super::control_post_request(&path, "{}").is_err(), "path {path} must be refused");
         }

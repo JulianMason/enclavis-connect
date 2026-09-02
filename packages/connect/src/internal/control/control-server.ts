@@ -129,6 +129,7 @@ export const startControlServer = async ({
     toolkits,
     herdr,
     productState,
+    status: () => createControlStatus(projection, database, browser, agent),
   });
   /**
    * Whether a pass may be issued for the agent this request names.
@@ -169,17 +170,6 @@ export const startControlServer = async ({
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
-    if (req.method === "GET" && req.url === "/v1/control/status") {
-      void createControlStatus(projection, database, browser, agent).then((status) => {
-        const body = `${JSON.stringify(status)}\n`;
-        res.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
-        res.end(body);
-      }).catch(() => {
-        res.writeHead(503, { "content-type": "application/json" });
-        res.end(JSON.stringify({ error: "projection_unavailable" }));
-      });
-      return;
-    }
     if (req.method === "POST" && req.url === "/v1/control/browser-ticket") {
       const issued = browser.issueTicket();
       const body = `${JSON.stringify({ origin: browser.origin, ...issued })}\n`;
@@ -243,7 +233,7 @@ export const startControlServer = async ({
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
       if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window"), "invalid_control_envelope"); return; }
-      if (!["/v1/control/invocations/resume", "/v1/control/apps/open", "/v1/control/apps/read", "/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
+      if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window"), "invalid_control_command");
       return;

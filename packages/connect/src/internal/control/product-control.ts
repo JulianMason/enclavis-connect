@@ -17,8 +17,13 @@ type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
 type ProductStateWriteV1 = ProductStatePatchV1 | ProductStateClearV1;
+type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny" };
+type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string };
+type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
+type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
+type ProductStatusV1 = { readonly kind: "product_status" };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1;
+type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
 
 const descriptors: readonly ProductControlDescriptorV1[] = [
   { actionId: "product_state.get", version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required" },
@@ -32,6 +37,11 @@ const descriptors: readonly ProductControlDescriptorV1[] = [
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", path: "/packages" },
   { actionId: "packages.recipe", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare"], inputContract: "PackageRecipeReferenceV1", privacy: "sensitive", readiness: "optional", path: "/package-recipes" },
+  { actionId: "invocations.resume", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["commit"], inputContract: "InvocationResumeV1", privacy: "public", readiness: "required", path: "/invocations" },
+  { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", path: "/apps" },
+  { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", path: "/apps" },
+  { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", path: "/lifecycle" },
+  { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", path: "/status" },
 ];
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
 
@@ -48,6 +58,8 @@ const wire = (value: WireObject): ControlWire | undefined => {
   return value as ControlWire;
 };
 const object = (value: WireValue | undefined): WireObject | undefined => isWireObject(value) ? value : undefined;
+const exact = (item: WireObject, keys: readonly string[]): boolean => Object.keys(item).every((key) => keys.includes(key));
+const boundedId = (value: WireValue | undefined): value is string => isWireText(value) && value.length > 0 && value.length <= 256;
 const confirmation = (value: WireValue | undefined): OwnerConfirmationV1 | undefined => {
   const item = object(value);
   if (item === undefined || !isWireText(item.planId) || !isWireText(item.planDigest) || !/^[a-f0-9]{64}$/.test(item.planDigest) || (item.decision !== "approve" && item.decision !== "deny") || (item.recoveryChoice !== undefined && item.recoveryChoice !== "complete_original_generation" && item.recoveryChoice !== "rollback_original_generation")) return undefined;
@@ -57,7 +69,7 @@ const confirmation = (value: WireValue | undefined): OwnerConfirmationV1 | undef
 };
 const stateAuthority = (item: WireObject): string | undefined => item.authority === undefined ? undefined : isWireText(item.authority) && /^[A-Za-z0-9_-]{1,128}$/.test(item.authority) ? item.authority : undefined;
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined): ProductControlActionV1 | undefined => {
-  if (operation === "commit") return confirmation(value);
+  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.disconnect", "connections.select_model", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
   if (id === "product_state.get") { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
@@ -71,6 +83,12 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
+  const item = object(value); if (item === undefined) return undefined;
+  if (id === "invocations.resume" && operation === "commit" && exact(item, ["invocationId", "continuationId", "decision"]) && boundedId(item.invocationId) && boundedId(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
+  if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId"]) && boundedId(item.artifactId)) return { kind: "mcp_app_open", artifactId: item.artifactId };
+  if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
+  if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
+  if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
   return undefined;
 };
 const error = (status: number, code: string): CommandResponse => ({ status, body: JSON.stringify({ error: code }) });
@@ -91,5 +109,10 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     try { const result = typed.kind === "product_state_clear" ? productState!.clear(typed.authority, typed.expectedGeneration) : productState!.patch(typed.state, typed.authority, typed.expectedGeneration); return { status: 200, body: JSON.stringify(result) }; } catch (cause) { return error(cause instanceof ProductStateConflictError ? 409 : cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateConflictError ? cause.code : cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }
   if (typed.kind === "package_recipe") return (await execute("/package-recipes/prepare", JSON.stringify({ packageId: typed.packageId, revision: typed.revision, contributionId: typed.contributionId, credential: typed.credential }))) ?? error(404, "not_found");
+  if (typed.kind === "invocation_resume") return (await execute("/invocations/resume", JSON.stringify(typed))) ?? error(404, "not_found");
+  if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify({ artifactId: typed.artifactId }))) ?? error(404, "not_found");
+  if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
+  if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
+  if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");
 };

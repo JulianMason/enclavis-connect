@@ -13,6 +13,7 @@ import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js"
 import type { HerdrHost } from "../host/herdr-host.js";
 import { isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
+import type { ControlStatusV1 } from "../../contracts/types.js";
 import { dispatchProductControl } from "./product-control.js";
 
 const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
@@ -42,6 +43,8 @@ type DispatcherParts = {
   readonly toolkits?: Toolkits;
   readonly herdr?: HerdrHost;
   readonly productState?: ProductState;
+  readonly status?: () => Promise<ControlStatusV1>;
+  readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -51,7 +54,7 @@ const unavailable = (error: string): CommandResponse => ({ status: 503, body: JS
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState, status, lifecycle }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply"].includes(path)) return undefined;
     if ((path === "/workbench/open" || path === "/workbench/folder") && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
@@ -69,6 +72,8 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/apps/read") return handleMcpAppRead(apps, raw);
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
+    if (path === "/status") return status === undefined ? unavailable("projection_unavailable") : status().then((value) => ({ status: 200, body: JSON.stringify(value) }));
+    if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
   };
   const executeEnvelope = async (raw: string, source: CommandSource): Promise<CommandResponse> => {
@@ -77,7 +82,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined);
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined);
   };
   return { execute, executeEnvelope };
 };
