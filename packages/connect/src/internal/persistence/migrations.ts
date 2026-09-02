@@ -410,9 +410,12 @@ const schemaFingerprint = (db: DatabaseSync): string => {
 /** The legacy C1 shape is the only non-C2 lineage accepted by the classifier. */
 const C1_V31_SCHEMA_FINGERPRINT = "0dfc483731d548ac9d9feaf50ed553ad80ec27e6362ef26e74da4efe5962577e";
 const C1_V37_SCHEMA_FINGERPRINT = "b30f0153d5fe93402387fd5189dec60d4176486359122d4d31facf54d49f4528";
-const C1_BRIDGED_V44_SCHEMA_FINGERPRINT = "a8dc2a8a82fb6ef046569bdf553ae686dd5a6b2243fe5cf5ffdca1ae94574f8e";
+const C1_BRIDGED_V44_SCHEMA_FINGERPRINT = "1ed9468f3460a340718a512420e71e416699344b08ebba0cf72df642b4ea9709";
+const C1_V37_FINAL_V44_SCHEMA_FINGERPRINT = "a8dc2a8a82fb6ef046569bdf553ae686dd5a6b2243fe5cf5ffdca1ae94574f8e";
+const C1_V37_PARTIAL_V44_SCHEMA_FINGERPRINT = "3d1ef348b889a1c95ea0373e9ebed135ec0ab12c51f954feb1b9f9c2d3ac4def";
+const C1_V37_RECOVERED_V44_SCHEMA_FINGERPRINT = "de94b765b799f338ed3d499caeda4c830f2bd95ec29b92bfc32f183d3837fded";
 
-export type OwnerSchemaLineage = "c1-v31" | "c1-v37" | "c2" | "unknown";
+export type OwnerSchemaLineage = "c1-v31" | "c1-v37" | "c1-v37-partial-v44" | "c2" | "unknown";
 
 const canonicalFingerprints = new Map<number, string>();
 const canonicalSchemaFingerprint = (version: number): string => {
@@ -444,6 +447,8 @@ export const classifyOwnerSchema = (db: DatabaseSync, version: number): OwnerSch
   if (version === 31 && fingerprint === C1_V31_SCHEMA_FINGERPRINT) return "c1-v31";
   if (version === 37 && fingerprint === C1_V37_SCHEMA_FINGERPRINT) return "c1-v37";
   if (version === 44 && fingerprint === C1_BRIDGED_V44_SCHEMA_FINGERPRINT) return "c2";
+  if (version === 44 && fingerprint === C1_V37_FINAL_V44_SCHEMA_FINGERPRINT) return "c1-v37";
+  if (version === 44 && fingerprint === C1_V37_PARTIAL_V44_SCHEMA_FINGERPRINT) return "c1-v37-partial-v44";
   return fingerprint === canonicalSchemaFingerprint(version) ? "c2" : "unknown";
 };
 
@@ -476,6 +481,17 @@ const migrateC1V37ToV44 = (db: DatabaseSync): void => {
   } catch (error) {
     db.exec("ROLLBACK");
     throw new Error(`connectd C1 v37 compatibility bridge failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+};
+const migrateC1V37PartialV44 = (db: DatabaseSync): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const version of [36, 37]) for (const statement of MIGRATION_CHAIN.find((step) => step.version === version)?.statements ?? []) db.exec(statement);
+    db.exec("PRAGMA user_version = 44");
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw new Error(`connectd C1 partial v44 recovery failed: ${error instanceof Error ? error.message : String(error)}`);
   }
 };
 /**
@@ -991,7 +1007,7 @@ export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
  */
 export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): number => {
   if (currentVersion > latestSchemaVersion) throw new Error(`connectd refused a database at schema version ${currentVersion}; this build understands up to ${latestSchemaVersion}`);
-  const lineage = currentVersion === 31 || currentVersion >= 43 ? classifyOwnerSchema(db, currentVersion) : "c2";
+  const lineage = currentVersion === 31 || currentVersion === 37 || currentVersion >= 43 ? classifyOwnerSchema(db, currentVersion) : "c2";
   if (lineage === "unknown") throw new Error(`connectd refused an unknown schema lineage at version ${currentVersion}`);
   if (lineage === "c1-v31") {
     migrateC1V31ToV44(db);
@@ -999,6 +1015,10 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
   }
   if (lineage === "c1-v37") {
     migrateC1V37ToV44(db);
+    return latestSchemaVersion;
+  }
+  if (lineage === "c1-v37-partial-v44") {
+    migrateC1V37PartialV44(db);
     return latestSchemaVersion;
   }
   let version = currentVersion;
