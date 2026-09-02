@@ -11,6 +11,7 @@ import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mj
 
 const root = new URL("..", import.meta.url).pathname;
 const daemonBinary = process.env.C3_LIVE_DAEMON_PATH ?? join(root, "artifacts/connectd-macos-arm64");
+const attachBudgetMs = 420_000;
 const textValue = (value) => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 const objectValue = (value) => Object.prototype.toString.call(value) === "[object Object]" ? value : undefined;
 const numberValue = (value) => Object.prototype.toString.call(value) === "[object Number]" ? Number(value) : undefined;
@@ -432,6 +433,27 @@ try {
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   observer = await launchChromeObserver();
+  const agentPrepareResponses = [];
+  const agentPrepareRequests = new Map();
+  observer.cdp.on("Network.requestWillBeSent", (event) => {
+    if (event.request.url.endsWith("/v1/ui/agents/prepare")) agentPrepareRequests.set(event.requestId, {});
+  });
+  observer.cdp.on("Network.responseReceived", (event) => {
+    const request = agentPrepareRequests.get(event.requestId);
+    if (request) request.status = event.response.status;
+  });
+  observer.cdp.on("Network.loadingFinished", async (event) => {
+    const request = agentPrepareRequests.get(event.requestId);
+    if (!request) return;
+    agentPrepareRequests.delete(event.requestId);
+    try {
+      const body = JSON.parse((await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body);
+      agentPrepareResponses.push({ status: request.status, schema: textValue(body.schema), planStatus: textValue(body.status), reason: textValue(body.reason), commandKind: textValue(body.command?.kind), agentId: textValue(body.command?.agentId) });
+    } catch (error) { agentPrepareResponses.push({ status: request.status, requestError: String(error instanceof Error ? error.message : error).slice(0, 240) }); }
+  });
+  observer.cdp.on("Network.loadingFailed", (event) => {
+    if (agentPrepareRequests.delete(event.requestId)) agentPrepareResponses.push({ requestError: `Network.loadingFailed: ${String(event.errorText ?? "unknown error").slice(0, 240)}` });
+  });
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   if (exerciseModelAgents) {
@@ -514,15 +536,26 @@ try {
       const agents = JSON.parse(value);
       return agents.some((agent) => agent.id === agentId && agent.actions.includes("attach"));
     }), `${displayName} was not available to attach`);
+    const prepareStart = agentPrepareResponses.length;
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action="attach"]')?.click()`);
-    await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `browser did not render the ${displayName} review`);
+    await eventually(async () => {
+      const state = requireJsonObject(await observer.cdp.evaluate("JSON.stringify({ planHidden: document.getElementById('agent-plan')?.hidden, message: document.getElementById('agent-message')?.textContent ?? '' })"), `${displayName} attach diagnostic`);
+      if (state.planHidden === false || textValue(state.message)?.includes(`${displayName} is connected.`)) return true;
+      const message = textValue(state.message);
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ") && !message.startsWith("Preparing")) throw new Error(`${message}; prepare=${JSON.stringify(agentPrepareResponses.slice(prepareStart))}`);
+      return false;
+    }, `browser did not reach a terminal ${displayName} attach state`, attachBudgetMs);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
       if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
       return false;
-    }, `${displayName} did not complete its real model and tool canaries`, 420_000);
+    }, `${displayName} did not complete its real model and tool canaries`, attachBudgetMs);
+    await eventually(() => agentPrepareResponses.length > prepareStart, `${displayName} agent prepare response was not observed`, 5_000);
+    const prepare = agentPrepareResponses.slice(prepareStart).at(-1);
+    if (prepare?.requestError !== undefined || prepare?.planStatus === "rejected" || prepare?.status !== 200) throw new Error(`${displayName} agent prepare did not produce a ready plan: ${JSON.stringify(prepare)}`);
+    evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent prepare`, stdout: { agent: displayName, prepare: prepare ?? { status: "not-observed" }, terminal: "ready" } });
   };
   // No tool has run yet. Restart with the grant already expired: the next
   // invocation must refresh the durable grant rather than rely on an in-memory
@@ -775,8 +808,21 @@ try {
     }, "MCP App did not complete its intended sandbox interaction");
     evidence?.record({ leg: "mcp_app", source: "desktop", command: "Pi created immutable MCP App document; packaged Desktop rendered its sandbox interaction", stdout: { entry_artifact_id: entryArtifact.artifact_id, interaction: proof.completed.message, ambient_network: proof.sandbox.network, ambient_storage: proof.sandbox.storage } });
   }
-  if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
-  const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(directSource?.label ?? "Browser OAuth source")}]`;
+  let externalRefreshOperations = 0;
+  if (externalOAuth) {
+    const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+    try {
+      const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
+      externalRefreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
+      const candidates = database.prepare("SELECT operation_key, delivery_recipe FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected'").all(externalOAuthProfile.provider);
+      const graphGetMe = candidates.map((candidate) => { try { return { operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me");
+      const invocation = graphGetMe?.operationKey === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE resource_address LIKE ? AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(`%${graphGetMe.operationKey}%`);
+      if (graphGetMe === undefined || invocation?.lifecycle_state !== "succeeded") throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
+      evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: graphGetMe.recipe.method, path: graphGetMe.recipe.path, endpoint: graphGetMe.recipe.server, invocation: "succeeded" } });
+    } finally { database.close(); }
+  } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
+  const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
+  const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(oauthSourceLabel)}]`;
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
   await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);
   await eventually(async () => {
@@ -804,7 +850,7 @@ try {
     result.token_origin = new URL(externalOAuthTokenEndpoint ?? externalOAuthProfile.tokenEndpoint).origin;
     result.authorized = true;
     result.daemon_restarted_before_refresh = true;
-    result.refreshed = true;
+    result.refreshed = externalRefreshOperations > 0 ? "observed" : "not_due_within_window";
     result.disconnected = true;
     result.agents_reauthorized = false;
   } else if (directSource === undefined) {
