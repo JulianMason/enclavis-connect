@@ -132,6 +132,7 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     throw new Error("Chrome observer startup failed", { cause: error });
   }
   const lifecycleEvents = [];
+  const targetDetachments = [];
   const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0, completedRequestCount: 0, completedGeneration: 0 };
   const statusResponses = [];
   const statusRequestIds = new Map();
@@ -141,6 +142,7 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     requestTrace.completedGeneration = Math.max(requestTrace.completedGeneration, response.generation);
   };
   cdp.on("Page.lifecycleEvent", (event) => lifecycleEvents.push({ name: event.name, timestamp: event.timestamp }));
+  cdp.on("Target.detachedFromTarget", (event) => targetDetachments.push({ sessionId: event.sessionId, targetId: event.targetId }));
   cdp.on("Network.requestWillBeSent", (event) => {
     if (!event.request.url.endsWith("/v1/ui/status")) return;
     const response = { requestId: event.requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
@@ -183,7 +185,7 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
   };
-  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, requestTrace, statusResponses, close };
+  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
 };
 
 export const navigateAndObserve = async (observer, url, expectedText = []) => {

@@ -173,6 +173,14 @@ if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = proce
 const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 let evidenceFinalized = false;
 const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
+const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
+  const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
+  let stderr = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (chunk) => { if (stderr.length < 1_000) stderr += chunk.slice(0, 1_000 - stderr.length); });
+  child.once("error", (error) => reject(new Error(`external authorization browser failed to launch: ${error.message}`)));
+  child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`external authorization browser exited with code ${String(code)}${stderr.trim() ? `: ${stderr.trim()}` : ""}`)));
+});
 let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
 const accessField = ["access", "_token"].join("");
@@ -423,7 +431,7 @@ let observer;
 try {
   await eventually(async () => (await control("/v1/control/status")).status === 200, "packaged daemon did not start");
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
-  observer = await launchChromeObserver({ headless: !externalOAuth });
+  observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   if (exerciseModelAgents) {
@@ -478,7 +486,8 @@ try {
     const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
     const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthAuthorizationEndpoint ?? externalOAuthProfile.authorizationEndpoint).origin : origin;
     if (authorizationUrl === undefined || !authorizationUrl.startsWith(expectedAuthorizationOrigin)) throw new Error("browser did not receive the reviewed authorization URL");
-    await observer.cdp.evaluate(`void window.open(${JSON.stringify(authorizationUrl)}, "enclavis-oauth-smoke")`);
+    if (externalOAuth) await openExternalAuthorization(authorizationUrl);
+    else await observer.cdp.evaluate(`void window.open(${JSON.stringify(authorizationUrl)}, "enclavis-oauth-smoke")`);
     if (!externalOAuth) await eventually(() => authorizationSeen && tokenSeen, "real browser authorization did not reach callback and token exchange");
     // The provider has answered at this point; let the callback owner finish its
     // durable Keychain write and state transition before the owner resumes Apply.
@@ -845,7 +854,13 @@ try {
   if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
   console.log(JSON.stringify(output));
 } catch (error) {
-  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed; terminal output is deliberately not copied to partial evidence" } });
+  const diagnostics = observer === undefined ? undefined : {
+    browser_exit_code: observer.child.exitCode,
+    browser_signal: observer.child.signalCode,
+    detached_targets: observer.targetDetachments,
+    status_requests: observer.requestTrace,
+  };
+  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: "runner failed", diagnostics } });
   throw error;
 } finally {
   await observer?.close().catch(() => undefined);
