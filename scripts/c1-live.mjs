@@ -28,15 +28,7 @@ const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_w
 // The witness is outside Connect. It mints a fresh word only for a real MCP
 // tool call, so an agent's answer can be checked against the source's own log.
 const toolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG ?? join(homedir(), ".cache", "enclavis-work", "live-c1", "tool-witness.jsonl");
-const jsonStatus = async (socket) => new Promise((resolve, reject) => {
-  const call = request({ socketPath: socket, path: "/v1/control/status", method: "GET" }, (response) => {
-    let body = ""; response.setEncoding("utf8"); response.on("data", (chunk) => { body += chunk; }); response.on("end", () => {
-      if (response.statusCode !== 200) return reject(new Error(`control status returned ${response.statusCode}`));
-      try { resolve(JSON.parse(body)); } catch (error) { reject(new Error("control status was not JSON", { cause: error })); }
-    });
-  });
-  call.on("error", reject); call.end();
-});
+const jsonStatus = async (socket) => controlJson(socket, "/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
 const controlJson = async (socket, path, method = "POST", value) => new Promise((resolve, reject) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
   const call = request({ socketPath: socket, path, method, headers: body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) } }, (response) => {
