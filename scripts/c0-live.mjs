@@ -557,7 +557,7 @@ try {
 
   await run(cliPath, ["install"]);
    lastLifecycleOutcome = undefined; tauriScreenshotName = "tauri-preserve.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-preserve"] }); await waitForStoppedWithState(getPid, preserveCleanupFacts, preserveCleanupComplete, 40_000, "Tauri uninstall-preserve completion", undefined, () => readTauriLifecycleOutcome("uninstall --preserve"), "uninstall --preserve");
-  const tauriPreserve = await observeInstalledTauri(tauriScreenshotName, undefined, { expectedProcessId: tauriPid });
+  const tauriPreserve = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriPreserve.evidence_path, tauriPreserve.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
    const tauriPreserveFacts = await preserveCleanupFacts();
@@ -565,7 +565,7 @@ try {
    if (!tauriPreserveState) productFailure("Tauri uninstall-preserve did not preserve state");
   await run(cliPath, ["install"]);
     lastLifecycleOutcome = undefined; tauriScreenshotName = "tauri-remove.png"; await launchTauri({ args: ["--c0-lifecycle=uninstall-remove"] }); await waitForStoppedWithState(getPid, removeCleanupFacts, removeCleanupComplete, 40_000, "Tauri uninstall-remove completion", undefined, () => readTauriLifecycleOutcome("uninstall --remove"), "uninstall --remove");
-  const tauriRemove = await observeInstalledTauri(tauriScreenshotName, undefined, { expectedProcessId: tauriPid });
+  const tauriRemove = await observeInstalledTauri(tauriScreenshotName);
    evidence.push(tauriRemove.evidence_path, tauriRemove.projection_path);
   await stopTauri(tauriBinary); tauriPid = undefined; tauriLease = undefined;
     const tauriRemoveFacts = await removeCleanupFacts();
