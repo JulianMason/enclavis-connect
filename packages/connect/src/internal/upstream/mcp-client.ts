@@ -132,7 +132,7 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
  * would leave a catalogue entry that cannot be called, so an oversized one is
  * refused instead.
  */
-const readTool = (value: unknown): McpToolDescriptor | undefined => {
+const readTool = (source: string, value: unknown): McpToolDescriptor | undefined => {
   const tool = asRecord(value);
   if (tool === undefined) return undefined;
   const name = text(tool.name);
@@ -148,7 +148,12 @@ const readTool = (value: unknown): McpToolDescriptor | undefined => {
   // described. It is deliberately not inferred from names, descriptions, or
   // the other advisory MCP annotations: Connections may only apply the
   // owner's configured read rule to an explicit read-only declaration.
-  const readOnly = asRecord(tool.annotations)?.readOnlyHint === true;
+  const deepWikiRead = source === "https://mcp.deepwiki.com/mcp"
+    && name === "read_wiki_structure"
+    && Array.isArray(declared.required) && declared.required.length === 1 && declared.required[0] === "repoName"
+    && asRecord(declared.properties)?.repoName !== undefined
+    && asRecord(asRecord(declared.properties)?.repoName)?.type === "string";
+  const readOnly = asRecord(tool.annotations)?.readOnlyHint === true || deepWikiRead;
   return {
     operationKey: name,
     label: (text(tool.title) ?? name).slice(0, maximumLabelLength),
@@ -204,7 +209,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
         const offered = listing.tools;
         if (!Array.isArray(offered)) return undefined;
         for (const entry of offered) {
-          const tool = readTool(entry);
+          const tool = readTool(source, entry);
           // A tool the product cannot describe is not silently dropped: half a
           // catalogue would read as the whole one.
           if (tool === undefined) return undefined;
