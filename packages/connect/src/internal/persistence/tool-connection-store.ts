@@ -1,5 +1,7 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { ResourceSummaryV1, ToolProtocolV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
+import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
+import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -117,6 +119,27 @@ const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   appArtifactId: rowOptionalText(raw, "app_artifact_id"),
 });
 
+const candidatePriority = (value: number): CanaryToolCandidate["priority"] => {
+  if (value === 1 || value === 2 || value === 3) return value;
+  throw new Error("tool canary candidate has an invalid priority");
+};
+
+const candidateInput = (value: string): string => {
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed === null || Array.isArray(parsed) || Object(parsed) !== parsed) throw new Error("not an object");
+    return value;
+  } catch { throw new Error("tool canary candidate has invalid input"); }
+};
+
+const writeCanaryCandidate = (db: DatabaseSync, tool: CatalogueToolRow): void => {
+  const candidate = classifyCanaryTool(tool);
+  if (candidate === undefined) return;
+  db.prepare(
+    "INSERT INTO tool_canary_candidates (connection_id, connection_generation, operation_key, candidate_priority, input_json, retry_safe, candidate_digest) VALUES (?, ?, ?, ?, ?, ?, ?)",
+  ).run(tool.connectionId, tool.connectionGeneration, tool.operationKey, candidate.priority, JSON.stringify(candidate.input), candidate.retrySafe ? 1 : 0, canaryCandidateDigest(tool));
+};
+
 const baseSelectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";
 const hasPackageBindingColumns = (db: DatabaseSync): boolean =>
   // SAFETY: PRAGMA table_info returns rows with the documented `name` field.
@@ -221,7 +244,17 @@ export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, to
   const insert = db.prepare(
     "INSERT INTO tool_catalogue (connection_id, connection_generation, operation_key, label, description, input_schema, delivery_recipe, created_at, app_artifact_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
-  for (const tool of tools) insert.run(tool.connectionId, tool.connectionGeneration, tool.operationKey, tool.label, tool.description, tool.inputSchema, tool.deliveryRecipe ?? JSON.stringify({ schema: "McpDeliveryV1", operationKey: tool.operationKey }), at, tool.appArtifactId ?? null);
+  for (const tool of tools) {
+    const stored = { ...tool, deliveryRecipe: tool.deliveryRecipe ?? JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: tool.operationKey }) };
+    insert.run(stored.connectionId, stored.connectionGeneration, stored.operationKey, stored.label, stored.description, stored.inputSchema, stored.deliveryRecipe, at, stored.appArtifactId ?? null);
+    writeCanaryCandidate(db, stored);
+  }
+};
+
+/** Rebuilds the durable projection while migrating an existing catalogue. */
+export const rebuildCanaryCandidateProjection = (db: DatabaseSync): void => {
+  db.prepare("DELETE FROM tool_canary_candidates").run();
+  for (const tool of listCatalogueTools(db)) writeCanaryCandidate(db, tool);
 };
 
 /** Marks a source unavailable without discarding the last complete catalogue. */
@@ -254,6 +287,28 @@ export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all().map(catalogueRow);
+
+/** Reads exactly one indexed candidate, rechecking its source row before use. */
+export const findCanaryTool = (db: DatabaseSync): { readonly tool: CatalogueToolRow; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean } | undefined => {
+  const raw = db.prepare(
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id, tool_canary_candidates.candidate_priority, tool_canary_candidates.input_json, tool_canary_candidates.retry_safe, tool_canary_candidates.candidate_digest"
+    + " FROM tool_canary_candidates JOIN tool_catalogue ON tool_catalogue.connection_id = tool_canary_candidates.connection_id"
+    + " AND tool_catalogue.connection_generation = tool_canary_candidates.connection_generation AND tool_catalogue.operation_key = tool_canary_candidates.operation_key"
+    + " JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation"
+    + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
+    + " ORDER BY tool_canary_candidates.candidate_priority, tool_canary_candidates.connection_id, tool_canary_candidates.connection_generation, tool_canary_candidates.operation_key LIMIT 1",
+  ).get();
+  if (raw === undefined) return undefined;
+  try {
+    const tool = catalogueRow(raw);
+    const candidate = classifyCanaryTool(tool);
+    if (candidate === undefined || candidate.priority !== candidatePriority(rowNumber(raw, "candidate_priority"))
+      || candidate.retrySafe !== (rowNumber(raw, "retry_safe") === 1)
+      || JSON.stringify(candidate.input) !== candidateInput(rowText(raw, "input_json"))
+      || canaryCandidateDigest(tool) !== rowText(raw, "candidate_digest")) return undefined;
+    return { tool, input: candidate.input, retrySafe: candidate.retrySafe };
+  } catch { return undefined; }
+};
 
 /** Makes a tool source ineligible, durably, before anything is removed. The model table's twin. */
 export const disconnectToolConnection = (db: DatabaseSync, row: { readonly connectionId: string; readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {

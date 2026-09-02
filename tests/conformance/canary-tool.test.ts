@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { selectCanaryTool } from "../../packages/connect/src/agent-access/canary-tool.js";
 import { toolCanaryArguments } from "../../packages/connect/src/internal/agents/agent-adapter.js";
+import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
+import { findCanaryTool, insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 
 describe("agent tool canary selection", () => {
   it("prefers the pinned public Countries GraphQL canary over an empty operation", () => {
@@ -55,5 +60,44 @@ describe("agent tool canary selection", () => {
       catalogueRevision: 4,
       input: { page: 1 },
     });
+  });
+
+  it("selects one Graph read from a 20k-row catalogue and fails closed on row mutation", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-canary-projection-"));
+    const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
+    try {
+      const at = new Date(0).toISOString();
+      insertStagedToolConnection(owner.database, {
+        connectionId: "graph", protocol: "openapi", source: "https://graph.microsoft.com", label: "Graph", enabled: true,
+        generation: 1, lifecycleState: "staging", credentialKind: "none", planId: "graph-plan", planDigest: "a".repeat(64), revision: 1,
+      }, at);
+      const graphRecipe = (overrides: Record<string, string> = {}): string => JSON.stringify({
+        schema: "OpenApiDeliveryRecipeV1", operationKey: "me", method: "GET", path: "/me", server: "https://graph.microsoft.com",
+        parameters: [], acceptsBody: false, bodyRequired: false, ...overrides,
+      });
+      const tools = Array.from({ length: 20_000 }, (_, index) => ({
+        connectionId: "graph", connectionGeneration: 1, operationKey: `operation-${String(index).padStart(5, "0")}`,
+        label: "operation", description: "operation", inputSchema: JSON.stringify({ type: "object", required: ["owner"] }),
+        deliveryRecipe: graphRecipe({ operationKey: `operation-${String(index).padStart(5, "0")}`, path: `/operation-${index}` }),
+      }));
+      tools.push({ connectionId: "graph", connectionGeneration: 1, operationKey: "me", label: "me", description: "me", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: graphRecipe() });
+      replaceCatalogueTools(owner.database, "graph", tools, at);
+      settleStagedToolConnection(owner.database, "graph", at);
+
+      expect(findCanaryTool(owner.database)).toMatchObject({ tool: { operationKey: "me" }, input: {}, retrySafe: true });
+      // SAFETY: SQLite EXPLAIN QUERY PLAN rows expose the documented detail column.
+      const plan = owner.database.prepare("EXPLAIN QUERY PLAN SELECT 1 FROM tool_canary_candidates WHERE candidate_priority = 2 ORDER BY candidate_priority, connection_id, connection_generation, operation_key LIMIT 1").all().map((row) => String((row as { detail: string }).detail));
+      expect(plan.join(" ")).toContain("tool_canary_candidates_selection");
+
+      for (const overrides of [{ path: "/users" }, { method: "POST" }, { server: "https://evil.example" }]) {
+        owner.database.prepare("UPDATE tool_catalogue SET delivery_recipe = ? WHERE operation_key = 'me'").run(graphRecipe(overrides));
+        expect(findCanaryTool(owner.database)).toBeUndefined();
+      }
+      owner.database.prepare("UPDATE tool_catalogue SET input_schema = ? WHERE operation_key = 'me'").run(JSON.stringify({ type: "object", required: ["owner"] }));
+      expect(findCanaryTool(owner.database)).toBeUndefined();
+    } finally {
+      owner.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

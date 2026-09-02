@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ToolInvocationInputV1 } from "../internal/agents/agent-adapter.js";
 
 /**
@@ -21,6 +22,11 @@ export const acceptsEmptyCanaryInput = (inputSchema: string): boolean => {
 
 type CanaryTool = { readonly inputSchema: string; readonly operationKey: string; readonly source?: string; readonly deliveryRecipe?: string };
 export interface SelectedCanaryTool<T> { readonly tool: T; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
+export interface CanaryToolCandidate { readonly priority: 1 | 2 | 3; readonly input: ToolInvocationInputV1; readonly retrySafe: boolean }
+
+/** Detects any catalogue recipe or schema mutation after publication. */
+export const canaryCandidateDigest = (tool: CanaryTool): string =>
+  createHash("sha256").update(`${tool.deliveryRecipe ?? ""}\u0000${tool.inputSchema}`).digest("hex");
 
 /**
  * Fixed public reads are the only source-specific probes declared today.
@@ -79,19 +85,26 @@ const eligibleGenericEmptyTool = (tool: CanaryTool): boolean => {
 };
 const eligibleGenericEmptyRead = (tool: CanaryTool): boolean => retrySafeRead(tool) && eligibleGenericEmptyTool(tool);
 
+/** Classifies one normalized catalogue row without selecting across rows. */
+export const classifyCanaryTool = (tool: CanaryTool): CanaryToolCandidate | undefined => {
+  const declared = declaredSafeInput(tool);
+  if (declared !== undefined) return { priority: 1, input: declared, retrySafe: retrySafeRead(tool) };
+  if (!acceptsEmptyCanaryInput(tool.inputSchema) || !eligibleGenericEmptyTool(tool)) return undefined;
+  return { priority: eligibleGenericEmptyRead(tool) ? 2 : 3, input: {}, retrySafe: retrySafeRead(tool) };
+};
+
 export const selectCanaryTool = <T extends CanaryTool>(tools: readonly T[]): SelectedCanaryTool<T> | undefined => {
   // Explicit source-owned probes are stronger than a generic empty read: they
   // identify a known public operation and its safe input without inventing an
   // address or relying on catalogue ordering.
-  for (const tool of tools) {
-    const input = declaredSafeInput(tool);
-    if (input !== undefined) return { tool, input, retrySafe: retrySafeRead(tool) };
+  // Prefer a bounded, retry-safe empty-input read before any unclassified
+  // empty operation. Google Discovery and GraphQL remain excluded unless they
+  // carry an explicit source-owned declaration above.
+  for (const priority of [1, 2, 3] as const) {
+    for (const tool of tools) {
+      const candidate = classifyCanaryTool(tool);
+      if (candidate?.priority === priority) return { tool, input: candidate.input, retrySafe: candidate.retrySafe };
+    }
   }
-  // Prefer a bounded, retry-safe empty-input read before any provider-specific
-  // probe.  Google Discovery reads are excluded unless the source declared an
-  // explicit probe above; a GET may still require the owner's account.
-  const emptyRead = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && eligibleGenericEmptyRead(tool));
-  if (emptyRead !== undefined) return { tool: emptyRead, input: {}, retrySafe: true };
-  const empty = tools.find((tool) => acceptsEmptyCanaryInput(tool.inputSchema) && eligibleGenericEmptyTool(tool));
-  return empty === undefined ? undefined : { tool: empty, input: {}, retrySafe: retrySafeRead(empty) };
+  return undefined;
 };

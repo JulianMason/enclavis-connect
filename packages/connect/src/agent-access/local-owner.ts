@@ -41,9 +41,8 @@ import {
 } from "../internal/persistence/attachment-store.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
-import { listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
+import { findCanaryTool } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { selectCanaryTool } from "./canary-tool.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
 import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
 import {
@@ -413,7 +412,7 @@ export const createLocalAgentAccess = ({
     const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
     // The agent calls Connect's stable `invoke`; the source operation stays an
     // address argument, so catalogue breadth never changes its MCP vocabulary.
-    const selectedTool = withTools ? selectCanaryTool(listCatalogueTools(database)) : undefined; const tool = selectedTool?.tool;
+    const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
     if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
     if (withTools && tool === undefined) return undefined;
     const origin = modelOrigin();

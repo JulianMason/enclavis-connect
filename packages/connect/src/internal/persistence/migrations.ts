@@ -5,7 +5,8 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithCodeChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, invocationsTable, invocationsWithCodeChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable } from "./migration-schema-definitions.js";
+import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
 CREATE TABLE attachments_v43 (
@@ -368,6 +369,15 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "UPDATE model_connections SET subscription_profile = 'codex_subscription' WHERE account_label = 'oauth:openai-codex-subscription' AND endpoint = 'https://chatgpt.com/backend-api/codex' AND credential_kind = 'api_key' AND credential_locator IS NOT NULL AND subscription_profile = 'generic_oauth'",
     "UPDATE oauth_operations SET subscription_profile = 'codex_subscription' WHERE provider = 'openai-codex-subscription' AND subscription_profile = 'generic_oauth' AND connection_id IN (SELECT connection_id FROM model_connections WHERE account_label = 'oauth:openai-codex-subscription' AND endpoint = 'https://chatgpt.com/backend-api/codex' AND credential_kind = 'api_key' AND credential_locator IS NOT NULL)"
   ] },
+  {
+    // Materialize the one safe attachment probe per source generation. The
+    // writer rebuilds this projection from the validated catalogue rows.
+    version: 46,
+    statements: [
+      toolCanaryCandidatesTable,
+      "CREATE INDEX tool_canary_candidates_selection ON tool_canary_candidates (candidate_priority, connection_id, connection_generation, operation_key)",
+    ],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -561,6 +571,7 @@ const toolCatalogueRecipeColumns: readonly string[] = [
   "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at", "delivery_recipe",
 ];
 const toolCatalogueAppColumns: readonly string[] = [...toolCatalogueRecipeColumns, "app_artifact_id"];
+const toolCanaryCandidateColumns: readonly string[] = ["connection_id", "connection_generation", "operation_key", "candidate_priority", "input_json", "retry_safe", "candidate_digest"];
 
 const modelCatalogueColumns: readonly string[] = [
   "connection_id", "connection_generation", "operation_key", "label", "description", "created_at",
@@ -636,6 +647,7 @@ const currentTablesWithToolPackageRef: readonly TableExpectation[] = currentTabl
 const currentTablesWithPredecessorTrust: readonly TableExpectation[] = [...currentTablesWithToolPackageRef, { name: "package_installation_predecessor_trust", columns: packageInstallationPredecessorTrustColumns }];
 const currentTablesWithAttachmentCredentials: readonly TableExpectation[] = currentTablesWithPredecessorTrust.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "verifier_digest", "delivery_mode", "managed_effect_digest", "credential_binding_digest", "predecessor_attachment_id", "credential_model_key", "credential_tool_key"] } : table);
 const currentTablesWithC1Profiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "subscription_profile", "wire_profile"] } : table.name === "oauth_operations" ? { ...table, columns: [...table.columns, "subscription_profile"] } : table);
+const currentTablesWithCanaryCandidates: readonly TableExpectation[] = [...currentTablesWithC1Profiles, { name: "tool_canary_candidates", columns: toolCanaryCandidateColumns }];
 const currentTablesWithC1V37RecoveredProfiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections"
   ? { ...table, columns: [...modelConnectionColumns, "revision", "model_key", "model_config_json", "subscription_profile", "wire_profile", "eligibility_reason", "eligibility_until"] }
   : table.name === "oauth_operations" ? { ...table, columns: [...oauthOperationColumns, "subscription_profile"] } : table);
@@ -700,6 +712,11 @@ const currentIndexesWithEligibility: readonly IndexExpectation[] = [
   { name: "model_connections_eligibility", table: "model_connections", columns: ["eligibility_until"], unique: false, where: "eligibility_until IS NOT NULL" },
 ];
 const currentIndexesWithPackageArtifacts: readonly IndexExpectation[] = currentIndexesWithEligibility;
+const currentIndexesWithCanaryCandidates: readonly IndexExpectation[] = [
+  ...currentIndexesWithPackageArtifacts,
+  { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" },
+  { name: "tool_canary_candidates_selection", table: "tool_canary_candidates", columns: ["candidate_priority", "connection_id", "connection_generation", "operation_key"], unique: false, where: undefined },
+];
 const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
   { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
   { name: "package_revisions_trust_immutable", table: "package_revisions", statement: packageRevisionsTrustImmutableTrigger },
@@ -948,6 +965,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 43, tables: currentTablesWithAttachmentCredentials, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 44, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 45, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 46, tables: currentTablesWithCanaryCandidates, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
@@ -1043,6 +1061,7 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
     db.exec("BEGIN IMMEDIATE");
     try {
       for (const statement of step.statements) db.exec(statement);
+      if (step.version === 46) rebuildCanaryCandidateProjection(db);
       db.exec(`PRAGMA user_version = ${step.version}`);
       db.exec("COMMIT");
     } catch (error) {

@@ -87,6 +87,21 @@ CREATE TABLE tool_catalogue (
   PRIMARY KEY (connection_id, connection_generation, operation_key)
 ) STRICT
 `.trim();
+
+/** The bounded, validated canary choices for each published tool generation. */
+export const toolCanaryCandidatesTable = `
+CREATE TABLE tool_canary_candidates (
+  connection_id         TEXT    NOT NULL,
+  connection_generation INTEGER NOT NULL CHECK (connection_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  operation_key         TEXT    NOT NULL,
+  candidate_priority     INTEGER NOT NULL CHECK (candidate_priority BETWEEN 1 AND 3),
+  input_json             TEXT    NOT NULL CHECK (length(input_json) BETWEEN 2 AND 65536),
+  retry_safe             INTEGER NOT NULL CHECK (retry_safe IN (0, 1)),
+  candidate_digest       TEXT    NOT NULL CHECK (length(candidate_digest) = 64),
+  PRIMARY KEY (connection_id, connection_generation, operation_key),
+  FOREIGN KEY (connection_id, connection_generation, operation_key) REFERENCES tool_catalogue (connection_id, connection_generation, operation_key) ON DELETE CASCADE
+) STRICT
+`.trim();
 /**
  * `model_catalogue` is what one model upstream said it serves, at one generation
  * of that connection. It is the same kind of thing as `tool_catalogue`: a copy
@@ -497,4 +512,3 @@ CREATE TABLE model_route_generations (
   PRIMARY KEY (route_id, generation)
 ) STRICT
 `.trim();
-

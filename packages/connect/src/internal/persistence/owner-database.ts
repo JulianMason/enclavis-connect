@@ -37,6 +37,7 @@ export const plannedTableNames = [
   "oauth_operations",
   "model_catalogue",
   "tool_catalogue",
+  "tool_canary_candidates",
   "attachments",
   "agent_installations",
   "invocations",
