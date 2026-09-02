@@ -754,6 +754,14 @@ const connectionPanel = () => {
   };
 
   list.addEventListener("click", (event) => {
+    const modelButton = event.target.closest("button[data-model-select]");
+    if (modelButton) {
+      const picker = modelButton.parentElement?.querySelector("select[data-model-connection-id]");
+      const modelKey = picker?.value;
+      const connectionId = modelButton.dataset.connectionId;
+      if (connectionId && modelKey) void host.prepareConnection({ kind: "select_model", connectionId, modelKey }).then((plan) => plan.status === "ready" ? host.applyConnection(plan.planId, plan.planDigest, "approve") : plan).then(() => refreshController.reconcile()).catch(() => refreshController.reconcile());
+      return;
+    }
     const button = event.target.closest("button[data-connection-id]");
     if (!button || working !== undefined) return;
     const { connectionId, connectionName: name } = button.dataset;
