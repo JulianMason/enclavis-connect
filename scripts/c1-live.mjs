@@ -55,9 +55,16 @@ const useDesktop = async (act) => {
   } finally { await observer.close(); }
 };
 const typeIn = async (observer, id, value) => {
-  await observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.focus()`);
+  await observer.cdp.evaluate(`(() => { const field = document.getElementById(${JSON.stringify(id)}); field?.focus(); field?.select?.(); })()`);
   await observer.cdp.send("Input.insertText", { text: value });
 };
+const modelFormReady = (observer) => observer.cdp.evaluate(`(() => {
+  const card = document.querySelector("#model-provider-options button");
+  const provider = document.querySelector("#model-provider");
+  const endpoint = document.querySelector("#model-endpoint");
+  const credential = document.querySelector("#model-credential-kind");
+  return Boolean(card && provider?.value && endpoint?.value && credential?.value);
+})()`);
 const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
   connections: document.querySelector("#connections")?.textContent ?? "",
   catalogue: document.querySelector("#catalogue")?.textContent ?? "",
@@ -190,6 +197,7 @@ const modelConnection = async () => {
   const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
   if (key !== undefined && key.length === 0) fail("C1 model credential is empty");
   return useDesktop(async (observer) => {
+    await until("Desktop model provider form", () => modelFormReady(observer));
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
     if (!before.sources.some((row) => row.includes(modelName))) {
       await typeIn(observer, "model-provider", modelProvider); await typeIn(observer, "model-endpoint", modelEndpoint); await typeIn(observer, "model-name", modelName);
