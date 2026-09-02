@@ -162,14 +162,14 @@ const physicalUpgrade = async ({ predecessor, candidate, staging, recordLaunchAg
   return { c2, c3, environment, c2_status: c2Status, c2_state: c2State, c3_application: join(staging, "c3-app", "Enclavis Connect.app") };
 };
 
-const detectAgents = async () => {
-  const { createAgentAdapters } = await import("../packages/connect/dist/internal/agents/adapters/index.js");
-  const results = [];
-  for (const adapter of createAgentAdapters()) {
-    try { const installation = await adapter.detect(); results.push(installation === undefined ? { agentId: adapter.agentId, displayName: adapter.displayName, status: "blocked", reason: "binary is not installed" } : installation.supported ? { agentId: adapter.agentId, displayName: adapter.displayName, binaryVersion: installation.binaryVersion, status: "available" } : { agentId: adapter.agentId, displayName: adapter.displayName, binaryVersion: installation.binaryVersion, status: "blocked", reason: "installed binary version is outside the certified adapter range" }); }
-    catch (error) { results.push({ agentId: adapter.agentId, status: "blocked", reason: error instanceof Error ? error.message : "agent detection failed" }); }
-  }
-  return requiredAgents.map((agentId) => results.find((result) => result.agentId === agentId) ?? { agentId, status: "blocked", reason: "agent is not registered" });
+const detectAgents = (status) => {
+  const observed = status?.product?.agentAccess?.agents;
+  if (!Array.isArray(observed)) throw new Error("C3 packaged status omitted the public agent availability snapshot");
+  return requiredAgents.map((agentId) => {
+    const agent = observed.find((entry) => entry?.agentId === agentId);
+    if (!agent?.installed) return { agentId, displayName: agent?.displayName, status: "blocked", reason: "binary is not installed" };
+    return { agentId, displayName: agent.displayName, binaryVersion: agent.binaryVersion ?? "unknown", certification: agent.certification ?? agent.installationCapability, status: "available" };
+  });
 };
 
 const c3Flag = { "codex": "C3_LIVE_CODEX", "claude-code": "C3_LIVE_CLAUDE", "pi": "C2_LIVE_PI", "opencode": "C2_LIVE_OPENCODE", "hermes": "C3_LIVE_HERMES", "grok-build": "C3_LIVE_GROK", "kimi-code": "C3_LIVE_KIMI", "kilo-code": "C3_LIVE_KILO", "cursor-cli": "C3_LIVE_CURSOR", "droid": "C3_LIVE_DROID" };
@@ -216,7 +216,7 @@ export const runC3PackagedMatrix = async ({ c2ProofRoot, c2ArtifactRoot, c2Inven
     desktop = launchPackagedDesktop(upgraded.c3_application, upgraded.environment);
     const desktopObservation = await observePackagedDesktop(desktop);
     const retained = await verifyC3State(upgraded.environment.ENCLAVIS_CONNECT_SOCKET, upgraded.c2_state);
-    const agents = runAgentCanaries(await detectAgents(), upgraded.c3.sidecar, c3InventoryPath ?? join(root, "artifacts", "release-inventory.json"));
+    const agents = runAgentCanaries(detectAgents(upgraded.c3_status), upgraded.c3.sidecar, c3InventoryPath ?? join(root, "artifacts", "release-inventory.json"));
     result = { status: matrixVerdict(agents), c3_live_claim: false, upgrade: { from_c2_artifact: true, to_c3_artifact: true, durable_data_dir: upgraded.environment.ENCLAVIS_CONNECT_DATA_DIR, c2_daemon_owner: upgraded.c2_status.database.owner, c3_daemon_owner: upgraded.c3_status.database.owner, c2_state_reproduced: true, retained_after_upgrade: retained.retained_after_upgrade, packaged_desktop_observed: desktopObservation.process_alive, packaged_desktop_pid: desktopObservation.pid }, agents };
   } catch (error) {
     testFailure = error;
