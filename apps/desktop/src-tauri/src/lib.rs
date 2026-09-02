@@ -662,7 +662,7 @@ mod tests {
             assert!(super::control_post_request(path, "{}").is_ok(), "path {path} must reach its registered Desktop handler");
         }
         for path in ["/v1/control/status".to_string(), "/v1/control/lifecycle".to_string(), format!("/v1/control/{}/prepare", "connections"), format!("/v1/control/{}/apply", "toolkits"), format!("/v1/control/{}/prepare/../status", "connections"), "".to_string()] {
-            assert!(super::control_post_request(path, "{}").is_err(), "path {path} must be refused");
+            assert!(super::control_post_request(&path, "{}").is_err(), "path {path} must be refused");
         }
         assert!(super::control_post_request(&format!("/v1/control/{}/apply", "connections"), &"a".repeat(8 * 1024 + 1)).is_err());
     }
