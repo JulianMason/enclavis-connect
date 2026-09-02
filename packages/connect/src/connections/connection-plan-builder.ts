@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
-import { normalizeOAuthSubscriptionProfile } from "../internal/credentials/oauth-profile.js";
+import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import { findModelConnectionByEndpoint, listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
@@ -83,7 +83,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const modelKey = command.modelKey?.trim();
     const wireProfile: ModelWireProfile = command.wireProfile ?? "openai_compatible";
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
-    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined)) return { reason: "invalid_command" };
+    const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
+    if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint)))) return { reason: "invalid_command" };
     if (findModelConnectionByEndpoint(database, endpoint) !== undefined || listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : {}) },
