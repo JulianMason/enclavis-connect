@@ -46,6 +46,8 @@ const seaNode = execFileSync(process.execPath, [join(root, "scripts/verify-node-
 cpSync(join(dirname(seaNode), "..", "LICENSE"), join(root, "apps/desktop/src-tauri/NODE_RUNTIME_LICENSE"));
 mkdirSync(join(root, "apps/desktop/src-tauri/binaries"), { recursive: true });
 cpSync(join(root, "artifacts/connectd-macos-arm64"), join(root, "apps/desktop/src-tauri/binaries/connectd-aarch64-apple-darwin"));
+cpSync(join(root, "artifacts/conductor-runtime.cjs"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime.cjs"));
+cpSync(join(root, "artifacts/conductor-runtime-manifest.json"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime-manifest.json"));
 // Tauri can reuse an existing release bundle after Cargo reports success,
 // leaving the app's external sidecar older than the freshly staged binary.
 // This directory is generated output; clearing it forces Tauri to restage and

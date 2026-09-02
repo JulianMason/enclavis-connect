@@ -52,8 +52,13 @@ const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR" | "PI_CODING_AGE
 };
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
+const installedConductorRuntimePath = () => join(runtimeDirectory(), "conductor-runtime.cjs");
+const installedConductorManifestPath = () => join(runtimeDirectory(), "conductor-runtime-manifest.json");
 const installedPiExtensionPath = () => join(runtimeDirectory(), "pi-connect-extension.mjs");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
+const conductorSourceDirectory = () => process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(sidecarPath());
+const conductorSourcePath = () => join(conductorSourceDirectory(), "conductor-runtime.cjs");
+const conductorSourceManifestPath = () => join(conductorSourceDirectory(), "conductor-runtime-manifest.json");
 // Short-lived installer serialization only; daemon ownership remains the
 // lifetime BEGIN EXCLUSIVE lease in connectd-owner.sqlite.
 const markerPath = () => connectDataMarkerPath(dataDirectory());
@@ -79,7 +84,7 @@ export const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
@@ -93,11 +98,29 @@ export const launchAgentPlist = (): string => {
 };
 
 const fileSha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+const validateConductorSource = (): void => {
+  const manifest = JSON.parse(readFileSync(conductorSourceManifestPath(), "utf8")) as Record<string, unknown>;
+  if (manifest.schema !== "ConductorRuntimeManifestV1" || manifest.fileName !== "conductor-runtime.cjs" || typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256)) throw new Error("Conductor runtime source manifest is invalid");
+  if (!existsSync(conductorSourcePath()) || !lstatSync(conductorSourcePath()).isFile() || fileSha(conductorSourcePath()) !== manifest.sha256) throw new Error("Conductor runtime source does not match its manifest");
+};
+const installStableConductor = async (): Promise<boolean> => {
+  mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
+  validateConductorSource();
+  const runtime = installedConductorRuntimePath();
+  const manifest = installedConductorManifestPath();
+  if (existsSync(runtime) && lstatSync(runtime).isFile() && existsSync(manifest) && lstatSync(manifest).isFile() && fileSha(runtime) === fileSha(conductorSourcePath()) && fileSha(manifest) === fileSha(conductorSourceManifestPath())) return false;
+  for (const [source, destination] of [[conductorSourcePath(), runtime], [conductorSourceManifestPath(), manifest]] as const) {
+    const temporary = `${destination}.tmp-${process.pid}`;
+    await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle conductor asset copy", stdio: "ignore" });
+    renameSync(temporary, destination);
+  }
+  return true;
+};
 const installStableSidecar = async (source: string): Promise<boolean> => {
   const destination = installedSidecarPath();
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
   if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) {
-    if (!existsSync(runtimeManifestPath())) writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
+    if (!existsSync(runtimeManifestPath())) writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
     return false;
   }
   const temporary = `${destination}.tmp-${process.pid}`;
@@ -105,7 +128,7 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   // resource during lifecycle installation.
   await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
   renameSync(temporary, destination);
-  writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination) })}\n`, { mode: 0o600 });
+  writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
   return true;
 };
 
@@ -187,12 +210,16 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
   const sidecar = sidecarPath();
   if (!existsSync(sidecar)) throw new Error(`packaged connectd sidecar is missing at ${sidecar}`);
   if (!lstatSync(sidecar).isFile()) throw new Error(`packaged connectd sidecar is not a file at ${sidecar}`);
+  const conductorChanged = await installStableConductor();
   const sidecarChanged = await installStableSidecar(sidecar);
+  if (conductorChanged && existsSync(installedSidecarPath())) {
+    writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(installedSidecarPath()), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
+  }
   const piExtensionChanged = installPiExtension();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
-  const changed = sidecarChanged || piExtensionChanged || current !== desired;
+  const changed = sidecarChanged || conductorChanged || piExtensionChanged || current !== desired;
   if (!changed) {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);

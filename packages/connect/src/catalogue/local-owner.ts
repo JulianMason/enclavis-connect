@@ -33,6 +33,7 @@ import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
+import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -67,8 +68,7 @@ const searchPageSize = 50;
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
-let conductorRuntime: Promise<ConductorRuntime> | undefined;
-const loadConductor = (): Promise<ConductorRuntime> => conductorRuntime ??= import("@enclavis/connect-sdk/conductor");
+const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
 
 /** The one text that names a resource, used wherever an address must be compared or hashed. */
 const addressText = (address: ResourceAddressV1): string =>

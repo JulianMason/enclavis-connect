@@ -10,7 +10,7 @@ const timestamp = () => new Date().toISOString();
 
 const assert = (condition, message) => { if (!condition) throw new Error(message); };
 const canonicalLegs = () => Object.fromEntries(c1RunnerLegs.map((name) => [name, { status: "pending" }]));
-const inventoryDigest = (inventory) => createHash("sha256").update(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes })).digest("hex");
+const inventoryDigest = (inventory) => createHash("sha256").update(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes })).digest("hex");
 const physicalMacosStateRoot = (path) => path === "/var" || path.startsWith("/var/") ? `/private${path}` : path === "/tmp" || path.startsWith("/tmp/") ? `/private${path}` : path;
 
 export const readInventory = (path) => {

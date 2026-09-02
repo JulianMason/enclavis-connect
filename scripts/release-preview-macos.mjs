@@ -14,6 +14,8 @@ const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavi
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
+const canonicalConductorRuntime = join(artifacts, "conductor-runtime.cjs");
+const canonicalConductorManifest = join(artifacts, "conductor-runtime-manifest.json");
 const resourceProfilePath = join(root, "docs/live-proof/resource-profile-v1.json");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return hash(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`cannot hash non-file artifact ${path}`); return hash(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
@@ -42,11 +44,12 @@ const verifyFreshInstall = () => {
     execFileSync("npm", ["install", "--ignore-scripts", "--prefix", staging, npm], { cwd: root, stdio: "inherit" });
     const installedRoot = join(staging, "node_modules", "enclavis-connect");
     const installedCli = join(staging, "node_modules", ".bin", "enclavis-connect");
-    const installedSidecar = join(installedRoot, "dist", "runtime", "connectd-macos-arm64");
-    if (!existsSync(installedCli) || !existsSync(installedSidecar)) throw new Error("fresh npm release install is missing executable CLI or packaged sidecar");
+    const installedRuntime = join(installedRoot, "dist", "runtime");
+    const installedSidecar = join(installedRuntime, "connectd-macos-arm64");
+    if (!existsSync(installedCli) || !existsSync(installedSidecar) || !existsSync(join(installedRuntime, "conductor-runtime.cjs")) || !existsSync(join(installedRuntime, "conductor-runtime-manifest.json"))) throw new Error("fresh npm release install is missing executable CLI or packaged runtime assets");
   } finally { rmSync(staging, { recursive: true, force: true }); }
 };
-const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
 assertCleanTrackedTree(root, "before generation");
 rmSync(npm, { force: true });
@@ -67,7 +70,9 @@ run("pnpm", ["--filter", "enclavis-connect", "pack", "--pack-destination", "arti
 if (!existsSync(npm)) throw new Error("npm preview tarball was not produced");
 verifyFreshInstall();
 const npmSidecar = execFileSync("tar", ["-xOf", npm, "package/dist/runtime/connectd-macos-arm64"], { maxBuffer: 256 * 1024 * 1024 });
-if (hash(npmSidecar) !== fileHash(appSidecar) || fileHash(canonicalSidecar) !== fileHash(appSidecar)) throw new Error("Tauri app, canonical sidecar and npm tarball do not contain identical daemon bytes");
+const npmConductor = execFileSync("tar", ["-xOf", npm, "package/dist/runtime/conductor-runtime.cjs"], { maxBuffer: 256 * 1024 * 1024 });
+const npmConductorManifest = execFileSync("tar", ["-xOf", npm, "package/dist/runtime/conductor-runtime-manifest.json"], { maxBuffer: 64 * 1024 });
+if (hash(npmSidecar) !== fileHash(appSidecar) || fileHash(canonicalSidecar) !== fileHash(appSidecar) || hash(npmConductor) !== fileHash(canonicalConductorRuntime) || hash(npmConductorManifest) !== fileHash(canonicalConductorManifest)) throw new Error("Tauri app, canonical sidecar, Conductor runtime and npm tarball do not contain identical release bytes");
 const previewDmg = join(artifacts, `Enclavis-Connect-${version}-macos-arm64.dmg`);
 copyFileSync(dmg, previewDmg);
 const signature = spawnSync("codesign", ["-dv", "--verbose=4", app], { encoding: "utf8" });
@@ -84,7 +89,9 @@ const inventory = {
     { name: "enclavis-connect npm tarball", relative_path: `artifacts/${npm.split("/").at(-1)}`, sha256: fileHash(npm) },
   ],
    app_executable_sha256: fileHash(join(app, "Contents/MacOS/enclavis-connect-desktop")),
-   daemon_sidecar_sha256: fileHash(appSidecar),
+  daemon_sidecar_sha256: fileHash(appSidecar),
+  conductor_runtime_sha256: fileHash(canonicalConductorRuntime),
+  conductor_manifest_sha256: fileHash(canonicalConductorManifest),
    ui_build_sha256: digestUiFiles(uiFiles.map((name) => ({ name, content: readFileSync(join(root, "apps/desktop/src", name), "utf8") }))),
   sizes: {
     app_bytes: fileSize(app),

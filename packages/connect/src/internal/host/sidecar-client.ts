@@ -11,5 +11,5 @@ export const invokePackagedLifecycle = async (args: readonly string[]): Promise<
   // npm tarballs normalize non-bin file modes. Repair the executable bit at
   // first explicit lifecycle use; no install/postinstall script is required.
   chmodSync(sidecar, 0o755);
-  return runOwnedCommand(sidecar, ["lifecycle", ...args], { encoding: "utf8", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar }, stdio: ["ignore", "pipe", "inherit"], timeoutMs: 30_000, label: `CLI lifecycle ${args.join(" ")}` });
+  return runOwnedCommand(sidecar, ["lifecycle", ...args], { encoding: "utf8", env: { ...process.env, ENCLAVIS_CONNECT_SIDECAR: sidecar, ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR: process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(sidecar) }, stdio: ["ignore", "pipe", "inherit"], timeoutMs: 30_000, label: `CLI lifecycle ${args.join(" ")}` });
 };

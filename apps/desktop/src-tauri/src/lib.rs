@@ -302,6 +302,10 @@ fn sidecar_path(app: &AppHandle) -> Result<PathBuf, String> {
     std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().map(|parent| parent.join("connectd")).ok_or_else(|| "Desktop executable has no parent directory".to_string()))
 }
 
+fn conductor_runtime_directory(_app: &AppHandle) -> Result<PathBuf, String> {
+    std::env::current_exe().map_err(|error| error.to_string()).and_then(|path| path.parent().and_then(|parent| parent.parent()).map(|contents| contents.join("Resources").join("resources")).ok_or_else(|| "Desktop executable has no resource directory".to_string()))
+}
+
 fn publish_lifecycle_observation(result: LifecycleSidecarResult) {
     remember_lifecycle_result(result.clone());
 }
@@ -311,7 +315,7 @@ fn sidecar_failure_message(args: &[&str], result: &LifecycleSidecarResult) -> St
     format!("connectd lifecycle {:?} {outcome}: {}", args, result.stderr.trim())
 }
 
-fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket: PathBuf) -> Result<(), String> {
+fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket: PathBuf, conductor_directory: Option<PathBuf>) -> Result<(), String> {
     if !sidecar.exists() {
         let result = lifecycle_result(&args.join(" "), None, BoundedStderr { bytes: Vec::new(), truncated: false }, false);
         publish_lifecycle_observation(result);
@@ -322,6 +326,7 @@ fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket
         .args(["lifecycle"])
         .args(args)
         .env("ENCLAVIS_CONNECT_SIDECAR", &sidecar)
+        .env("ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR", conductor_directory.unwrap_or_else(|| sidecar.parent().unwrap_or_else(|| std::path::Path::new(".")).to_path_buf()))
         .env("ENCLAVIS_CONNECT_DATA_DIR", data)
         .env("ENCLAVIS_CONNECT_SOCKET", socket)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
@@ -403,7 +408,7 @@ fn invoke_sidecar_process(sidecar: PathBuf, args: &[&str], data: PathBuf, socket
 
 fn invoke_sidecar(app: &AppHandle, args: &[&str]) -> Result<(), String> {
     let sidecar = sidecar_path(app)?;
-    invoke_sidecar_process(sidecar, args, data_dir()?, socket_path()?)
+    invoke_sidecar_process(sidecar, args, data_dir()?, socket_path()?, Some(conductor_runtime_directory(app)?))
 }
 
 #[tauri::command]
@@ -696,7 +701,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         permissions.set_mode(0o700);
         std::fs::set_permissions(&sidecar, permissions).expect("helper should be executable");
-        let result = super::invoke_sidecar_process(sidecar, &[], directory.clone(), directory.join("connectd.sock"));
+        let result = super::invoke_sidecar_process(sidecar, &[], directory.clone(), directory.join("connectd.sock"), None);
         std::fs::remove_dir_all(&directory).expect("test directory should be removed");
         assert!(result.is_ok(), "sidecar should observe a PGID equal to its PID: {result:?}");
     }

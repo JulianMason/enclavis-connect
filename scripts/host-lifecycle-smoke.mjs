@@ -11,7 +11,7 @@ const inventoryPath = join(root, "artifacts/release-inventory.json");
 if (!existsSync(inventoryPath)) throw new Error(`host lifecycle smoke requires release inventory: ${inventoryPath}`);
 let inventory;
 try { inventory = JSON.parse(readFileSync(inventoryPath, "utf8")); } catch { throw new Error(`host lifecycle smoke inventory is not JSON: ${inventoryPath}`); }
-const inventoryDigest = sha256(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const inventoryDigest = sha256(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || inventory.source_commit !== currentCommit || inventory.artifact_set_sha256 !== inventoryDigest) throw new Error("host lifecycle smoke inventory is not bound to the current source commit and artifact set");
 const npmArtifacts = Array.isArray(inventory.artifacts) ? inventory.artifacts.filter((entry) => entry?.relative_path?.endsWith(".tgz")) : [];
@@ -68,7 +68,7 @@ try {
   sidecar = join(packageRoot, "dist/runtime/connectd-macos-arm64");
   const runtimeVersion = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version;
   if (typeof runtimeVersion !== "string" || runtimeVersion.length === 0 || runtimeVersion === "." || runtimeVersion === ".." || /[\\/\0]/.test(runtimeVersion)) throw new Error("extracted npm package runtime version must be a safe non-empty path segment");
-  if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256) throw new Error("extracted npm daemon sidecar differs from inventory");
+  if (!existsSync(sidecar) || sha256(readFileSync(sidecar)) !== inventory.daemon_sidecar_sha256 || !existsSync(join(packageRoot, "dist/runtime/conductor-runtime.cjs")) || sha256(readFileSync(join(packageRoot, "dist/runtime/conductor-runtime.cjs"))) !== inventory.conductor_runtime_sha256) throw new Error("extracted npm daemon or Conductor runtime differs from inventory");
   env.ENCLAVIS_CONNECT_SIDECAR = sidecar;
   const concurrentInstallRounds = 5;
   const concurrentInstallers = 8;
