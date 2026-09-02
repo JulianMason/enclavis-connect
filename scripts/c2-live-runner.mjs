@@ -80,7 +80,7 @@ export const runC2Live = async ({
   try {
     assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
     const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
-    assert(isCommit(state.commit_sha) && isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256) && state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "admission did not return exact artifact bindings");
+    assert(isCommit(state.commit_sha) && isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256) && isDigest(state.daemon_sidecar_sha256) && state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "admission did not return exact release bindings");
     record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
     const deadline = Date.now() + timeoutMs;
     for (const leg of commandLegs) {
@@ -100,6 +100,7 @@ export const runC2Live = async ({
         C2_LIVE_ADMITTED_COMMIT_SHA: state.commit_sha,
         C2_LIVE_ADMITTED_C1_ARTIFACT_SET_SHA256: state.predecessor_artifact_set_sha256,
         C2_LIVE_ADMITTED_C2_ARTIFACT_SET_SHA256: state.artifact_set_sha256,
+        C2_LIVE_ADMITTED_C2_DAEMON_SHA256: state.daemon_sidecar_sha256,
         C2_LIVE_STATE_ROOT: stateRoot,
         C2_LIVE_RUN_ID: runId,
         C2_LIVE_EVIDENCE_DIR: rawEvidenceRoot,

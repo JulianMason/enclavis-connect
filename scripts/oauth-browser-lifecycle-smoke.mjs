@@ -7,6 +7,7 @@ import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { requestText } from "./bounded-io.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
+import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 
 const main = async () => {
@@ -21,8 +22,15 @@ let liveStage = "initialization";
 let staging;
 try {
 const root = new URL("..", import.meta.url).pathname;
-const daemonBinary = process.env.C3_LIVE_DAEMON_PATH ?? join(root, "artifacts/connectd-macos-arm64");
-const releaseInventoryPath = process.env.C3_LIVE_RELEASE_INVENTORY ?? join(root, "artifacts/release-inventory.json");
+const orchestrated = process.env.C2_LIVE_C2_ARTIFACT_ROOT !== undefined || process.env.C2_LIVE_C2_INVENTORY_PATH !== undefined;
+const release = resolveC2AdmittedRelease(process.env, {
+  artifactRoot: root,
+  daemonBinary: process.env.C3_LIVE_DAEMON_PATH,
+  inventoryPath: process.env.C3_LIVE_RELEASE_INVENTORY,
+});
+const releaseRoot = release.artifactRoot;
+const daemonBinary = orchestrated ? release.daemonBinary : process.env.C3_LIVE_DAEMON_PATH ?? release.daemonBinary;
+const releaseInventoryPath = orchestrated ? release.inventoryPath : process.env.C3_LIVE_RELEASE_INVENTORY ?? release.inventoryPath;
 const attachBudgetMs = 420_000;
 const textValue = (value) => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 const objectValue = (value) => Object.prototype.toString.call(value) === "[object Object]" ? value : undefined;
@@ -318,7 +326,7 @@ const resumeProvider = async () => {
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 const daemonError = boundedCollector(16 * 1024);
 const startDaemon = () => {
-  const child = spawn(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError.append(chunk); });
   return child;
 };
@@ -363,7 +371,7 @@ const piArtifactCommand = async (tool, prompt) => {
     let output = "";
     let errors = "";
     let settled = false;
-    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
+    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
       cwd: staging,
       env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
       stdio: ["ignore", "pipe", "pipe"],
@@ -380,7 +388,7 @@ const piCatalogueCommand = async (tool, prompt) => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
   return new Promise((resolve, reject) => {
     let output = ""; let errors = ""; let settled = false;
-    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
+    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
       cwd: staging,
       env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
       stdio: ["ignore", "pipe", "pipe"],
@@ -395,7 +403,7 @@ const piCatalogueCommand = async (tool, prompt) => {
 const killPiDuringModelWork = async () => {
   const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
   return new Promise((resolve, reject) => {
-    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-tools", "--print", "Explain the history of compilers in exhaustive detail."], {
+    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-tools", "--print", "Explain the history of compilers in exhaustive detail."], {
       cwd: staging,
       env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
       stdio: "ignore",

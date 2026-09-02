@@ -28,7 +28,7 @@ const verifiedArtifacts = ({ artifactRoot, inventory, label }) => {
   assert(existsSync(join(rootPath, "artifacts")), `${label} artifact root has no artifacts directory`);
   const npm = inventoryArtifactPath({ root: rootPath, inventory, suffix: ".tgz" });
   const dmg = inventoryArtifactPath({ root: rootPath, inventory, suffix: ".dmg" });
-  return { npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, artifact_set_sha256: inventory.artifact_set_sha256 };
+  return { source_commit: inventory.source_commit, npm_sha256: npm.entry.sha256, dmg_sha256: dmg.entry.sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, artifact_set_sha256: inventory.artifact_set_sha256 };
 };
 
 /** Validate the only two release inventories permitted to enter C2-LIVE. */

@@ -8,6 +8,7 @@ import { requestText } from "./bounded-io.mjs";
 import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
+import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 
 const valueTag = (value) => Object.prototype.toString.call(value);
 const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
@@ -17,7 +18,8 @@ const requiredLoopbackOrigin = (server, label) => {
   return `http://127.0.0.1:${address.port}`;
 };
 
-const root = new URL("..", import.meta.url).pathname;
+const release = resolveC2AdmittedRelease();
+const releaseRoot = release.artifactRoot;
 const staging = mkdtempSync(join(tmpdir(), "ec-c2-protocol-integration-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
@@ -121,9 +123,9 @@ const sources = [
 const expectedToolCount = sources.reduce((total, source) => total + source.count, 0);
 let daemonError = "";
 const startDaemon = () => {
-  const child = spawn(join(root, "artifacts/connectd-macos-arm64"), [], {
+  const child = spawn(release.daemonBinary, [], {
     cwd: staging,
-    env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs") },
+    env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
@@ -156,7 +158,7 @@ const piCatalogueCommand = async (tool, prompt) => {
   const grant = await controlJson("/v1/control/grants?agent=pi", "POST");
   return await new Promise((resolve, reject) => {
     let output = ""; let errors = ""; let settled = false;
-    const child = spawn("pi", ["--extension", join(root, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${modelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
+    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${modelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
       cwd: staging,
       env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
       stdio: ["ignore", "pipe", "pipe"],

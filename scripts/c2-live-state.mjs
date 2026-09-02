@@ -92,6 +92,7 @@ const assertState = (state, expected = {}) => {
   assert(state?.schema === c2RunnerSchema, "C2 runner state schema is invalid");
   assert(runIdPattern.test(state.run_id), "C2 runner state run id is invalid");
   assert(isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256), "C2 runner state artifact bindings are invalid");
+  assert(isDigest(state.daemon_sidecar_sha256), "C2 runner state daemon binding is invalid");
   assert(state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "C2 runner state artifact bindings are identical");
   assert(isString(state.commit_sha) && /^[0-9a-f]{40}$/.test(state.commit_sha), "C2 runner state commit is invalid");
   const root = canonicalStateRoot(expected.stateRoot ?? dirname(state.paths?.run_root ?? ""));
@@ -128,7 +129,7 @@ export const createC2State = ({ stateRoot, runId, commitSha, preflight }) => {
   assertNoSymlinkAncestor(dirname(directory), "C2 runner state root");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const paths = pathsFor(directory);
-  return writeState(statePath(root, runId), { schema: c2RunnerSchema, run_id: runId, commit_sha: commitSha, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256, artifact_set_sha256: preflight.c2.artifact_set_sha256, created_at: timestamp(), updated_at: timestamp(), paths, legs: canonicalLegs() });
+  return writeState(statePath(root, runId), { schema: c2RunnerSchema, run_id: runId, commit_sha: commitSha, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256, artifact_set_sha256: preflight.c2.artifact_set_sha256, daemon_sidecar_sha256: preflight.c2.daemon_sidecar_sha256, created_at: timestamp(), updated_at: timestamp(), paths, legs: canonicalLegs() });
 };
 
 export const loadC2State = (stateRoot, runId) => {
