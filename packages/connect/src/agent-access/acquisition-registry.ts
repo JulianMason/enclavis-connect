@@ -8,12 +8,22 @@ export type AgentAcquisition = {
   readonly architecture: string;
   readonly packageIdentity: string;
   readonly sha256: string;
-  readonly installer: "official_signed_pkg";
+  readonly installer: "official_signed_pkg" | "official_npm_package";
   readonly detectionBinary: string;
 };
 
 /** Pinned official acquisition records; an absent record is unsupported, never guessed. */
-const records: readonly AgentAcquisition[] = [];
+const records: readonly AgentAcquisition[] = [{
+  agentId: "codex",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  platform: "darwin",
+  architecture: "arm64",
+  packageIdentity: "@openai/codex@0.152.1",
+  sha256: "sha512-dSwQzl6JgsFe8L9i8xUnwRz9Vy8gn4UvXFU9xq2IJ1eC7zsSttqQ2SGq49ZZIjEyZQ0LZjCs6Bvtxort2Iyebg==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}];
 
 export const findAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): AgentAcquisition | undefined => records.find((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);
 export const acquisitionRegistryDigest = (): string => createHash("sha256").update(JSON.stringify(records)).digest("hex");
