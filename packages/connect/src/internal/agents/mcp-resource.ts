@@ -188,7 +188,9 @@ const parsedOutput = (value: string): unknown | undefined => {
 // The MCP request id scopes that label to one call while retaining a stable
 // replay key when the exact request is delivered again.
 const requestId = (id: unknown, clientRequestId: string | undefined, work: unknown): string =>
-  `mcp-${createHash("sha256").update(JSON.stringify([id, clientRequestId ?? null, work])).digest("hex")}`;
+  clientRequestId === undefined
+    ? `mcp-${createHash("sha256").update(JSON.stringify([id, work])).digest("hex")}`
+    : `mcp-client-${createHash("sha256").update(clientRequestId).digest("hex")}`;
 
 /** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
 const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined => {
