@@ -202,7 +202,7 @@ const releaseBinding = (() => {
   }
 })();
 let liveStage = "runtime_binding";
-const safeError = (error) => String(error instanceof Error ? error.message : error)
+const safeError = (error, limit = 512) => String(error instanceof Error ? error.message : error)
   .replace(/(?:https?|file):\/\/\S+/gi, "[redacted-url]")
   .replace(/\/(?:Users|home)\/[^\s)]+/g, "[redacted-path]")
   .replace(/([?&](?:code|state|access_token|refresh_token|token|key)=)[^&#\s]+/gi, "$1[redacted-secret]")
@@ -210,7 +210,7 @@ const safeError = (error) => String(error instanceof Error ? error.message : err
   .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [redacted-secret]")
   .replace(/\b(?:api[_-]?key|secret|password)\s*[:=]\s*[^\s,;]+/gi, (match) => `${match.split(/[:=]/, 1)[0]}=[redacted-secret]`)
   .replace(/\b(?:access|refresh)[-_][A-Za-z0-9_-]{12,}\b/gi, "[redacted-secret]")
-  .replace(/\s+/g, " ").trim().slice(0, 512);
+  .replace(/\s+/g, " ").trim().slice(0, limit);
 const daemonDiagnostic = (limit = 2_000) => safeError(daemonError.slice(-limit));
 const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
   const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
@@ -218,7 +218,7 @@ const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, re
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { if (stderr.length < 1_000) stderr += chunk.slice(0, 1_000 - stderr.length); });
   child.once("error", (error) => reject(new Error(`external authorization browser failed to launch: ${error.message}`)));
-  child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`external authorization browser exited with code ${String(code)}${stderr.trim() ? `: ${stderr.trim()}` : ""}`)));
+  child.once("close", (code) => code === 0 ? resolve() : reject(new Error(`external authorization browser exited with code ${String(code)}${stderr.trim() ? `: ${safeError(stderr, 1_000)}` : ""}`)));
 });
 let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
@@ -305,7 +305,7 @@ const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mill
 const eventually = async (operation, message, timeoutMs = 20_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
   while (Date.now() < deadline) { try { latest = await operation(); if (latest) return latest; } catch (error) { latest = error; } await wait(100); }
-  throw new Error(`${message}: ${latest instanceof Error ? latest.message : String(latest)}`);
+  throw new Error(`${message}: ${safeError(latest)}`);
 };
 const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const rowsForLabel = (label) => {
@@ -366,7 +366,7 @@ const piCatalogueCommand = async (tool, prompt) => {
     });
     const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
     const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} catalogue session within three minutes`)); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { output += chunk; }); child.stderr.on("data", (chunk) => { errors += chunk; });
+    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
     child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} catalogue session`)));
     child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${safeError(errors.slice(-500))}`)));
   });
@@ -743,7 +743,7 @@ try {
       const transcript = await piCatalogueCommand(tool, prompt);
       if (!transcript.includes(tool)) throw new Error(`Pi did not visibly call ${tool} during the catalogue journey`);
       if (tool === "enclavis_connect_invoke" && !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi reached Connect but the public source did not complete the requested harmless operation: ${safeError(transcript.slice(-4_096))}`);
-      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript } });
+      evidence?.record({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${directSource.evidenceProtocol ?? directSource.protocol}`, stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, tool, transcript: safeError(transcript, 8_192) } });
     }
   }
   if (exercisePiCodeMode) {
@@ -761,7 +761,7 @@ try {
     `;
     const transcript = await piCatalogueCommand("enclavis_connect_execute", `Use enclavis_connect_execute now with exactly this JavaScript code: ${JSON.stringify(code)}. Do not use another tool. After it returns, reply only with ok.`);
     if (!transcript.includes("enclavis_connect_execute") || !transcript.includes("\\\"status\\\":\\\"completed\\\"")) throw new Error(`Pi did not complete the bounded code-mode program: ${safeError(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);
-    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript } });
+    evidence?.record({ leg: "code_mode", source: "agent", command: "Pi bounded code mode composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, source: directSource.source, target, transcript: safeError(transcript, 8_192) } });
   }
   if (exercisePiApproval) {
     const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
@@ -777,7 +777,7 @@ try {
     if (approvedWriteCalls !== beforeWrite + 1) throw new Error("Desktop approval repeated the external write");
     const pending = JSON.parse((await control("/v1/control/status")).body).pendingApprovals;
     if (!Array.isArray(pending) || pending.length !== 0) throw new Error("the approved Pi write remained pending after Desktop resume");
-    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript, external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
+    evidence?.record({ leg: "approval_resume", source: "agent", command: "Pi write -> Desktop approval -> same durable invocation resume", stdout: { target, transcript: safeError(transcript, 8_192), external_write_count_before: beforeWrite, external_write_count_after: approvedWriteCalls } });
   }
   if (exercisePiArtifacts) {
     // This is deliberately a new Pi process for every lifecycle transition.
