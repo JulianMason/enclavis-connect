@@ -22,7 +22,7 @@ copyFileSync(runtimeLicense, join(root, "packages/connect/NODE_RUNTIME_LICENSE")
 mkdirSync(artifacts, { recursive: true });
 const bundleRelative = join("artifacts", "connectd-sea-entry.cjs");
 const bundle = join(root, bundleRelative);
-await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
+await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: true });
 const conductorRuntime = join(artifacts, "conductor-runtime.cjs");
 await build({ entryPoints: [join(root, "packages/connect-sdk/dist/conductor/index.js")], outfile: conductorRuntime, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
 const conductorRuntimeSha256 = createHash("sha256").update(readFileSync(conductorRuntime)).digest("hex");
@@ -41,8 +41,8 @@ const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
 // Keep the SEA daemon's V8 heap deterministic and within the packaged idle budget.
-writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "conductor-runtime-manifest.json": conductorManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: false }, null, 2));
-execFileSync(seaNode, ["--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "conductor-runtime-manifest.json": conductorManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: true }, null, 2));
+execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
 try { execFileSync("codesign", ["--remove-signature", executable], { stdio: "ignore" }); } catch { /* unsigned Node binaries have no signature to remove */ }
