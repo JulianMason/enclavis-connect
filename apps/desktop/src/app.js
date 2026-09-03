@@ -779,6 +779,10 @@ const connectionPanel = () => {
   const message = document.querySelector("#connection-message");
   const approve = document.querySelector("#connection-approve");
   const cancel = document.querySelector("#connection-cancel");
+  const authorization = document.querySelector("#connection-authorization");
+  const authorizationLink = document.querySelector("#connection-authorization-link");
+  const authorizationComplete = document.querySelector("#connection-authorization-complete");
+  const recoveryKey = "enclavis-pending-connection-authorization";
   if (!list || !planBox) return () => undefined;
   let pending;
   let working;
@@ -787,6 +791,9 @@ const connectionPanel = () => {
     pending = undefined;
     planBox.hidden = true;
     changes.replaceChildren();
+    if (authorization) authorization.hidden = true;
+    if (authorizationLink) authorizationLink.removeAttribute("href");
+    try { sessionStorage.removeItem(recoveryKey); } catch {}
   };
 
   // A row is rebuilt whenever the snapshot changes, so the button that belongs
@@ -814,6 +821,17 @@ const connectionPanel = () => {
     message.textContent = reauthorizing ? (decision === "approve" ? `Signing in to ${name}…` : "Cancelling…") : (decision === "approve" ? `Ending ${name}…` : "Cancelling…");
     try {
       const result = await host.applyConnection(planId, planDigest, decision, actionId);
+      if (result.status === "authorization_pending") {
+        planBox.hidden = true;
+        if (reauthorizing && authorization && authorizationLink) {
+          authorizationLink.href = result.authorizationUrl;
+          authorization.hidden = false;
+          try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
+          message.textContent = "Authorize in your system browser, then return here.";
+          void host.openAuthorization(result.authorizationUrl).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; });
+        }
+        return;
+      }
       clearPlan();
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
@@ -876,6 +894,8 @@ const connectionPanel = () => {
 
   approve.addEventListener("click", () => void decide("approve"));
   cancel.addEventListener("click", () => void decide("deny"));
+  authorizationComplete?.addEventListener("click", () => void decide("approve"));
+  authorizationLink?.addEventListener("click", (event) => { event.preventDefault(); void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; }); });
   return reflect;
 };
 

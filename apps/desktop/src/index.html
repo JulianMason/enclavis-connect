@@ -34,6 +34,11 @@
           <ul id="connection-plan-changes"></ul>
           <div class="plan-actions"><button id="connection-approve" type="button" class="primary">Approve</button><button id="connection-cancel" type="button">Cancel</button></div>
         </div>
+        <div id="connection-authorization" class="plan" hidden="">
+          <p class="plan-title">Finish authorization in your system browser.</p>
+          <p class="hint">Return here when the provider says authorization is complete.</p>
+          <div class="plan-actions"><a id="connection-authorization-link" class="button primary" target="_blank" rel="noopener noreferrer">Open provider sign-in</a><button id="connection-authorization-complete" type="button">I finished authorizing</button></div>
+        </div>
         <p id="connection-message" class="hint" role="status"></p>
       </section>
       <section class="connections" aria-label="Approvals waiting for you">

@@ -192,6 +192,7 @@ export const createLocalConnections = ({
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections => {
   const pending = new Map<string, PendingPlan>();
+  const reauthorizationStarted = new Set<string>();
   if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
   // A refusal has no durable effect, so it is remembered only for this run. A
   // repeat after a restart is told the plan is unknown, which is the truth.
@@ -769,14 +770,25 @@ export const createLocalConnections = ({
           if (oauth === undefined) return rejectedResult(planId, "apply_failed");
           const definition = oauthSubscriptionDefinition(plan.change.profile);
           if (definition === undefined) return rejectedResult(planId, "apply_failed");
+          const existing = await oauth.statusForConnection(change.connectionId);
+          if (existing.status === "authorization_pending") {
+            const challenge = await oauth.challengeForConnection(change.connectionId);
+            if (challenge === undefined) return rejectedResult(planId, "apply_failed");
+            return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+          }
+          if (existing.status === "succeeded" && reauthorizationStarted.has(planId)) {
+            return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
+          }
           try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
             if (error instanceof Error) return rejectedResult(planId, "apply_failed");
             throw error;
           }
           try {
             const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
+            reauthorizationStarted.add(planId);
             return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
           } catch (error) {
+            reauthorizationStarted.delete(planId);
             if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
             if (error instanceof Error) return rejectedResult(planId, "apply_failed");
             throw error;
