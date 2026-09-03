@@ -331,12 +331,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (outcome.status === "continuation") return outcome;
         return settleInvocation(database, outcome, new Date().toISOString());
       };
-      if (request.catalogueRevision !== currentAuthorityRevision(database)) return finish(failed(invocationId, "stale_address", "the catalogue has changed since this address was read"));
+      if (!Number.isSafeInteger(request.catalogueRevision) || request.catalogueRevision < 1 || request.catalogueRevision > currentAuthorityRevision(database)) return finish(failed(invocationId, "stale_address", "the catalogue address revision is invalid"));
       // The source is resolved before the tool, because a source that is off
       // publishes no tools at all, and "no such tool" would be the wrong answer
       // to give an owner who simply switched it off.
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      if (connection === undefined || connection.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
+      if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
@@ -368,9 +368,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // Reading the key went to the credential store and came back. The owner
       // may have turned the source off while it did, and a call sent after that
       // is a call they did not allow.
-      if (request.catalogueRevision !== currentAuthorityRevision(database)) return finish(failed(invocationId, "stale_address", "the catalogue changed while this call was being prepared"));
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      if (still === undefined || still.lifecycleState !== "connected") return finish(failed(invocationId, "stale_address", "this tool source is not connected"));
+      if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
       const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
