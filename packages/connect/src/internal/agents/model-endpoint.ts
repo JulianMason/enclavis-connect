@@ -355,7 +355,7 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
  * agent sent is passed on: a header Connect does not know the meaning of is a
  * header it cannot say is safe to repeat to the upstream.
  */
-const carriedHeaders = ["anthropic-version", "anthropic-beta"] as const;
+const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id"] as const;
 
 /** Counting or compacting context is not a model answer a canary may claim. */
 const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact";
@@ -969,11 +969,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (!counted) {
           const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
           if (route !== undefined) {
-            const requestIdHeader = request.headers["x-client-request-id"];
+            const idempotencyKeyHeader = request.headers["idempotency-key"];
             const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
-            const requestId = Array.isArray(requestIdHeader) ? "" : requestIdHeader ?? "";
-            const invocationId = createHash("sha256").update(requestId.length > 0 ? `${attachmentId}:${requestId}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
-            const clientRequestId = requestId.length > 0 ? requestId : invocationId;
+            const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
+            const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+            const clientRequestId = idempotencyKey.length > 0 ? idempotencyKey : invocationId;
             const body = JSON.stringify(asked);
             const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
             if (admission.status !== "accepted") {
