@@ -56,6 +56,8 @@ export interface OutboundRequest {
     chunk(bytes: Buffer): boolean;
     /** Resolves when the receiver can take more. Required to honour a false above. */
     drain?(): Promise<void>;
+    /** Called once when the upstream response actually ends. */
+    end?(): void;
     /**
      * True once the answer is whole.
      *
@@ -168,7 +170,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
             if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
           }
         });
-        response.on("end", () => { incremental?.done?.(); answer(); });
+        response.on("end", () => { incremental?.end?.(); answer(); });
         response.on("error", fail);
       },
     );

@@ -61,13 +61,13 @@ export const createResponsesOutcomeWatch = () => {
         if (outcome !== undefined) break;
       }
     },
-    done: (): boolean => {
+    finalize: (): void => {
       if (outcome === undefined && pending.length > 0) {
         outcome = inspect(pending) ?? outcome;
         pending = "";
       }
-      return outcome !== undefined;
     },
+    done: (): boolean => outcome !== undefined,
     succeeded: (): boolean => outcome === "completed",
     refused: (): boolean => outcome === "refused",
   };

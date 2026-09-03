@@ -621,6 +621,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             return relay === undefined ? true : relay.chunk(bytes);
           },
           drain: relay?.drain,
+          end: () => responsesOutcome?.finalize(),
           // An upstream may hold a finished stream open. The answer is whole,
           // so nothing is gained by waiting for a close that may never come.
           // Responses must still deliver its terminal event and [DONE] trailer
