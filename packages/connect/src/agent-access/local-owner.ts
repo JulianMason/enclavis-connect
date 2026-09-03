@@ -1085,7 +1085,13 @@ export const createLocalAgentAccess = ({
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
             else supersedeAttachment(database, live, row, at.toISOString());
           }
-          catch { return rejectedResult(planId, "generation_conflict"); }
+          catch (error: unknown) {
+            const detail = error as { readonly code?: unknown; readonly message?: unknown };
+            const code = typeof detail.code === "string" ? detail.code : "unknown";
+            const message = typeof detail.message === "string" ? detail.message.slice(0, 256) : "database write failed";
+            console.error(JSON.stringify({ event: "attachment_stage_failed", code, message }));
+            return rejectedResult(planId, code === "SQLITE_CONSTRAINT" ? "generation_conflict" : "apply_failed");
+          }
 
           // Keep the staged row as the recovery record before touching Keychain.
           // A failed write therefore cannot leave a credential without an owner.
