@@ -22,15 +22,22 @@ const installCleanupHooks = () => {
   const cleanup = async () => {
     if (cleaning) return;
     cleaning = true;
-    await Promise.allSettled([...activeObservers].map((observer) => observer.close()));
+    const failures = [];
+    await Promise.all([...activeObservers].map(async (observer) => {
+      try { await observer.close(); } catch (error) { failures.push(error); }
+    }));
+    if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, "Chrome observer cleanup failed");
   };
   const signal = (name) => process.once(name, () => {
-    void cleanup().finally(() => process.kill(process.pid, name));
+    void cleanup().catch((error) => process.stderr.write(`${error.stack ?? error}\n`)).finally(() => process.kill(process.pid, name));
   });
   signal("SIGINT");
   signal("SIGTERM");
   const failure = (error) => {
-    void cleanup().finally(() => {
+    void cleanup().catch((cleanupError) => {
+      if (error && typeof error === "object") error.cleanupError = cleanupError;
+      else process.stderr.write(`${cleanupError.stack ?? cleanupError}\n`);
+    }).finally(() => {
       process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
       process.exit(1);
     });
@@ -132,8 +139,7 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
 const ownedChildStartIdentity = async (pid) => {
   const output = await runOwnedCommand("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 2_000, label: "Chrome observer start identity" });
   const identity = output.trim();
-  if (!identity) throw new Error("Chrome observer start identity was empty");
-  return identity;
+  return identity || undefined;
 };
 
 export const launchChromeObserver = async ({ headless = true } = {}) => {
@@ -152,9 +158,10 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
       if (startupIdentity !== undefined && identity !== startupIdentity) {
         throw new Error("Chrome observer process identity changed before cleanup");
       }
-      startupClosed = true;
       await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 });
+      if (await ownedChildStartIdentity(child.pid) !== undefined) throw new Error("Chrome observer process remained after cleanup");
       removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
+      startupClosed = true;
     },
   };
   installCleanupHooks();
@@ -169,6 +176,7 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
     startIdentity = await ownedChildStartIdentity(child.pid);
+    if (!startIdentity) throw new Error("Chrome observer start identity was empty");
     startupIdentity = startIdentity;
     await cdp.send("Page.enable");
     await cdp.send("Page.setLifecycleEventsEnabled", { enabled: true });
@@ -177,7 +185,8 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   } catch (error) {
     cdp?.close();
-    try { await startupLease.close(); } finally { activeObservers.delete(startupLease); }
+    await startupLease.close();
+    activeObservers.delete(startupLease);
     throw new Error("Chrome observer startup failed", { cause: error });
   }
   const lifecycleEvents = [];
@@ -248,10 +257,10 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     const identity = await ownedChildStartIdentity(child.pid);
     if (identity !== startIdentity) throw new Error("Chrome observer process identity changed before cleanup");
     cdp.close();
-    try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally {
-      activeObservers.delete(observer);
-      removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
-    }
+    await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 });
+    if (await ownedChildStartIdentity(child.pid) !== undefined) throw new Error("Chrome observer process remained after cleanup");
+    removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
+    activeObservers.delete(observer);
   };
   const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
   activeObservers.delete(startupLease);
