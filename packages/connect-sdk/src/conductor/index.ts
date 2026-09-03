@@ -67,7 +67,7 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
       tools: { catalogue: { search: call("search"), describe: call("describe"), invoke: call("invoke") } },
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
-    const result = await Effect.runPromise(runtime.execute(request.code))
+    const result = await Effect.runPromise(runtime.execute(`const catalogue = tools.catalogue;\n${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
   } catch (error) {
