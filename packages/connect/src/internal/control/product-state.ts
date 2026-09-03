@@ -3,7 +3,7 @@ import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
 
 export type ProductStateV1 = Readonly<{
-  readonly view?: string;
+  readonly view?: ProductStateViewV1;
   readonly subview?: string;
   readonly selectedResource?: string;
   readonly search?: string;
@@ -13,6 +13,7 @@ export type ProductStateV1 = Readonly<{
   readonly readingAnchor?: number;
   readonly draft?: ProductStateDraftV1;
 }>;
+export type ProductStateViewV1 = "model" | "tool" | "packages" | "mcp-app" | "agents" | "workbench" | "toolkits";
 export type ProductStateDraftV1 = Readonly<{ schema: "ProductStateDraftV1"; version: 1; actionId: string; fields: Readonly<Record<string, WireValue>> }>;
 export type ProductStateDraftPolicyV1 = Readonly<{ actionId: string; version: 1; classification: "safe" | "memory_only" | "credential_reference" | "forbidden"; fields: readonly string[]; credentialReferences?: readonly string[] }>;
 export type ProductStateDraftPolicyResolverV1 = (actionId: string) => ProductStateDraftPolicyV1 | undefined;
@@ -24,6 +25,7 @@ type ProductStateDraftRestoreV1 = Readonly<{ schema: "ProductStateDraftRestoreV1
 export type ProductStateSnapshotV1 = { readonly schema: "ProductStateSnapshotV1"; readonly authorityId: string; readonly generation: number; readonly state: ProductStateV1; readonly draftRestore?: ProductStateDraftRestoreV1 };
 const authorityPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const forbidden = /(?:secret|token|password|passwd|api[_-]?key|credential|authorization|cookie|clipboard|upload|pan|cvv)/i;
+const isView = (value: WireValue | undefined): value is ProductStateViewV1 => value === "model" || value === "tool" || value === "packages" || value === "mcp-app" || value === "agents" || value === "workbench" || value === "toolkits";
 export class ProductStateValidationError extends Error { readonly code = "invalid_control_input" as const; }
 export class ProductStateConflictError extends Error { readonly code = "product_state_conflict" as const; constructor() { super("product state generation conflict; retry"); } }
 const isText = (value: WireValue | undefined): value is string => isWireText(value) && value.length <= 4096 && !forbidden.test(value);
@@ -47,7 +49,7 @@ const isState = (value: WireValue | undefined, policy?: ProductStateDraftPolicyV
   if (!isWireObject(value)) return false;
   const candidate = value;
   if (Object.keys(candidate).some((key) => !["view", "subview", "selectedResource", "search", "filter", "sort", "expanded", "readingAnchor", "draft"].includes(key))) return false;
-  if (candidate.view !== undefined && !isText(candidate.view)) return false;
+  if (candidate.view !== undefined && !isView(candidate.view)) return false;
   if (candidate.subview !== undefined && !isText(candidate.subview)) return false;
   if (candidate.selectedResource !== undefined && !isText(candidate.selectedResource)) return false;
   if (candidate.search !== undefined && !isText(candidate.search)) return false;
