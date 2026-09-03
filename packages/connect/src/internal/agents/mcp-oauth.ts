@@ -12,7 +12,7 @@ const equal = (left: string, right: string): boolean => {
   const a = Buffer.from(digest(left), "hex"); const b = Buffer.from(digest(right), "hex");
   return a.length === b.length && timingSafeEqual(a, b);
 };
-const callback = (value: string): boolean => /^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}$/.test(value);
+const callback = (value: string): boolean => /^http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{12,128}$/.test(value);
 const challenge = (value: string | null): value is string => value !== null && /^[A-Za-z0-9_-]{43,128}$/.test(value);
 const form = (raw: string): URLSearchParams | undefined => raw.length <= 16_384 ? new URLSearchParams(raw) : undefined;
 const codeParts = (code: string): { attachmentId: string; generation: number } | undefined => {
