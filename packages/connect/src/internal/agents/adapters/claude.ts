@@ -72,10 +72,16 @@ const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
  * precisely.  Its complete settings are retained as the attachment's restore
  * bytes, so detaching returns the owner's prior route exactly.
  */
-const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<string, unknown>): boolean =>
-  typeof settings.apiKeyHelper === "string"
-  && /^\/bin\/sh -c 'grep -A1 "\^api-keys:" \/[^']+\/\.config\/cli-proxy-api\/config\.yaml \| tail -1 \| sed -E "s\/\.\*\\"\(\[\^\\"\]\+\)\\"\.\*\/\\1\/"'\/$/.test(settings.apiKeyHelper)
-  && (env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317");
+const proxyHelperPrefix = `/bin/sh -c 'grep -A1 "^api-keys:" `;
+const proxyHelperSuffix = ` | tail -1 | sed -E "s/.*\\"([^\\"]*)\\".*/\\1/"'`;
+const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<string, unknown>): boolean => {
+  const helper = settings.apiKeyHelper;
+  return typeof helper === "string"
+    && helper.startsWith(proxyHelperPrefix)
+    && /^\/[^']+\/\.config\/cli-proxy-api\/config\.yaml$/.test(helper.slice(proxyHelperPrefix.length, -proxyHelperSuffix.length))
+    && helper.endsWith(proxyHelperSuffix)
+    && (env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317");
+};
 /** The first version this was proved against by running the real binary. */
 const provedFrom = [2, 1, 235] as const;
 /** Past this, the file format is not one Connect has run. */
