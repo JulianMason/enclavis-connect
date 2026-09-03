@@ -92,10 +92,10 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
 };
 
 /** Records the terminal state of the frozen physical attempt without changing its target. */
-export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string, artifacts?: ArtifactStore): void => {
+export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string, artifacts?: ArtifactStore): InvocationOutcomeV1 => {
   // SAFETY: the query projects only the nullable model_attempts_json column from one invocation row.
   const row = db.prepare("SELECT model_attempts_json FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").get(invocationId) as { model_attempts_json?: string } | undefined;
-  if (row?.model_attempts_json === undefined) return;
+  if (row?.model_attempts_json === undefined) return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
   let parsed: ReturnType<typeof parseWireValue>;
   try { parsed = parseWireValue(JSON.parse(row.model_attempts_json)); } catch { throw new Error("connectd found invalid model attempt facts"); }
   if (!isWireArray(parsed) || parsed.length !== 1 || !isWireObject(parsed[0])) throw new Error("connectd found invalid model attempt facts");
@@ -115,6 +115,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, se
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? "connection_lost" : null;
   db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(lifecycle, JSON.stringify([{ ...attempt, status: "settled", outputStarted: settlement.outputStarted, terminalClass: settlement.terminalClass }]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId);
+  return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };
 
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;

@@ -1026,7 +1026,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             } else {
               const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
               if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-              if (modelInvocationId !== undefined && modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }); }
+              if (modelInvocationId !== undefined && modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical !== undefined && catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }).status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
               send(response, answer.status, value);
             }
             return;
@@ -1047,7 +1047,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
           if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-          if (modelInvocationId !== undefined && modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }); }
+          if (modelInvocationId !== undefined && modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical !== undefined && catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }).status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the

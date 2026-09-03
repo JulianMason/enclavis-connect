@@ -26,7 +26,7 @@ export interface Catalogue {
   retry(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
   admitModelInvocation(input: ModelInvocationAdmissionInput): ModelAdmissionResult;
-  settleModelInvocation(invocationId: string, settlement: ModelAttemptSettlement): void;
+  settleModelInvocation(invocationId: string, settlement: ModelAttemptSettlement): InvocationOutcomeV1;
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";
