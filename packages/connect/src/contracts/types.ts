@@ -479,6 +479,8 @@ export interface AgentSummaryV1 {
   /** This machine can acquire a pinned official build with an explicit approval. */
   readonly acquisitionAvailable?: true;
   readonly attached: boolean;
+  /** The durable row exists, but its current configuration no longer reaches Connect. */
+  readonly needsRepair?: boolean;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
   readonly toolsAttached?: boolean;
   /** False means this is an MCP-only attachment and no model route was claimed. */

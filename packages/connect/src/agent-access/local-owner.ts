@@ -706,7 +706,7 @@ export const createLocalAgentAccess = ({
   };
 
   interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
-  const summaries = (query: AgentQueryV1): AgentSummaryProjectionV1 => {
+  const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const agents: AgentSummaryV1[] = [];
     let degraded = false;
@@ -727,6 +727,13 @@ export const createLocalAgentAccess = ({
       // needs to know the agent is there. It is simply never attached.
       if (installation?.supported === false && query.includeUnsupported === false) continue;
       const row = live.get(adapter.agentId);
+      let attached = row?.lifecycleState === "attached";
+      let needsRepair = false;
+      if (attached && installation !== undefined) {
+        try {
+          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin())) { attached = false; needsRepair = true; }
+        } catch { attached = false; needsRepair = true; }
+      }
       const acquired = currentAgentInstallation(database, adapter.agentId);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
@@ -738,14 +745,15 @@ export const createLocalAgentAccess = ({
         // is in flight. Never turn a known connected agent into a false
         // "missing" state during daemon startup.
         installed: installation !== undefined || row?.lifecycleState === "attached" || acquired?.lifecycleState === "installed",
-        attached: row?.lifecycleState === "attached",
+        attached,
+        ...(needsRepair ? { needsRepair: true } : {}),
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
       const availableAcquisition = findAgentAcquisition(adapter.agentId);
       if (!summary.installed && availableAcquisition?.platform === process.platform && availableAcquisition.architecture === process.arch) summary = { ...summary, acquisitionAvailable: true };
       if (detecting) summary = { ...summary, detecting: true };
-      if (row?.lifecycleState === "attached") summary = { ...summary, modelAttached: row.modelCanary === "pass", toolsAttached: row.toolCanary === "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
+      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
       agents.push(summary);
     }
     return { agents, degraded, stale };
@@ -805,16 +813,22 @@ export const createLocalAgentAccess = ({
     // Connect will not edit a file it could not put back byte for byte.
     if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
     const expectedSourceDigest = sourceDigest(source);
-    // A repair is the same transition against a file that has drifted. With no
-    // drift there is nothing to repair, and rewriting it would be a change the
-    // owner did not ask for.
-    if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId) return { reason: "conflict" };
+    // A stale managed fragment is repairable when it is still exactly the
+    // fragment Connect wrote. Restore the recorded owner preimage, then compile
+    // the current literal endpoint onto that baseline. Shape-only or arbitrary
+    // loopback configuration is never rewritten.
+    let repairBaseline: string | undefined;
+    if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId) {
+      if (!adapter.holdsConnect(source, modelOrigin()) || live.restoreBytes === undefined) return { reason: "conflict" };
+      repairBaseline = live.restoreBytes;
+    }
     const adapterCapabilities = capabilities(adapter);
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
     if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };
 
-    let baseline = source;
+    let baseline = repairBaseline ?? source;
     let restoreAfterApply: string | undefined;
+    if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
     if ((command.kind === "attach" || command.kind === "attach_model") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
       const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false });
       if (removal === undefined) return { reason: "conflict" };
@@ -893,8 +907,28 @@ export const createLocalAgentAccess = ({
     recover: () => serialize(recoverStaged),
     packageProjectionTargets,
 
-    isAttached: async (agentId: string): Promise<boolean> =>
-      findLiveAttachment(database, agentId)?.lifecycleState === "attached",
+    isAttachmentCredentialCurrent: async (agentId: string, generation: number): Promise<boolean> => {
+      const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
+      if (row === undefined) return false;
+      const adapter = byId.get(agentId);
+      if (adapter === undefined) return false;
+      try {
+        const installation = await adapter.detect();
+        return installation !== undefined && installation.configPath === row.configPath && installation.binaryPath === row.binaryPath && installation.binaryVersion === row.binaryVersion && adapter.holdsConnect(await adapter.readSource(installation), modelOrigin());
+      } catch { return false; }
+    },
+
+    isAttached: async (agentId: string): Promise<boolean> => {
+      const row = findLiveAttachment(database, agentId);
+      if (row?.lifecycleState !== "attached") return false;
+      const adapter = byId.get(agentId);
+      if (adapter === undefined) return false;
+      try {
+        const installation = await adapter.detect();
+        if (installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
+        return adapter.holdsConnect(await adapter.readSource(installation), modelOrigin());
+      } catch { return false; }
+    },
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {
       await recoverWhenIdle();
@@ -908,7 +942,7 @@ export const createLocalAgentAccess = ({
           timer.unref?.();
         }),
       ]);
-      const { agents, degraded, stale } = summaries(query);
+      const { agents, degraded, stale } = await summaries(query);
       if (agents.length === 0) return EMPTY_AGENTS;
       if (degraded) return { schema: "AgentSnapshotV1", status: "degraded", agents, degradation: stale ? "stale_projection" : "agent_unavailable" };
       return { schema: "AgentSnapshotV1", status: "ready", agents };

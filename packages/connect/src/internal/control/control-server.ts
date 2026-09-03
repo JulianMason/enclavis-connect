@@ -181,11 +181,11 @@ export const startControlServer = async ({
       const agentId = query.get("agent");
       const rawGeneration = query.get("generation");
       const generation = rawGeneration === null ? NaN : Number(rawGeneration);
-      const row = agentId === null || !Number.isSafeInteger(generation) ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
       void (async () => {
+        const row = agentId === null || !Number.isSafeInteger(generation) || !(await agents.isAttachmentCredentialCurrent(agentId, generation)) ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
         if (row?.verifierDigest === undefined) { res.writeHead(404); res.end(); return; }
         const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
-        const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached") && candidate.verifierDigest === row.verifierDigest);
+        const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.lifecycleState === "attached" && candidate.verifierDigest === row.verifierDigest);
         if (secret === undefined || current === undefined) { res.writeHead(404); res.end(); return; }
         res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(secret);
       })().catch(() => { if (!res.headersSent) { res.writeHead(500); res.end(); } });

@@ -1109,6 +1109,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   const wanted = record.kind === "port" ? record.port : undefined;
   const kept = wanted !== undefined && await bindLoopback(server, wanted);
   const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
+  if (!kept && liveAttachments(database).length > 0) {
+    await giveBack();
+    throw new Error("Connect could not recover the remembered agent endpoint while live attachments still exist; detach and reattach those agents to recover safely");
+  }
   if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the agent model endpoint");
   const address = server.address();
   if (address === null || typeof address === "string") { await giveBack(); throw new Error("connectd could not open the agent model endpoint"); }

@@ -16,6 +16,8 @@ import type {
 export interface AgentAccess {
   attachmentLeaf?(agentId: string, cwd?: string): Promise<AgentAttachmentLeafV1 | undefined>;
   isAttached(agentId: string): Promise<boolean>;
+  /** Current route authority for native attachment credential release. */
+  isAttachmentCredentialCurrent(agentId: string, generation: number): Promise<boolean>;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   prepare(command: AgentCommandV1): Promise<AgentPlanV1>;
   /** Internal in-process overload. The branded variant cannot cross a decoder or serializer. */
