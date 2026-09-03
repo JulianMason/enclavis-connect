@@ -31,6 +31,7 @@ const agentId = "codex";
 const displayName = "Codex";
 /** The name Connect gives its own provider and server inside the file. */
 const ownName = "enclavis-connect";
+const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: "enclavis-connect", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -147,8 +148,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `requires_openai_auth = false`,
         "",
         `[model_providers.${ownName}.auth]`,
-        `command = "/usr/bin/printenv"`,
-        `args = [${tokenEnvName}]`,
+        `command = "${attachmentCredentialLeaf.command}"`,
+        `args = [${attachmentCredentialLeaf.args.map((value) => `"${value}"`).join(", ")}]`,
         "refresh_interval_ms = 0",
         ...(toolUrl === undefined ? [] : [
           "",
@@ -295,8 +296,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const bearerEnv = tomlValueAt(source, `mcp_servers.${ownName}.bearer_token_env_var`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
-      && authCommand === tomlString("/usr/bin/printenv")
-      && authArgs === `[${tomlString(connectTokenEnvName)}]`
+      && authCommand === tomlString(attachmentCredentialLeaf.command)
+      && authArgs === `["credential-helper", "--agent", "codex"]`
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
   };
 
@@ -309,5 +310,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
 
   const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): AgentLaunchEnvironmentV1 => ({ OPENAI_API_KEY: grantToken });
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
 };

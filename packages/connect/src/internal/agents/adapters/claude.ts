@@ -50,7 +50,8 @@ const autoCompactWindowName = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 /** A model name Claude Code recognises before it reaches Connect's gateway. */
 const localModelAlias = "claude-sonnet-4-6";
 /** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
-const helperCommand = `/bin/sh -c 'printf %s "$${connectTokenEnvName}"'`;
+const helperCommand = "enclavis-connect credential-helper --agent claude-code";
+const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: "enclavis-connect", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
 const headerValue = `Bearer \${${connectTokenEnvName}}`;
 /** The keys Connect writes, named rather than matched. */
@@ -223,7 +224,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (standing !== undefined && !ourToolShape(standing)) return undefined;
     const value = {
       ...held,
-      apiKeyHelper: helperCommand,
+      apiKeyHelper: [attachmentCredentialLeaf.command, ...attachmentCredentialLeaf.args].join(" "),
       env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: localModelAlias, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
     };
     return {
@@ -452,5 +453,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   // Claude Code owns and may normalize its MCP file while a real canary runs.
   // Its exact Connect route is still independently checked here, so that
   // harmless rewrite is not mistaken for a foreign configuration change.
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
 };
