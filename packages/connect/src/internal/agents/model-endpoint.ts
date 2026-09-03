@@ -1082,7 +1082,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the
           // call did not complete rather than handed an answer nobody gave.
-          modelTerminalClass = error instanceof EndpointRefusal ? "provider_failure" : "local_failure";
+          modelTerminalClass = error instanceof EndpointRefusal && error.kind !== "result_unavailable" ? "provider_failure" : "local_failure";
           if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
           else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
         } finally {

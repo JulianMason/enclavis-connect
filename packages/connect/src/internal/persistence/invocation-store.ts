@@ -108,7 +108,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, se
   const artifact = settlement.artifact ?? (result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined);
   const replayable = inline !== undefined || artifact !== undefined;
   const uncertain = settlement.outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
-  const lifecycle = result !== undefined && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
+  const lifecycle = settlement.terminalClass === "success" && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
   const outputDigest = inline === undefined ? artifact?.sha256 ?? null : createHash("sha256").update(inline.canonicalJson).digest("hex");
   const failureReason = lifecycle === "failed" ? "dispatch_failed" : null;
   const failureMessage = lifecycle === "failed" ? "The model did not answer." : null;
