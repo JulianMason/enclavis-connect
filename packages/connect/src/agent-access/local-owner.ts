@@ -1153,7 +1153,13 @@ export const createLocalAgentAccess = ({
                 const current = surfaceNow(true);
                 if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) return "fail";
-                return await prove("tool", current.toolKey, current);
+                const toolSurface = {
+                  ...surface,
+                  toolKey: current.toolKey,
+                  toolInvocation: current.toolInvocation,
+                  toolCanaryRetrySafe: current.toolCanaryRetrySafe,
+                };
+                return await prove("tool", current.toolKey, toolSurface);
               };
               tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
             }
