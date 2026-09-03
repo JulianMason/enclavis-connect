@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
@@ -184,6 +184,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     let bytes = stripTomlFragment(source, ours);
+    if (bytes === undefined && source !== undefined && options.modelOrigin !== undefined) {
+      bytes = stripExactUnmarkedTomlTable(source, `mcp_servers.${ownName}`, { url: tomlString(`${options.modelOrigin}/mcp`) ?? "", bearer_token_env_var: tomlString(connectTokenEnvName) ?? "", default_tools_approval_mode: tomlString("approve") ?? "" });
+    }
     if (bytes === undefined) return undefined;
     return {
       // A file holding nothing but what Connect put there is not a file the
