@@ -762,7 +762,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
       const token = bearer(request);
-      const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, liveAttachments(database));
+      const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token));
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
           ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };

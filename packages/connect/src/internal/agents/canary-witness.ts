@@ -29,6 +29,7 @@ export interface CanaryWitness extends EndpointWitness {
    * by a call another canary made.
    */
   watch(token: string): void;
+  isWatched(token: string): boolean;
   /** True when a call of this kind, for this exact name, arrived in the open window. */
   sawCall(token: string, kind: WitnessedCallV1, operationKey: string): boolean;
   forget(token: string): void;
@@ -58,6 +59,7 @@ export const createCanaryWitness = (): CanaryWitness => {
       }
       watched.set(token, new Set<string>());
     },
+    isWatched: (token) => watched.has(token),
     saw: (token, kind, operationKey) => {
       if (token === undefined) return;
       const window = watched.get(token);
