@@ -6,6 +6,7 @@ import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type 
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { packagedHelperCommand } from "../attachment-credentials.js";
 
 const agentId = "opencode";
 const displayName = "OpenCode";
@@ -14,6 +15,8 @@ const schema = "https://opencode.ai/config.json";
 const providerPackage = "@ai-sdk/openai-compatible";
 const provedFrom = [1, 14, 0] as const;
 const provedBelow = [2, 0, 0] as const;
+const helperCommand = packagedHelperCommand();
+const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
 
 export interface OpenCodeAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -247,5 +250,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
 };
