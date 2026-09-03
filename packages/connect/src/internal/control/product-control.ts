@@ -1,13 +1,19 @@
 import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
-import type { AgentCommandV1, ConnectionCommandV1, ConnectionCredentialInputV1, OwnerDecisionV1, PackageCommandV1, ToolkitCommandV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentSnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { AgentAccess } from "../../agent-access/index.js";
+import type { Catalogue } from "../../catalogue/index.js";
+import type { Connections } from "../../connections/index.js";
+import type { Packages } from "../../packages/index.js";
+import type { Toolkits } from "../../toolkits/index.js";
+import type { HerdrHost } from "../host/herdr-host.js";
 import { parseAgentCommand } from "./agent-commands.js";
 import { parseConnectionCommand, type CommandResponse } from "./connection-commands.js";
 import { parsePackageCommand } from "./package-commands.js";
 import { parsePackageRecipeReference } from "./package-recipe-commands.js";
 import { parseToolkitCommand } from "./toolkit-commands.js";
-import { parseProductState, ProductStateConflictError, ProductStateValidationError, type ProductState, type ProductStateV1, type ProductStateDraftPolicyV1, type ProductStateDraftValidatorV1 } from "./product-state.js";
+import { parseProductState, ProductStateConflictError, ProductStateValidationError, type ProductState, type ProductStateV1, type ProductStateSnapshotV1, type ProductStateDraftPolicyV1, type ProductStateDraftValidatorV1 } from "./product-state.js";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
 
@@ -15,11 +21,33 @@ export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presenta
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "present";
 export type DraftPersistenceClassV1 = "safe" | "memory_only" | "credential_reference" | "forbidden";
 export type DraftPersistenceSchemaV1 = Readonly<{ classification: DraftPersistenceClassV1; fields: readonly string[]; credentialReferences?: readonly string[] }>;
-export type ProductControlDescriptorV1 = { readonly actionId: string; readonly version: 1; readonly effect: ProductControlEffectV1; readonly owner: string; readonly legalOperations: readonly ProductControlOperationV1[]; readonly inputContract: string; readonly privacy: "public" | "sensitive"; readonly readiness: "required" | "optional"; readonly draftPersistence: DraftPersistenceSchemaV1; readonly path?: string };
+export type ProductControlDescriptorV1 = { readonly actionId: string; readonly version: 1; readonly effect: ProductControlEffectV1; readonly owner: string; readonly legalOperations: readonly ProductControlOperationV1[]; readonly inputContract: string; readonly privacy: "public" | "sensitive"; readonly readiness: "required" | "optional"; readonly draftPersistence: DraftPersistenceSchemaV1; readonly path?: string; readonly internal?: boolean };
 export type ProductControlDiagnosticV1 = Readonly<{ code: string; message: string }>;
 export type ProductControlPrerequisiteV1 = Readonly<{ owner: string; status: "ready" | "empty" | "degraded" | "unavailable" | "not_found" | "not_evaluated"; reason?: string; count?: number; generation?: number }>;
 export type ProductControlOwnerValidationV1 = (owner: string, action: ProductControlActionV1) => Promise<{ readonly diagnostics: readonly ProductControlDiagnosticV1[]; readonly prerequisites: readonly ProductControlPrerequisiteV1[] }>;
 export type ProductControlEnvelopeV1 = { readonly schema: "connect.control.v1"; readonly operation: ProductControlOperationV1; readonly actionId?: string; readonly input?: ProductControlActionV1 };
+export const PRODUCT_CONTROL_QUERY_ACTIONS = {
+  connections: "connections.snapshot",
+  catalogueModels: "catalogue.models",
+  catalogueTools: "catalogue.tools",
+  agents: "agent_access.snapshot",
+  packages: "packages.snapshot",
+  workbench: "workbench.snapshot",
+  toolkits: "toolkits.snapshot",
+  productState: "product_state.get",
+} as const;
+export type ProductControlQueryActionV1 = typeof PRODUCT_CONTROL_QUERY_ACTIONS[keyof typeof PRODUCT_CONTROL_QUERY_ACTIONS];
+export type ProductControlCatalogueSearchPageV1 = Awaited<ReturnType<Catalogue["search"]>>;
+export interface ProductControlQuery {
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections): Promise<ConnectionSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels | typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools): Promise<ProductControlCatalogueSearchPageV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.agents): Promise<AgentSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.workbench): Promise<WorkbenchSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
+}
+export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; productState: ProductState }>;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
@@ -35,7 +63,14 @@ type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitComm
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
-  { actionId: "product_state.get", version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueModelsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueToolsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.agents, version: 1, effect: "owner.query", owner: "AgentAccess", legalOperations: ["query"], inputContract: "AgentAccessSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.packages, version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.workbench, version: 1, effect: "owner.query", owner: "Herdr", legalOperations: ["query"], inputContract: "WorkbenchSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.toolkits, version: 1, effect: "owner.query", owner: "Toolkits", legalOperations: ["query"], inputContract: "ToolkitSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.productState, version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.patch", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStatePatchV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.clear", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStateClearV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "connections.add", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "required", draftPersistence: noDraft, path: "/connections" },
@@ -55,6 +90,43 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
 ] as const);
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
+
+const unavailableWorkbench: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true };
+const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => new Promise((resolve) => {
+  let settled = false;
+  const finish = (snapshot: WorkbenchSnapshotV1): void => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timeout);
+    resolve(snapshot);
+  };
+  const timeout = setTimeout(() => finish(unavailableWorkbench), 500);
+  timeout.unref();
+  void herdr.snapshot().then(finish, () => finish(unavailableWorkbench));
+});
+
+/** The sole Product Control read boundary for the projection's owner facts. */
+export const createProductControlQueryDispatcher = (parts: ProductControlQueryOwners): ProductControlQuery["query"] => {
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections): Promise<ConnectionSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels | typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools): Promise<ProductControlCatalogueSearchPageV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.agents): Promise<AgentSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.workbench): Promise<WorkbenchSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
+  async function query(action: ProductControlQueryActionV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ProductStateSnapshotV1> {
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot({ authorityId: "local" });
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels) return parts.catalogue.search({ resourceKind: "model" });
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools) return parts.catalogue.search({ resourceKind: "tool" });
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.agents) return parts.agents.snapshot({});
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.packages) return parts.packages.snapshot();
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.workbench) return workbenchSnapshot(parts.herdr);
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.toolkits) return parts.toolkits.snapshot({});
+    return parts.productState.get();
+  }
+  return query;
+};
+export const createProductControlQuery = (parts: ProductControlQueryOwners): ProductControlQuery => ({ query: createProductControlQueryDispatcher(parts) });
 
 type ControlWire = { readonly schema?: WireValue; readonly operation?: WireValue; readonly actionId?: WireValue; readonly input?: WireValue };
 type AjvSchema = { readonly type?: string; readonly required?: readonly string[]; readonly additionalProperties?: boolean; readonly properties?: Readonly<{ [key: string]: AjvSchema }>; readonly const?: string; readonly enum?: readonly string[]; readonly pattern?: string };
@@ -85,7 +157,7 @@ const policyFor = (id: string): ProductStateDraftPolicyV1 | undefined => {
 };
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined, draftPolicy?: ProductStateDraftPolicyV1): ProductControlActionV1 | undefined => {
   if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.reauthorize", "connections.disconnect", "connections.select_model", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
-  if (id === "product_state.get") { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
+  if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
     const authority = stateAuthority(item); const expected = item.expectedGeneration;
@@ -120,7 +192,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
 export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
-  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => available(item.owner)) }) };
+  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
   if (!isWireText(parsed.actionId)) return error(400, "unknown_action");
   const descriptor = descriptors.find((item) => item.actionId === parsed.actionId); if (descriptor === undefined) return error(404, "unknown_action");
   if (!available(descriptor.owner)) return error(503, "owner_unavailable");

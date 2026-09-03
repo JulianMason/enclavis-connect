@@ -44,6 +44,7 @@ import { findPackageInstallationTrust, findPackageRevision, listPackageInstallat
 import { markExecutableIntegrationsUnavailable } from "../persistence/tool-connection-store.js";
 import { installedAcquisitionBinaryDirectory } from "../../agent-access/acquisition-installer.js";
 import { createProductState, type ProductState } from "../control/product-state.js";
+import { createProductControlQuery } from "../control/product-control.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -189,7 +190,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost();
-    const projection = createProductProjection(connections, catalogue, agentAccess, packages, herdr, toolkits);
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, productState });
+    const projection = createProductProjection(productControlQuery);
     const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
