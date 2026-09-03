@@ -544,6 +544,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     const guard = createStreamGuard(secret);
     let fault: string | undefined;
     let streamed = false;
+    let upstreamStatus = 0;
     const responsesOutcome = relay !== undefined && call.path === "/responses" ? createResponsesOutcomeWatch() : undefined;
     let answer;
     // A pass can be given back before it runs out, and an upstream that has
@@ -574,6 +575,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         stop: stop.signal,
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
+            upstreamStatus = status;
             // Error responses are reported with their status and a generic
             // Connect-owned body. Their MIME is not part of the successful
             // model contract, so it must not decide whether their body is
@@ -614,7 +616,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // minutes later.
             if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
-            responsesOutcome?.read(bytes);
+            if (upstreamStatus >= 200 && upstreamStatus <= 299) responsesOutcome?.read(bytes);
             if (responsesOutcome?.refused() === true) { fault = "responses"; stop.abort(); return true; }
             return relay.chunk(bytes);
           },
@@ -623,7 +625,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // so nothing is gained by waiting for a close that may never come.
           // Responses must still deliver its terminal event and [DONE] trailer
           // to the agent before the upstream read is closed.
-          done: () => responsesOutcome?.done() ?? relay.done?.() ?? guard.complete(),
+          done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (responsesOutcome?.done() ?? relay.done?.() ?? guard.complete()),
         },
       } satisfies Omit<OutboundRequest, "complete">;
       const outbound: OutboundRequest = bufferedSse
@@ -664,6 +666,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // their agent is working when it is not.
     let given: number | undefined;
     let rejected = false;
+    let started = false;
     try {
       await forward(call, token, stop, {
         head: (status, contentType) => {
@@ -671,6 +674,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           rejected = status < 200 || status > 299;
           if (rejected) return;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          started = true;
         },
         chunk: (bytes) => {
           if (rejected) return true;
@@ -698,7 +702,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       response.end();
       return given;
     } catch (error) {
-      if (given !== undefined) response.destroy();
+      if (started) response.destroy();
       else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       return undefined;
