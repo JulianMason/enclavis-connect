@@ -73,9 +73,9 @@ const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
  * bytes, so detaching returns the owner's prior route exactly.
  */
 const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<string, unknown>): boolean =>
-  env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317"
-  && typeof settings.apiKeyHelper === "string"
-  && settings.apiKeyHelper.includes("cli-proxy-api");
+  typeof settings.apiKeyHelper === "string"
+  && /^cli-proxy-api(?:\s|$)/.test(settings.apiKeyHelper)
+  && (env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317");
 /** The first version this was proved against by running the real binary. */
 const provedFrom = [2, 1, 235] as const;
 /** Past this, the file format is not one Connect has run. */
