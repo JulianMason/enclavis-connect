@@ -227,7 +227,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
 
   const owner: Catalogue = {
     admitModelInvocation: (input) => admitModelInvocation(database, input, new Date().toISOString()),
-    settleModelInvocation: (invocationId, settlement) => settleModelInvocation(database, invocationId, settlement, new Date().toISOString()),
+    settleModelInvocation: (invocationId, settlement) => settleModelInvocation(database, invocationId, settlement, new Date().toISOString(), artifacts),
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
       const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const supplied = query.cursor === undefined ? undefined : parseCursor(query.cursor, cursorKey);

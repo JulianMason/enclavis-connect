@@ -6,6 +6,7 @@ import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
+import type { ArtifactStore } from "../artifacts/local-owner.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -38,6 +39,7 @@ export interface ApprovalRequest { readonly continuationId: string; readonly con
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
 
 const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason";
+const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
 const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
@@ -90,7 +92,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
 };
 
 /** Records the terminal state of the frozen physical attempt without changing its target. */
-export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string): void => {
+export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string, artifacts?: ArtifactStore): void => {
   // SAFETY: the query projects only the nullable model_attempts_json column from one invocation row.
   const row = db.prepare("SELECT model_attempts_json FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").get(invocationId) as { model_attempts_json?: string } | undefined;
   if (row?.model_attempts_json === undefined) return;
@@ -101,15 +103,18 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, se
   if (attempt.schema !== "ModelAttemptFactV1" || !isWireNumber(attempt.attempt) || attempt.status !== "admitted" || !isWireText(attempt.connectionId) || !isWireNumber(attempt.connectionGeneration) || !isWireText(attempt.upstreamModelId) || !isWireText(attempt.admittedAt) || !isWireBoolean(attempt.outputStarted)) throw new Error("connectd found invalid model attempt facts");
   let result: ModelAttemptSettlement["result"];
   try { result = settlement.terminalClass === "success" && settlement.result !== undefined && canonicalJson(JSON.parse(settlement.result.canonicalJson)) === settlement.result.canonicalJson ? settlement.result : undefined; } catch { result = undefined; }
-  const lifecycle = result === undefined
-    ? settlement.outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" ? "effect_unknown" : "failed"
-    : "succeeded";
-  const digest = result === undefined ? null : createHash("sha256").update(result.canonicalJson).digest("hex");
+  const resultSize = result === undefined ? undefined : Buffer.byteLength(result.canonicalJson);
+  const inline = result !== undefined && resultSize !== undefined && resultSize <= maximumInlineResultBytes ? result : undefined;
+  const artifact = result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined;
+  const replayable = inline !== undefined || artifact !== undefined;
+  const uncertain = settlement.outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
+  const lifecycle = result !== undefined && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
+  const outputDigest = inline === undefined ? artifact?.sha256 ?? null : createHash("sha256").update(inline.canonicalJson).digest("hex");
   const failureReason = lifecycle === "failed" ? "dispatch_failed" : null;
   const failureMessage = lifecycle === "failed" ? "The model did not answer." : null;
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? "connection_lost" : null;
-  db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = NULL, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(lifecycle, JSON.stringify([{ ...attempt, status: "settled", outputStarted: settlement.outputStarted, terminalClass: settlement.terminalClass }]), result?.canonicalJson ?? null, digest, result?.mediaType ?? null, result === undefined ? null : Buffer.byteLength(result.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId);
+  db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(lifecycle, JSON.stringify([{ ...attempt, status: "settled", outputStarted: settlement.outputStarted, terminalClass: settlement.terminalClass }]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId);
 };
 
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;

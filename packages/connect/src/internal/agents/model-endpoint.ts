@@ -173,6 +173,16 @@ const sendRaw = (response: ServerResponse, status: number, body: string): void =
   response.end(body);
 };
 
+const sendArtifact = (response: ServerResponse, artifacts: ArtifactStore | undefined, artifactId: string, sha256: string, size: number): void => {
+  const stored = artifacts?.read(artifactId);
+  if (stored === undefined || stored.sha256 !== sha256 || stored.bytes.byteLength !== size) {
+    send(response, 503, failure("Connect could not replay the model result.", "result_unavailable"));
+    return;
+  }
+  response.writeHead(200, { ...headers, "content-type": stored.mediaType, "content-length": stored.bytes.byteLength });
+  response.end(stored.bytes);
+};
+
 const failure = (message: string, type: string): { error: { message: string; type: string } } => ({ error: { message, type } });
 
 /** A refusal this endpoint decided on, with the words the agent is given. */
@@ -940,7 +950,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const body = JSON.stringify(asked);
             const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
             if (admission.status !== "accepted") {
-              if (admission.status === "replay" && admission.outcome.status === "completed" && admission.outcome.output.kind === "inline_json") { sendRaw(response, 200, admission.outcome.output.canonicalJson); return; }
+              if (admission.status === "replay" && admission.outcome.status === "completed") {
+                if (admission.outcome.output.kind === "inline_json") sendRaw(response, 200, admission.outcome.output.canonicalJson);
+                else sendArtifact(response, artifacts, admission.outcome.output.artifactId, admission.outcome.output.sha256, admission.outcome.output.size);
+                return;
+              }
               if (admission.status === "conflict") { send(response, 409, failure("That request ID was already used for different model input.", "invocation_conflict")); return; }
               send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return;
             }
