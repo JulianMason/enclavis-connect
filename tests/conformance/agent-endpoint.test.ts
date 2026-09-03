@@ -93,7 +93,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
   const catalogue = {} as Catalogue;
   let grants = createGrantRegister(now);
-  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
+    const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, isAgentCurrent: async () => true, ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
   let endpointServer = await start();
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.

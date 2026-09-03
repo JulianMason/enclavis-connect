@@ -78,7 +78,7 @@ export interface ModelEndpointOptions {
    */
   readonly addressFile?: string;
   /** AgentAccess's canonical current-route authority for attachment tokens. */
-  readonly isAgentCurrent?: (agentId: string) => Promise<boolean>;
+  readonly isAgentCurrent: (agentId: string) => Promise<boolean>;
 }
 
 /** Whether this message is a call of the named method. */
@@ -786,7 +786,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
       const token = bearer(request);
       const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token));
-      if (attachment !== undefined && isAgentCurrent !== undefined && !(await isAgentCurrent(attachment.agentId))) {
+      if (attachment !== undefined && !(await isAgentCurrent(attachment.agentId))) {
         send(response, 401, failure("This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
         return;
       }

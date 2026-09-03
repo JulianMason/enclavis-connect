@@ -470,7 +470,7 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     const grants = createGrantRegister();
     const witness = createCanaryWitness();
     const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
-    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness });
+    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness, isAgentCurrent: async () => true });
     cleanup.push(() => endpoint.close());
 
     const home = temporary("connect-claude-home-");

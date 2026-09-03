@@ -237,7 +237,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const grants = createGrantRegister();
   const witness = createCanaryWitness();
   const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
-  const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness });
+    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness, isAgentCurrent: async () => true });
   cleanup.push(() => endpoint.close());
 
   const configPath = join(directory, "agent.toml");

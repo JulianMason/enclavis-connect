@@ -73,7 +73,7 @@ const daemon = async (endpoint: string, clock: () => number = () => performance.
     remove: async () => undefined,
   };
   const grants = createGrantRegister(clock);
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants });
+    const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, isAgentCurrent: async () => true });
   cleanup.push(() => endpointServer.close());
   return { origin: endpointServer.origin, grants };
 };
