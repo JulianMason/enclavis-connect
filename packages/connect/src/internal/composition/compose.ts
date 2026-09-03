@@ -194,7 +194,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
-    const herdr = createHerdrHost();
+    const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState });
     const projection = createProductProjection(productControlQuery);
     const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
