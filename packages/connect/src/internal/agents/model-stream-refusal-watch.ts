@@ -35,8 +35,10 @@ export const createResponsesOutcomeWatch = () => {
 
   const inspect = (block: string): "completed" | "refused" | undefined => {
     const data: string[] = [];
+    const events: string[] = [];
     for (const line of block.split("\n")) {
       if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      if (line.startsWith("event:")) events.push(line.slice(6).trim());
     }
     const names = data.flatMap((value) => {
       try {
@@ -44,7 +46,7 @@ export const createResponsesOutcomeWatch = () => {
         return typeof parsed.type === "string" ? [parsed.type] : [];
       } catch { return [] as string[]; }
     });
-    const name = names.find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
+    const name = [...events, ...names].find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
     if (name === "response.completed") return "completed";
     if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") return "refused";
     return undefined;
