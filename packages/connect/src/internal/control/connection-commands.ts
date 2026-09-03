@@ -1,5 +1,5 @@
 import type { Connections } from "../../connections/index.js";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
@@ -46,6 +46,26 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
 };
 
 const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "discovery", "website", "custom"];
+const routeStrategies = ["direct", "round_robin", "weighted_round_robin", "fill_first"] as const;
+const safeInteger = (value: unknown): value is number => Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(value);
+const routeStrategy = (value: unknown): ModelRoutePolicyV1["strategy"] | undefined => routeStrategies.includes(value as typeof routeStrategies[number]) ? value as ModelRoutePolicyV1["strategy"] : undefined;
+const routeSubstitution = (value: unknown): ModelRoutePolicyV1["substitution"] | undefined => value === "exact_model" || value === "explicit" ? value : undefined;
+const parseRouteTarget = (value: unknown): ModelRouteTargetV1 | undefined => {
+  if (!record(value) || !text(value.connectionId) || !safeInteger(value.connectionGeneration) || !text(value.upstreamModelId) || !text(value.label) || value.weight !== undefined && !safeInteger(value.weight) || value.priority !== undefined && !safeInteger(value.priority)) return undefined;
+  const target: ModelRouteTargetV1 = { schema: "ModelRouteTargetV1", connectionId: value.connectionId, connectionGeneration: value.connectionGeneration, upstreamModelId: value.upstreamModelId, label: value.label };
+  if (value.weight !== undefined) return value.priority === undefined ? { ...target, weight: value.weight } : { ...target, weight: value.weight, priority: value.priority };
+  return value.priority === undefined ? target : { ...target, priority: value.priority };
+};
+const parseRoutePolicy = (value: unknown): ModelRoutePolicyV1 | undefined => {
+  if (!record(value) || !safeInteger(value.maxPhysicalAttempts)) return undefined;
+  const strategy = routeStrategy(value.strategy);
+  const selectedSubstitution = routeSubstitution(value.substitution);
+  if (strategy === undefined || selectedSubstitution === undefined) return undefined;
+  const policy: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts: value.maxPhysicalAttempts, substitution: selectedSubstitution };
+  if (value.affinity === undefined) return policy;
+  if (!record(value.affinity) || (value.affinity.enabled !== true && value.affinity.enabled !== false) || !safeInteger(value.affinity.ttlSeconds)) return undefined;
+  return { ...policy, affinity: { enabled: value.affinity.enabled, ttlSeconds: value.affinity.ttlSeconds } };
+};
 
 /**
  * Reads one closed-union command out of an untrusted body.
@@ -57,6 +77,12 @@ const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "
 export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | undefined => {
   if (!record(value)) return undefined;
   switch (value.kind) {
+    case "configure_model_route": {
+      const targets = Array.isArray(value.targets) ? value.targets.flatMap((candidate) => { const target = parseRouteTarget(candidate); return target === undefined ? [] : [target]; }) : [];
+      const policy = parseRoutePolicy(value.policy);
+      if ((value.routeId !== undefined && !text(value.routeId)) || !text(value.label) || !text(value.modelId) || targets.length === 0 || policy === undefined) return undefined;
+      return { kind: "configure_model_route", ...(value.routeId === undefined ? {} : { routeId: value.routeId }), label: value.label, modelId: value.modelId, targets, policy };
+    }
     case "add_model": {
       const credential = parseConnectionCredential(value.credential);
       if (!text(value.provider) || !text(value.endpoint) || credential === undefined) return undefined;

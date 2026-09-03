@@ -16,6 +16,44 @@ export interface ResourceAddressV1 {
   readonly operationKey: string;
 }
 
+export interface ModelRouteAddressV1 {
+  readonly schema: "ModelRouteAddressV1";
+  readonly authorityId: AuthorityIdV1;
+  readonly routeId: string;
+  readonly routeGeneration: number;
+  readonly modelId: string;
+}
+export type CatalogueAddressV1 = ResourceAddressV1 | ModelRouteAddressV1;
+
+export type ModelRouteSchedulingStrategyV1 = "direct" | "round_robin" | "weighted_round_robin" | "fill_first";
+export interface ModelRouteTargetV1 {
+  readonly schema: "ModelRouteTargetV1";
+  readonly connectionId: string;
+  readonly connectionGeneration: number;
+  readonly upstreamModelId: string;
+  readonly label: string;
+  readonly weight?: number;
+  readonly priority?: number;
+}
+export interface ModelRouteAffinityV1 { readonly enabled: boolean; readonly ttlSeconds: number }
+export interface ModelRoutePolicyV1 {
+  readonly schema: "ModelRoutePolicyV1";
+  readonly strategy: ModelRouteSchedulingStrategyV1;
+  readonly affinity?: ModelRouteAffinityV1;
+  readonly maxPhysicalAttempts: number;
+  readonly substitution: "exact_model" | "explicit";
+}
+export interface ModelRouteV1 {
+  readonly schema: "ModelRouteV1";
+  readonly routeId: string;
+  readonly generation: number;
+  readonly label: string;
+  readonly modelId: string;
+  readonly targets: readonly ModelRouteTargetV1[];
+  readonly policy: ModelRoutePolicyV1;
+  readonly lifecycleState: "active" | "tombstoned";
+}
+
 /**
  * What the owner types once. `value` is upstream credential material: it exists
  * only on the way in, is moved straight into the OS credential store, and never
@@ -43,6 +81,7 @@ export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | 
 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
+  | { readonly kind: "configure_model_route"; readonly routeId?: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
@@ -53,9 +92,10 @@ export type ConnectionCommandV1 =
 /** The command as a plan records it. Structurally unable to hold credential material. */
 export type RedactedConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialRefV1 }
+  | { readonly kind: "configure_model_route"; readonly routeId: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
-  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" }>;
+  | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" }>;
 
 export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string }

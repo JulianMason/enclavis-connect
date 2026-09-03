@@ -1,55 +1,89 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import type { ModelRoutePolicyV1, ModelRouteTargetV1, ModelRouteV1 } from "../../contracts/types.js";
 
-const defaultRouteId = "default";
-const policy = JSON.stringify({ schema: "DefaultModelRoutePolicyV1", strategy: "owner_selected" });
-
-export interface DefaultModelRoute {
-  readonly connectionId: string;
-  readonly connectionGeneration: number;
-  readonly modelKey: string;
+export interface ModelRouteGenerationRow extends ModelRouteV1 {
+  readonly revision: number;
+  readonly planId: string;
+  readonly planDigest: string;
 }
-
-interface RouteRow {
-  readonly model_id: string;
-  readonly targets_json: string;
-}
-
-const readTarget = (row: RouteRow): DefaultModelRoute | undefined => {
+type Row = Readonly<Record<string, SQLOutputValue>>;
+const isRow = (value: Row | null | undefined): value is Row => value !== undefined && value !== null && Object.prototype.toString.call(value) === "[object Object]";
+const readText = (row: Row, name: string): string => { const value = stringValue(row[name]); if (value === undefined) throw new Error(`model route row has invalid ${name}`); return value; };
+const readInteger = (row: Row, name: string): number => { const value = integerValue(row[name]); if (value === undefined) throw new Error(`model route row has invalid ${name}`); return value; };
+type JsonRecord = { readonly [key: string]: Json | undefined };
+type Json = string | number | boolean | null | readonly Json[] | JsonRecord;
+type Value = Json | SQLOutputValue;
+const object = (value: Json | undefined): value is JsonRecord => Object.prototype.toString.call(value) === "[object Object]";
+const stringValue = (value: Value | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" && String(value).length > 0 ? String(value) : undefined;
+const integerValue = (value: Value | undefined): number | undefined => Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(Number(value)) ? Number(value) : undefined;
+const parseJson = (value: string): Json | undefined => {
   try {
-    const targets: unknown = JSON.parse(row.targets_json);
-    if (!Array.isArray(targets) || targets.length !== 1) return undefined;
-    const target = targets[0];
-    if (typeof target !== "object" || target === null || Array.isArray(target)) return undefined;
-    const value = target as Record<string, unknown>;
-    const connectionGeneration = value.connectionGeneration;
-    if (typeof value.connectionId !== "string" || typeof connectionGeneration !== "number" || !Number.isSafeInteger(connectionGeneration) || connectionGeneration < 1 || typeof value.modelKey !== "string" || value.modelKey !== row.model_id) return undefined;
-    return { connectionId: value.connectionId, connectionGeneration, modelKey: value.modelKey };
-  } catch {
-    return undefined;
-  }
+    // SAFETY: JSON.parse is immediately constrained to the closed Json grammar below.
+    const parsed = JSON.parse(value) as Json;
+    const tag = Object.prototype.toString.call(parsed);
+    if (parsed === null || tag === "[object String]" || tag === "[object Number]" || tag === "[object Boolean]") return parsed;
+    if (Array.isArray(parsed)) return parsed.every((item) => parseJson(JSON.stringify(item)) !== undefined) ? parsed : undefined;
+    return object(parsed) && Object.values(parsed).every((item) => item === undefined || parseJson(JSON.stringify(item)) !== undefined) ? parsed : undefined;
+  } catch { return undefined; }
+};
+const readJson = (row: Row, name: string): Json => { const raw = stringValue(row[name]); const parsed = raw === undefined ? undefined : parseJson(raw); if (parsed === undefined) throw new Error(`model route row has invalid ${name}`); return parsed; };
+const weightOk = (value: number | undefined): boolean => value === undefined || Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000;
+const priorityOk = (value: number | undefined): boolean => value === undefined || Number.isSafeInteger(value) && value >= 0;
+const routeStrategy = (value: string | undefined): ModelRoutePolicyV1["strategy"] | undefined => value === "direct" || value === "round_robin" || value === "weighted_round_robin" || value === "fill_first" ? value : undefined;
+const substitution = (value: string | undefined): ModelRoutePolicyV1["substitution"] | undefined => value === "exact_model" || value === "explicit" ? value : undefined;
+export const validateModelRouteTarget = (target: ModelRouteTargetV1): boolean => target.schema === "ModelRouteTargetV1" && target.connectionId.length > 0 && target.connectionId.length <= 128 && target.connectionId.trim() === target.connectionId && Number.isSafeInteger(target.connectionGeneration) && target.connectionGeneration >= 1 && target.upstreamModelId.length > 0 && target.upstreamModelId.length <= 256 && target.label.length > 0 && target.label.length <= 128 && weightOk(target.weight) && priorityOk(target.priority);
+export const validateModelRoutePolicy = (policy: ModelRoutePolicyV1): boolean => policy.schema === "ModelRoutePolicyV1" && ["direct", "round_robin", "weighted_round_robin", "fill_first"].includes(policy.strategy) && Number.isSafeInteger(policy.maxPhysicalAttempts) && policy.maxPhysicalAttempts >= 1 && policy.maxPhysicalAttempts <= 16 && ["exact_model", "explicit"].includes(policy.substitution) && (policy.affinity === undefined || Number.isSafeInteger(policy.affinity.ttlSeconds) && policy.affinity.ttlSeconds >= 1 && policy.affinity.ttlSeconds <= 86400);
+export const validateModelRouteDefinition = (modelId: string, targets: readonly ModelRouteTargetV1[], policy: ModelRoutePolicyV1): boolean => {
+  if (modelId.length === 0 || modelId.length > 256 || targets.length === 0 || targets.length > 64 || !validateModelRoutePolicy(policy) || !targets.every(validateModelRouteTarget)) return false;
+  const unique = new Set(targets.map((target) => `${target.connectionId}\u0000${target.connectionGeneration}\u0000${target.upstreamModelId}`));
+  return unique.size === targets.length && (policy.strategy !== "direct" || targets.length === 1) && (policy.strategy !== "weighted_round_robin" || targets.every((target) => target.weight !== undefined)) && (policy.strategy !== "fill_first" || targets.every((target) => target.priority !== undefined)) && (policy.substitution !== "exact_model" || targets.every((target) => target.upstreamModelId === targets[0]?.upstreamModelId));
+};
+const targetFrom = (value: Json): ModelRouteTargetV1 => {
+  if (!object(value)) throw new Error("model route has invalid target");
+  const connectionId = stringValue(value.connectionId); const connectionGeneration = integerValue(value.connectionGeneration); const upstreamModelId = stringValue(value.upstreamModelId); const label = stringValue(value.label);
+  const weight = value.weight === undefined ? undefined : integerValue(value.weight); const priority = value.priority === undefined ? undefined : integerValue(value.priority);
+  if (stringValue(value.schema) !== "ModelRouteTargetV1" || connectionId === undefined || connectionGeneration === undefined || upstreamModelId === undefined || label === undefined || value.weight !== undefined && weight === undefined || value.priority !== undefined && priority === undefined) throw new Error("model route has invalid target");
+  let target: ModelRouteTargetV1 = { schema: "ModelRouteTargetV1", connectionId, connectionGeneration, upstreamModelId, label };
+  if (weight !== undefined) target = { ...target, weight };
+  if (priority !== undefined) target = { ...target, priority };
+  if (!validateModelRouteTarget(target)) throw new Error("model route has invalid target");
+  return target;
+};
+const policyFrom = (value: Json): ModelRoutePolicyV1 => {
+  if (!object(value)) throw new Error("model route has invalid policy");
+  const strategy = routeStrategy(stringValue(value.strategy)); const maxPhysicalAttempts = integerValue(value.maxPhysicalAttempts); const selectedSubstitution = substitution(stringValue(value.substitution)); const affinity = value.affinity;
+  if (stringValue(value.schema) !== "ModelRoutePolicyV1" || strategy === undefined || maxPhysicalAttempts === undefined || selectedSubstitution === undefined) throw new Error("model route has invalid policy");
+  if (affinity === undefined) { const result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution }; if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy"); return result; }
+  if (!object(affinity) || (affinity.enabled !== true && affinity.enabled !== false) || integerValue(affinity.ttlSeconds) === undefined) throw new Error("model route has invalid affinity");
+  const result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution, affinity: { enabled: affinity.enabled, ttlSeconds: integerValue(affinity.ttlSeconds)! } }; if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy"); return result;
+};
+const columns = "route_id, generation, revision, label, model_id, targets_json, policy_json, lifecycle_state, plan_id, plan_digest, created_at";
+const fromRow = (raw: Row): ModelRouteGenerationRow => {
+  const lifecycleState = readText(raw, "lifecycle_state"); const targets = readJson(raw, "targets_json"); const policy = policyFrom(readJson(raw, "policy_json"));
+  if (lifecycleState !== "active" && lifecycleState !== "tombstoned" || !Array.isArray(targets)) throw new Error("model route row has invalid state");
+  const result: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: readText(raw, "route_id"), generation: readInteger(raw, "generation"), revision: readInteger(raw, "revision"), label: readText(raw, "label"), modelId: readText(raw, "model_id"), targets: targets.map(targetFrom), policy, lifecycleState: lifecycleState === "active" ? "active" : "tombstoned", planId: readText(raw, "plan_id"), planDigest: readText(raw, "plan_digest") };
+  if (!validateModelRouteDefinition(result.modelId, result.targets, result.policy)) throw new Error("model route row has invalid definition");
+  return result;
+};
+export const listModelRouteGenerations = (db: DatabaseSync): readonly ModelRouteGenerationRow[] => db.prepare(`SELECT ${columns} FROM model_route_generations ORDER BY route_id, generation`).all().map((row) => fromRow(row));
+export const listCurrentModelRoutes = (db: DatabaseSync): readonly ModelRouteGenerationRow[] => { const latest = new Map<string, ModelRouteGenerationRow>(); for (const row of listModelRouteGenerations(db)) latest.set(row.routeId, row); return [...latest.values()].filter((row) => row.lifecycleState === "active"); };
+const find = (db: DatabaseSync, clause: string, ...args: readonly (string | number)[]): ModelRouteGenerationRow | undefined => { const raw = db.prepare(`SELECT ${columns} FROM model_route_generations WHERE ${clause}`).get(...args); return isRow(raw) ? fromRow(raw) : undefined; };
+export const findModelRouteGeneration = (db: DatabaseSync, routeId: string, generation: number): ModelRouteGenerationRow | undefined => find(db, "route_id = ? AND generation = ?", routeId, generation);
+export const findCurrentModelRoute = (db: DatabaseSync, routeId: string): ModelRouteGenerationRow | undefined => { const route = find(db, "route_id = ? ORDER BY generation DESC LIMIT 1", routeId); return route?.lifecycleState === "active" ? route : undefined; };
+export const findLatestModelRoute = (db: DatabaseSync, routeId: string): ModelRouteGenerationRow | undefined => find(db, "route_id = ? ORDER BY generation DESC LIMIT 1", routeId);
+export const findModelRouteByPlan = (db: DatabaseSync, planId: string): ModelRouteGenerationRow | undefined => find(db, "plan_id = ?", planId);
+export const insertModelRouteGeneration = (db: DatabaseSync, row: Omit<ModelRouteGenerationRow, "lifecycleState"> & { readonly lifecycleState?: "active" | "tombstoned" }, at: string): void => {
+  if (!Number.isSafeInteger(row.generation) || row.generation < 1 || !Number.isSafeInteger(row.revision) || row.revision < 1 || row.lifecycleState === "active" && !validateModelRouteDefinition(row.modelId, row.targets, row.policy)) throw new Error("connectd refused an invalid model route");
+  db.prepare(`INSERT INTO model_route_generations (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.routeId, row.generation, row.revision, row.label, row.modelId, JSON.stringify(row.targets), JSON.stringify(row.policy), row.lifecycleState ?? "active", row.planId, row.planDigest, at);
 };
 
-/** The latest default route is the owner's current global model choice. */
-export const readDefaultModelRoute = (database: DatabaseSync): DefaultModelRoute | undefined => {
-  const row = database.prepare(
-    "SELECT model_id, targets_json FROM model_route_generations WHERE route_id = ? ORDER BY generation DESC LIMIT 1",
-  ).get(defaultRouteId) as RouteRow | undefined;
-  return row === undefined ? undefined : readTarget(row);
+export interface DefaultModelRoute { readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string }
+export const readDefaultModelRoute = (db: DatabaseSync): DefaultModelRoute | undefined => {
+  const route = listCurrentModelRoutes(db).find((candidate) => candidate.policy.strategy === "direct" && candidate.targets.length === 1);
+  const target = route?.targets[0];
+  return route === undefined || target === undefined ? undefined : { connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, modelKey: target.upstreamModelId };
 };
-
-/**
- * A route is append-only: older generations stay as evidence for work that
- * started under them, while readers use the latest owner-reviewed choice.
- */
-export const writeDefaultModelRoute = (database: DatabaseSync, route: DefaultModelRoute & { readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {
-  const prior = Number((database.prepare(
-    "SELECT COALESCE(MAX(generation), 0) AS generation FROM model_route_generations WHERE route_id = ?",
-  ).get(defaultRouteId) as { generation?: number }).generation ?? 0);
-  if (!Number.isSafeInteger(prior) || prior < 0 || !Number.isSafeInteger(route.revision) || route.revision < 1) throw new Error("connectd could not allocate the selected model route");
-  const generation = prior + 1;
-  if (!Number.isSafeInteger(generation)) throw new Error("connectd could not allocate the selected model route");
-  const targets = JSON.stringify([{ connectionId: route.connectionId, connectionGeneration: route.connectionGeneration, modelKey: route.modelKey }]);
-  database.prepare(
-    "INSERT INTO model_route_generations (route_id, generation, revision, label, model_id, targets_json, policy_json, lifecycle_state, plan_id, plan_digest, created_at) VALUES (?, ?, ?, 'Default model', ?, ?, ?, 'active', ?, ?, ?)",
-  ).run(defaultRouteId, generation, route.revision, route.modelKey, targets, policy, route.planId, route.planDigest, at);
+export const writeDefaultModelRoute = (db: DatabaseSync, route: DefaultModelRoute & { readonly revision: number; readonly planId: string; readonly planDigest: string }, at: string): void => {
+  const prior = listModelRouteGenerations(db).filter((candidate) => candidate.routeId === "default").at(-1);
+  insertModelRouteGeneration(db, { schema: "ModelRouteV1", routeId: "default", generation: (prior?.generation ?? 0) + 1, revision: route.revision, label: "Default model", modelId: route.modelKey, targets: [{ schema: "ModelRouteTargetV1", connectionId: route.connectionId, connectionGeneration: route.connectionGeneration, upstreamModelId: route.modelKey, label: "Default model" }], policy: { schema: "ModelRoutePolicyV1", strategy: "direct", maxPhysicalAttempts: 1, substitution: "exact_model" }, planId: route.planId, planDigest: route.planDigest }, at);
 };

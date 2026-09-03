@@ -93,18 +93,7 @@ export const listModelConnections = (db: DatabaseSync): readonly ModelConnection
 export const listStagedModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state = 'staging' ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
-/**
- * The live connection to one upstream, if there is one.
- *
- * The endpoint alone names the upstream. The provider is display text the owner
- * types, so two spellings of it must not buy two connections, and two
- * credentials, for one machine.
- *
- * Staging and disconnected rows are ignored here so neither a write that failed
- * to clean itself up nor a connection the owner ended can tell them they are
- * already connected to something they are not. The unique `endpoint` index,
- * which covers the live rows only, stays the arbiter at insert time.
- */
+/** The first live connection at an endpoint, for legacy callers that do not use a route target. */
 export const findModelConnectionByEndpoint = (db: DatabaseSync, endpoint: string): ModelConnectionRow | undefined => {
   const raw = db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE endpoint = ? AND ${live}`).get(endpoint) as unknown as RawRow | undefined;
   return raw === undefined ? undefined : toRow(raw);
@@ -124,10 +113,9 @@ export const findModelConnectionByPlan = (db: DatabaseSync, planId: string): Mod
  * to remove. Written the other way round, a crash leaves credential material no
  * row can ever name.
  *
- * The unique `(provider, endpoint)` index makes a repeat of the same apply fail
- * here rather than create a second connection to the same upstream, and the
- * unique `plan_id` index makes a repeat of the same plan fail rather than create
- * a second connection.
+ * The unique `plan_id` index makes a repeat of the same plan fail rather than
+ * create a second connection. Multiple accounts may intentionally share one
+ * endpoint; route targets distinguish those rows.
  */
 export const insertStagedModelConnection = (db: DatabaseSync, row: ModelConnectionRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused a model connection generation outside the safe integer range");

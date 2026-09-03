@@ -62,7 +62,7 @@ import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
 import { buildConnectionPlan, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
-import { writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
+import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
 export interface ExecutableIntegrationConnectionLifecycleV1 { readonly retire: (binding: ExecutableIntegrationPackageBindingV1) => void }
@@ -407,6 +407,12 @@ export const createLocalConnections = ({
 
   /** The settled outcome of a plan that is already in the database. */
   const settledResult = (planId: string, planDigest: string): ConnectionResultV1 | undefined => {
+    const route = findModelRouteByPlan(database, planId);
+    if (route !== undefined) {
+      return route.planDigest === planDigest
+        ? { schema: "ConnectionResultV1", status: "applied", planId, planDigest, currentGeneration: authorityRevision(currentState()), currentStateDigest: authorityDigest(currentState()) }
+        : rejectedResult(planId, "invalid_confirmation");
+    }
     const row = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
     if (row === undefined || row.lifecycleState === "staging") return undefined;
     // The durable record answers only for the change the owner confirmed. A row
@@ -650,6 +656,16 @@ export const createLocalConnections = ({
     };
   };
 
+  const configureModelRoute = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "model_route" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
+    verifyDatabaseIdentity();
+    const revision = nextAuthorityRevision(database);
+    const route: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: change.routeId, generation: change.generation, revision, label: change.label, modelId: change.modelId, targets: change.targets, policy: change.policy, lifecycleState: "active", planId: plan.planId, planDigest: plan.planDigest };
+    insertModelRouteGeneration(database, route, at.toISOString());
+    pending.delete(plan.planId);
+    const applied = { ...state, revision };
+    return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+  };
+
   return {
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();
@@ -669,15 +685,16 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
-      const credential = command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" ? { kind: "none" as const } : command.credential;
+      const credential = command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" || command.kind === "configure_model_route" ? { kind: "none" as const } : command.credential;
       if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
       const secret = credential.kind === "api_key" ? credential.value : undefined;
 
-      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command, secret });
+      const normalizedCommand = command.kind === "configure_model_route" && command.routeId === undefined ? { ...command, routeId: newId() } : command;
+      const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret });
       if ("reason" in outcome) return rejectedPlan(planId, outcome.reason);
 
       const state = currentState();
@@ -796,6 +813,7 @@ export const createLocalConnections = ({
         }
         if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
         if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
+        if (plan.change.kind === "model_route") return configureModelRoute(plan, plan.change, state, at);
         return addConnection(plan, plan.change, state, at);
       });
     },

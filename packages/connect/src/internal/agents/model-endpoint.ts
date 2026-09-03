@@ -8,7 +8,7 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { readDefaultModelRoute } from "../persistence/model-route-store.js";
+import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { readAttachmentCredential, resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
@@ -27,6 +27,7 @@ import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
+import { selectModelRouteTarget } from "./model-route-selection.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -497,8 +498,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
     const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
-    const route = readDefaultModelRoute(database);
-    const offered = route === undefined ? (offeredModels.length === 1 ? offeredModels[0] : undefined) : offeredModels.find((row) => row.connectionId === route.connectionId && row.connectionGeneration === route.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
+    const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
+    if (route !== undefined) {
+      const target = selectModelRouteTarget(database, route);
+      return target === undefined ? undefined : listModelConnections(database).find((row) => row.connectionId === target.connectionId && row.generation === target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
+    }
+    const legacyRoute = readDefaultModelRoute(database);
+    const offered = legacyRoute === undefined ? (offeredModels.length === 1 ? offeredModels[0] : undefined) : offeredModels.find((row) => row.connectionId === legacyRoute.connectionId && row.connectionGeneration === legacyRoute.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
     if (offered === undefined) return undefined;
     return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
   };

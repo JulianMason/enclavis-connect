@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
+import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
-import { findModelConnectionByEndpoint, listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
+import { listCatalogueModels } from "../internal/persistence/model-connection-store.js";
+import { findLatestModelRoute, listCurrentModelRoutes, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -10,14 +11,22 @@ import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegist
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
 const maximumLabelLength = 128;
+const immutableTargets = (targets: readonly ModelRouteTargetV1[]): readonly ModelRouteTargetV1[] => Object.freeze(targets.map((target) => Object.freeze({ ...target })));
+const immutablePolicy = (policy: ModelRoutePolicyV1): ModelRoutePolicyV1 => Object.freeze(policy.affinity === undefined ? { ...policy } : { ...policy, affinity: Object.freeze({ ...policy.affinity }) });
+const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, database: DatabaseSync): boolean => {
+  const connection = state.models.find((row) => row.connectionId === target.connectionId && row.generation === target.connectionGeneration);
+  if (connection === undefined || !connection.enabled || connection.lifecycleState !== "connected") return false;
+  return connection.modelKey === target.upstreamModelId || listCatalogueModels(database).some((row) => row.connectionId === target.connectionId && row.connectionGeneration === target.connectionGeneration && row.operationKey === target.upstreamModelId);
+};
 
 export type PlannedChange =
   | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
+  | { readonly kind: "model_route"; readonly routeId: string; readonly generation: number; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
-type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "select_model" | "disconnect" | "reauthorize" }>;
+type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" };
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
@@ -70,6 +79,17 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
       changes: [`use model ${advertised.label}`, `model ID ${modelKey}`, `agents will route through ${row.label}`],
     };
   }
+  if (command.kind === "configure_model_route") {
+    const routeId = command.routeId?.trim();
+    const label = command.label.trim();
+    const modelId = command.modelId.trim();
+    if (routeId === undefined || routeId.length === 0 || routeId.length > 128 || label.length === 0 || label.length > maximumLabelLength || !validateModelRouteDefinition(modelId, command.targets, command.policy) || command.targets.some((target) => !connectedTarget(target, state, database))) return { reason: "invalid_command" };
+    const prior = findLatestModelRoute(database, routeId);
+    if (prior?.lifecycleState === "tombstoned" || prior !== undefined && prior.modelId !== modelId || listCurrentModelRoutes(database).some((route) => route.routeId !== routeId && route.modelId === modelId)) return { reason: "conflict" };
+    const targets = immutableTargets(command.targets);
+    const policy = immutablePolicy(command.policy);
+    return { change: { kind: "model_route", routeId, generation: prior === undefined ? 1 : prior.generation + 1, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`] };
+  }
   if (command.kind === "disconnect") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);
     const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
@@ -91,7 +111,6 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
     if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
-    if (findModelConnectionByEndpoint(database, endpoint) !== undefined || listStagedModelConnections(database).some((row) => row.endpoint === endpoint)) return { reason: "conflict" };
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : {}) },
       command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : { kind: command.credential.kind } },
