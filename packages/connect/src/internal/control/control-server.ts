@@ -253,7 +253,7 @@ export const startControlServer = async ({
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
-      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window"), "invalid_control_envelope"); return; }
+      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", { kind: "local-control" }), "invalid_control_envelope"); return; }
       if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window"), "invalid_control_command");

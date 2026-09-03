@@ -184,7 +184,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (path === "/v1/ui/action") {
           const session = sessions.get(token!);
           if (session === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
-          const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: "desktop-window" }));
+          const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation, identity: session.surfaceSessionId }));
           if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
         }
         send(response, 410, JSON.stringify({ error: "control_required" })); return;

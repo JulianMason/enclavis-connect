@@ -1,13 +1,19 @@
 import { randomBytes } from "node:crypto";
 
 export type SurfaceSessionV1 = Readonly<{ surfaceSessionId: string; generation: number }>;
-export type SurfaceCallerV1 = Readonly<{
-  readonly kind: "browser-local-user" | "local-control";
-  readonly surfaceSessionId?: string;
-  readonly generation?: number;
-  /** Trusted host/delegation identity; never decoded from the public envelope. */
-  readonly identity: string;
-}>;
+export type SurfaceCallerV1 =
+  | Readonly<{
+      readonly kind: "browser-local-user";
+      readonly surfaceSessionId: string;
+      readonly generation: number;
+      /** Trusted host identity; never decoded from the public envelope. */
+      readonly identity: string;
+    }>
+  | Readonly<{
+      readonly kind: "local-control";
+      /** Supplied only by a future authenticated attachment route. */
+      readonly identity?: string;
+    }>;
 export type SurfacePresentationActionV1 =
   | Readonly<{ kind: "presentation_share_surface"; surfaceSessionId: string; generation: number; permittedActionIds: readonly string[]; expiresInMs: number }>
   | Readonly<{ kind: "presentation_revoke_surface"; surfaceSessionId: string; generation: number }>
@@ -60,7 +66,7 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
     const session = find(action.surfaceSessionId, action.generation);
     if (session === undefined) return result("stale_target", target(action));
     if (action.kind === "presentation_share_surface") {
-      if (localTarget(caller, action) === undefined) return result("unauthorized", session.session);
+      if (caller.kind !== "browser-local-user" || localTarget(caller, action) === undefined) return result("unauthorized", session.session);
       if (!Number.isSafeInteger(action.expiresInMs) || action.expiresInMs < minimumExpiryMs || action.expiresInMs > maximumExpiryMs || action.permittedActionIds.length === 0 || action.permittedActionIds.some((id) => !actions.has(id))) return result("unsupported_target", session.session);
       const grant = randomBytes(32).toString("base64url");
       const expiresAt = Date.now() + action.expiresInMs;
@@ -68,13 +74,13 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
       return { ...result("shared", session.session), grant, expiresAt: new Date(expiresAt).toISOString(), permittedActionIds: action.permittedActionIds };
     }
     if (action.kind === "presentation_revoke_surface") {
-      if (localTarget(caller, action) === undefined) return result("unauthorized", session.session);
+      if (caller.kind !== "browser-local-user" || localTarget(caller, action) === undefined) return result("unauthorized", session.session);
       session.grants.clear();
       session.pending.length = 0;
       return result("revoked", session.session);
     }
     if (action.kind === "presentation_receive") {
-      if (localTarget(caller, action) === undefined) return result("unauthorized", session.session);
+      if (caller.kind !== "browser-local-user" || localTarget(caller, action) === undefined) return result("unauthorized", session.session);
       while (session.pending.length > 0) {
         const pending = session.pending.shift();
         if (pending?.kind === "presentation_reveal") {
@@ -86,7 +92,7 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
     }
     if (!views.has(action.viewId)) return result("unsupported_target", session.session);
     const grant = session.grants.get(action.grant);
-    if (caller.kind !== "local-control" || grant === undefined || grant.identity !== caller.identity || grant.expiresAt <= Date.now() || !grant.permittedActionIds.includes("presentation.reveal")) return result("unauthorized", session.session);
+    if (caller.kind !== "local-control" || caller.identity === undefined || grant === undefined || grant.identity !== caller.identity || grant.expiresAt <= Date.now() || !grant.permittedActionIds.includes("presentation.reveal")) return result("unauthorized", session.session);
     if ((await currentView()) !== action.viewId) return result("stale_target", session.session);
     session.pending.push(action);
     return result("queued", session.session);

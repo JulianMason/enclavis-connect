@@ -225,7 +225,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
   const canonicalInput = descriptor.privacy === "public" ? typed : { kind: "redacted", canonicalDigest: createHash("sha256").update(encoded ?? "").digest("hex") };
   return { status: 200, body: JSON.stringify({ schema: "ProductControlValidationV1", version: 1, actionId: descriptor.actionId, valid: ownerResult.diagnostics.length === 0, canonicalInput, ...ownerResult }) };
 };
-export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner, presentation?: (action: SurfacePresentationActionV1, caller: SurfaceCallerV1) => Promise<SurfacePresentationResultV1>, caller: SurfaceCallerV1 = { kind: "local-control", identity: "desktop-window" }): Promise<CommandResponse> => {
+export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner, presentation?: (action: SurfacePresentationActionV1, caller: SurfaceCallerV1) => Promise<SurfacePresentationResultV1>, caller: SurfaceCallerV1 = { kind: "local-control" }): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
   if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
@@ -250,6 +250,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (operation === "validate") return validateAction(descriptor, typed, validateOwner);
   if (typed.kind === "presentation_share_surface" || typed.kind === "presentation_revoke_surface" || typed.kind === "presentation_reveal" || typed.kind === "presentation_receive") {
     if (presentation === undefined) return error(503, "unsupported_target");
+    if (caller.kind === "local-control" && caller.identity === undefined) return error(503, "unsupported_target");
     return { status: 200, body: JSON.stringify(await presentation(typed, caller)) };
   }
   if (typed.kind === "product_state_get") {
