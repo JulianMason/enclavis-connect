@@ -190,7 +190,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // Native OpenCode reads Connect's selected provider/model from its managed
     // config. These flags could redirect a credential-bearing process.
-    if (supplied.some((value) => value === "-m" || value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider=") || value === "--config" || value.startsWith("--config=") || value === "--config-dir" || value.startsWith("--config-dir="))) return undefined;
+    if (supplied.some((value) => value === "-m" || value.startsWith("-m=") || value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider=") || value === "--config" || value.startsWith("--config=") || value === "--config-dir" || value.startsWith("--config-dir="))) return undefined;
     return supplied;
   };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
