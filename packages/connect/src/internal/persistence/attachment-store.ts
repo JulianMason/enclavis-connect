@@ -153,8 +153,8 @@ export const lastAttachmentGeneration = (db: DatabaseSync, agentId: string): num
 export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1) throw new Error("connectd refused an attachment generation outside the safe integer range");
   db.prepare(
-    "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id)"
-    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key)"
+    + " VALUES (?, ?, ?, 'staging', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).run(
     row.attachmentId,
     row.agentId,
@@ -173,6 +173,13 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
     at,
     at,
     row.toolkitId || defaultToolkitId,
+    row.verifierDigest ?? "0".repeat(64),
+    row.deliveryMode ?? "managed_credential_file",
+    row.managedEffectDigest ?? "0".repeat(64),
+    row.credentialBindingDigest ?? "0".repeat(64),
+    row.predecessorAttachmentId ?? null,
+    row.credentialModelKey ?? null,
+    row.credentialToolKey ?? null,
   );
 };
 

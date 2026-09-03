@@ -183,6 +183,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       modelOrigin: () => agent?.origin ?? "",
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       acquisitionRoot,
+      credentials,
     });
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed

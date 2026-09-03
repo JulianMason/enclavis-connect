@@ -62,6 +62,8 @@ import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
+import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { attachmentCredentialLocator, credentialVerifierDigest } from "../internal/agents/attachment-credentials.js";
 
 /**
  * The one attachment transition.
@@ -207,6 +209,7 @@ export interface LocalAgentAccessOptions {
   readonly newId?: () => string;
   /** Connect-owned root for immutable acquired agent binaries. */
   readonly acquisitionRoot?: string;
+  readonly credentials?: CredentialStore;
 }
 
 const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
@@ -228,6 +231,7 @@ export const createLocalAgentAccess = ({
   now = () => new Date(),
   newId = randomUUID,
   acquisitionRoot = join(dataDirectory(), "agents"),
+  credentials,
 }: LocalAgentAccessOptions): LocalAgentAccess => {
   // Each check runs under a pass of its own, so its budget must end before that
   // pass does. This is a mistake in the numbers, not a condition of the machine,
@@ -1051,6 +1055,7 @@ export const createLocalAgentAccess = ({
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
           verifyDatabaseIdentity();
+          const attachmentSecret = credentials === undefined ? undefined : randomUUID();
           const row: AttachmentRow = {
             attachmentId: newId(),
             toolkitId: defaultToolkitId,
@@ -1068,7 +1073,10 @@ export const createLocalAgentAccess = ({
             toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
             planId,
             planDigest: plan.planDigest,
+            verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
+            deliveryMode: credentials === undefined ? undefined : "managed_credential_file",
           };
+          if (credentials !== undefined && attachmentSecret !== undefined) await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
           try {
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
             else supersedeAttachment(database, live, row, at.toISOString());
