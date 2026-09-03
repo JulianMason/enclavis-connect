@@ -48,12 +48,13 @@ const until = async (label, predicate, timeoutMs = 30_000, pollMs = 100) => {
   const diagnostic = latest === undefined ? "<no rendered state>" : JSON.stringify(latest).slice(0, 300);
   fail(`${label} did not settle: ${diagnostic}`);
 };
-const useDesktop = async (act) => {
+const useDesktop = async (act, { route, marker } = {}) => {
   const ticket = await controlJson(state.paths.socket, "/v1/control/browser-ticket");
   if (typeof ticket?.origin !== "string" || typeof ticket?.ticket !== "string") fail("installed daemon did not issue a browser ticket");
   const observer = await launchChromeObserver({ headless: true });
   try {
-    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Your agents"]);
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Your connections"]);
+    if (route !== undefined) await navigateAndObserve(observer, `${ticket.origin}/#${route}`, [marker ?? route]);
     return await act(observer);
   } finally { await observer.close(); }
 };
@@ -243,7 +244,7 @@ const modelConnection = async () => {
     const modelsAfter = catalogueCount(after.catalogue, "models");
     if (modelAuth === "oauth" && modelsAfter <= modelsBefore) fail("subscription authorization did not discover any models");
     return { upstream: modelProviderForAssertion, models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, surface: "desktop" };
-  });
+  }, { route: "add-model", marker: "Connect a model" });
 };
 
 const toolSourceConnection = async () => useDesktop(async (observer) => {
@@ -261,7 +262,7 @@ const toolSourceConnection = async () => useDesktop(async (observer) => {
   const after = await connectionPage(observer);
   if (!after.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not show the connected tool source");
   return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "desktop" };
-});
+}, { route: "add-tool", marker: "Connect a tool source" });
 
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const sourceDigest = (paths) => sha(paths.map((path) => existsSync(path) ? `present:${readFileSync(path)}` : "absent").join("\n"));
@@ -325,7 +326,7 @@ const agentAttachment = async () => {
         if (page.message.includes("is connected.")) return page;
         fail(`${agent.name} Desktop attachment was not accepted: ${page.message}`);
       }), 420_000, 250);
-    });
+    }, { route: "agents-panel", marker: "Your agents" });
     const attached = await jsonStatus(state.paths.socket);
     if (!attached.product?.agentAccess?.agents?.some((entry) => entry.agentId === id && entry.attached === true)) fail(`${agent.name} was not attached after its Desktop approval`);
     const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
@@ -340,7 +341,7 @@ const approveDesktopAgentAction = async ({ id, action, label, afterApprove }) =>
   const reviewed = await until(`Desktop ${label} review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
   await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
   return afterApprove === undefined ? reviewed : afterApprove(reviewed);
-});
+}, { route: "agents-panel", marker: "Your agents" });
 
 const witnessEntries = () => {
   if (!existsSync(toolWitnessLog)) return [];
