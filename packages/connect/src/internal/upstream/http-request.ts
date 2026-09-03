@@ -168,7 +168,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
             if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
           }
         });
-        response.on("end", answer);
+        response.on("end", () => { incremental?.done?.(); answer(); });
         response.on("error", fail);
       },
     );
