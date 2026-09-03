@@ -618,14 +618,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
             if (upstreamStatus >= 200 && upstreamStatus <= 299) responsesOutcome?.read(bytes);
             if (responsesOutcome?.refused() === true) { fault = "responses"; stop.abort(); return true; }
-            return relay.chunk(bytes);
+            return relay === undefined ? true : relay.chunk(bytes);
           },
-          drain: relay.drain,
+          drain: relay?.drain,
           // An upstream may hold a finished stream open. The answer is whole,
           // so nothing is gained by waiting for a close that may never come.
           // Responses must still deliver its terminal event and [DONE] trailer
           // to the agent before the upstream read is closed.
-          done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (responsesOutcome?.done() ?? relay.done?.() ?? guard.complete()),
+          done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (responsesOutcome?.done() ?? relay?.done?.() ?? guard.complete()),
         },
       } satisfies Omit<OutboundRequest, "complete">;
       const outbound: OutboundRequest = bufferedSse
@@ -950,6 +950,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           }
           if (compatibility) {
             const answer = await forward(call, token, stop, undefined, true);
+            if (answer.status < 200 || answer.status > 299) {
+              send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected"));
+              return;
+            }
             const codexChat = responsesToChatCompletions(answer.body, codexMessagesCompatibility ? messagesToChat(asked) : asked);
             if (asked.stream === true) {
               const body = codexChatCompatibility ? codexChat : codexMessagesCompatibility ? chatToMessages(codexChat, asked) : path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);

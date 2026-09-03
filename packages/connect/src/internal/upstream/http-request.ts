@@ -126,7 +126,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         const answer = (): void => {
           if (settled) return;
           let value = "";
-          if (incremental === undefined) {
+          if (incremental === undefined || (response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) > 299) {
             try { value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
             catch { fail(new Error("the answer was not valid text")); return; }
           }
@@ -145,6 +145,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           // into something that might still parse.
           if (read > maximumBytes) { response.destroy(); request.destroy(); fail(new Error("the answer was larger than this call accepts")); return; }
           if (incremental !== undefined) {
+            if ((response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) > 299) chunks.push(chunk);
             // An answer still arriving is not a call that has hung, so the quiet
             // clock starts again with every piece. The whole-call clock does not.
             clearTimeout(deadline);
