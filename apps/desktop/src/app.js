@@ -489,6 +489,10 @@ const connectPanel = ({ name, draft, success, credential = () => {
         }
         try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
         message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
+        void (async () => {
+          try { await host.openAuthorization(result.authorizationUrl); }
+          catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
+        })();
         return;
       }
       clearPlan();
