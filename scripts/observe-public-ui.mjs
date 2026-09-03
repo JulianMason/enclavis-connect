@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { redactHostPaths } from "./host-path.mjs";
 
 const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -13,6 +14,7 @@ const boundedText = (limit) => {
 };
 
 const getJson = (port, path) => requestJson({ port, path, timeoutMs: 2_000 });
+const diagnostic = (error) => redactHostPaths(error instanceof Error ? error.stack ?? error.message : String(error)).slice(0, 2_000);
 const activeObservers = new Set();
 let cleanupHooksInstalled = false;
 const installCleanupHooks = () => {
@@ -34,11 +36,11 @@ const installCleanupHooks = () => {
   signal("SIGINT");
   signal("SIGTERM");
   const failure = (error) => {
-    void cleanup().catch((cleanupError) => {
-      if (error && typeof error === "object") error.cleanupError = cleanupError;
-      else process.stderr.write(`${cleanupError.stack ?? cleanupError}\n`);
-    }).finally(() => {
-      process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+    void cleanup().then(() => {
+      process.stderr.write(`${diagnostic(error)}\n`);
+      process.exit(1);
+    }, (cleanupError) => {
+      process.stderr.write(`fatal: ${diagnostic(error)}; cleanup: ${diagnostic(cleanupError)}\n`);
       process.exit(1);
     });
   };
