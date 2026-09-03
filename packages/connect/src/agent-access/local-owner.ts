@@ -910,7 +910,9 @@ export const createLocalAgentAccess = ({
     attachmentLeaf: async (agentId: string, cwd?: string): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);
       const row = findLiveAttachment(database, agentId);
-      if (adapter === undefined || row?.lifecycleState !== "attached") return undefined;
+      if (adapter === undefined || row?.lifecycleState !== "attached"
+        || row.modelCanary !== "pass"
+        || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return undefined;
       try {
         const installation = await adapter.detect();
         if (installation === undefined || !installation.supported
@@ -922,6 +924,12 @@ export const createLocalAgentAccess = ({
           || (sourceDigest(source) !== row.managedDigest && adapter.holdsConnectAfterCanary?.(source, modelOrigin()) !== true)) return undefined;
         const argv = adapter.launchArguments?.(installation, source, []);
         if (argv === undefined) return undefined;
+        const current = findLiveAttachment(database, agentId);
+        if (current?.attachmentId !== row.attachmentId
+          || current.generation !== row.generation
+          || current.lifecycleState !== "attached"
+          || current.modelCanary !== "pass"
+          || (current.toolCanary !== "pass" && current.toolCanary !== "skipped")) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
         return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath: installation.binaryPath, argv: [installation.binaryPath, ...argv], cwd: cwd ?? homedir() };
       } catch { return undefined; }
