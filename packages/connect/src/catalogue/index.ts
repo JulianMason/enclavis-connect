@@ -23,7 +23,7 @@ export interface Catalogue {
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
   cancel(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
-  retry(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
+  retry(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
   admitModelInvocation(input: ModelInvocationAdmissionInput): ModelAdmissionResult;
   settleModelInvocation(invocationId: string, settlement: ModelAttemptSettlement): InvocationOutcomeV1;

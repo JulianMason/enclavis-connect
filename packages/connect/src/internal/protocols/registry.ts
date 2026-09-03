@@ -1,6 +1,7 @@
 import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types.js";
-import type { HostedProviderReconciliationRequestV1, HostedProviderReconciliationResultV1, ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
+import { parseHostedProviderEffect, type HostedProviderReconciliationAvailabilityV1, type HostedProviderReconciliationRequestV1, type HostedProviderReconciliationResultV1, type ProtocolAdapterInvocationResultV1, type ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
 import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
+import { parseWireValue } from "../agents/wire-value.js";
 
 /**
  * The narrow seam every protocol adapter crosses.
@@ -14,7 +15,7 @@ export interface ProtocolRegistry {
   supports(protocol: ToolProtocolV1): boolean;
   discover(protocol: ToolProtocolV1, source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
   invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ProtocolInvocationResultV1>;
-  reconcile(protocol: ToolProtocolV1, source: string, secret: string | undefined, request: HostedProviderReconciliationRequestV1, budgetMs?: number, credentialAudience?: string): Promise<HostedProviderReconciliationResultV1 | undefined>;
+  reconcile(protocol: ToolProtocolV1, source: string, secret: string | undefined, request: HostedProviderReconciliationRequestV1, budgetMs?: number, credentialAudience?: string): Promise<HostedProviderReconciliationAvailabilityV1>;
 }
 
 /**
@@ -30,7 +31,9 @@ export interface ToolInvocationContextV1 {
 
 export interface ProtocolAdapter {
   discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ProtocolInvocationResultV1>;
+  /** Only an explicitly admitted hosted adapter may return a provider receipt. */
+  readonly trustedHostedProvider?: true;
+  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ProtocolAdapterInvocationResultV1>;
   reconcileHostedEffect?(source: string, secret: string | undefined, request: HostedProviderReconciliationRequestV1, budgetMs?: number, credentialAudience?: string): Promise<HostedProviderReconciliationResultV1>;
 }
 
@@ -47,7 +50,18 @@ export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegi
   invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const adapter = adapters[protocol];
     if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
-    return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context);
+    const delivered = await adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context);
+    if (delivered.outcome !== "trusted_hosted") return delivered;
+    if (adapter.trustedHostedProvider !== true) return { outcome: "refused", message: "this connection has no admitted hosted-provider adapter" };
+    const effect = parseHostedProviderEffect(delivered.effect);
+    return effect === undefined ? { outcome: "refused", message: "the hosted-provider adapter returned an invalid receipt" } : { outcome: "trusted_hosted", answer: delivered.answer, effect };
   },
-  reconcile: async (protocol, source, secret, request, budgetMs, credentialAudience) => adapters[protocol]?.reconcileHostedEffect?.(source, secret, request, budgetMs, credentialAudience),
+  reconcile: async (protocol, source, secret, request, budgetMs, credentialAudience) => {
+    const adapter = adapters[protocol];
+    if (adapter?.trustedHostedProvider !== true || adapter.reconcileHostedEffect === undefined) return { outcome: "unavailable", reason: "reconciler_unavailable" };
+    const outcome = await adapter.reconcileHostedEffect(source, secret, request, budgetMs, credentialAudience);
+    const effect = parseHostedProviderEffect(parseWireValue(outcome.effect));
+    if (effect === undefined) return { outcome: "unavailable", reason: "invalid_receipt" };
+    return { ...outcome, effect };
+  },
 });

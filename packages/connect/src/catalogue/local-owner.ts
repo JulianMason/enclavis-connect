@@ -23,7 +23,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { admitModelInvocation, beginInvocation, claimInvocation, frozenInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleInvocation, settleModelInvocation } from "../internal/persistence/invocation-store.js";
+import { admitModelInvocation, beginInvocation, claimInvocation, frozenInvocation, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, settleModelInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -383,6 +383,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
+      if (providerEffect?.status === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
+      if (providerEffect !== undefined && providerEffect.status !== "succeeded") {
+        return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
+      }
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
@@ -560,7 +564,28 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       return { schema: "InvocationInspectionV1", status: "ready", continuations };
     },
     cancel: async (_request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1> => ({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "cancel", reason: "owner_not_supported" }),
-    retry: async (_request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1> => ({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "retry", reason: "owner_not_supported" }),
+    retry: async (request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1> => {
+      if (request.invocationId === undefined) return { schema: "InvocationContinuationResultV1", status: "unsupported", operation: "retry", reason: "owner_not_supported" };
+      const held = hostedProviderReconciliationInvocation(database, request.invocationId);
+      if (held === undefined) return { schema: "InvocationContinuationResultV1", status: "unsupported", operation: "retry", reason: "owner_not_supported" };
+      let parsedAddress: unknown;
+      try { parsedAddress = JSON.parse(held.resourceAddress); } catch { return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" }; }
+      const address = asRecord(parsedAddress);
+      if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || !Number.isSafeInteger(address.connectionGeneration)) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
+      if (connection === undefined) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      const secret = await readConnectionSecret(credentials, connection);
+      if (needsConnectionSecret(connection) && secret === undefined) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      const reconciled = await protocols.reconcile(connection.protocol, connection.source, secret, { invocationId: held.invocationId, effect: held.effect }, undefined, oauthDeliveryAudience(connection.accountLabel));
+      if (reconciled.outcome === "unavailable") return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      if (reconciled.outcome === "uncertain") return settleHostedProviderReconciliation(database, held, "uncertain", new Date().toISOString(), reconciled.effect);
+      if (reconciled.outcome === "failed") return settleHostedProviderReconciliation(database, held, "failed", new Date().toISOString(), reconciled.effect, undefined, reconciled.message);
+      const canonical = canonicalJson(reconciled.result);
+      if (canonical === undefined) return settleHostedProviderReconciliation(database, held, "uncertain", new Date().toISOString(), reconciled.effect);
+      const size = Buffer.byteLength(canonical);
+      const output = size > maximumInlineBytes ? artifacts?.putJson(canonical, new Date().toISOString()) : { kind: "inline_json" as const, canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json" as const, size };
+      return output === undefined ? settleHostedProviderReconciliation(database, held, "uncertain", new Date().toISOString(), reconciled.effect) : settleHostedProviderReconciliation(database, held, "completed", new Date().toISOString(), reconciled.effect, output);
+    },
     result: async (invocationId, continuationId, attachmentId): Promise<InvocationOutcomeV1> => replayInvocationForAttachment(database, invocationId, continuationId, attachmentId) ?? failed(invocationId, "invalid_request", "this invocation result is not available to this attachment"),
   };
   return owner;
