@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
@@ -46,7 +46,8 @@ const sourceFrom = (source: string | undefined): OpenCodeSourceV1 | undefined =>
     return { config: source, plugin: undefined };
   } catch { return undefined; }
 };
-const pluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
+const pluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.js");
+const legacyPluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
 const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKey: string; readonly legacy: boolean } | undefined => {
   if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !record(value.models) || typeof value.options.baseURL !== "string") return undefined;
   const legacy = exactKeys(value.options, ["baseURL", "apiKey"]);
@@ -80,7 +81,7 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   if (leaf?.command === undefined || leaf.args === undefined) return undefined;
   const command = JSON.stringify(leaf.command);
   const args = JSON.stringify(leaf.args);
-  return `export const EnclavisConnect = async () => ({ config: async (config) => { const provider = config.provider?.[${JSON.stringify(ownName)}]; if (!provider) return; const result = Bun.spawnSync([${command}, ...${args}], { stdout: "pipe", stderr: "ignore" }); if (result.exitCode !== 0) throw new Error("Enclavis Connect credential unavailable"); const key = new TextDecoder().decode(result.stdout).trim(); if (key.length === 0) throw new Error("Enclavis Connect credential unavailable"); provider.options = { ...provider.options, apiKey: key }; } });\n`;
+  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { const provider = config.provider?.[${JSON.stringify(ownName)}]; if (!provider) return; const result = Bun.spawnSync([${command}, ...${args}], { stdout: "pipe", stderr: "ignore" }); if (result.exitCode !== 0) throw new Error("Enclavis Connect credential unavailable"); const key = new TextDecoder().decode(result.stdout).trim(); if (key.length === 0) throw new Error("Enclavis Connect credential unavailable"); provider.options = { ...provider.options, apiKey: key }; } });\n`;
 };
 
 /**
@@ -191,7 +192,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const configPath = installation.configPath; const pluginPath = pluginPathFor(installation);
     if (readOwnedFile(configPath) !== before.config || readOwnedFile(pluginPath) !== before.plugin) throw new Error("the OpenCode source changed underneath this write");
     replaceOwnedFile(configPath, after.config, before.config);
-    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); }
+    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); const legacy = readOwnedFile(legacyPluginPathFor(installation)); if (legacy?.startsWith("export const EnclavisConnect = async () =>")) unlinkSync(legacyPluginPathFor(installation)); }
     catch (error) { try { replaceOwnedFile(configPath, before.config, after.config); } catch { /* retain the original failure */ } throw error; }
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
@@ -204,7 +205,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
-      writeFileSync(join(configHome, "plugins", "enclavis-connect.mjs"), canaryPlugin, { mode: 0o600 });
+      writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;
         let stdout = "";

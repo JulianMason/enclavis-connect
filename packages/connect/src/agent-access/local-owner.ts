@@ -867,9 +867,10 @@ export const createLocalAgentAccess = ({
     const mcpOAuth = adapter.agentId === "codex" && surface.toolUrl !== undefined
       ? { clientId: "com.enclavis.connect.codex", callbackUrl: `http://127.0.0.1:${49152 + (Number.parseInt(randomUUID().slice(0, 4), 16) % 16384)}/callback/${randomUUID().replaceAll("-", "")}` }
       : undefined;
-    const fragment = adapter.compileManagedFragment(installation, baseline, { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) });
+    const plannedSurface = { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) };
+    const fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
-    return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
+    return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface: plannedSurface };
   };
 
   return {
