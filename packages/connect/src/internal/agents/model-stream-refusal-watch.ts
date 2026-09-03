@@ -46,7 +46,9 @@ export const createResponsesOutcomeWatch = () => {
         return typeof parsed.type === "string" ? [parsed.type] : [];
       } catch { return [] as string[]; }
     });
-    const name = [...events, ...names].find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
+    const failure = names.find((value) => value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
+    if (failure !== undefined) return "refused";
+    const name = names.includes("response.completed") ? "response.completed" : events.find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
     if (name === "response.completed") return "completed";
     if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") return "refused";
     return undefined;
