@@ -48,6 +48,7 @@ export interface ConnectSurfaceV1 {
   readonly tokenEnvName: string;
   /** The model an agent is pointed at, named as the catalogue names it. */
   readonly modelKey: string;
+  readonly credentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
   /**
    * The tool half is absent for a model-first attachment.  An owner can put a
    * coding agent on their connected models before choosing any tools; the

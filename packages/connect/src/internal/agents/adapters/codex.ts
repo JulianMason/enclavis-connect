@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { packagedHelperCommand } from "../attachment-credentials.js";
 import { holdsTomlFragment, stripExactUnmarkedTomlTable, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
@@ -31,7 +32,8 @@ const agentId = "codex";
 const displayName = "Codex";
 /** The name Connect gives its own provider and server inside the file. */
 const ownName = "enclavis-connect";
-const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: "enclavis-connect", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
+const helperCommand = packagedHelperCommand();
+const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -87,6 +89,8 @@ const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.
   // The canary home contains only the exact config bytes Connect changed; it
   // cannot persist trust or session state into the owner's Codex home.
   CODEX_HOME: codexHome,
+  ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
+  ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
   [request.surface.tokenEnvName]: request.grantToken,
   // Codex's process-local API mode consults this before it will honour a
   // command-auth custom provider. The value is Connect's short-lived local
@@ -135,7 +139,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     const tokenEnvName = tomlString(surface.tokenEnvName);
-    if (modelKey === undefined || modelOrigin === undefined || tokenEnvName === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
+    if (modelKey === undefined || modelOrigin === undefined || tokenEnvName === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
     const bytes = writeTomlFragment(source, {
       preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
       tables: [
@@ -148,8 +152,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `requires_openai_auth = false`,
         "",
         `[model_providers.${ownName}.auth]`,
-        `command = "${attachmentCredentialLeaf.command}"`,
-        `args = [${attachmentCredentialLeaf.args.map((value) => `"${value}"`).join(", ")}]`,
+        `command = "${surface.credentialLeaf.command}"`,
+        `args = [${(surface.credentialLeaf.args ?? []).map((value) => `"${value}"`).join(", ")}]`,
         "refresh_interval_ms = 0",
         ...(toolUrl === undefined ? [] : [
           "",
@@ -297,7 +301,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
-      && authArgs === `["credential-helper", "--agent", "codex"]`
+      && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*"\]$/.test(authArgs ?? "")
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
   };
 

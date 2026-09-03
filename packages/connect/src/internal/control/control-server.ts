@@ -178,12 +178,13 @@ export const startControlServer = async ({
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
       const agentId = query.get("agent");
-      const generation = Number(query.get("generation"));
-      const row = agentId === null || !Number.isSafeInteger(generation) ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && candidate.lifecycleState === "attached");
+      const rawGeneration = query.get("generation");
+      const generation = rawGeneration === null ? NaN : Number(rawGeneration);
+      const row = agentId === null || !Number.isSafeInteger(generation) ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
       void (async () => {
         if (row?.verifierDigest === undefined) { res.writeHead(404); res.end(); return; }
         const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
-        const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.lifecycleState === "attached" && candidate.verifierDigest === row.verifierDigest);
+        const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached") && candidate.verifierDigest === row.verifierDigest);
         if (secret === undefined || current === undefined) { res.writeHead(404); res.end(); return; }
         res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(secret);
       })().catch(() => { if (!res.headersSent) { res.writeHead(500); res.end(); } });

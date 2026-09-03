@@ -3,6 +3,14 @@ import { composeProductionHost, isProductionStartupCleanupError } from "../../..
 import { runLifecycleCommand } from "./lifecycle.js";
 import { createDaemonStopController } from "./stop-controller.js";
 import { runDaemon } from "./daemon-runner.js";
+import { requestAttachmentCredential } from "../../../packages/connect/src/internal/control/control-client.js";
+
+if (process.argv[2] === "credential-helper") {
+  const agent = process.argv[3] === "--agent" ? process.argv[4] : undefined;
+  const generation = process.argv[5] === "--generation" ? Number(process.argv[6]) : NaN;
+  if (!agent || !Number.isSafeInteger(generation) || process.argv.length !== 7) process.exitCode = 2;
+  else requestAttachmentCredential(agent, generation).then((value) => process.stdout.write(value)).catch(() => { process.exitCode = 1; });
+} else {
 
 void runDaemon({
   args: process.argv.slice(2),
@@ -23,3 +31,4 @@ void runDaemon({
   console.error("connectd failed to start", error);
   process.exitCode = 1;
 });
+}

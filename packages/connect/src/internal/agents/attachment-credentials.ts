@@ -1,7 +1,14 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { isAbsolute, basename } from "node:path";
+import { execPath } from "node:process";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 
 export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" | "native_credential_store" | "managed_credential_file";
+/** The signed daemon executable is the only binary allowed to service helpers. */
+export const packagedHelperCommand = (): string | undefined => {
+  const candidate = process.env.ENCLAVIS_CONNECT_SIDECAR ?? execPath;
+  return isAbsolute(candidate) && (basename(candidate) === "connectd" || basename(candidate) === "connectd-macos-arm64") ? candidate : undefined;
+};
 export interface AttachmentCredentialLeafV1 {
   readonly schema: "AttachmentCredentialLeafV1";
   readonly mode: AttachmentCredentialDeliveryModeV1;

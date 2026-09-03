@@ -6,6 +6,7 @@ import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type Agent
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { packagedHelperCommand } from "../attachment-credentials.js";
 
 /**
  * What Connect knows about the Claude Code command line agent.
@@ -50,8 +51,9 @@ const autoCompactWindowName = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
 /** A model name Claude Code recognises before it reaches Connect's gateway. */
 const localModelAlias = "claude-sonnet-4-6";
 /** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
-const helperCommand = "enclavis-connect credential-helper --agent claude-code";
-const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: "enclavis-connect", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
+const helperCommand = packagedHelperCommand();
+const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
+const shellArg = (value: string): string => { if (value.includes("\0")) throw new Error("credential helper argument contains NUL"); return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`; };
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
 const headerValue = `Bearer \${${connectTokenEnvName}}`;
 /** The keys Connect writes, named rather than matched. */
@@ -206,7 +208,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
-    if (!installation.supported) return undefined;
+    if (!installation.supported || helperCommand === undefined || surface.credentialLeaf?.command === undefined) return undefined;
     const settings = sourceFrom(source).settings;
     const held = settings === undefined ? {} : parsed(settings);
     // A settings file Connect cannot read whole is one it will not write. A
@@ -224,7 +226,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (standing !== undefined && !ourToolShape(standing)) return undefined;
     const value = {
       ...held,
-      apiKeyHelper: [attachmentCredentialLeaf.command, ...attachmentCredentialLeaf.args].join(" "),
+      apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
       env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: localModelAlias, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
     };
     return {
@@ -429,7 +431,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // A credential of the owner's own alongside ours would be the one Claude
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
-    if (settings.apiKeyHelper !== helperCommand || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
+    const configuredHelper = typeof settings.apiKeyHelper === "string" ? settings.apiKeyHelper : undefined;
+    const expectedHelper = helperCommand === undefined ? undefined : `${shellArg(helperCommand)} credential-helper --agent claude-code --generation ${Number(configuredHelper?.split("--generation ").at(-1))}`;
+    if (typeof settings.apiKeyHelper !== "string" || settings.apiKeyHelper !== expectedHelper || !/--generation [1-9][0-9]*$/.test(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
     const headers = record(held.tools.headers) ? held.tools.headers : undefined;

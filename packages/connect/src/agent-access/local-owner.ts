@@ -862,7 +862,8 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const fragment = adapter.compileManagedFragment(installation, baseline, surface);
+    const credentialLeaf = adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(shared.nextGeneration)] };
+    const fragment = adapter.compileManagedFragment(installation, baseline, { ...surface, credentialLeaf });
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };
