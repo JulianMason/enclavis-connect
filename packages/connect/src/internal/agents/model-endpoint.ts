@@ -941,6 +941,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (connection === undefined && listCurrentModelRoutes(database).every((candidate) => candidate.modelId !== model)) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (model !== requestedModel) asked = { ...asked, model };
         let modelInvocationId: string | undefined;
+        let selectedUpstreamModelId: string | undefined;
         let modelOutputStarted = false;
         let modelTerminalClass: "success" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown" = "provider_failure";
         const settleModel = (settlement: Parameters<Catalogue["settleModelInvocation"]>[1]): ReturnType<Catalogue["settleModelInvocation"]> | undefined => {
@@ -983,6 +984,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return;
             }
             modelInvocationId = admission.invocationId;
+            selectedUpstreamModelId = admission.target.upstreamModelId;
             connection = listModelConnections(database).find((row) => row.connectionId === admission.target.connectionId && row.generation === admission.target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
             if (connection === undefined) { catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("The selected model route target is no longer connected.", "target_unavailable")); return; }
           }
@@ -1005,13 +1007,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
         const compatibility = codexCompatibility || needsChatCompatibility(connection.provider, path, asked);
         const directCodexResponses = connection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
-        const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(asked)), stream: true } : chatRequestToResponses(asked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(asked) : connection.provider === "ollama" ? lowerOllamaAdditionalTools(asked) : asked;
+        const outboundAsked = selectedUpstreamModelId === undefined ? asked : { ...asked, model: selectedUpstreamModelId };
+        const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : connection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
         const call: UpstreamCallV1 = {
           connection,
           requestPath: path,
           path: codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath,
           search: askedUrl.search,
-          body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(asked) : responsesToChat(asked) : upstreamRequest),
+          body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest),
           // These are Anthropic request headers, not general connection
           // metadata. A translated Chat Completions request must not claim an
           // Anthropic protocol version to its OpenAI-compatible target.
