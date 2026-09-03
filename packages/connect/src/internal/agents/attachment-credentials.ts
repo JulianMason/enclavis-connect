@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { isAbsolute, basename } from "node:path";
 import { execPath } from "node:process";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
+import type { DatabaseSync } from "node:sqlite";
 
 export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" | "native_credential_store" | "managed_credential_file";
 /** The signed daemon executable is the only binary allowed to service helpers. */
@@ -49,4 +50,13 @@ export const matchesAttachmentCredential = (secret: string, verifierDigest: stri
 export const readAttachmentCredential = async (credentials: CredentialStore, attachmentId: string, generation: number, verifierDigest: string): Promise<string | undefined> => {
   const secret = await credentials.read(attachmentCredentialLocator(attachmentId, generation));
   return secret !== undefined && matchesAttachmentCredential(secret, verifierDigest) ? secret : undefined;
+};
+
+export const resolveCurrentAttachmentCredential = async <T extends { attachmentId: string; agentId: string; generation: number; lifecycleState: string; verifierDigest?: string; credentialBindingDigest?: string }>(database: DatabaseSync, credentials: CredentialStore, token: string, rows: readonly T[], allowStaging = false): Promise<T | undefined> => {
+  const eligible = (row: T): boolean => row.lifecycleState === "attached" || (allowStaging && row.lifecycleState === "staging");
+  const candidate = rows.find((row) => eligible(row) && row.verifierDigest !== undefined);
+  if (candidate === undefined || candidate.verifierDigest === undefined || !matchesAttachmentCredential(token, candidate.verifierDigest)) return undefined;
+  const stored = await readAttachmentCredential(credentials, candidate.attachmentId, candidate.generation, candidate.verifierDigest);
+  const current = rows.find((row) => row.attachmentId === candidate.attachmentId && row.generation === candidate.generation && eligible(row) && row.verifierDigest === candidate.verifierDigest);
+  return stored === token ? current : undefined;
 };

@@ -64,7 +64,7 @@ import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { attachmentCredentialLocator, credentialVerifierDigest } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest } from "../internal/agents/attachment-credentials.js";
 
 /**
  * The one attachment transition.
@@ -1062,11 +1062,13 @@ export const createLocalAgentAccess = ({
           verifyDatabaseIdentity();
           const attachmentLeaf = adapter.attachmentCredentialLeaf;
           const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : randomUUID();
+          const attachmentId = newId();
+          const generation = plan.nextGeneration;
           const row: AttachmentRow = {
-            attachmentId: newId(),
+            attachmentId,
             toolkitId: defaultToolkitId,
             agentId: plan.command.agentId,
-            generation: plan.nextGeneration,
+            generation,
             lifecycleState: "staging",
             binaryPath: installation.binaryPath,
             binaryVersion: installation.binaryVersion,
@@ -1081,6 +1083,10 @@ export const createLocalAgentAccess = ({
             planDigest: plan.planDigest,
             verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
             deliveryMode: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentLeaf.mode,
+            credentialModelKey: attachmentSecret === undefined ? undefined : plan.surface?.modelKey,
+            credentialToolKey: attachmentSecret === undefined ? undefined : plan.surface?.toolKey,
+            credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: defaultToolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
+            managedEffectDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, plan.bytes),
           };
           try {
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
