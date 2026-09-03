@@ -75,7 +75,8 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
 export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState, status, lifecycle, presentation }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply"].includes(path)) return undefined;
-    if ((path === "/workbench/open" || path === "/workbench/folder") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
+    if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
+    if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);
