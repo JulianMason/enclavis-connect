@@ -418,6 +418,9 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+// Private Desktop host continuation for the single workbench.open Product
+// Control action. It converts a native folder selection into an opaque handle;
+// raw paths never enter the UI or browser control envelope.
 fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Value, String> {
     let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench agent".to_string())?;
     #[cfg(target_os = "macos")]
@@ -435,8 +438,8 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
     let folder_body = serde_json::json!({ "folderPath": folder }).to_string();
     let issued = control_request_within(&control_post_request("/v1/control/workbench/folder", &folder_body)?, COMMAND_TIMEOUT)?;
     let handle = issued.get("folderHandle").and_then(serde_json::Value::as_str).ok_or_else(|| "workbench_folder_handle_missing".to_string())?;
-    let body = serde_json::json!({ "folderHandle": handle, "agentKind": agent_kind }).to_string();
-    control_request_within(&control_post_request("/v1/control/workbench/open", &body)?, COMMAND_TIMEOUT)
+    let body = serde_json::json!({ "schema": "connect.control.v1", "actionId": "workbench.open", "operation": "commit", "input": { "folderHandle": handle, "agentKind": agent_kind } }).to_string();
+    control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
 /// How long the window waits on one command. It is what the daemon holds itself
@@ -450,6 +453,15 @@ fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_
     let object = envelope.as_object().ok_or_else(|| "invalid Product Control envelope".to_string())?;
     if object.get("schema").and_then(serde_json::Value::as_str) != Some("connect.control.v1") {
         return Err("invalid Product Control envelope".to_string());
+    }
+    if object.get("actionId").and_then(serde_json::Value::as_str) == Some("workbench.open") && object.get("operation").and_then(serde_json::Value::as_str) == Some("commit") {
+        if let Some(input) = envelope.get("input").and_then(serde_json::Value::as_object) {
+            if let Some(agent_kind) = input.get("agentKind").and_then(serde_json::Value::as_str) {
+                if !agent_kind.is_empty() && agent_kind.len() <= 256 && input.keys().all(|key| key == "agentKind") {
+                    return connect_workbench_open(serde_json::json!({ "agentKind": agent_kind }));
+                }
+            }
+        }
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
@@ -594,7 +606,7 @@ pub fn run() {
             window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_workbench_open, authorization::connect_open_authorization, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, authorization::connect_open_authorization, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

@@ -22,8 +22,9 @@ type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
+type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
+type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
 
 const descriptors: readonly ProductControlDescriptorV1[] = [
   { actionId: "product_state.get", version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required" },
@@ -43,6 +44,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = [
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", path: "/apps" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", path: "/lifecycle" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", path: "/status" },
+  { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", path: "/workbench/open" },
 ];
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
 
@@ -90,6 +92,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
+  if (id === "workbench.open" && operation === "commit" && exact(item, ["agentKind", "folderHandle"]) && boundedId(item.agentKind) && boundedId(item.folderHandle)) return { kind: "workbench_open", agentKind: item.agentKind, folderHandle: item.folderHandle };
   return undefined;
 };
 const error = (status: number, code: string): CommandResponse => ({ status, body: JSON.stringify({ error: code }) });
@@ -115,5 +118,6 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "workbench_open") return (await execute("/workbench/open", JSON.stringify({ folderHandle: typed.folderHandle, agentKind: typed.agentKind }))) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");
 };
