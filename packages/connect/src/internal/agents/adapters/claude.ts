@@ -104,17 +104,17 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
  * its shape: it speaks HTTP and its credential is the launcher's, which holds
  * no value of the owner's.
  */
-const headersHelperShape = (value: unknown): value is string => {
+const credentialHelperShape = (value: unknown, format?: "http-headers"): value is string => {
   if (typeof value !== "string" || helperCommand === undefined) return false;
   const prefix = `${shellArg(helperCommand)} credential-helper --agent ${agentId} --generation `;
   if (!value.startsWith(prefix)) return false;
-  return /^[1-9][0-9]* --socket \/[^\0 ]+ --format http-headers$/.test(value.slice(prefix.length));
+  const suffix = format === undefined ? "" : ` --format ${format}`;
+  const match = /^([1-9][0-9]*) --socket (.+)$/.exec(value.slice(prefix.length));
+  if (match === null || !match[2].endsWith(suffix)) return false;
+  const socket = match[2].slice(0, match[2].length - suffix.length);
+  return /^\/[^\0 ]+$/.test(socket) || /^'\/(?:[^']|'\\'')+'$/.test(socket);
 };
-const credentialHelperShape = (value: unknown): value is string => {
-  if (typeof value !== "string" || helperCommand === undefined) return false;
-  const prefix = `${shellArg(helperCommand)} credential-helper --agent ${agentId} --generation `;
-  return value === shellArg(helperCommand) || new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[1-9][0-9]* --socket /[^\\0 ]+$`).test(value);
-};
+const headersHelperShape = (value: unknown): value is string => credentialHelperShape(value, "http-headers");
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && headersHelperShape(entry.headersHelper);
 
