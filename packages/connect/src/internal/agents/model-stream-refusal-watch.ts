@@ -33,12 +33,10 @@ export const createResponsesOutcomeWatch = () => {
   let pending = "";
   let outcome: "completed" | "refused" | undefined;
 
-  const inspect = (block: string): void => {
-    let declared: string | undefined;
+  const inspect = (block: string): "completed" | "refused" | undefined => {
     const data: string[] = [];
     for (const line of block.split("\n")) {
-      if (line.startsWith("event:")) declared = line.slice(6).trim();
-      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+      if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
     }
     const names = data.flatMap((value) => {
       try {
@@ -46,9 +44,10 @@ export const createResponsesOutcomeWatch = () => {
         return typeof parsed.type === "string" ? [parsed.type] : [];
       } catch { return [] as string[]; }
     });
-    const name = names.find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error") ?? declared;
-    if (name === "response.completed") outcome = "completed";
-    else if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") outcome = "refused";
+    const name = names.find((value) => value === "response.completed" || value === "response.incomplete" || value === "response.failed" || value === "response.error" || value === "error");
+    if (name === "response.completed") return "completed";
+    if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") return "refused";
+    return undefined;
   };
 
   return {
@@ -58,13 +57,13 @@ export const createResponsesOutcomeWatch = () => {
       const frames = pending.split("\n\n");
       pending = frames.pop() ?? "";
       for (const frame of frames) {
-        inspect(frame);
+        outcome = inspect(frame) ?? outcome;
         if (outcome !== undefined) break;
       }
     },
     done: (): boolean => {
       if (outcome === undefined && pending.length > 0) {
-        inspect(pending);
+        outcome = inspect(pending) ?? outcome;
         pending = "";
       }
       return outcome !== undefined;
