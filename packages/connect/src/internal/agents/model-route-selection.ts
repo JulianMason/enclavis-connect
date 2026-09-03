@@ -13,7 +13,7 @@ const targetIsEligible = (db: DatabaseSync, target: ModelRouteTargetV1): boolean
 };
 
 /** Selects from an immutable route using durable invocation count, not a mutable cursor. */
-export const selectModelRouteTarget = (db: DatabaseSync, route: ModelRouteGenerationRow): ModelRouteTargetV1 | undefined => {
+export const selectModelRouteTarget = (db: DatabaseSync, route: ModelRouteGenerationRow, excludeInvocationId?: string): ModelRouteTargetV1 | undefined => {
   const eligible = route.targets.filter((target) => targetIsEligible(db, target));
   if (eligible.length === 0) return undefined;
   if (route.policy.strategy === "direct") return eligible[0];
@@ -21,7 +21,9 @@ export const selectModelRouteTarget = (db: DatabaseSync, route: ModelRouteGenera
     const priority = Math.min(...eligible.map((target) => target.priority ?? 0));
     return eligible.find((target) => (target.priority ?? 0) === priority);
   }
-  const row = db.prepare("SELECT COUNT(*) AS count FROM invocations WHERE route_id = ? AND route_generation = ?").get(route.routeId, route.generation);
+  const row = excludeInvocationId === undefined
+    ? db.prepare("SELECT COUNT(*) AS count FROM invocations WHERE route_id = ? AND route_generation = ?").get(route.routeId, route.generation)
+    : db.prepare("SELECT COUNT(*) AS count FROM invocations WHERE route_id = ? AND route_generation = ? AND invocation_id <> ?").get(route.routeId, route.generation, excludeInvocationId);
   const count = isRow(row) && Object.prototype.toString.call(row.count) === "[object Number]" ? Number(row.count) : 0;
   if (route.policy.strategy === "weighted_round_robin") {
     const total = eligible.reduce((sum, target) => sum + BigInt(target.weight ?? 1), 0n);

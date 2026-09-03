@@ -27,6 +27,7 @@ import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
+import { canonicalJson } from "../canonical-json.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -666,7 +667,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<{ readonly status?: number; readonly outputStarted: boolean }> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -681,7 +682,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           rejected = status < 200 || status > 299;
           if (rejected) return;
           response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
-          started = true;
         },
         chunk: (bytes) => {
           if (rejected) return true;
@@ -692,6 +692,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // happen before this very record is completed.
           if (outgoing.byteLength === 0) return true;
           watch.read(outgoing);
+          started = true;
           return response.write(outgoing);
         },
         drain: () => waitForRoom(response),
@@ -699,20 +700,21 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       });
       if (rejected) {
         send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
-        return given;
+        return { status: given, outputStarted: started };
       }
       const final = rewrite?.finish();
       if (final !== undefined && final.byteLength > 0) {
         watch.read(final);
+        started = true;
         if (!response.write(final)) await waitForRoom(response);
       }
       response.end();
-      return given;
+      return { status: given, outputStarted: started };
     } catch (error) {
       if (started) response.destroy();
       else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-      return undefined;
+      return { status: given, outputStarted: started };
     }
   };
 
@@ -925,19 +927,23 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (model !== requestedModel) asked = { ...asked, model };
         let modelInvocationId: string | undefined;
         let modelOutputStarted = false;
-        let modelTerminalClass: "success" | "provider_failure" | "local_failure" = "provider_failure";
+        let modelTerminalClass: "success" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown" = "provider_failure";
         const counted = countsTokensOnly(path);
         if (!counted) {
           const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
           if (route !== undefined) {
             const requestIdHeader = request.headers["x-client-request-id"];
-            const requestId = Array.isArray(requestIdHeader) ? "" : requestIdHeader ?? "";
-            const invocationId = createHash("sha256").update(`${principal.kind}:${principal.kind === "attachment" ? principal.attachmentId : principal.agentId ?? "local"}:${requestId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
-            const clientRequestId = requestId.length > 0 ? requestId : invocationId;
             const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+            const requestId = Array.isArray(requestIdHeader) ? "" : requestIdHeader ?? "";
+            const invocationId = createHash("sha256").update(requestId.length > 0 ? `${attachmentId}:${requestId}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+            const clientRequestId = requestId.length > 0 ? requestId : invocationId;
             const body = JSON.stringify(asked);
             const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
-            if (admission.status !== "accepted") { send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return; }
+            if (admission.status !== "accepted") {
+              if (admission.status === "replay" && admission.outcome.status === "completed" && admission.outcome.output.kind === "inline_json") { sendRaw(response, 200, admission.outcome.output.canonicalJson); return; }
+              if (admission.status === "conflict") { send(response, 409, failure("That request ID was already used for different model input.", "invocation_conflict")); return; }
+              send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return;
+            }
             modelInvocationId = admission.invocationId;
             connection = listModelConnections(database).find((row) => row.connectionId === admission.target.connectionId && row.generation === admission.target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
             if (connection === undefined) { catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("The selected model route target is no longer connected.", "target_unavailable")); return; }
@@ -982,7 +988,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const watch = createModelStreamRefusalWatch();
             const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
             const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
-            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused() && rewrite.succeeded()) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            modelOutputStarted = relayed.outputStarted;
+            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused() && rewrite.succeeded()) { modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
             return;
           }
           if (compatibility) {
@@ -992,7 +1000,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               return;
             }
             const codexChat = responsesToChatCompletions(answer.body, codexMessagesCompatibility ? messagesToChat(asked) : asked);
-            if (asked.stream === true) {
+              if (asked.stream === true) {
               const body = codexChatCompatibility ? codexChat : codexMessagesCompatibility ? chatToMessages(codexChat, asked) : path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
               // A valid upstream status is not enough: conversion can reject
               // a malformed stream. The attachment witness records only a
@@ -1004,6 +1012,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             } else {
               const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
               if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+              if (modelInvocationId !== undefined && modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }); }
               send(response, answer.status, value);
             }
             return;
@@ -1014,7 +1023,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
-            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            modelOutputStarted = relayed.outputStarted;
+            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused()) { modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
             return;
           }
           const answer = await forward(call, token, principal, stop);
@@ -1022,6 +1033,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
           if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+          if (modelInvocationId !== undefined && modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }); }
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the
