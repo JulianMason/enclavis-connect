@@ -14,6 +14,9 @@ import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { ProductState } from "./product-state.js";
+import type { CredentialStore } from "../credentials/os-credential-store.js";
+import { liveAttachments } from "../persistence/attachment-store.js";
+import { readAttachmentCredential } from "../agents/attachment-credentials.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
@@ -99,6 +102,7 @@ export interface ControlServerParts {
    * detach could ever end.
    */
   readonly agentIds: readonly string[];
+  readonly credentials?: CredentialStore;
   readonly socketPath?: string;
 }
 
@@ -118,6 +122,7 @@ export const startControlServer = async ({
   herdr,
   productState,
   agentIds,
+  credentials,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   const commands = createPostAuthenticationCommandDispatcher({
@@ -170,6 +175,20 @@ export const startControlServer = async ({
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
+    if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined) {
+      const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
+      const agentId = query.get("agent");
+      const generation = Number(query.get("generation"));
+      const row = agentId === null || !Number.isSafeInteger(generation) ? undefined : liveAttachments(database.database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && candidate.lifecycleState === "attached");
+      void (async () => {
+        if (row?.verifierDigest === undefined) { res.writeHead(404); res.end(); return; }
+        const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
+        const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.lifecycleState === "attached" && candidate.verifierDigest === row.verifierDigest);
+        if (secret === undefined || current === undefined) { res.writeHead(404); res.end(); return; }
+        res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(secret);
+      })().catch(() => { if (!res.headersSent) { res.writeHead(500); res.end(); } });
+      return;
+    }
     if (req.method === "POST" && req.url === "/v1/control/browser-ticket") {
       const issued = browser.issueTicket();
       const body = `${JSON.stringify({ origin: browser.origin, ...issued })}\n`;

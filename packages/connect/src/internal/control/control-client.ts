@@ -65,6 +65,15 @@ export const requestBrowserReceipt = (ticketSha256: string, socketPath = control
   req.on("error", () => fail(new Error("connectd is not answering. Start it, then try again."))); req.end();
 });
 
+export const requestAttachmentCredential = (agentId: string, generation: number, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<string> => new Promise((resolve, reject) => {
+  const req = request({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}&generation=${generation}`, method: "GET", timeout: timeoutMs }, (res) => {
+    let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 32_768) req.destroy(new Error("credential response exceeded limit")); });
+    res.on("end", () => res.statusCode === 200 ? resolve(body) : reject(new Error("attachment credential unavailable")));
+  });
+  req.setTimeout(timeoutMs, () => req.destroy(new Error("credential helper timed out")));
+  req.on("error", reject); req.end();
+});
+
 /** What a helper receives: where to send model calls, and a pass that soon expires. */
 export interface AgentGrantV1 {
   readonly schema: "AgentGrantV1";

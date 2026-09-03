@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
-import { holdGrant, requestGrant } from "./internal/control/control-client.js";
+import { holdGrant, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
 import { createAgentAdapters } from "./internal/agents/adapters/index.js";
 import { prepareAgentLaunchEnvironment } from "./internal/agents/launch-environment.js";
 
@@ -41,9 +41,14 @@ const removeIsolatedCodexHome = async (home: string | undefined): Promise<void> 
   await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 };
 
-if (!["open", "status", "token", "run", "install", "start", "stop", "uninstall"].includes(command)) {
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall"].includes(command)) {
   console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
+} else if (command === "credential-helper") {
+  const agentId = process.argv[3];
+  const generation = Number(process.argv[5] ?? process.argv[4]);
+  if (!agentId || !Number.isSafeInteger(generation)) { console.error("credential-helper requires agent and generation"); process.exitCode = 2; }
+  else { try { process.stdout.write(await requestAttachmentCredential(agentId, generation)); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
   // Starts an attached agent with its pass in its environment.
   //
