@@ -265,7 +265,6 @@ const surfaceRevoke = document.querySelector("#surface-revoke");
 const surfaceMessage = document.querySelector("#surface-message");
 const surfaceResultText = (result) => result?.status === "unsupported_target" || result?.status === "no_target_surface" ? "This window is not a registered browser presentation target." : `Surface sharing ${result?.status ?? "failed"}.`;
 surfaceShare?.addEventListener("click", () => {
-  if (!window.confirm("Allow an authorized local caller to reveal the panel you are viewing for the next 10 minutes?")) return;
   surfaceShare.disabled = true;
   void host.shareSurface().then((result) => {
     if (result?.status !== "shared") { surfaceMessage.textContent = surfaceResultText(result); return; }
