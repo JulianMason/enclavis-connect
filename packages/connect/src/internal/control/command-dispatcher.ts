@@ -48,6 +48,11 @@ type DispatcherParts = {
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
+const snapshotValidation = (owner: string, status: "ready" | "empty" | "degraded", count?: number) => {
+  const prerequisite = { owner, status };
+  if (count === undefined) return { diagnostics: status === "degraded" ? [{ code: "owner_degraded", message: `${owner} is degraded` }] : [], prerequisites: [prerequisite] };
+  return { diagnostics: status === "degraded" ? [{ code: "owner_degraded", message: `${owner} is degraded` }] : [], prerequisites: [{ ...prerequisite, count }] };
+};
 
 /**
  * The command vocabulary after a caller has authenticated and supplied a
@@ -82,7 +87,14 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined);
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined, async (owner) => {
+        if (owner === "Connections") { const snapshot = await connections.snapshot({}); return snapshotValidation(owner, snapshot.status); }
+        if (owner === "AgentAccess") { const snapshot = await agents.snapshot({}); return snapshotValidation(owner, snapshot.status); }
+        if (owner === "Packages" && packages) { const snapshot = await packages.snapshot(); return snapshotValidation(owner, "ready", snapshot.packages.length); }
+        if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }
+        if (owner === "Herdr" && herdr) { const snapshot = await herdr.snapshot(); return snapshot.status === "ready" ? snapshotValidation(owner, "ready") : { diagnostics: [{ code: "owner_unavailable", message: snapshot.reason }], prerequisites: [{ owner, status: "unavailable", reason: snapshot.reason }] }; }
+        return { diagnostics: [{ code: "owner_validation_unavailable", message: "The owner has no read-only validation query" }], prerequisites: [{ owner, status: "unavailable", reason: "owner_validation_unavailable" }] };
+      });
   };
   return { execute, executeEnvelope };
 };
