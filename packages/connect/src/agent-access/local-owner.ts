@@ -65,6 +65,7 @@ import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { controlSocketPath } from "../internal/control/control-client.js";
 
 /**
  * The one attachment transition.
@@ -862,7 +863,7 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const credentialLeaf = adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(shared.nextGeneration)] };
+    const credentialLeaf = adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(shared.nextGeneration), "--socket", controlSocketPath()] };
     const fragment = adapter.compileManagedFragment(installation, baseline, { ...surface, credentialLeaf });
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };

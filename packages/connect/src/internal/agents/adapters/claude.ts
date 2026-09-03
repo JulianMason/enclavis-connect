@@ -433,7 +433,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
     const configuredHelper = typeof settings.apiKeyHelper === "string" ? settings.apiKeyHelper : undefined;
     const expectedHelper = helperCommand === undefined ? undefined : `${shellArg(helperCommand)} credential-helper --agent claude-code --generation ${Number(configuredHelper?.split("--generation ").at(-1))}`;
-    if (typeof settings.apiKeyHelper !== "string" || settings.apiKeyHelper !== expectedHelper || !/--generation [1-9][0-9]*$/.test(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
+    if (typeof settings.apiKeyHelper !== "string" || !settings.apiKeyHelper.startsWith(`${shellArg(helperCommand ?? "")} credential-helper --agent claude-code --generation `) || !/--generation [1-9][0-9]* --socket \/.+$/.test(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
     const headers = record(held.tools.headers) ? held.tools.headers : undefined;

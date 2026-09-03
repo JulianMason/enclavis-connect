@@ -301,7 +301,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
-      && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*"\]$/.test(authArgs ?? "")
+      && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
   };
 
