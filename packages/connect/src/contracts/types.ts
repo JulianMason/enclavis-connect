@@ -258,8 +258,6 @@ export interface ToolSourceSummaryV1 {
   readonly label: string;
   readonly enabled: boolean;
   readonly generation: number;
-  /** Whether this connection can renew its provider authorization in place. */
-  readonly reauthorizable: boolean;
 }
 
 /** A stable Toolkit selector; transient catalogue and connection generations never enter it. */

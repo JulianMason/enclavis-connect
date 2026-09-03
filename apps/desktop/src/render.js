@@ -24,7 +24,7 @@ const rows = (selector, signature, build) => {
 const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
   const entries = [
     ...models.map((model) => ({ connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}`, modelKey: model.modelKey, reauthorizable: model.reauthorizable, choices: catalogueModels.filter((candidate) => candidate.address?.connectionId === model.connectionId) })),
-    ...toolSources.map((source) => ({ connectionId: source.connectionId, label: source.label, kind: `Tool source · ${source.protocol}`, reauthorizable: source.reauthorizable })),
+    ...toolSources.map((source) => ({ connectionId: source.connectionId, label: source.label, kind: `Tool source · ${source.protocol}` })),
   ];
   // The signature is written as data, not as one joined string: a label the
   // owner typed cannot then run two rows together into the words of a third.
