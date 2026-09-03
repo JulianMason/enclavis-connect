@@ -801,7 +801,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
           const agentId = principal.agentId;
-          const currentAttachment = principal.kind === "attachment" ? attachment : (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
+        const currentAttachment = principal.kind === "attachment" ? attachment : (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
+          if (principal.kind === "attachment" && currentAttachment?.credentialToolKey !== "invoke") { send(response, 403, { jsonrpc: "2.0", id: null, error: { code: -32003, message: "This attachment is not authorised for MCP tools." } }); return; }
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.

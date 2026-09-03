@@ -91,11 +91,9 @@ const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.
   CODEX_HOME: codexHome,
   ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
   ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
-  [request.surface.tokenEnvName]: request.grantToken,
   // Codex's process-local API mode consults this before it will honour a
   // command-auth custom provider. The value is Connect's short-lived local
   // pass, never an upstream OpenAI key.
-  OPENAI_API_KEY: request.grantToken,
 });
 
 /** Keep a failed disposable probe useful without retaining credential-shaped output. */
