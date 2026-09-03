@@ -5,6 +5,8 @@ export type SurfaceCallerV1 = Readonly<{
   readonly kind: "browser-local-user" | "local-control";
   readonly surfaceSessionId?: string;
   readonly generation?: number;
+  /** Trusted host/delegation identity; never decoded from the public envelope. */
+  readonly identity: string;
 }>;
 export type SurfacePresentationActionV1 =
   | Readonly<{ kind: "presentation_share_surface"; surfaceSessionId: string; generation: number; permittedActionIds: readonly string[]; expiresInMs: number }>
@@ -30,7 +32,7 @@ const maximumExpiryMs = 15 * 60_000;
 
 type Session = {
   readonly session: SurfaceSessionV1;
-  readonly grants: Map<string, { readonly permittedActionIds: readonly string[]; readonly expiresAt: number }>;
+  readonly grants: Map<string, { readonly identity: string; readonly permittedActionIds: readonly string[]; readonly expiresAt: number }>;
   readonly pending: SurfacePresentationActionV1[];
 };
 
@@ -62,7 +64,7 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
       if (!Number.isSafeInteger(action.expiresInMs) || action.expiresInMs < minimumExpiryMs || action.expiresInMs > maximumExpiryMs || action.permittedActionIds.length === 0 || action.permittedActionIds.some((id) => !actions.has(id))) return result("unsupported_target", session.session);
       const grant = randomBytes(32).toString("base64url");
       const expiresAt = Date.now() + action.expiresInMs;
-      session.grants.set(grant, { permittedActionIds: [...action.permittedActionIds], expiresAt });
+      session.grants.set(grant, { identity: caller.identity, permittedActionIds: [...action.permittedActionIds], expiresAt });
       return { ...result("shared", session.session), grant, expiresAt: new Date(expiresAt).toISOString(), permittedActionIds: action.permittedActionIds };
     }
     if (action.kind === "presentation_revoke_surface") {
@@ -84,7 +86,7 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
     }
     if (!views.has(action.viewId)) return result("unsupported_target", session.session);
     const grant = session.grants.get(action.grant);
-    if (caller.kind !== "local-control" || grant === undefined || grant.expiresAt <= Date.now() || !grant.permittedActionIds.includes("presentation.reveal")) return result("unauthorized", session.session);
+    if (caller.kind !== "local-control" || grant === undefined || grant.identity !== caller.identity || grant.expiresAt <= Date.now() || !grant.permittedActionIds.includes("presentation.reveal")) return result("unauthorized", session.session);
     if ((await currentView()) !== action.viewId) return result("stale_target", session.session);
     session.pending.push(action);
     return result("queued", session.session);

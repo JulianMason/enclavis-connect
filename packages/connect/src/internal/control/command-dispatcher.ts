@@ -113,7 +113,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
         if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }
         if (owner === "Herdr" && herdr) { const snapshot = await herdr.snapshot(); return snapshot.status === "ready" ? snapshotValidation(owner, "ready") : { diagnostics: [{ code: "owner_unavailable", message: snapshot.reason }], prerequisites: [{ owner, status: "unavailable", reason: snapshot.reason }] }; }
         return { diagnostics: [{ code: "owner_validation_unavailable", message: "The owner has no read-only validation query" }], prerequisites: [{ owner, status: "unavailable", reason: "owner_validation_unavailable" }] };
-      }, catalogue, presentation === undefined ? undefined : (action, context) => presentation.present(action, context), caller ?? { kind: "local-control" });
+      }, catalogue, presentation === undefined ? undefined : (action, context) => presentation.present(action, context), caller ?? { kind: "local-control", identity: "desktop-window" });
   };
   return { execute, executeEnvelope };
 };
