@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -145,7 +145,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   const home = options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
   const configPath = join(home, "settings.json");
   /** Where Claude Code keeps its own tool servers. Read here, never written here. */
-  const toolsPathIn = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), ".claude.json");
+  const toolsPathIn = (installation: AgentInstallationV1): string => {
+    const configDir = dirname(installation.configPath);
+    return join(basename(configDir) === ".claude" ? dirname(configDir) : configDir, ".claude.json");
+  };
   const ourToolEntry = (installation: AgentInstallationV1): Record<string, unknown> | undefined => {
     const held = parsed(readOwnedFile(toolsPathIn(installation)));
     if (!record(held)) return undefined;
