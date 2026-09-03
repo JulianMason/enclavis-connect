@@ -526,7 +526,7 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
     if (name === "response.output_text.delta" && isWireText(payload.delta)) {
       const first = !textStarted.has(index);
       textStarted.add(index);
-      return Buffer.from(chunk({ index, delta: { ...(first ? { role: "assistant" } : {}), content: payload.delta }, finish_reason: null }), "utf8");
+      return Buffer.from(chunk({ index: 0, delta: { ...(first ? { role: "assistant" } : {}), content: payload.delta }, finish_reason: null }), "utf8");
     }
     if (name === "response.output_item.added") {
       if (isWireObject(payload.item) && payload.item.type === "function_call") {
@@ -559,7 +559,7 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
         const text = responseItemText(item);
         if (text.length > 0) {
           textStarted.add(index);
-          return Buffer.from(chunk({ index, delta: { role: "assistant", content: text }, finish_reason: null }), "utf8");
+          return Buffer.from(chunk({ index: 0, delta: { role: "assistant", content: text }, finish_reason: null }), "utf8");
         }
       }
       if (item.type === "function_call") {

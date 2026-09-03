@@ -68,6 +68,21 @@ describe("the internal model compatibility contract", () => {
     expect(rewrite.done()).toBe(true);
   });
 
+  it("keeps OpenCode's one Chat choice at index zero when Responses emits reasoning first", () => {
+    const rewrite = createResponsesToChatCompletionsStreamRewriter({ model: "gpt-5.6-luna" });
+    const source = [
+      'event: response.output_item.added\ndata: {"type":"response.output_item.added","output_index":0,"item":{"type":"reasoning"}}',
+      'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","output_index":1,"delta":"live"}',
+      'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp-reasoning-first","model":"gpt-5.6-luna","created_at":1}}',
+      "",
+    ].join("\n\n");
+    const body = Buffer.concat([rewrite.push(Buffer.from(source, "utf8")), rewrite.finish()]).toString("utf8");
+    const choiceIndexes = body.split("\n\n")
+      .filter((record) => record.startsWith("data: {"))
+      .map((record) => (JSON.parse(record.slice(6)) as { choices: Array<{ index: number }> }).choices[0]?.index);
+    expect(choiceIndexes).toEqual([0, 0]);
+  });
+
   it("maps a token-limited incomplete Responses frame to Chat length", () => {
     const rewrite = createResponsesToChatCompletionsStreamRewriter({ model: "gpt-5.6-luna" });
     const source = 'data: {"type":"response.incomplete","response":{"incomplete_details":{"reason":"max_output_tokens"}}}\n\n';
