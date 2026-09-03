@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
@@ -136,8 +136,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const modelKey = tomlString(surface.modelKey);
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
-    const tokenEnvName = tomlString(surface.tokenEnvName);
-    if (modelKey === undefined || modelOrigin === undefined || tokenEnvName === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
+    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
     const bytes = writeTomlFragment(source, {
       preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
       tables: [
@@ -177,7 +176,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         "Adds a model provider called enclavis-connect, pointing at Connect on this machine.",
         ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
         "Sets your own model lines aside as comments, and puts them back when you detach.",
-        "Holds no key. Codex reads its pass from its environment when you start it.",
+        "Holds no key. Codex reads its active credential through Connect's native auth command.",
       ],
     };
   };
@@ -185,15 +184,6 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     let bytes = stripTomlFragment(source, ours);
     if (bytes === undefined) return undefined;
-    if (options.modelOrigin !== undefined) {
-      const legacy = stripExactUnmarkedTomlTable(bytes, `mcp_servers.${ownName}`, {
-        url: tomlString(`${options.modelOrigin}/mcp`) ?? "",
-        bearer_token_env_var: tomlString(connectTokenEnvName) ?? "",
-        default_tools_approval_mode: tomlString("approve") ?? "",
-      });
-      if (legacy === undefined) return undefined;
-      bytes = legacy;
-    }
     return {
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
@@ -295,12 +285,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const authCommand = tomlValueAt(source, `model_providers.${ownName}.auth.command`);
     const authArgs = tomlValueAt(source, `model_providers.${ownName}.auth.args`);
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
-    const bearerEnv = tomlValueAt(source, `mcp_servers.${ownName}.bearer_token_env_var`);
+    const headersHelper = tomlValueAt(source, `mcp_servers.${ownName}.http_headers_helper`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
-      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && bearerEnv === tomlString(connectTokenEnvName)));
+      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && typeof headersHelper === "string" && headersHelper.includes("--format http-headers")));
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
