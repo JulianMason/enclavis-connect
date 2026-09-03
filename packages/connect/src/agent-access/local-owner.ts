@@ -1130,9 +1130,11 @@ export const createLocalAgentAccess = ({
             // The pass ends with its own check rather than five minutes later, so
             // nothing that ran for this proof keeps any authority.
             const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<CanaryOutcomeV1> => {
-              const grant = grants.issue(plan.command.agentId);
-              try { return await proves(adapter, { installation, surface: proofSurface, grantToken: grant.token, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
-              finally { witness.forget(grant.token); grants.revoke(grant.token); }
+              const legacy = attachmentSecret === undefined ? grants.issue(plan.command.agentId) : undefined;
+              const authority = attachmentSecret ?? legacy?.token;
+              if (authority === undefined) return "fail";
+              try { return await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
+              finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
             };
             if (capabilities(adapter).model) model = await prove("model", surface.modelKey);
             if (surface.toolKey !== undefined && (model === "pass" || model === "skipped")) {
