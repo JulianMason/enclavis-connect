@@ -28,8 +28,8 @@ import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 
 type AuthenticatedPrincipal =
-  | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number }
-  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number };
+  | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
+  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean };
 /**
  * The endpoint an attached agent talks to.
  *
@@ -512,13 +512,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     return selected.length === 1 ? selected[0].operationKey : undefined;
   };
 
-  const forward = async (call: UpstreamCallV1, token: string | undefined, stop: AbortController, relay?: Relay, bufferedSse = false): Promise<{ status: number; body: string }> => {
+  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false): Promise<{ status: number; body: string }> => {
     const connection = call.connection;
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
     // request was still being sent, and the key must not be spent on an
     // authority that has already run out.
-    const lease = grants.remainingMs(token);
+    const lease = principal.budgetMs;
+    if (!principal.isCurrent()) throw new EndpointRefusal(401, "This attachment is no longer current.", "invalid_grant");
     if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
     // A locally stalled credential read is not a lapsed agent grant. Keeping
@@ -535,7 +536,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     const secret = credential.secret;
     // Reading the key took time out of the same pass. What is left of it now,
     // not what was left before, is what this call may have.
-    const left = grants.remainingMs(token);
+    const left = principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs;
+    if (!principal.isCurrent()) throw stale;
     if (left <= 0) throw stale;
     // A key only travels where nothing in between can read it or answer in the
     // upstream's name. On this machine that is loopback; anywhere else it is
@@ -556,7 +558,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // gone quiet gives Connect nothing to notice that on. So the pass is read
     // on a clock of its own for as long as the call is out, and a call whose
     // authority has gone ends then, not when the next byte happens to arrive.
-    const watch = setInterval(() => { if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
+    const watch = setInterval(() => { if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) : principal.budgetMs) <= 0) { fault = "grant"; stop.abort(); } }, grantWatchMs);
     watch.unref();
     try {
       const outboundBase = {
@@ -665,7 +667,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
    * answer that ends cleanly reads as a whole one. So a failure part way
    * through breaks the connection instead: the agent sees the truth.
    */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<number | undefined> => {
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<number | undefined> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -674,7 +676,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let rejected = false;
     let started = false;
     try {
-      await forward(call, token, stop, {
+      await forward(call, token, principal, stop, {
         head: (status, contentType) => {
           given = status;
           rejected = status < 200 || status > 299;
@@ -762,8 +764,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const token = bearer(request);
       const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, liveAttachments(database));
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
-        ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token) } : undefined)
-        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000 };
+          ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
+        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };
       if (principal === undefined) {
         // A tool client is told where to ask, in the words its protocol uses.
         const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
@@ -954,12 +956,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (codexChatCompatibility && asked.stream === true) {
             const watch = createModelStreamRefusalWatch();
             const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
-            const relayed = await relayAnswer(response, call, token, stop, watch, rewrite);
+            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
             if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused() && rewrite.succeeded()) witness?.saw(token, "model", model);
             return;
           }
           if (compatibility) {
-            const answer = await forward(call, token, stop, undefined, true);
+            const answer = await forward(call, token, principal, stop, undefined, true);
             if (answer.status < 200 || answer.status > 299) {
               send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected"));
               return;
@@ -984,13 +986,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (asked.stream === true) {
             const watch = createModelStreamRefusalWatch();
             const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
-            const relayed = await relayAnswer(response, call, token, stop, watch, rewrite);
+            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
             if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) witness?.saw(token, "model", model);
             return;
           }
-          const answer = await forward(call, token, stop);
+          const answer = await forward(call, token, principal, stop);
           // Recorded only for an answer the agent actually received, because
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
