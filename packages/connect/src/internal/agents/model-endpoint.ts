@@ -26,6 +26,7 @@ import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./mo
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
+import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -115,9 +116,6 @@ const bodyRefuses = (body: string): boolean => {
 
 /** The one tool address. An agent's configuration names this and nothing else. */
 const toolPath = "/mcp";
-/** Where a caller with no pass is told how to get one. Public by design: it holds no secret. */
-const discoveryPaths = new Set(["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]);
-
 const maximumRequestBytes = 1024 * 1024;
 const maximumAnswerBytes = 8 * 1024 * 1024;
 /** A streamed answer is passed straight on, so its size is a transfer bound, not memory. */
@@ -494,6 +492,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   let origin = "";
   let carrying = 0;
   let reading = 0;
+  const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
 
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
@@ -731,27 +730,30 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const askedUrl = new URL(request.url ?? "/", origin);
       const path = askedUrl.pathname;
 
+      if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
+        const issued = mcpOAuth.protectedResource(); send(response, issued.status, issued.body); return;
+      }
+      if (path === "/.well-known/oauth-authorization-server") {
+        const issued = mcpOAuth.metadata(); send(response, issued.status, issued.body); return;
+      }
+      if (path === "/oauth/authorize" && request.method === "GET") {
+        let issued; try { issued = await mcpOAuth.authorize(askedUrl); } catch { send(response, 503, { error: "temporarily_unavailable" }); return; }
+        if (issued.redirect !== undefined) { response.writeHead(issued.status, { location: issued.redirect, "cache-control": "no-store" }); response.end(); }
+        else send(response, issued.status, issued.body);
+        return;
+      }
+      if (path === "/oauth/token" && request.method === "POST") {
+        let raw: string; try { raw = await readBody(request); } catch { send(response, 400, { error: "invalid_request" }); return; }
+        let issued; try { issued = await mcpOAuth.token(raw); } catch { send(response, 503, { error: "temporarily_unavailable" }); return; }
+        send(response, issued.status, issued.body); return;
+      }
+
       // Claude Code checks an Anthropic gateway with this unauthenticated HEAD
       // before it asks its configured key helper for a model request. It is a
       // liveness response only: no state, catalogue, or credential is exposed.
       if (path === "/api/hello" && request.method === "HEAD") {
         response.writeHead(200, { "content-length": 0 });
         response.end();
-        return;
-      }
-
-      // How to get a pass is not itself a secret, and a caller who cannot ask
-      // has no way to start.
-      if (discoveryPaths.has(path) && request.method === "GET") {
-        send(response, 200, {
-          resource: `${origin}${toolPath}`,
-          resource_name: "Enclavis Connect",
-          bearer_methods_supported: ["header"],
-          authorization_servers: [],
-          // The pass comes from the owner's own machine, over the control
-          // socket only they can reach. There is no authorization server.
-          token_command: "enclavis-connect token",
-        });
         return;
       }
 

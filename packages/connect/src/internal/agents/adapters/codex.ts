@@ -53,6 +53,8 @@ const ours = {
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "oauth_resource"] },
+    { name: `mcp_servers.${ownName}.oauth`, keys: ["client_id", "callback_url"] },
   ],
 } as const;
 const legacyOurs = {
@@ -144,7 +146,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const modelKey = tomlString(surface.modelKey);
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
-    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || surface.toolUrl !== undefined) return undefined;
+    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && surface.mcpOAuth === undefined)) return undefined;
     const bytes = writeTomlFragment(source, {
       preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
       tables: [
@@ -160,7 +162,16 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `command = "${surface.credentialLeaf.command}"`,
         `args = [${(surface.credentialLeaf.args ?? []).map((value) => `"${value}"`).join(", ")}]`,
         "refresh_interval_ms = 0",
-        ...(toolUrl === undefined ? [] : []),
+        ...(toolUrl === undefined ? [] : [
+          "",
+          `[mcp_servers.${ownName}]`,
+          `url = ${toolUrl}`,
+          `oauth_resource = ${toolUrl}`,
+          "",
+          `[mcp_servers.${ownName}.oauth]`,
+          `client_id = ${tomlString(surface.mcpOAuth!.clientId)}`,
+          `callback_url = ${tomlString(surface.mcpOAuth!.callbackUrl)}`,
+        ]),
       ],
       ownedTables: ours.tables,
       ownedKeys: ours.keys,
@@ -210,6 +221,18 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       return { ran: false, detail: "the agent configuration could not be staged for the canary" };
     }
     try {
+      if (kind === "tool" && request.surface.mcpOAuth !== undefined) {
+        const login = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
+          let stderr = "";
+          const child = spawn(request.installation.binaryPath, ["mcp", "login", ownName], { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir });
+          const clock = setTimeout(() => { child.kill("SIGKILL"); resolve({ ran: false, detail: failureDetail("Codex MCP login did not finish in time", stderr, request.grantToken) }); }, request.budgetMs);
+          clock.unref?.();
+          child.stderr.on("data", (chunk: Buffer | string) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
+          child.on("error", () => { clearTimeout(clock); resolve({ ran: false, detail: failureDetail("Codex MCP login would not start", stderr, request.grantToken) }); });
+          child.on("close", (code) => { clearTimeout(clock); resolve({ ran: code === 0, detail: failureDetail(`Codex MCP login finished with code ${String(code ?? -1)}`, stderr, request.grantToken) }); });
+        });
+        if (!login.ran) return login;
+      }
       const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
@@ -285,11 +308,17 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const authCommand = tomlValueAt(source, `model_providers.${ownName}.auth.command`);
     const authArgs = tomlValueAt(source, `model_providers.${ownName}.auth.args`);
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
+    const toolResource = tomlValueAt(source, `mcp_servers.${ownName}.oauth_resource`);
+    const mcpClientId = tomlValueAt(source, `mcp_servers.${ownName}.oauth.client_id`);
+    const mcpCallback = tomlValueAt(source, `mcp_servers.${ownName}.oauth.callback_url`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
-      && toolUrl === undefined;
+      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin)
+        && toolResource === toolUrl
+        && mcpClientId === tomlString("com.enclavis.connect.codex")
+        && /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}"$/.test(mcpCallback ?? "")));
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {

@@ -864,7 +864,10 @@ export const createLocalAgentAccess = ({
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
     const credentialLeaf = adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(shared.nextGeneration), "--socket", controlSocketPath()] };
-    const fragment = adapter.compileManagedFragment(installation, baseline, { ...surface, credentialLeaf });
+    const mcpOAuth = adapter.agentId === "codex" && surface.toolUrl !== undefined
+      ? { clientId: "com.enclavis.connect.codex", callbackUrl: `http://127.0.0.1:${49152 + (Number.parseInt(randomUUID().slice(0, 4), 16) % 16384)}/callback/${randomUUID().replaceAll("-", "")}` }
+      : undefined;
+    const fragment = adapter.compileManagedFragment(installation, baseline, { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) });
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface };
   };

@@ -55,6 +55,8 @@ export interface ConnectSurfaceV1 {
    * later tool upgrade is a separate, explicit transition.
    */
   readonly toolUrl?: string;
+  /** Codex's documented native MCP OAuth client registration. */
+  readonly mcpOAuth?: { readonly clientId: string; readonly callbackUrl: string };
   /** The stable Connect MCP tool that executes the canary operation. */
   readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
