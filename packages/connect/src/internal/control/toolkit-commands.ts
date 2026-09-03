@@ -1,4 +1,4 @@
-import type { ToolkitCommandV1, ToolkitPolicyActionV1, ToolkitRuleV1, ToolkitSelectorV1 } from "../../contracts/types.js";
+import type { ToolkitCapabilityV1, ToolkitCommandV1, ToolkitPolicyActionV1, ToolkitRuleV1, ToolkitSelectorV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import type { CommandResponse } from "./connection-commands.js";
@@ -25,6 +25,7 @@ const controlObject = (value: ToolkitControlValue | undefined): ToolkitControlOb
 const controlText = (value: ToolkitControlValue | undefined): string | undefined =>
   Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
 const action = (value: ToolkitControlValue | undefined): value is ToolkitPolicyActionV1 => value === "allow" || value === "require_approval" || value === "block";
+const capability = (value: ToolkitControlValue | undefined): value is ToolkitCapabilityV1 => value === "financial";
 const positiveInteger = (value: ToolkitControlValue | undefined): value is number => Number.isSafeInteger(value) && Number(value) > 0;
 
 const parseSelector = (value: ToolkitControlValue | undefined): ToolkitSelectorV1 | undefined => {
@@ -72,13 +73,15 @@ export const parseToolkitCommand = (value: unknown): ToolkitCommandV1 | undefine
   const slug = controlText(source.slug);
   const label = controlText(source.label);
   if ((source.kind !== "create" && source.kind !== "update") || slug === undefined || label === undefined || !action(source.defaultAction) || !Array.isArray(source.rules)) return undefined;
+  const capabilities = source.capabilities === undefined ? [] : Array.isArray(source.capabilities) && source.capabilities.every(capability) ? [...source.capabilities] : undefined;
+  if (capabilities === undefined || new Set(capabilities).size !== capabilities.length) return undefined;
   const rules = source.rules.map(parseRule);
   if (rules.some((rule) => rule === undefined)) return undefined;
   const parsedRules: ToolkitRuleV1[] = [];
   for (const rule of rules) if (rule !== undefined) parsedRules.push(rule);
-  if (source.kind === "create") return { kind: "create", slug, label, defaultAction: source.defaultAction, rules: parsedRules };
+  if (source.kind === "create") return { kind: "create", slug, label, defaultAction: source.defaultAction, capabilities, rules: parsedRules };
   return toolkitId !== undefined && positiveInteger(source.generation)
-    ? { kind: "update", toolkitId, generation: Number(source.generation), slug, label, defaultAction: source.defaultAction, rules: parsedRules }
+    ? { kind: "update", toolkitId, generation: Number(source.generation), slug, label, defaultAction: source.defaultAction, capabilities, rules: parsedRules }
     : undefined;
 };
 

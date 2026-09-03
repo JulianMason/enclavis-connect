@@ -1,3 +1,5 @@
+import type { ToolkitCapabilityV1 } from "../../contracts/types.js";
+
 /** Policy is derived from the durable recipe, never from agent-supplied input. */
 export type ToolPolicy = "allow" | "require_approval";
 
@@ -10,6 +12,7 @@ interface RecipeObject {
   readonly operationKey?: string | boolean;
   readonly readOnly?: string | boolean;
   readonly origin?: string | boolean;
+  readonly requiredCapability?: string | boolean;
 }
 
 const textField = (value: string | boolean | undefined): string | undefined => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
@@ -51,3 +54,7 @@ const isGovernedWebsiteRead = (recipe: string | undefined): boolean => {
 /** Unknown operations are conservative: only durable, typed read recipes bypass approval. */
 export const policyForToolRecipe = (recipe: string | undefined): ToolPolicy =>
   isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || isGovernedWebsiteRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";
+
+/** A future source declares this in its durable recipe; callers cannot opt in. */
+export const requiredCapabilityForToolRecipe = (recipe: string | undefined): ToolkitCapabilityV1 | undefined =>
+  textField(parseRecipeObject(recipe)?.requiredCapability) === "financial" ? "financial" : undefined;

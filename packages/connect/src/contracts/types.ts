@@ -310,6 +310,8 @@ export interface ToolkitSelectorV1 {
 }
 
 export type ToolkitPolicyActionV1 = "allow" | "require_approval" | "block";
+/** Capabilities whose sources stay hidden until a Toolkit opts in explicitly. */
+export type ToolkitCapabilityV1 = "financial";
 /** Stable pre-C3 alias and durable binding for ordinary attachments. */
 export const defaultToolkitId = "default";
 
@@ -328,6 +330,7 @@ export interface ToolkitGenerationV1 {
   readonly label: string;
   readonly generation: number;
   readonly defaultAction: ToolkitPolicyActionV1;
+  readonly capabilities: readonly ToolkitCapabilityV1[];
   readonly rules: readonly ToolkitRuleV1[];
   readonly lifecycleState: "active" | "tombstoned";
 }
@@ -339,14 +342,15 @@ export interface ToolkitSummaryV1 {
   readonly generation: number;
   readonly lifecycleState: ToolkitGenerationV1["lifecycleState"];
   readonly defaultAction: ToolkitPolicyActionV1;
+  readonly capabilities: readonly ToolkitCapabilityV1[];
   readonly rules: readonly ToolkitRuleV1[];
 }
 
 export interface ToolkitSnapshotV1 { readonly schema: "ToolkitSnapshotV1"; readonly toolkits: readonly ToolkitSummaryV1[]; }
 export interface ToolkitQueryV1 { readonly toolkitId?: string; readonly includeTombstoned?: boolean; }
 export type ToolkitCommandV1 =
-  | { readonly kind: "create"; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly rules: readonly ToolkitRuleV1[] }
-  | { readonly kind: "update"; readonly toolkitId: string; readonly generation: number; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly rules: readonly ToolkitRuleV1[] }
+  | { readonly kind: "create"; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly capabilities: readonly ToolkitCapabilityV1[]; readonly rules: readonly ToolkitRuleV1[] }
+  | { readonly kind: "update"; readonly toolkitId: string; readonly generation: number; readonly slug: string; readonly label: string; readonly defaultAction: ToolkitPolicyActionV1; readonly capabilities: readonly ToolkitCapabilityV1[]; readonly rules: readonly ToolkitRuleV1[] }
   | { readonly kind: "delete"; readonly toolkitId: string; readonly generation: number };
 export interface ReadyToolkitPlanV1 { readonly schema: "ToolkitPlanV1"; readonly planId: string; readonly status: "ready"; readonly command: ToolkitCommandV1; readonly planDigest: string; readonly expiresAt: string; }
 export interface RejectedToolkitPlanV1 { readonly schema: "ToolkitPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "conflict" | "attached"; }

@@ -311,7 +311,7 @@ describe("the one attachment transition", () => {
   it("attaches only after this daemon has seen the agent's own model and tool calls", async () => {
     const stage = await world();
     const connect = stage.access();
-    const toolkitPlan = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", rules: [] });
+    const toolkitPlan = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", capabilities: [], rules: [] });
     if (toolkitPlan.status !== "ready") throw new Error("custom Toolkit was not ready");
     const toolkit = await stage.toolkits.apply(toolkitPlan.planId, createOwnerConfirmation({ planId: toolkitPlan.planId, planDigest: toolkitPlan.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
     if (toolkit.status !== "applied") throw new Error("custom Toolkit was not applied");
@@ -337,7 +337,7 @@ describe("the one attachment transition", () => {
   it("refuses an approved attachment when its selected Toolkit was removed", async () => {
     const stage = await world();
     const connect = stage.access();
-    const create = await stage.toolkits.prepare({ kind: "create", slug: "temporary", label: "Temporary", defaultAction: "allow", rules: [] });
+    const create = await stage.toolkits.prepare({ kind: "create", slug: "temporary", label: "Temporary", defaultAction: "allow", capabilities: [], rules: [] });
     if (create.status !== "ready") throw new Error("custom Toolkit was not ready");
     const created = await stage.toolkits.apply(create.planId, createOwnerConfirmation({ planId: create.planId, planDigest: create.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
     if (created.status !== "applied") throw new Error("custom Toolkit was not applied");
@@ -612,7 +612,7 @@ describe("the one attachment transition", () => {
     const settled = await connect.prepare({ kind: "repair", agentId: "test-agent" });
     expect(settled).toMatchObject({ status: "rejected", reason: "conflict" });
 
-    const create = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", rules: [] });
+    const create = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", capabilities: [], rules: [] });
     if (create.status !== "ready") throw new Error("custom Toolkit was not ready");
     const toolkit = await stage.toolkits.apply(create.planId, createOwnerConfirmation({ planId: create.planId, planDigest: create.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
     if (toolkit.status !== "applied") throw new Error("custom Toolkit was not applied");

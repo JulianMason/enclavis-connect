@@ -71,6 +71,7 @@ export type {
   RejectedPackageResultV1,
   ToolkitSelectorV1,
   ToolkitPolicyActionV1,
+  ToolkitCapabilityV1,
   ToolkitRuleV1,
   ToolkitGenerationV1,
   ToolkitSummaryV1,

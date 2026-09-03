@@ -406,6 +406,11 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "CREATE UNIQUE INDEX channel_deliveries_binding ON channel_deliveries (provider, connection_id, connection_generation, account_id, conversation_id, sender_id) WHERE lifecycle_state = 'active'",
     "CREATE INDEX channel_deliveries_agent ON channel_deliveries (agent_id, attachment_generation) WHERE lifecycle_state = 'active'",
   ] },
+  {
+    // Capability grants belong to a Toolkit generation, never a source or agent.
+    version: 51,
+    statements: ["ALTER TABLE toolkit_generations ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (length(capabilities_json) BETWEEN 2 AND 1024)"],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -650,6 +655,7 @@ const packageRevisionFileColumnsWithContribution: readonly string[] = ["package_
 const packageProjectionIntentColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at", "canonical_target_json", "effect_identity", "preimage_digest", "preimage_state", "desired_digest", "rollback_reference", "consumer_generations_json", "rollback_artifact_json"];
 const agentInstallationColumns: readonly string[] = ["installation_id", "agent_id", "generation", "lifecycle_state", "source_manifest", "publisher", "version", "artifact_sha256", "ownership_marker", "receipt_json", "recovery_state", "removal_state", "last_error", "created_at", "updated_at"];
 const toolkitGenerationColumns: readonly string[] = ["toolkit_id", "generation", "slug", "label", "default_action", "rules_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
+const toolkitGenerationColumnsWithCapabilities: readonly string[] = [...toolkitGenerationColumns, "capabilities_json"];
 const modelRouteGenerationColumns: readonly string[] = ["route_id", "generation", "revision", "label", "model_id", "targets_json", "policy_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
 const channelDeliveryColumns: readonly string[] = ["delivery_id", "provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id", "agent_id", "attachment_generation", "toolkit_id", "ingress_cursor", "recent_event_ids_json", "receipt_json", "status", "lifecycle_state", "created_at", "updated_at"];
 const currentTables: readonly TableExpectation[] = [
@@ -750,6 +756,7 @@ const currentIndexesWithCanaryCandidates: readonly IndexExpectation[] = [
 ];
 const currentIndexesWithPooledModels: readonly IndexExpectation[] = currentIndexesWithCanaryCandidates.map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index);
 const currentTablesWithChannels: readonly TableExpectation[] = [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }, { name: "channel_deliveries", columns: channelDeliveryColumns }];
+const currentTablesWithFinancialToolkits: readonly TableExpectation[] = currentTablesWithChannels.map((table) => table.name === "toolkit_generations" ? { ...table, columns: toolkitGenerationColumnsWithCapabilities } : table);
 const currentIndexesWithChannels: readonly IndexExpectation[] = [...currentIndexesWithPooledModels, { name: "channel_deliveries_binding", table: "channel_deliveries", columns: ["provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id"], unique: true, where: "lifecycle_state = 'active'" }, { name: "channel_deliveries_agent", table: "channel_deliveries", columns: ["agent_id", "attachment_generation"], unique: false, where: "lifecycle_state = 'active'" }];
 const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
   { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
@@ -1004,6 +1011,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 48, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 49, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithPooledModels], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 50, tables: currentTablesWithChannels, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 51, tables: currentTablesWithFinancialToolkits, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

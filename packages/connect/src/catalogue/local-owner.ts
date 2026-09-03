@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import * as AjvModule from "ajv/dist/2020.js";
 import * as FormatsModule from "ajv-formats";
 import type { DatabaseSync } from "node:sqlite";
-import type { ContractJsonObjectV1 } from "../contracts/types.js";
+import type { ContractJsonObjectV1, ToolkitCapabilityV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
 import type {
   ConductorRunRequestV1,
@@ -32,7 +32,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { policyForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
+import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
 import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
@@ -205,22 +205,21 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   ];
   const toolIdentity = (address: Pick<ResourceAddressV1, "connectionId" | "connectionGeneration" | "operationKey">): string =>
     `${address.connectionId}\u0000${address.connectionGeneration}\u0000${address.operationKey}`;
-  const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> =>
-    new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
-  const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy): AttachmentPolicyV1 => {
-    const withoutToolkit = (): AttachmentPolicyV1 => ({ action: source, context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: source, sourceMinimum: source }) });
+  const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> => new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
+  const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
+  const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1): AttachmentPolicyV1 => {
+    const withoutToolkit = (): AttachmentPolicyV1 => ({ action: requiredCapability === undefined ? source : "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: requiredCapability === undefined ? source : "block", sourceMinimum: source }) });
     if (attachmentId === undefined) return withoutToolkit();
     const attachment = findAttachedById(database, attachmentId);
     const toolkit = attachment === undefined ? undefined : currentToolkit(database, attachment.toolkitId);
     if (attachment === undefined) return withoutToolkit();
     if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId }) };
-    const resolved = resolveToolkitPolicy(toolkit, address, source);
+    const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability);
     return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }) }) };
   };
-  const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy =>
-    policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
-  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): boolean =>
-    address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies)).action !== "block";
+  const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy => policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
+  const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
+  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block";
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
   const conductorInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
@@ -248,9 +247,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const availableTools = listCatalogueTools(database);
       const sourceLabels = new Map(availableTools.map((tool) => [`${tool.connectionId}\u0000${tool.connectionGeneration}\u0000${tool.operationKey}`, tool.sourceLabel]));
       const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
       if (allItems(undefined, availableTools).length === 0) return empty;
       const offset = supplied?.offset ?? 0;
-      const items = ordered(allItems(resourceKind, availableTools).filter((item) => (text.length === 0 || matches(item, text, sourceLabels.get(toolIdentity(item.address)))) && visibleToAttachment(query.attachmentId, item.address, policies)));
+      const items = ordered(allItems(resourceKind, availableTools).filter((item) => (text.length === 0 || matches(item, text, sourceLabels.get(toolIdentity(item.address)))) && visibleToAttachment(query.attachmentId, item.address, policies, capabilities)));
       if (items.length === 0) return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
@@ -275,12 +275,13 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (address.authorityId !== "local") return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
       const availableTools = address.resourceKind === "tool" ? listCatalogueTools(database) : [];
       const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
       const found = allItems(address.resourceKind, availableTools).find((item) =>
         item.address.connectionId === address.connectionId
         && item.address.connectionGeneration === address.connectionGeneration
         && item.address.operationKey === address.operationKey);
       if (found === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
-      if (!visibleToAttachment(attachmentId, address, policies)) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
+      if (!visibleToAttachment(attachmentId, address, policies, capabilities)) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "unknown_address" };
       const schema = address.resourceKind === "tool"
         ? availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.inputSchema
         : undefined;
@@ -326,7 +327,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const resourceAddress = canonicalJson(address);
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
       const availableTools = listCatalogueTools(database);
-      const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policiesFor(availableTools)));
+      const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
+      const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities));
       const lineage = conductorInvocationLineage.get(request);
       const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
       conductorInvocationLineage.delete(request);
@@ -513,10 +516,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }
       const record = asRecord(address);
       const parentIsConductor = record?.schema === "ConductorAddressV1";
-      const currentPolicies = policiesFor(listCatalogueTools(database));
+      const currentTools = listCatalogueTools(database);
+      const currentPolicies = policiesFor(currentTools);
+      const currentCapabilities = capabilitiesFor(currentTools);
       if (request.completion.decision === "approve" && frozen !== undefined && record?.schema === "ResourceAddressV1") {
         const previous = frozenPolicyAction(frozen.policy_context);
-        const current = policyForAttachment(frozen.attachment_id, record as unknown as ResourceAddressV1, sourcePolicyFor(record as unknown as ResourceAddressV1, currentPolicies)).action;
+        const current = policyForAttachment(frozen.attachment_id, record as unknown as ResourceAddressV1, sourcePolicyFor(record as unknown as ResourceAddressV1, currentPolicies), requiredCapabilityFor(record as unknown as ResourceAddressV1, currentCapabilities)).action;
         if (previous !== undefined && isMoreRestrictive(current, previous)) return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");
       }
       if (request.completion.decision === "approve" && parentIsConductor) {
@@ -526,7 +531,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const childRecord = asRecord(childAddress);
         const previous = child === undefined ? undefined : frozenPolicyAction(child.policy_context);
         if (child !== undefined && child.continuation_id !== null && childRecord?.schema === "ResourceAddressV1" && previous !== undefined) {
-          const current = policyForAttachment(child.attachment_id, childRecord as unknown as ResourceAddressV1, sourcePolicyFor(childRecord as unknown as ResourceAddressV1, currentPolicies)).action;
+          const current = policyForAttachment(child.attachment_id, childRecord as unknown as ResourceAddressV1, sourcePolicyFor(childRecord as unknown as ResourceAddressV1, currentPolicies), requiredCapabilityFor(childRecord as unknown as ResourceAddressV1, currentCapabilities)).action;
           if (isMoreRestrictive(current, previous)) {
             rejectInvocationForPolicyChange(database, { invocationId: child.invocation_id, continuationId: child.continuation_id }, new Date().toISOString());
             return rejectInvocationForPolicyChange(database, { invocationId: request.invocationId, continuationId: request.continuationId }, new Date().toISOString()) ?? failed(request.invocationId, "invalid_request", "this invocation is not awaiting that approval");

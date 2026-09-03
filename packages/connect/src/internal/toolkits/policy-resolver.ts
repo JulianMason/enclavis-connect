@@ -1,4 +1,4 @@
-import type { ResourceAddressV1, ToolkitGenerationV1, ToolkitPolicyActionV1, ToolkitRuleV1 } from "../../contracts/types.js";
+import type { ResourceAddressV1, ToolkitCapabilityV1, ToolkitGenerationV1, ToolkitPolicyActionV1, ToolkitRuleV1 } from "../../contracts/types.js";
 
 export interface ResolvedToolkitPolicyV1 {
   readonly schema: "ResolvedToolkitPolicyV1";
@@ -7,6 +7,7 @@ export interface ResolvedToolkitPolicyV1 {
   readonly action: ToolkitPolicyActionV1;
   readonly toolkitAction: ToolkitPolicyActionV1;
   readonly sourceMinimum: ToolkitPolicyActionV1;
+  readonly requiredCapability?: ToolkitCapabilityV1;
   readonly matchedRuleId?: string;
   readonly specificity: number;
 }
@@ -30,7 +31,7 @@ const specificity = (rule: ToolkitRuleV1): number => {
   return selector.authorityId === undefined ? 0 : 1;
 };
 const later = (left: ToolkitRuleV1, right: ToolkitRuleV1): ToolkitRuleV1 => left.position !== right.position ? left.position > right.position ? left : right : left.ruleId.localeCompare(right.ruleId) >= 0 ? left : right;
-export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: ResourceAddressV1, sourceMinimum: ToolkitPolicyActionV1): ResolvedToolkitPolicyV1 => {
+export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: ResourceAddressV1, sourceMinimum: ToolkitPolicyActionV1, requiredCapability?: ToolkitCapabilityV1): ResolvedToolkitPolicyV1 => {
   const candidates = toolkit.lifecycleState === "active" ? toolkit.rules.filter((rule) => matches(rule, address)) : [];
   const selected = candidates.reduce<ToolkitRuleV1 | undefined>((best, candidate) => {
     if (best === undefined) return candidate;
@@ -38,5 +39,6 @@ export const resolveToolkitPolicy = (toolkit: ToolkitGenerationV1, address: Reso
     return candidateSpecificity === bestSpecificity ? later(best, candidate) : candidateSpecificity > bestSpecificity ? candidate : best;
   }, undefined);
   const toolkitAction = toolkit.lifecycleState === "active" ? selected?.action ?? toolkit.defaultAction : "block";
-  return { schema: "ResolvedToolkitPolicyV1", toolkitId: toolkit.toolkitId, toolkitGeneration: toolkit.generation, action: restrictive(toolkitAction, sourceMinimum), toolkitAction, sourceMinimum, ...(selected === undefined ? {} : { matchedRuleId: selected.ruleId }), specificity: selected === undefined ? 0 : specificity(selected) };
+  const action = requiredCapability !== undefined && !toolkit.capabilities.includes(requiredCapability) ? "block" : restrictive(toolkitAction, sourceMinimum);
+  return { schema: "ResolvedToolkitPolicyV1", toolkitId: toolkit.toolkitId, toolkitGeneration: toolkit.generation, action, toolkitAction, sourceMinimum, ...(requiredCapability === undefined ? {} : { requiredCapability }), ...(selected === undefined ? {} : { matchedRuleId: selected.ruleId }), specificity: selected === undefined ? 0 : specificity(selected) };
 };
