@@ -47,6 +47,10 @@ export type HostedProviderReconciliationResultV1 =
   | { readonly outcome: "uncertain"; readonly message: string; readonly effect: HostedProviderEffectV1 };
 
 export type HostedProviderReconciliationAvailabilityV1 = HostedProviderReconciliationResultV1 | { readonly outcome: "unavailable"; readonly reason: "reconciler_unavailable" | "invalid_receipt" };
+export type HostedProviderSettlementV1 = "completed" | "failed" | "effect_unknown";
+
+/** One status mapping is shared by initial delivery and durable reconciliation. */
+export const hostedProviderSettlement = (effect: HostedProviderEffectV1): HostedProviderSettlementV1 => effect.status === "succeeded" ? "completed" : effect.status === "failed" ? "failed" : "effect_unknown";
 
 const exact = (value: Readonly<Record<string, WireValue | undefined>>, names: readonly string[]): boolean => Object.keys(value).every((name) => names.includes(name));
 const digest = (value: WireValue | undefined): value is string => isWireText(value) && /^[a-f0-9]{64}$/.test(value);

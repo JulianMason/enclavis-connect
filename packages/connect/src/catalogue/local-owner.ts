@@ -37,6 +37,7 @@ import { validateApprovalResume } from "../contracts/validation.js";
 import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -383,8 +384,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
-      if (providerEffect?.status === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
-      if (providerEffect !== undefined && providerEffect.status !== "succeeded") {
+      if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
+      if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "effect_unknown") {
         return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
       }
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
@@ -396,11 +397,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" }, new Date().toISOString(), providerEffect);
       }
       const canonical = canonicalJson(answer.result);
-      if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run"));
+      if (canonical === undefined) return providerEffect === undefined ? finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run")) : settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
       const size = Buffer.byteLength(canonical);
       // Cutting the answer down would return something the tool never said.
       if (size > maximumInlineBytes) {
-        if (artifacts === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the artifact owner is unavailable"));
+        if (artifacts === undefined) return providerEffect === undefined ? finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the artifact owner is unavailable")) : settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
         return settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) }, new Date().toISOString(), providerEffect);
       }
       return settleInvocation(database, {
@@ -576,8 +577,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (connection === undefined) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
       const secret = await readConnectionSecret(credentials, connection);
       if (needsConnectionSecret(connection) && secret === undefined) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      const still = listToolConnections(database).find((row) => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected" && row.enabled);
+      if (still === undefined) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
       const reconciled = await protocols.reconcile(connection.protocol, connection.source, secret, { invocationId: held.invocationId, effect: held.effect }, undefined, oauthDeliveryAudience(connection.accountLabel));
       if (reconciled.outcome === "unavailable") return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
+      const expected = hostedProviderSettlement(reconciled.effect);
+      if ((reconciled.outcome === "completed" && expected !== "completed") || (reconciled.outcome === "failed" && expected !== "failed") || (reconciled.outcome === "uncertain" && expected !== "effect_unknown")) return replayInvocation(database, held.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: held.invocationId, reconciliationId: held.invocationId, reason: "process_crash" };
       if (reconciled.outcome === "uncertain") return settleHostedProviderReconciliation(database, held, "uncertain", new Date().toISOString(), reconciled.effect);
       if (reconciled.outcome === "failed") return settleHostedProviderReconciliation(database, held, "failed", new Date().toISOString(), reconciled.effect, undefined, reconciled.message);
       const canonical = canonicalJson(reconciled.result);
