@@ -47,6 +47,12 @@
         <ul id="approval-list" class="row-list"><li>No approvals are waiting.</li></ul>
         <p id="approval-message" class="hint" role="status"></p>
       </section>
+      <section class="connections" aria-label="Surface sharing">
+        <h2>Share this Connect surface</h2>
+        <p class="hint">Allow an explicitly authorized local caller to reveal the panel you are already viewing. Sharing is temporary and can be revoked here.</p>
+        <div class="plan-actions"><button id="surface-share" type="button" class="primary">Share for presentation</button><button id="surface-revoke" type="button" hidden="">Revoke sharing</button></div>
+        <p id="surface-message" class="hint" role="status"></p>
+      </section>
       <div id="dynamic-panels"></div>
       <div class="lifecycle-actions" aria-label="Connect daemon lifecycle">
         <button id="stop" type="button">Stop connectd</button>

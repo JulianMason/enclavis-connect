@@ -17,6 +17,7 @@ import { parseProductState, ProductStateConflictError, ProductStateValidationErr
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
 import { createApprovalResume } from "../../contracts/validation.js";
+import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
@@ -64,7 +65,7 @@ type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "unin
 type ProductStatusV1 = { readonly kind: "product_status" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
+type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -96,6 +97,10 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
+  { actionId: "presentation.share_surface", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationShareSurfaceV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
+  { actionId: "presentation.revoke_surface", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationRevokeSurfaceV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
+  { actionId: "presentation.reveal", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationRevealV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
+  { actionId: "presentation.receive", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationReceiveV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
 ] as const);
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
 
@@ -204,6 +209,10 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
   if (id === "workbench.open" && operation === "commit" && exact(item, ["agentKind", "folderHandle"]) && boundedId(item.agentKind) && boundedId(item.folderHandle)) return { kind: "workbench_open", agentKind: item.agentKind, folderHandle: item.folderHandle };
+  if (id === "presentation.share_surface" && operation === "present" && exact(item, ["surfaceSessionId", "generation", "permittedActionIds", "expiresInMs"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation) && Array.isArray(item.permittedActionIds) && item.permittedActionIds.every((value) => boundedId(value)) && Number.isSafeInteger(item.expiresInMs)) return { kind: "presentation_share_surface", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation), permittedActionIds: item.permittedActionIds, expiresInMs: Number(item.expiresInMs) };
+  if (id === "presentation.revoke_surface" && operation === "present" && exact(item, ["surfaceSessionId", "generation"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation)) return { kind: "presentation_revoke_surface", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation) };
+  if (id === "presentation.reveal" && operation === "present" && exact(item, ["surfaceSessionId", "generation", "grant", "viewId"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation) && boundedId(item.grant) && boundedId(item.viewId)) return { kind: "presentation_reveal", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation), grant: item.grant, viewId: item.viewId };
+  if (id === "presentation.receive" && operation === "present" && exact(item, ["surfaceSessionId", "generation"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation)) return { kind: "presentation_receive", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation) };
   return undefined;
 };
 const error = (status: number, code: string): CommandResponse => ({ status, body: JSON.stringify({ error: code }) });
@@ -216,7 +225,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
   const canonicalInput = descriptor.privacy === "public" ? typed : { kind: "redacted", canonicalDigest: createHash("sha256").update(encoded ?? "").digest("hex") };
   return { status: 200, body: JSON.stringify({ schema: "ProductControlValidationV1", version: 1, actionId: descriptor.actionId, valid: ownerResult.diagnostics.length === 0, canonicalInput, ...ownerResult }) };
 };
-export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner): Promise<CommandResponse> => {
+export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner, presentation?: (action: SurfacePresentationActionV1, caller: SurfaceCallerV1) => Promise<SurfacePresentationResultV1>, caller: SurfaceCallerV1 = { kind: "local-control" }): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
   if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
@@ -239,6 +248,10 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (operation === "validate" && typed === undefined) return { status: 400, body: JSON.stringify({ schema: "ProductControlValidationV1", version: 1, actionId: descriptor.actionId, valid: false, canonicalInput: null, diagnostics: [{ code: "invalid_input", message: "Input does not satisfy the action contract" }], prerequisites: [{ owner: descriptor.owner, status: "not_evaluated" }] }) };
   if (typed === undefined) return error(400, "invalid_control_input");
   if (operation === "validate") return validateAction(descriptor, typed, validateOwner);
+  if (typed.kind === "presentation_share_surface" || typed.kind === "presentation_revoke_surface" || typed.kind === "presentation_reveal" || typed.kind === "presentation_receive") {
+    if (presentation === undefined) return error(503, "unsupported_target");
+    return { status: 200, body: JSON.stringify(await presentation(typed, caller)) };
+  }
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }

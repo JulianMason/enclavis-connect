@@ -134,6 +134,7 @@ export const startControlServer = async ({
     toolkits,
     herdr,
     productState,
+    presentation: browser.presentation,
     status: () => createControlStatus(projection, database, browser, agent),
   });
   /**

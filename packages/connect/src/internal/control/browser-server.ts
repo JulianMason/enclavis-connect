@@ -17,12 +17,14 @@ import { mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductState } from "./product-state.js";
+import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 8 * 1024;
 type Capability = { expiresAt: number };
 type AppCapability = Capability & { artifactId: string; sha256: string; declaredArtifactIds: readonly string[]; documentServed: boolean };
+type SessionCapability = Capability & { surfaceSessionId: string; generation: number };
 type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: string; session_issued: boolean };
 export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
 export type BrowserReceiptStatus = { schema: "BrowserReceiptStatusV1"; ticket_sha256: string; state: "pending" | "redeemed" | "expired" | "unknown"; issued_at?: string; redeemed_at?: string; session_issued: boolean };
@@ -64,6 +66,7 @@ const answering = async (request: IncomingMessage, work: () => Promise<CommandRe
 
 export interface BrowserServer {
   readonly origin: string;
+  readonly presentation: SurfaceSessionAuthority;
   issueTicket(): IssuedBrowserTicket;
   receiptStatus(ticketSha256: string): BrowserReceiptStatus;
   /** A one-use URL for one immutable app bundle; it is never a Connect bearer. */
@@ -106,7 +109,8 @@ const bearer = (request: IncomingMessage): string | undefined => {
 export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
-  const sessions = new Map<string, Capability>();
+  const sessions = new Map<string, SessionCapability>();
+  const presentation = createSurfaceSessionAuthority(async () => productState === undefined ? undefined : (await productState.get()).state.view);
   const appTickets = new Map<string, AppCapability>();
   let origin = "";
   const status = () => createControlStatus(projection, database, { origin }, agent);
@@ -130,6 +134,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     toolkits,
     herdr,
     productState,
+    presentation,
     status,
     lifecycle,
   });
@@ -166,16 +171,22 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (!receipt || receipt.expiresAt <= Date.now()) { tickets.delete(token!); if (receipt) receipts.delete(ticketSha256); send(response, 401, JSON.stringify({ error: "invalid_or_expired_ticket" })); return; }
         tickets.delete(token!);
         const session = randomBytes(32).toString("base64url");
+        const surface = presentation.register();
         receipt.redeemed_at = new Date().toISOString();
         receipt.session_issued = true;
-        sessions.set(session, { expiresAt: Date.now() + sessionTtlMs });
-        send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs })); return;
+        sessions.set(session, { expiresAt: Date.now() + sessionTtlMs, ...surface });
+        send(response, 200, JSON.stringify({ schema: "BrowserSessionV1", token: session, expiresInMs: sessionTtlMs, ...surface })); return;
       }
       if (!valid(sessions, token)) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
       if (path === "/v1/ui/status") { send(response, 410, JSON.stringify({ error: "control_required" })); return; }
       if (request.method === "POST" && path !== "/v1/ui/lifecycle") {
         const raw = await body(request);
-        if (path === "/v1/ui/action") { const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser")); if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; } }
+        if (path === "/v1/ui/action") {
+          const session = sessions.get(token!);
+          if (session === undefined) { send(response, 401, JSON.stringify({ error: "invalid_or_expired_session" })); return; }
+          const outcome = await answering(request, () => commands.executeEnvelope(raw, "desktop-browser", { kind: "browser-local-user", surfaceSessionId: session.surfaceSessionId, generation: session.generation }));
+          if (outcome !== undefined) { send(response, outcome.status, outcome.body); return; }
+        }
         send(response, 410, JSON.stringify({ error: "control_required" })); return;
       }
       if (path === "/v1/ui/lifecycle") { send(response, 410, JSON.stringify({ error: "control_required" })); return; }
@@ -214,10 +225,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const openMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
     return mintMcpApp(artifactId);
   };
-  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) sessions.delete(key); for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
+  const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();
   return {
     origin,
+    presentation,
     issueTicket: () => {
       const ticket = randomBytes(32).toString("base64url");
       const ticket_sha256 = createHash("sha256").update(ticket).digest("hex");
@@ -241,6 +253,6 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // The window polls, so there is nearly always a connection open. Waiting for
     // it to close by itself would keep the daemon serving after the owner asked
     // it to stop.
-    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); }),
+    close: () => new Promise<void>((resolve, reject) => { clearInterval(expiry); for (const value of sessions.values()) presentation.close(value.surfaceSessionId); sessions.clear(); server.close((error) => error ? reject(error) : resolve()); server.closeAllConnections(); }),
   };
 };

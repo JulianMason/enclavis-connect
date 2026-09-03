@@ -14,6 +14,7 @@ import { isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { dispatchProductControl } from "./product-control.js";
+import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 
 const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
   let input: unknown;
@@ -44,6 +45,7 @@ type DispatcherParts = {
   readonly productState?: ProductState;
   readonly status?: () => Promise<ControlStatusV1>;
   readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
+  readonly presentation?: SurfaceSessionAuthority;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -70,7 +72,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState, status, lifecycle }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, herdr, productState, status, lifecycle, presentation }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply"].includes(path)) return undefined;
     if ((path === "/workbench/open" || path === "/workbench/folder") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
@@ -91,13 +93,13 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
   };
-  const executeEnvelope = async (raw: string, source: CommandSource): Promise<CommandResponse> => {
+  const executeEnvelope = async (raw: string, source: CommandSource, caller?: SurfaceCallerV1): Promise<CommandResponse> => {
     let input: unknown;
     try { input = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }; }
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});
@@ -111,7 +113,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
         if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }
         if (owner === "Herdr" && herdr) { const snapshot = await herdr.snapshot(); return snapshot.status === "ready" ? snapshotValidation(owner, "ready") : { diagnostics: [{ code: "owner_unavailable", message: snapshot.reason }], prerequisites: [{ owner, status: "unavailable", reason: snapshot.reason }] }; }
         return { diagnostics: [{ code: "owner_validation_unavailable", message: "The owner has no read-only validation query" }], prerequisites: [{ owner, status: "unavailable", reason: "owner_validation_unavailable" }] };
-      }, catalogue);
+      }, catalogue, presentation === undefined ? undefined : (action, context) => presentation.present(action, context), caller ?? { kind: "local-control" });
   };
   return { execute, executeEnvelope };
 };
