@@ -1,0 +1,45 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import type { CredentialStore } from "../credentials/os-credential-store.js";
+
+export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" | "native_credential_store" | "managed_credential_file";
+export interface AttachmentCredentialLeafV1 {
+  readonly schema: "AttachmentCredentialLeafV1";
+  readonly mode: AttachmentCredentialDeliveryModeV1;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly target?: string;
+  readonly permissions?: number;
+  readonly refreshBehavior: "per_request" | "cached";
+  readonly removal: "remove_effect" | "revoke_store_entry";
+}
+export interface AttachmentCredentialBindingV1 {
+  readonly schema: "AttachmentCredentialBindingV1";
+  readonly attachmentId: string;
+  readonly agentId: string;
+  readonly generation: number;
+  readonly toolkitId: string;
+  readonly modelKey?: string;
+  readonly toolKey?: "invoke";
+}
+export interface AttachmentCredentialEffectV1 {
+  readonly schema: "AttachmentCredentialEffectV1";
+  readonly binding: AttachmentCredentialBindingV1;
+  readonly leaf: AttachmentCredentialLeafV1;
+  readonly verifierDigest: string;
+  readonly managedEffectDigest: string;
+}
+
+const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+export const credentialVerifierDigest = digest;
+export const attachmentCredentialLocator = (attachmentId: string, generation: number) => ({ kind: "attachment_credential" as const, account: digest(`com.enclavis.connect attachment ${attachmentId} ${generation}`) });
+export const attachmentCredentialBindingDigest = (binding: AttachmentCredentialBindingV1): string => digest(JSON.stringify(binding));
+export const attachmentCredentialEffectDigest = (leaf: AttachmentCredentialLeafV1, managedBytes: string | undefined): string => digest(JSON.stringify({ leaf, managedBytes: managedBytes === undefined ? "absent" : digest(managedBytes) }));
+export const matchesAttachmentCredential = (secret: string, verifierDigest: string): boolean => {
+  const actual = Buffer.from(digest(secret), "hex");
+  const expected = Buffer.from(verifierDigest, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+};
+export const readAttachmentCredential = async (credentials: CredentialStore, attachmentId: string, generation: number, verifierDigest: string): Promise<string | undefined> => {
+  const secret = await credentials.read(attachmentCredentialLocator(attachmentId, generation));
+  return secret !== undefined && matchesAttachmentCredential(secret, verifierDigest) ? secret : undefined;
+};

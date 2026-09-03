@@ -37,6 +37,13 @@ export interface AttachmentRow {
   readonly toolCanary: CanaryOutcomeV1;
   readonly planId: string;
   readonly planDigest: string;
+  readonly verifierDigest?: string;
+  readonly deliveryMode?: string;
+  readonly managedEffectDigest?: string;
+  readonly credentialBindingDigest?: string;
+  readonly predecessorAttachmentId?: string;
+  readonly credentialModelKey?: string;
+  readonly credentialToolKey?: "invoke";
 }
 
 interface RawRow {
@@ -56,6 +63,13 @@ interface RawRow {
   readonly tool_canary: string;
   readonly plan_id: string;
   readonly plan_digest: string;
+  readonly verifier_digest?: string;
+  readonly delivery_mode?: string;
+  readonly managed_effect_digest?: string;
+  readonly credential_binding_digest?: string;
+  readonly predecessor_attachment_id?: string | null;
+  readonly credential_model_key?: string | null;
+  readonly credential_tool_key?: "invoke" | null;
 }
 
 const toRow = (raw: RawRow): AttachmentRow => ({
@@ -75,9 +89,16 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   toolCanary: raw.tool_canary as CanaryOutcomeV1,
   planId: raw.plan_id,
   planDigest: raw.plan_digest,
+  verifierDigest: raw.verifier_digest,
+  deliveryMode: raw.delivery_mode,
+  managedEffectDigest: raw.managed_effect_digest,
+  credentialBindingDigest: raw.credential_binding_digest,
+  predecessorAttachmentId: raw.predecessor_attachment_id ?? undefined,
+  credentialModelKey: raw.credential_model_key ?? undefined,
+  credentialToolKey: raw.credential_tool_key ?? undefined,
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
