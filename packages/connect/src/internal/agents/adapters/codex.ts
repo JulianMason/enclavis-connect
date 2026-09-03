@@ -52,7 +52,7 @@ const ours = {
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var", "default_tools_approval_mode"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "http_headers_helper", "default_tools_approval_mode"] },
   ],
 } as const;
 /**
@@ -159,7 +159,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           "",
           `[mcp_servers.${ownName}]`,
           `url = ${toolUrl}`,
-          `bearer_token_env_var = ${tokenEnvName}`,
+          `http_headers_helper = ${tomlString([surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? []), "--format", "http-headers"].map((value) => /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`).join(" "))}`,
           // The owner approved this exact local Connect server as part of the
           // attachment plan. Codex keeps every other MCP server on the owner's
           // existing policy while allowing this server's tools to run.

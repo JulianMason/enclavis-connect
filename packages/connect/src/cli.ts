@@ -45,10 +45,11 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "credential-helper") {
-  const agentId = process.argv[3];
-  const generation = Number(process.argv[5] ?? process.argv[4]);
-  if (!agentId || !Number.isSafeInteger(generation)) { console.error("credential-helper requires agent and generation"); process.exitCode = 2; }
-  else { try { process.stdout.write(await requestAttachmentCredential(agentId, generation)); } catch { process.exitCode = 1; } }
+  const agentId = process.argv[3] === "--agent" ? process.argv[4] : undefined;
+  const generation = Number(process.argv[5] === "--generation" ? process.argv[6] : NaN);
+  const format = process.argv.includes("--format") ? process.argv[process.argv.indexOf("--format") + 1] : "raw";
+  if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
+  else { try { const value = await requestAttachmentCredential(agentId, generation); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
   // Starts an attached agent with its pass in its environment.
   //
