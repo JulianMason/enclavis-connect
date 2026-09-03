@@ -8,8 +8,12 @@ import { requestAttachmentCredential } from "../../../packages/connect/src/inter
 if (process.argv[2] === "credential-helper") {
   const agent = process.argv[3] === "--agent" ? process.argv[4] : undefined;
   const generation = process.argv[5] === "--generation" ? Number(process.argv[6]) : NaN;
-  if (!agent || !Number.isSafeInteger(generation) || process.argv.length !== 7) process.exitCode = 2;
-  else requestAttachmentCredential(agent, generation).then((value) => process.stdout.write(value)).catch(() => { process.exitCode = 1; });
+  const formatAt = process.argv.indexOf("--format");
+  const format = formatAt < 0 ? "raw" : process.argv[formatAt + 1];
+  const socketAt = process.argv.indexOf("--socket");
+  const socket = socketAt < 0 ? undefined : process.argv[socketAt + 1];
+  if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !socket.startsWith("/"))) process.exitCode = 2;
+  else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
 } else {
 
 void runDaemon({
