@@ -1075,6 +1075,9 @@ export const createLocalAgentAccess = ({
             return detached;
           }
 
+          const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
+          if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
+
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
           verifyDatabaseIdentity();

@@ -243,11 +243,12 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const configPath = join(directory, "agent.toml");
   const ownSettings = "# the owner's own settings\ntheme = \"quiet\"\n";
   writeFileSync(configPath, ownSettings, { mode: 0o600 });
+  const toolkits = createLocalToolkits({ database: owner.database });
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits: createLocalToolkits({ database: owner.database }) });
-  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness };
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits });
+  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits };
 };
 
 const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
@@ -310,8 +311,12 @@ describe("the one attachment transition", () => {
   it("attaches only after this daemon has seen the agent's own model and tool calls", async () => {
     const stage = await world();
     const connect = stage.access();
+    const toolkitPlan = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", rules: [] });
+    if (toolkitPlan.status !== "ready") throw new Error("custom Toolkit was not ready");
+    const toolkit = await stage.toolkits.apply(toolkitPlan.planId, createOwnerConfirmation({ planId: toolkitPlan.planId, planDigest: toolkitPlan.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
+    if (toolkit.status !== "applied") throw new Error("custom Toolkit was not applied");
 
-    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent", toolkitId: toolkit.toolkitId }));
     expect(plan.expectedGeneration).toBe(0);
     expect(plan.nextGeneration).toBe(1);
     expect(plan.changeSummary.redactedChanges.join(" ")).not.toContain(ownerKey);
@@ -324,8 +329,25 @@ describe("the one attachment transition", () => {
     // No upstream address and no key ever reach the agent's file.
     expect(written).not.toContain(ownerKey);
     expect(written).not.toContain(toolKey);
+    expect(stage.owner.database.prepare("SELECT toolkit_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent")).toEqual({ toolkit_id: toolkit.toolkitId });
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
+    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
+  });
+
+  it("refuses an approved attachment when its selected Toolkit was removed", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const create = await stage.toolkits.prepare({ kind: "create", slug: "temporary", label: "Temporary", defaultAction: "allow", rules: [] });
+    if (create.status !== "ready") throw new Error("custom Toolkit was not ready");
+    const created = await stage.toolkits.apply(create.planId, createOwnerConfirmation({ planId: create.planId, planDigest: create.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
+    if (created.status !== "applied") throw new Error("custom Toolkit was not applied");
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent", toolkitId: created.toolkitId }));
+    const remove = await stage.toolkits.prepare({ kind: "delete", toolkitId: created.toolkitId, generation: created.generation });
+    if (remove.status !== "ready") throw new Error("Toolkit removal was not ready");
+    await expect(stage.toolkits.apply(remove.planId, createOwnerConfirmation({ planId: remove.planId, planDigest: remove.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }))).resolves.toMatchObject({ status: "applied", lifecycleState: "tombstoned" });
+
+    await expect(connect.apply(attach.planId, approval(attach))).resolves.toMatchObject({ status: "rejected", reason: "generation_conflict" });
+    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false }] });
   });
 
   it("attaches a real model surface before any MCP source is chosen, without inventing a tool pass", async () => {
