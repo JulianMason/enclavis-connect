@@ -339,6 +339,20 @@ const responseEvents = (body: string): readonly ResponseEvent[] => {
 /** True when a Responses stream contains an explicit terminal record. */
 export const hasResponsesTerminal = (body: string): boolean => responseEvents(body).some((event) => event.terminal);
 
+/** Extract the native response object from a completed Codex SSE transcript. */
+export const completedCodexResponse = (body: string): WireObject | undefined => {
+  const events = responseEvents(body);
+  const response = [...events].reverse().find((event) => event.name === "response.completed" && isWireObject(event.payload?.response))?.payload?.response;
+  if (!isWireObject(response)) return undefined;
+  if (isWireArray(response.output) && response.output.length > 0) return response;
+  const output = new Map<number, WireObject>();
+  for (const event of events) {
+    const payload = event.payload;
+    if (event.name === "response.output_item.done" && isWireObject(payload) && isWireObject(payload.item) && isWireNumber(payload.output_index) && Number.isInteger(payload.output_index) && payload.output_index >= 0) output.set(payload.output_index, payload.item);
+  }
+  return output.size === 0 ? response : { ...response, output: [...output.entries()].sort(([left], [right]) => left - right).map(([, item]) => item) };
+};
+
 const responseItemText = (item: WireObject): string => responseContent(item.content);
 const responseCompletionUsage = (value: WireValue | undefined): WireObject | undefined => {
   if (!isWireObject(value)) return undefined;

@@ -19,7 +19,7 @@ import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./ar
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./model-stream-refusal-watch.js";
@@ -1075,8 +1075,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
           if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-          if (modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
-          sendRaw(response, answer.status, answer.body);
+          const parsedAnswer = directCodexResponses ? completedCodexResponse(answer.body) : parseWireObject(answer.body);
+          if (modelTerminalClass === "success") { const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
+          if (directCodexResponses && parsedAnswer !== undefined) send(response, answer.status, parsedAnswer);
+          else sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the
           // call did not complete rather than handed an answer nobody gave.
