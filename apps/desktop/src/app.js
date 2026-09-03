@@ -598,7 +598,12 @@ const connectionCredential = (name) => {
     const fields = document.querySelector(`#${name}-oauth-fields`);
     const credential = { kind, provider: value(`#${name}-oauth-provider`), authorizationEndpoint: value(`#${name}-oauth-authorization-endpoint`), tokenEndpoint: value(`#${name}-oauth-token-endpoint`), clientId: value(`#${name}-oauth-client-id`), scopes: value(`#${name}-oauth-scopes`).split(/\s+/).filter(Boolean), subscriptionProfile: value(`#${name}-oauth-profile`) };
     const rawParameters = fields?.dataset.authorizationParameters ?? "{}";
-    try { const parameters = JSON.parse(rawParameters); if (isJsonRecord(parameters) && Object.keys(parameters).length > 0) credential.authorizationParameters = parameters; } catch { /* invalid optional parameters stay absent */ }
+    try {
+      const parameters = JSON.parse(rawParameters);
+      const profileParameters = oauthSubscriptionProfiles[credential.subscriptionProfile]?.oauth?.authorizationParameters;
+      const selected = isJsonRecord(parameters) && Object.keys(parameters).length > 0 ? parameters : profileParameters;
+      if (selected) credential.authorizationParameters = selected;
+    } catch { /* invalid optional parameters stay absent */ }
     return credential;
   }
   if (kind === "file") { const path = value(`#${name}-file-path`).trim(); return path ? { kind, path } : { kind: "none" }; }
