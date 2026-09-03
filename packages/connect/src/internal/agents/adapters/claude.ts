@@ -110,6 +110,11 @@ const headersHelperShape = (value: unknown): value is string => {
   if (!value.startsWith(prefix)) return false;
   return /^[1-9][0-9]* --socket \/[^\0 ]+ --format http-headers$/.test(value.slice(prefix.length));
 };
+const credentialHelperShape = (value: unknown): value is string => {
+  if (typeof value !== "string" || helperCommand === undefined) return false;
+  const prefix = `${shellArg(helperCommand)} credential-helper --agent ${agentId} --generation `;
+  return value === shellArg(helperCommand) || new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[1-9][0-9]* --socket /[^\\0 ]+$`).test(value);
+};
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && headersHelperShape(entry.headersHelper);
 
@@ -233,7 +238,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const env = objectAt(held, "env");
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
-    const carriesOtherProviderRoute = held.apiKeyHelper !== undefined || clashingEnvNames.some((name) => env[name] !== undefined);
+    const carriesOtherProviderRoute = (held.apiKeyHelper !== undefined && !credentialHelperShape(held.apiKeyHelper)) || clashingEnvNames.some((name) => env[name] !== undefined);
     if (!marked && carriesOtherProviderRoute && !isLocalCliProxyRoute(held, env)) return undefined;
     // A tool server of the owner's already stands under this name. Connect will
     // not take it out to stand there itself.
@@ -311,7 +316,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (standing !== undefined && ourToolShape(standing)) return true;
     const held = parsed(settings);
     if (!record(held)) return false;
-    if (held.apiKeyHelper === helperCommand) return true;
+    if (credentialHelperShape(held.apiKeyHelper)) return true;
     const env = objectAt(held, "env");
     return env !== undefined && addressOnThisMachine(env.ANTHROPIC_BASE_URL);
   };
@@ -336,7 +341,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       const kept: Record<string, unknown> = { ...held };
       // The owner may have written their own command here since they attached.
       // Only the command Connect wrote is Connect's to take out again.
-      if (kept.apiKeyHelper === helperCommand) delete kept.apiKeyHelper;
+      if (credentialHelperShape(kept.apiKeyHelper)) delete kept.apiKeyHelper;
       if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
