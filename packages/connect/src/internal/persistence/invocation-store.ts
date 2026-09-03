@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { listCurrentModelRoutes, type ModelRouteGenerationRow } from "./model-route-store.js";
 import { selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
-import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
+import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -33,7 +33,7 @@ export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
   | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
-export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" } }
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1 }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -105,7 +105,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, se
   try { result = settlement.terminalClass === "success" && settlement.result !== undefined && canonicalJson(JSON.parse(settlement.result.canonicalJson)) === settlement.result.canonicalJson ? settlement.result : undefined; } catch { result = undefined; }
   const resultSize = result === undefined ? undefined : Buffer.byteLength(result.canonicalJson);
   const inline = result !== undefined && resultSize !== undefined && resultSize <= maximumInlineResultBytes ? result : undefined;
-  const artifact = result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined;
+  const artifact = settlement.artifact ?? (result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined);
   const replayable = inline !== undefined || artifact !== undefined;
   const uncertain = settlement.outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
   const lifecycle = result !== undefined && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";

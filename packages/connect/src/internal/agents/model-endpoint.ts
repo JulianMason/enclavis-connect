@@ -670,14 +670,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     return answer;
   };
 
-  /**
-   * Passes a streamed answer straight through to the agent.
-   *
-   * An answer that fails after it has started cannot be taken back, and a half
-   * answer that ends cleanly reads as a whole one. So a failure part way
-   * through breaks the connection instead: the agent sees the truth.
-   */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter): Promise<{ readonly status?: number; readonly outputStarted: boolean }> => {
+  /** Relays a stream, buffering routed model calls until their result is durable. */
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter, buffer = false): Promise<{ readonly status?: number; readonly outputStarted: boolean; readonly body?: Buffer; readonly contentType?: string }> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -685,13 +679,16 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let given: number | undefined;
     let rejected = false;
     let started = false;
+    let contentType: string | undefined;
+    const chunks: Buffer[] = [];
     try {
       await forward(call, token, principal, stop, {
-        head: (status, contentType) => {
+        head: (status, upstreamContentType) => {
           given = status;
           rejected = status < 200 || status > 299;
           if (rejected) return;
-          response.writeHead(status, { "content-type": contentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          contentType = upstreamContentType;
+          if (!buffer) response.writeHead(status, { "content-type": upstreamContentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
         },
         chunk: (bytes) => {
           if (rejected) return true;
@@ -703,6 +700,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (outgoing.byteLength === 0) return true;
           watch.read(outgoing);
           started = true;
+          if (buffer) { chunks.push(outgoing); return true; }
           return response.write(outgoing);
         },
         drain: () => waitForRoom(response),
@@ -716,16 +714,23 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (final !== undefined && final.byteLength > 0) {
         watch.read(final);
         started = true;
-        if (!response.write(final)) await waitForRoom(response);
+        if (buffer) chunks.push(final);
+        else if (!response.write(final)) await waitForRoom(response);
       }
-      response.end();
-      return { status: given, outputStarted: started };
+      if (!buffer) response.end();
+      return { status: given, outputStarted: started, ...(buffer ? { body: Buffer.concat(chunks), contentType } : {}) };
     } catch (error) {
-      if (started) response.destroy();
+      if (started && !buffer) response.destroy();
       else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
       return { status: given, outputStarted: started };
     }
+  };
+
+  const stageModelArtifact = (bytes: Buffer, mediaType: string): ReturnType<ArtifactStore["put"]> | undefined => {
+    if (artifacts === undefined) return undefined;
+    try { return artifacts.put(bytes, mediaType, "Model stream result", new Date().toISOString()); }
+    catch { throw new EndpointRefusal(502, "Connect could not durably store the model result.", "result_unavailable"); }
   };
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, async (request, response) => {
@@ -938,6 +943,25 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         let modelInvocationId: string | undefined;
         let modelOutputStarted = false;
         let modelTerminalClass: "success" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown" = "provider_failure";
+        const settleModel = (settlement: Parameters<Catalogue["settleModelInvocation"]>[1]): ReturnType<Catalogue["settleModelInvocation"]> | undefined => {
+          if (modelInvocationId === undefined) return undefined;
+          try { return catalogue.settleModelInvocation(modelInvocationId, settlement); }
+          catch { throw new EndpointRefusal(502, "Connect could not durably store the model result.", "result_unavailable"); }
+        };
+        const rejectUndurableResult = (): void => {
+          settleModel({ outputStarted: true, terminalClass: "local_failure" });
+          send(response, 502, failure("Connect could not represent the model result safely.", "result_unavailable"));
+        };
+        const settleBufferedStream = (relayed: { readonly status?: number; readonly outputStarted: boolean; readonly body?: Buffer; readonly contentType?: string }): boolean => {
+          if (modelInvocationId === undefined) return true;
+          if (relayed.body === undefined) { rejectUndurableResult(); return false; }
+          const artifact = stageModelArtifact(relayed.body, relayed.contentType ?? "text/event-stream");
+          const settled = settleModel({ outputStarted: relayed.outputStarted, terminalClass: "success", artifact });
+          if (settled?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return false; }
+          response.writeHead(relayed.status ?? 200, { "content-type": relayed.contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": relayed.body.byteLength });
+          response.end(relayed.body);
+          return true;
+        };
         const counted = countsTokensOnly(path);
         if (!counted) {
           const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
@@ -1001,9 +1025,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (codexChatCompatibility && asked.stream === true) {
             const watch = createModelStreamRefusalWatch();
             const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
-            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
+            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite, modelInvocationId !== undefined);
             modelOutputStarted = relayed.outputStarted;
-            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused() && rewrite.succeeded()) { modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused() && rewrite.succeeded()) { modelTerminalClass = "success"; if (!settleBufferedStream(relayed)) return; witness?.saw(token, "model", model); }
             else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
             return;
           }
@@ -1020,13 +1044,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               // a malformed stream. The attachment witness records only a
               // complete answer the agent actually received.
               const convertedRefusal = bodyRefuses(body) || (path !== "/v1/messages" && body.includes("event: response.failed\n"));
-              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) { modelOutputStarted = body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-              response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-              response.end(body);
+              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) { modelOutputStarted = body.length > 0; modelTerminalClass = "success"; if (modelInvocationId !== undefined && !settleBufferedStream({ status: answer.status, outputStarted: modelOutputStarted, body: Buffer.from(body), contentType: "text/event-stream" })) return; witness?.saw(token, "model", model); }
+              if (modelInvocationId === undefined || modelTerminalClass !== "success") { response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" }); response.end(body); }
             } else {
               const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
               if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-              if (modelInvocationId !== undefined && modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical !== undefined && catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }).status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
+              if (modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
               send(response, answer.status, value);
             }
             return;
@@ -1034,11 +1057,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (asked.stream === true) {
             const watch = createModelStreamRefusalWatch();
             const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
-            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
+            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite, modelInvocationId !== undefined);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
             modelOutputStarted = relayed.outputStarted;
-            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused()) { modelTerminalClass = "success"; witness?.saw(token, "model", model); }
+            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused()) { modelTerminalClass = "success"; if (!settleBufferedStream(relayed)) return; witness?.saw(token, "model", model); }
             else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
             return;
           }
@@ -1047,7 +1070,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
           if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-          if (modelInvocationId !== undefined && modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical !== undefined && catalogue.settleModelInvocation(modelInvocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } }).status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
+          if (modelTerminalClass === "success") { const parsedAnswer = parseWireObject(answer.body); const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the
