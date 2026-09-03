@@ -764,17 +764,15 @@ export const createLocalConnections = ({
 
         if (plan.change.kind === "reauthorize") {
           if (oauth === undefined) return rejectedResult(planId, "apply_failed");
-          const prior = await oauth.statusForConnection(plan.change.connectionId);
-          if (prior.status === "succeeded") {
-            pending.delete(planId);
-            return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(currentState()), currentStateDigest: authorityDigest(currentState()) };
-          }
           const definition = oauthSubscriptionDefinition(plan.change.profile);
           if (definition === undefined) return rejectedResult(planId, "apply_failed");
           try {
             const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
             return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
-          } catch { return rejectedResult(planId, "apply_failed"); }
+          } catch (error) {
+            if (error instanceof Error) return rejectedResult(planId, "apply_failed");
+            throw error;
+          }
         }
         if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
         if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);

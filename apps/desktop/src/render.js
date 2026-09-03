@@ -28,7 +28,7 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
   ];
   // The signature is written as data, not as one joined string: a label the
   // owner typed cannot then run two rows together into the words of a third.
-  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind, entry.modelKey, entry.choices?.map((choice) => [choice.address.operationKey, choice.label])]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind, entry.modelKey, entry.reauthorizable, entry.choices?.map((choice) => [choice.address.operationKey, choice.label])]));
   rows("#connection-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (entries.length === 0) return [line("Nothing is connected yet.")];
