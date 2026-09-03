@@ -231,7 +231,7 @@ const readBody = (request: IncomingMessage): Promise<string> => new Promise((res
     // would let a caller who sends one byte at a time spend this daemon's time
     // in proportion to the square of what they sent.
     read += chunk.byteLength;
-    if (read > maximumRequestBytes) { request.destroy(); reject(new Error("request body exceeded 1 MiB")); return; }
+    if (read > maximumRequestBytes) { request.destroy(); reject(new EndpointRefusal(413, "Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
     chunks.push(chunk);
   });
   request.on("end", () => {
@@ -934,8 +934,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
 
       const upstreamPath = relayedPaths[path];
       if (upstreamPath !== undefined && request.method === "POST") {
+        let raw: string;
+        try { raw = await readBody(request); }
+        catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         let asked: ReturnType<typeof parseWireObject>;
-        try { asked = parseWireObject(JSON.parse(await readBody(request))); }
+        try { asked = parseWireObject(JSON.parse(raw)); }
         catch { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         const normalized = normalizeModelRequest(path, asked);
@@ -981,6 +984,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
             const clientRequestId = idempotencyKey.length > 0 ? idempotencyKey : invocationId;
             const body = JSON.stringify(asked);
+            if (Buffer.byteLength(body) > maximumRequestBytes) { send(response, 413, failure("Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
             const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
             if (admission.status !== "accepted") {
               if (admission.status === "replay" && admission.outcome.status === "completed") {

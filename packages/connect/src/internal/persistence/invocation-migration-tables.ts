@@ -173,3 +173,9 @@ export const invocationsWithModelRouteTable = (maximumSafeInteger: string): stri
   selected_upstream_model_id TEXT       CHECK (selected_upstream_model_id IS NULL OR length(selected_upstream_model_id) BETWEEN 1 AND 256),
   model_attempts_json  TEXT             NOT NULL DEFAULT '[]' CHECK (length(model_attempts_json) BETWEEN 2 AND 65536),`)
   .replace("  CHECK ((parent_invocation_id IS NULL) = (child_ordinal IS NULL)),", "  CHECK ((parent_invocation_id IS NULL) = (child_ordinal IS NULL)),\n  CHECK ((route_id IS NULL) = (route_generation IS NULL)),\n  CHECK ((selected_connection_id IS NULL) = (selected_connection_generation IS NULL AND selected_upstream_model_id IS NULL)),");
+
+/** The model endpoint admits at most one MiB of request bytes for durable replay. */
+export const invocationsWithModelRouteRequestCapacityTable = (maximumSafeInteger: string): string => invocationsWithModelRouteTable(maximumSafeInteger)
+  .replaceAll("invocations_v36", "invocations_v53")
+  .replace("request_inline       TEXT             CHECK (request_inline IS NULL OR length(request_inline) <= 65536)", "request_inline       TEXT             CHECK (request_inline IS NULL OR length(CAST(request_inline AS BLOB)) <= 1048576)")
+  .replace("  UNIQUE (attachment_id, client_request_id),", "  provider_effect_context TEXT NOT NULL DEFAULT '{\"kind\":\"none\"}' CHECK (length(provider_effect_context) BETWEEN 2 AND 2048),\n  UNIQUE (attachment_id, client_request_id),");

@@ -12,9 +12,11 @@ import { createCanaryWitness } from "../../packages/connect/src/internal/agents/
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
 import { createHttpOAuthExchange } from "../../packages/connect/src/internal/credentials/oauth-http-exchange.js";
 import { agentToolNames } from "../../packages/connect/src/internal/agents/mcp-resource.js";
+import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
+import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
 import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
-import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
 import type { OAuthOperations } from "../../packages/connect/src/internal/credentials/oauth-operations.js";
 import type { ModelWireProfile, OAuthSubscriptionProfile } from "../../packages/connect/src/contracts/types.js";
 
@@ -104,7 +106,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
     endpointServer = await start();
     return { origin: endpointServer.origin, grants, artifacts };
   };
-  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, database: owner.database, restart };
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, database: owner.database, credentials, restart };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -179,6 +181,32 @@ describe("the endpoint an agent talks to", () => {
     expect(server.seen[0]?.authorization).toBe(`Bearer ${secret}`);
     // The pass the agent held is not what went upstream.
     expect(server.seen[0]?.authorization).not.toContain(grant.token);
+  });
+
+  it("durably admits and replays a model request larger than the old inline limit without provider egress", async () => {
+    const server = await upstream(() => { throw new Error("large admission must settle before any provider call"); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const catalogue = createLocalCatalogue({ database: connect.database, credentials: connect.credentials, artifacts: connect.artifacts });
+    const at = new Date(0).toISOString();
+    writeDefaultModelRoute(connect.database, { connectionId: "connection-1", connectionGeneration: 1, modelKey: "small", revision: 1, planId: "route-plan-1", planDigest: "r".repeat(64) }, at);
+    const requestInline = JSON.stringify({ model: "small", messages: [{ role: "user", content: "x".repeat(70 * 1024) }] });
+    const identity = {
+      invocationId: "i".repeat(64),
+      request: { attachmentId: "attachment-1", clientRequestId: "large-request", catalogueRevision: 1 },
+      resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: "default", routeGeneration: 1, modelId: "small" }),
+      inputDigest: "d".repeat(64),
+      requestInline,
+      policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }),
+    };
+
+    expect(Buffer.byteLength(requestInline)).toBeGreaterThan(65_536);
+    const admitted = catalogue.admitModelInvocation({ identity, modelId: "small", routeId: "default", routeGeneration: 1 });
+    expect(admitted).toMatchObject({ status: "accepted", invocationId: identity.invocationId });
+    expect(catalogue.settleModelInvocation(identity.invocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: "{\"ok\":true}", mediaType: "application/json" } })).toMatchObject({ status: "completed" });
+    expect(catalogue.admitModelInvocation({ identity, modelId: "small", routeId: "default", routeGeneration: 1 })).toMatchObject({ status: "replay", outcome: { status: "completed" } });
+    expect(connect.database.prepare("SELECT request_inline FROM invocations WHERE invocation_id = ?").get(identity.invocationId)).toEqual({ request_inline: requestInline });
+    expect(server.seen).toEqual([]);
   });
 
   it("maintains a Codex subscription and sends its account-bound wire headers", async () => {
