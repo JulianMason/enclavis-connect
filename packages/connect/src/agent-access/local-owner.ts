@@ -1055,7 +1055,8 @@ export const createLocalAgentAccess = ({
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
           verifyDatabaseIdentity();
-          const attachmentSecret = credentials === undefined ? undefined : randomUUID();
+          const attachmentLeaf = adapter.attachmentCredentialLeaf;
+          const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : randomUUID();
           const row: AttachmentRow = {
             attachmentId: newId(),
             toolkitId: defaultToolkitId,
@@ -1074,7 +1075,7 @@ export const createLocalAgentAccess = ({
             planId,
             planDigest: plan.planDigest,
             verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
-            deliveryMode: credentials === undefined ? undefined : "managed_credential_file",
+            deliveryMode: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentLeaf.mode,
           };
           try {
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());

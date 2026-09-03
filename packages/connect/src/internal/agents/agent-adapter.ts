@@ -168,6 +168,8 @@ export type AgentLaunchEnvironmentV1 = Readonly<Record<string, string>>;
 export interface AgentAdapter {
   readonly agentId: string;
   readonly displayName: string;
+  /** Opt-in native credential delivery contract for the attachment cutover. */
+  readonly attachmentCredentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
   /** Omitted means the historical model-and-tools contract. */
   readonly capabilities?: AgentCapabilitiesV1;
   detect(): Promise<AgentInstallationV1 | undefined>;
