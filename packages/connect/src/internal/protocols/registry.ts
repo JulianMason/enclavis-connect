@@ -2,6 +2,7 @@ import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types
 import { parseHostedProviderEffect, type HostedProviderReconciliationAvailabilityV1, type HostedProviderReconciliationRequestV1, type HostedProviderReconciliationResultV1, type ProtocolAdapterInvocationResultV1, type ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
 import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 import { parseWireValue } from "../agents/wire-value.js";
+import { createAgentCardProtocolAdapter, isAgentCardSource } from "./agentcard.js";
 
 /**
  * The narrow seam every protocol adapter crosses.
@@ -39,10 +40,17 @@ export interface ProtocolAdapter {
 
 export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
 
-export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpToolSourceProbe(), calls: ToolCallChannel = createHttpToolCallChannel()): ProtocolAdapter => ({
-  discoverTools: (source, secret) => probe.discoverTools(source, secret),
-  callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs) => calls.callTool(source, secret, operationKey, input, budgetMs),
-});
+export const createMcpProtocolAdapter = (probe: ToolSourceProbe = createHttpToolSourceProbe(), calls: ToolCallChannel = createHttpToolCallChannel()): ProtocolAdapter => {
+  const ordinary: ProtocolAdapter = {
+    discoverTools: (source, secret) => probe.discoverTools(source, secret),
+    callTool: (source, secret, operationKey, _deliveryRecipe, input, budgetMs) => calls.callTool(source, secret, operationKey, input, budgetMs),
+  };
+  const agentCard = createAgentCardProtocolAdapter(probe, calls);
+  return {
+    discoverTools: (source, secret) => (isAgentCardSource(source) ? agentCard : ordinary).discoverTools(source, secret),
+    callTool: (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => (isAgentCardSource(source) ? agentCard : ordinary).callTool!(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context),
+  };
+};
 
 export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegistry => ({
   supports: (protocol) => adapters[protocol] !== undefined,

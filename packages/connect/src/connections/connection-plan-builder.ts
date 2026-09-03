@@ -7,6 +7,7 @@ import { findLatestModelRoute, listCurrentModelRoutes, validateModelRouteDefinit
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
+import { AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -123,6 +124,9 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   const label = (command.label ?? defaultSourceLabel(source)).trim();
   if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };
   const deliveryAudience = command.credential.kind === "oauth" ? normalizeOAuthAudience(command.credential.deliveryAudience) : undefined;
+  // AgentCard is a user-token surface. OAuth discovery and organization
+  // credentials are not valid admission paths for this exact endpoint.
+  if (source === AGENTCARD_MCP_ENDPOINT && command.credential.kind !== "api_key") return { reason: "invalid_command" };
   const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
   if (command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined && deliveryAudience === undefined || oauthAccountLabel(deliveryAudience) === undefined || profile === undefined || profile !== "generic_oauth")) return { reason: "invalid_command" };
   const packageBinding = command.protocol === "executable" ? executableBinding(source, executableIntegrations) : undefined;
