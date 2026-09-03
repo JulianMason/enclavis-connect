@@ -770,9 +770,11 @@ export const createLocalConnections = ({
           const definition = oauthSubscriptionDefinition(plan.change.profile);
           if (definition === undefined) return rejectedResult(planId, "apply_failed");
           try {
+            await prepareOAuthCallback?.(plan.change.profile);
             const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
             return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
           } catch (error) {
+            if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
             if (error instanceof Error) return rejectedResult(planId, "apply_failed");
             throw error;
           }
