@@ -77,6 +77,8 @@ export interface ModelEndpointOptions {
    * nothing, which is what a test wants.
    */
   readonly addressFile?: string;
+  /** AgentAccess's canonical current-route authority for attachment tokens. */
+  readonly isAgentCurrent?: (agentId: string) => Promise<boolean>;
 }
 
 /** Whether this message is a call of the named method. */
@@ -492,7 +494,7 @@ const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
     server.listen(port, "127.0.0.1");
   });
 
-export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -784,6 +786,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
       const token = bearer(request);
       const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token));
+      if (attachment !== undefined && isAgentCurrent !== undefined && !(await isAgentCurrent(attachment.agentId))) {
+        send(response, 401, failure("This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
+        return;
+      }
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
           ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };

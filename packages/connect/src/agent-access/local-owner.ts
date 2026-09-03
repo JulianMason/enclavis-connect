@@ -819,7 +819,7 @@ export const createLocalAgentAccess = ({
     // loopback configuration is never rewritten.
     let repairBaseline: string | undefined;
     if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId) {
-      if (!adapter.holdsConnect(source, modelOrigin()) || live.restoreBytes === undefined) return { reason: "conflict" };
+      if (adapter.holdsConnect(source, modelOrigin()) || live.restoreBytes === undefined) return { reason: "conflict" };
       repairBaseline = live.restoreBytes;
     }
     const adapterCapabilities = capabilities(adapter);

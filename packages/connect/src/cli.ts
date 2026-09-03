@@ -99,6 +99,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
                 console.error(`${adapter.displayName} launch environment could not select its Enclavis Connect model.`);
                 process.exitCode = 1;
               } else {
+                if (!held.isCurrent()) throw new Error("connectd session grant ended before the agent could start");
                 let profile: string | undefined;
                 try {
                   profile = isolatedCodexHome(adapter.agentId, installation.configPath);

@@ -129,6 +129,7 @@ export interface HeldAgentGrant {
   readonly model_origin: string;
   readonly token: string;
   readonly pi_extension_path?: string;
+  readonly isCurrent: () => boolean;
   release(): void;
 }
 
@@ -160,7 +161,12 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
         // agent session must not be cut short by a clock meant for an answer.
         req.setTimeout(0);
         let released = false;
-        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), release: () => { if (released) return; released = true; req.destroy(); agent.destroy(); } });
+        let current = true;
+        res.once("close", () => { current = false; });
+        res.once("end", () => { current = false; });
+        req.once("close", () => { current = false; });
+        req.once("error", () => { current = false; });
+        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
     // A refusal is one short body with no newline, so it arrives as an end

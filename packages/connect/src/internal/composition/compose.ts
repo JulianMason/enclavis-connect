@@ -197,7 +197,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const herdr = createHerdrHost();
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState });
     const projection = createProductProjection(productControlQuery);
-    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
