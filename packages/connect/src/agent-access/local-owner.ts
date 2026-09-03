@@ -808,7 +808,7 @@ export const createLocalAgentAccess = ({
     // A repair is the same transition against a file that has drifted. With no
     // drift there is nothing to repair, and rewriting it would be a change the
     // owner did not ask for.
-    if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest) return { reason: "conflict" };
+    if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId) return { reason: "conflict" };
     const adapterCapabilities = capabilities(adapter);
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
     if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };

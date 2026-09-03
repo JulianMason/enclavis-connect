@@ -612,6 +612,14 @@ describe("the one attachment transition", () => {
     const settled = await connect.prepare({ kind: "repair", agentId: "test-agent" });
     expect(settled).toMatchObject({ status: "rejected", reason: "conflict" });
 
+    const create = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", rules: [] });
+    if (create.status !== "ready") throw new Error("custom Toolkit was not ready");
+    const toolkit = await stage.toolkits.apply(create.planId, createOwnerConfirmation({ planId: create.planId, planDigest: create.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
+    if (toolkit.status !== "applied") throw new Error("custom Toolkit was not applied");
+    const rebinding = ready(await connect.prepare({ kind: "repair", agentId: "test-agent", toolkitId: toolkit.toolkitId }));
+    await expect(connect.apply(rebinding.planId, approval(rebinding))).resolves.toMatchObject({ status: "applied", currentGeneration: 2 });
+    expect(stage.owner.database.prepare("SELECT toolkit_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent")).toEqual({ toolkit_id: toolkit.toolkitId });
+
     writeFileSync(stage.configPath, `${stage.ownSettings}someone_else = "edited this"\n`, { mode: 0o600 });
     const drifted = await connect.prepare({ kind: "repair", agentId: "test-agent" });
     expect(drifted.status).toBe("ready");
