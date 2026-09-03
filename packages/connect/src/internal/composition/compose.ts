@@ -204,7 +204,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await createdPackageHost.rehydrate();
     const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, agent: startedAgent, grants, catalogue, packages, herdr, productState, agentIds: adapters.map((adapter) => adapter.agentId) });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, agent: startedAgent, grants, catalogue, packages, toolkits, herdr, productState, agentIds: adapters.map((adapter) => adapter.agentId) });
     control = startedControl;
 
     return {
