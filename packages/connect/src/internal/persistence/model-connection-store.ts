@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionModelSummaryV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
+import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 
 /**
  * The typed reader and writer for `model_connections`.
@@ -228,6 +229,7 @@ export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 
   ...(row.modelKey === undefined ? {} : { modelKey: row.modelKey }),
   enabled: row.enabled,
   generation: row.generation,
+  reauthorizable: isOAuthAccountLabel(row.accountLabel),
 });
 
 /** One model a connected upstream said it serves, at one generation of that connection. */

@@ -247,6 +247,8 @@ export interface ConnectionModelSummaryV1 {
   readonly modelKey?: string;
   readonly enabled: boolean;
   readonly generation: number;
+  /** Whether this connection can renew its provider authorization in place. */
+  readonly reauthorizable: boolean;
 }
 
 export interface ToolSourceSummaryV1 {
@@ -256,6 +258,8 @@ export interface ToolSourceSummaryV1 {
   readonly label: string;
   readonly enabled: boolean;
   readonly generation: number;
+  /** Whether this connection can renew its provider authorization in place. */
+  readonly reauthorizable: boolean;
 }
 
 /** A stable Toolkit selector; transient catalogue and connection generations never enter it. */

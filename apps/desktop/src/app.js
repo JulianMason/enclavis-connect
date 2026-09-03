@@ -796,7 +796,7 @@ const connectionPanel = () => {
     for (const button of list.querySelectorAll("button")) {
       const busy = working !== undefined && button.dataset.connectionId === working.connectionId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : "Disconnect";
+      button.textContent = busy ? working.label : button.dataset.connectionAction === "reauthorize" ? "Sign in again" : "Disconnect";
     }
   };
 
@@ -847,16 +847,17 @@ const connectionPanel = () => {
     const button = event.target.closest("button[data-connection-id]");
     if (!button || working !== undefined) return;
     const { connectionId, connectionName: name } = button.dataset;
+    const action = button.dataset.connectionAction ?? "disconnect";
     void (async () => {
       clearPlan();
       working = { connectionId, label: "Preparing…" };
       reflect();
       message.textContent = "Preparing this change…";
       try {
-        const plan = await host.prepareConnection({ kind: "disconnect", connectionId });
+        const plan = await host.prepareConnection({ kind: action, connectionId });
         if (plan.status !== "ready") { message.textContent = disconnectRejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
-        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name, actionId: "connections.disconnect" };
+        pending = { planId: plan.planId, planDigest: plan.planDigest, connectionId, name, actionId: action === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", action };
         changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => {
           const item = document.createElement("li");
           item.textContent = text;

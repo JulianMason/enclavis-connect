@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { ResourceSummaryV1, ToolProtocolV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
+import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -350,6 +351,7 @@ export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 =
   label: row.label,
   enabled: row.enabled,
   generation: row.generation,
+  reauthorizable: isOAuthAccountLabel(row.accountLabel),
 });
 
 export const catalogueToolSummary = (row: CatalogueToolRow): ResourceSummaryV1 => ({
