@@ -907,6 +907,26 @@ export const createLocalAgentAccess = ({
     recover: () => serialize(recoverStaged),
     packageProjectionTargets,
 
+    attachmentLeaf: async (agentId: string, cwd?: string): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
+      const adapter = byId.get(agentId);
+      const row = findLiveAttachment(database, agentId);
+      if (adapter === undefined || row?.lifecycleState !== "attached") return undefined;
+      try {
+        const installation = await adapter.detect();
+        if (installation === undefined || !installation.supported
+          || installation.binaryPath !== row.binaryPath
+          || installation.binaryVersion !== row.binaryVersion
+          || installation.configPath !== row.configPath) return undefined;
+        const source = await adapter.readSource(installation);
+        if (!adapter.holdsConnect(source, modelOrigin())
+          || (sourceDigest(source) !== row.managedDigest && adapter.holdsConnectAfterCanary?.(source, modelOrigin()) !== true)) return undefined;
+        const argv = adapter.launchArguments?.(installation, source, []);
+        if (argv === undefined) return undefined;
+        const herdrKind = agentId === "claude-code" ? "claude" : agentId;
+        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath: installation.binaryPath, argv: [installation.binaryPath, ...argv], cwd: cwd ?? homedir() };
+      } catch { return undefined; }
+    },
+
     isAttachmentCredentialCurrent: async (agentId: string, generation: number): Promise<boolean> => {
       const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
       if (row === undefined) return false;
