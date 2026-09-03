@@ -7,6 +7,7 @@ import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFa
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
+import type { HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -16,6 +17,7 @@ interface InvocationRow {
   readonly continuation_id: string | null; readonly continuation_kind: "approval" | "authorization" | null; readonly continuation_digest: string | null; readonly continuation_prompt: string | null; readonly approval_decision: OwnerDecisionV1 | null;
   readonly result_inline: string | null; readonly result_artifact_id: string | null; readonly result_sha256: string | null; readonly result_media_type: string | null; readonly result_size: number | null;
   readonly failure_reason: InvocationFailedV1["reason"] | null; readonly failure_message: string | null; readonly reconciliation_id: string | null; readonly effect_reason: "provider_timeout" | "connection_lost" | "process_crash" | null;
+  readonly provider_effect_context: string;
 }
 export interface InvocationIdentity {
   readonly invocationId: string; readonly request: { readonly attachmentId: string; readonly clientRequestId: string; readonly catalogueRevision: number };
@@ -38,7 +40,7 @@ export type BeginInvocation = { readonly status: "accepted"; readonly invocation
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
 
-const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason";
+const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
 const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
@@ -177,9 +179,12 @@ export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<I
 /** The owner projection exposes only redacted, content-bound pending approvals. */
 export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 
-const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string): void => {
-  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, at, outcome.invocationId); return; }
-  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, at, outcome.invocationId); return; }
-  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, at, outcome.invocationId);
+const effectJson = (effect: HostedProviderEffectV1 | undefined): string | undefined => effect === undefined ? undefined : canonicalJson(effect);
+const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): void => {
+  const context = effectJson(effect);
+  if (effect !== undefined && context === undefined) throw new Error("connectd refused an invalid trusted provider receipt");
+  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
+  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
+  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);
 };
-export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string): InvocationOutcomeV1 => { settle(db, outcome, at); return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" }; };
+export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): InvocationOutcomeV1 => { settle(db, outcome, at, effect); return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" }; };

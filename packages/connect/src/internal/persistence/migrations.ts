@@ -411,6 +411,12 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 51,
     statements: ["ALTER TABLE toolkit_generations ADD COLUMN capabilities_json TEXT NOT NULL DEFAULT '[]' CHECK (length(capabilities_json) BETWEEN 2 AND 1024)"],
   },
+  {
+    // A trusted hosted-provider receipt belongs to the one invocation it may
+    // later reconcile; generic MCP output never enters this column.
+    version: 52,
+    statements: ["ALTER TABLE invocations ADD COLUMN provider_effect_context TEXT NOT NULL DEFAULT '{\"kind\":\"none\"}' CHECK (length(provider_effect_context) BETWEEN 2 AND 2048)"],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -757,6 +763,7 @@ const currentIndexesWithCanaryCandidates: readonly IndexExpectation[] = [
 const currentIndexesWithPooledModels: readonly IndexExpectation[] = currentIndexesWithCanaryCandidates.map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index);
 const currentTablesWithChannels: readonly TableExpectation[] = [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }, { name: "channel_deliveries", columns: channelDeliveryColumns }];
 const currentTablesWithFinancialToolkits: readonly TableExpectation[] = currentTablesWithChannels.map((table) => table.name === "toolkit_generations" ? { ...table, columns: toolkitGenerationColumnsWithCapabilities } : table);
+const currentTablesWithProviderEffects: readonly TableExpectation[] = currentTablesWithFinancialToolkits.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "provider_effect_context"] } : table);
 const currentIndexesWithChannels: readonly IndexExpectation[] = [...currentIndexesWithPooledModels, { name: "channel_deliveries_binding", table: "channel_deliveries", columns: ["provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id"], unique: true, where: "lifecycle_state = 'active'" }, { name: "channel_deliveries_agent", table: "channel_deliveries", columns: ["agent_id", "attachment_generation"], unique: false, where: "lifecycle_state = 'active'" }];
 const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
   { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
@@ -1012,6 +1019,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 49, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithPooledModels], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 50, tables: currentTablesWithChannels, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 51, tables: currentTablesWithFinancialToolkits, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 52, tables: currentTablesWithProviderEffects, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

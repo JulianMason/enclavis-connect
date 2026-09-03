@@ -380,14 +380,16 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
-      const answer = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
+      const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
+      const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
+      const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
         // The request went out and the answer was lost. Saying it failed would
         // invite a second call, and the first one may have already changed
         // something at the source.
-        return finish({ schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" });
+        return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.message.includes("in time") ? "provider_timeout" : "connection_lost" }, new Date().toISOString(), providerEffect);
       }
       const canonical = canonicalJson(answer.result);
       if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with something this product cannot write as JSON; the call did run"));
@@ -395,14 +397,14 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // Cutting the answer down would return something the tool never said.
       if (size > maximumInlineBytes) {
         if (artifacts === undefined) return finish(failed(invocationId, "dispatch_failed", "the tool answered with more than this build can return whole; the artifact owner is unavailable"));
-        return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) });
+        return settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) }, new Date().toISOString(), providerEffect);
       }
-      return finish({
+      return settleInvocation(database, {
         schema: "InvocationResultV1",
         status: "completed",
         invocationId,
         output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size },
-      });
+      }, new Date().toISOString(), providerEffect);
     },
     execute: async (request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
       const code = request.code;

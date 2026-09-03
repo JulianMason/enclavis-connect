@@ -1,5 +1,6 @@
 import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types.js";
-import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolCallResult, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
+import type { HostedProviderReconciliationRequestV1, HostedProviderReconciliationResultV1, ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
+import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 
 /**
  * The narrow seam every protocol adapter crosses.
@@ -12,7 +13,8 @@ import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChan
 export interface ProtocolRegistry {
   supports(protocol: ToolProtocolV1): boolean;
   discover(protocol: ToolProtocolV1, source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ToolCallResult>;
+  invoke(protocol: ToolProtocolV1, source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ProtocolInvocationResultV1>;
+  reconcile(protocol: ToolProtocolV1, source: string, secret: string | undefined, request: HostedProviderReconciliationRequestV1, budgetMs?: number, credentialAudience?: string): Promise<HostedProviderReconciliationResultV1 | undefined>;
 }
 
 /**
@@ -28,7 +30,8 @@ export interface ToolInvocationContextV1 {
 
 export interface ProtocolAdapter {
   discoverTools(source: string, secret: string | undefined): Promise<ToolSourceDiscovery | undefined>;
-  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ToolCallResult>;
+  callTool?(source: string, secret: string | undefined, operationKey: string, deliveryRecipe: string | undefined, input: ContractJsonObjectV1, budgetMs?: number, credentialAudience?: string, context?: ToolInvocationContextV1): Promise<ProtocolInvocationResultV1>;
+  reconcileHostedEffect?(source: string, secret: string | undefined, request: HostedProviderReconciliationRequestV1, budgetMs?: number, credentialAudience?: string): Promise<HostedProviderReconciliationResultV1>;
 }
 
 export type ProtocolAdapters = Partial<Record<ToolProtocolV1, ProtocolAdapter>>;
@@ -46,4 +49,5 @@ export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegi
     if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
     return adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context);
   },
+  reconcile: async (protocol, source, secret, request, budgetMs, credentialAudience) => adapters[protocol]?.reconcileHostedEffect?.(source, secret, request, budgetMs, credentialAudience),
 });
