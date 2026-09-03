@@ -185,6 +185,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       acquisitionRoot,
       credentials,
+      toolkits,
     });
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed

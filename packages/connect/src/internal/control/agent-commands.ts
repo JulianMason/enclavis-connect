@@ -20,15 +20,19 @@ const invalid = (error: string): CommandResponse => json(400, { error });
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string";
+const toolkitId = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 
 export const parseAgentCommand = (value: unknown): AgentCommandV1 | undefined => {
   if (!record(value) || !text(value.agentId)) return undefined;
   switch (value.kind) {
     case "attach":
+    case "repair":
+      if (value.toolkitId !== undefined && !toolkitId(value.toolkitId)) return undefined;
+      return value.toolkitId === undefined ? { kind: value.kind, agentId: value.agentId } : { kind: value.kind, agentId: value.agentId, toolkitId: value.toolkitId };
     case "acquire":
     case "attach_model":
-    case "repair":
     case "detach":
+      if (value.toolkitId !== undefined) return undefined;
       return { kind: value.kind, agentId: value.agentId };
     default:
       return undefined;

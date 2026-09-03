@@ -98,12 +98,12 @@ export type RedactedConnectionCommandV1 =
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" }>;
 
 export type AgentCommandV1 =
-  | { readonly kind: "attach"; readonly agentId: string }
+  | { readonly kind: "attach"; readonly agentId: string; readonly toolkitId?: string }
   /** Prepare a user-approved acquisition from Connect's pinned official registry. */
   | { readonly kind: "acquire"; readonly agentId: string }
   /** Configure and prove only the connected model surface. */
   | { readonly kind: "attach_model"; readonly agentId: string }
-  | { readonly kind: "repair"; readonly agentId: string }
+  | { readonly kind: "repair"; readonly agentId: string; readonly toolkitId?: string }
   | { readonly kind: "detach"; readonly agentId: string };
 
 /**

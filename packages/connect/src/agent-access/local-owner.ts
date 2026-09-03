@@ -6,6 +6,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { AgentAccess } from "./index.js";
+import type { Toolkits } from "../toolkits/index.js";
 import type {
   AgentCommandV1,
   AgentPlanV1,
@@ -157,6 +158,7 @@ const elapsedMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
 /** Everything a plan says, before it is given an identity and a life. */
 interface PreparedPlan {
   readonly command: AgentCommandV1;
+  readonly toolkitId: string;
   readonly installation: AgentInstallationV1;
   readonly expectedGeneration: number;
   readonly nextGeneration: number;
@@ -214,6 +216,8 @@ export interface LocalAgentAccessOptions {
   /** Connect-owned root for immutable acquired agent binaries. */
   readonly acquisitionRoot?: string;
   readonly credentials?: CredentialStore;
+  /** Toolkits remain the sole owner of current selectable policy generations. */
+  readonly toolkits: Toolkits;
 }
 
 const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
@@ -236,6 +240,7 @@ export const createLocalAgentAccess = ({
   newId = randomUUID,
   acquisitionRoot = join(dataDirectory(), "agents"),
   credentials,
+  toolkits,
 }: LocalAgentAccessOptions): LocalAgentAccess => {
   // Each check runs under a pass of its own, so its budget must end before that
   // pass does. This is a mistake in the numbers, not a condition of the machine,
@@ -788,6 +793,14 @@ export const createLocalAgentAccess = ({
     if ((command.kind === "attach" || command.kind === "attach_model") && live !== undefined && !modelOnlyUpgrade) return { reason: "conflict" };
     if (command.kind !== "attach" && command.kind !== "attach_model" && live === undefined) return { reason: "conflict" };
 
+    const selectedToolkitId = (command.kind === "attach" || command.kind === "repair")
+      ? command.toolkitId ?? live?.toolkitId ?? defaultToolkitId
+      : live?.toolkitId ?? defaultToolkitId;
+    if (command.kind !== "detach") {
+      const selected = await toolkits.snapshot({ toolkitId: selectedToolkitId });
+      if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== selectedToolkitId || selected.toolkits[0].lifecycleState !== "active") return { reason: "conflict" };
+    }
+
     const source = await adapter.readSource(installation);
     // Connect will not edit a file it could not put back byte for byte.
     if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
@@ -808,7 +821,7 @@ export const createLocalAgentAccess = ({
       baseline = removal.bytes;
       restoreAfterApply = baseline;
     }
-    const shared = { command, installation, binaryIdentity: binaryIdentity(installation.binaryPath), expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
+    const shared = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: binaryIdentity(installation.binaryPath), expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -870,7 +883,7 @@ export const createLocalAgentAccess = ({
     const plannedSurface = { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) };
     const fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
-    return { ...shared, bytes: fragment.bytes, changes: fragment.redactedChanges, surface: plannedSurface };
+    return { ...shared, bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
   };
 
   return {
@@ -1071,7 +1084,7 @@ export const createLocalAgentAccess = ({
           const generation = plan.nextGeneration;
           const row: AttachmentRow = {
             attachmentId,
-            toolkitId: defaultToolkitId,
+            toolkitId: plan.toolkitId,
             agentId: plan.command.agentId,
             generation,
             lifecycleState: "staging",
@@ -1090,7 +1103,7 @@ export const createLocalAgentAccess = ({
             deliveryMode: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentLeaf.mode,
             credentialModelKey: attachmentSecret === undefined ? undefined : plan.surface?.modelKey,
             credentialToolKey: attachmentSecret === undefined ? undefined : plan.surface?.toolKey,
-            credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: defaultToolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
+            credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: plan.toolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
             managedEffectDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, plan.bytes),
           };
           try {

@@ -245,7 +245,14 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
   const message = document.querySelector("#agent-message");
   const approve = document.querySelector("#agent-approve");
   const cancel = document.querySelector("#agent-cancel");
-  if (!list || !planBox || !changes || !message || !approve || !cancel) return () => undefined;
+  let toolkit = document.querySelector("#agent-toolkit");
+  if (!list || !planBox || !changes || !message || !approve || !cancel) return { reflect: () => undefined, setToolkits: () => undefined };
+  if (!toolkit) {
+    const label = Object.assign(document.createElement("label"), { textContent: "Toolkit" });
+    toolkit = Object.assign(document.createElement("select"), { id: "agent-toolkit" });
+    label.append(toolkit, Object.assign(document.createElement("span"), { className: "hint", textContent: "The selected Toolkit controls the tools this agent can use." }));
+    list.before(label);
+  }
   let pending;
   let working;
   const clearPlan = () => { pending = undefined; planBox.hidden = true; if (generation) generation.textContent = ""; changes.replaceChildren(); };
@@ -255,6 +262,13 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
       button.disabled = working !== undefined;
       button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
+  };
+  const setToolkits = (toolkits) => {
+    if (!toolkit) return;
+    const selected = toolkit.value || "default";
+    const available = toolkits.filter((item) => item.lifecycleState === "active");
+    toolkit.replaceChildren(...available.map((item) => Object.assign(document.createElement("option"), { value: item.toolkitId, textContent: item.label })));
+    toolkit.value = available.some((item) => item.toolkitId === selected) ? selected : available.some((item) => item.toolkitId === "default") ? "default" : "";
   };
   const decide = async (decision) => {
     if (!pending || working !== undefined) return;
@@ -285,7 +299,9 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     void (async () => {
       clearPlan(); working = { agentId, label: "Preparing…" }; reflect(); message.textContent = "Preparing this change…";
       try {
-        const plan = await host.prepareAgent({ kind, agentId });
+        const selectedToolkitId = toolkit?.value;
+        const command = (kind === "attach" || kind === "repair") && selectedToolkitId ? { kind, agentId, toolkitId: selectedToolkitId } : { kind, agentId };
+        const plan = await host.prepareAgent(command);
         if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
         pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
@@ -298,7 +314,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
   });
   approve.addEventListener("click", () => void decide("approve"));
   cancel.addEventListener("click", () => void decide("deny"));
-  return reflect;
+  return { reflect, setToolkits };
 };
 
 // Shared panel contract formerly split into package-panel.js.

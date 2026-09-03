@@ -13,6 +13,7 @@ import { startModelEndpoint } from "../../packages/connect/src/internal/agents/m
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createClaudeAdapter } from "../../packages/connect/src/internal/agents/adapters/claude.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
@@ -478,7 +479,7 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     // A tool server of the owner's own, which Connect must leave where it is.
     writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { theirs: { type: "http", url: "http://127.0.0.1:9/theirs" } } }, null, 2));
     const adapter = createClaudeAdapter({ searchPath: dirname(realClaude ?? ""), home });
-    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 120_000 });
+    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 120_000, toolkits: createLocalToolkits({ database: owner.database }) });
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "claude-code" }));
     const result = await connect.apply(plan.planId, approval(plan));

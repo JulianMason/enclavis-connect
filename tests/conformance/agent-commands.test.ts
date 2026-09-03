@@ -59,8 +59,10 @@ describe("the one agent command boundary", () => {
     for (const kind of ["attach", "attach_model", "repair", "detach"]) {
       expect(parseAgentCommand({ kind, agentId: "codex" })).toStrictEqual({ kind, agentId: "codex" });
     }
+    expect(parseAgentCommand({ kind: "attach", agentId: "codex", toolkitId: "engineering" })).toStrictEqual({ kind: "attach", agentId: "codex", toolkitId: "engineering" });
+    expect(parseAgentCommand({ kind: "repair", agentId: "codex", toolkitId: "engineering" })).toStrictEqual({ kind: "repair", agentId: "codex", toolkitId: "engineering" });
     // A shape it does not know is refused rather than guessed at.
-    for (const value of [undefined, null, "attach", ["attach"], {}, { kind: "attach" }, { agentId: "codex" }, { kind: "remove", agentId: "codex" }, { kind: "attach", agentId: 7 }]) {
+    for (const value of [undefined, null, "attach", ["attach"], {}, { kind: "attach" }, { agentId: "codex" }, { kind: "remove", agentId: "codex" }, { kind: "attach", agentId: 7 }, { kind: "attach", agentId: "codex", toolkitId: "not a toolkit" }]) {
       expect(parseAgentCommand(value)).toBeUndefined();
     }
   });

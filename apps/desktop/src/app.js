@@ -229,7 +229,10 @@ const refresh = async () => {
     if (presentation?.status === "applied" && canonicalPanel(presentation.viewId) === selectedPanel) mountPanel();
     workbenchPanel(value);
     renderApprovals(value.pendingApprovals);
-    if (value.product?.toolkits?.toolkits !== undefined) toolkitPanel.render(value.product.toolkits.toolkits);
+    if (value.product?.toolkits?.toolkits !== undefined) {
+      toolkitPanel.render(value.product.toolkits.toolkits);
+      agentPanel.setToolkits(value.product.toolkits.toolkits);
+    }
     reflectPanels();
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
@@ -800,7 +803,7 @@ providerProfilePicker();
 reflectCredential("model");
 reflectCredential("tool");
 
-const agentPanel = () => createAgentPanel({ host, failureText, rejectionText: agentRejectionText, reconcile: () => refreshController.reconcile() });
+const agentPanel = createAgentPanel({ host, failureText, rejectionText: agentRejectionText, reconcile: () => refreshController.reconcile() });
 
 /**
  * The connections panel.
@@ -952,7 +955,7 @@ const connectionPanel = () => {
 };
 
 const reflectConnectionWork = connectionPanel();
-const reflectAgentWork = agentPanel();
+const reflectAgentWork = agentPanel.reflect;
 const reflectPackageWork = packagePanel();
 // Every refresh rebuilds the rows, so both panels put back what they were
 // showing about work that is still going on.

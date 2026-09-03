@@ -13,6 +13,7 @@ import { startModelEndpoint } from "../../packages/connect/src/internal/agents/m
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createCodexAdapter } from "../../packages/connect/src/internal/agents/adapters/codex.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
@@ -545,7 +546,7 @@ describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
     const own = '# the owner wrote this\nmodel_reasoning_effort = "low"\n';
     writeFileSync(join(home, "config.toml"), own, { mode: 0o600 });
     const adapter = createCodexAdapter({ searchPath: dirname(realCodex ?? ""), home });
-    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 90_000 });
+    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 90_000, toolkits: createLocalToolkits({ database: owner.database }) });
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "codex" }));
     const result = await connect.apply(plan.planId, approval(plan));

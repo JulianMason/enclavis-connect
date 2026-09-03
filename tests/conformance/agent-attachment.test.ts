@@ -16,6 +16,7 @@ import { startModelEndpoint } from "../../packages/connect/src/internal/agents/m
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
+import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
@@ -245,7 +246,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs });
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits: createLocalToolkits({ database: owner.database }) });
   return { owner, adapter, agent, access, configPath, ownSettings, grants, witness };
 };
 
