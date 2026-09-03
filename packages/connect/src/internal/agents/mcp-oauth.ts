@@ -56,7 +56,9 @@ export const createMcpOAuthIssuer = (database: DatabaseSync, credentials: Creden
       const secret = attachment === undefined ? undefined : await readAttachmentCredential(credentials, attachment.attachmentId, attachment.generation, attachment.verifierDigest!);
       if (secret === undefined) return { status: 400, body: { error: "invalid_grant" } };
       await credentials.remove(locator(parts.attachmentId, parts.generation));
-      return { status: 200, body: { access_token: secret, token_type: "Bearer", expires_in: 120 } };
+      // Validity is attachment-generation-bound and revoked by lifecycle, not
+      // controlled by an independent wall-clock TTL.
+      return { status: 200, body: { access_token: secret, token_type: "Bearer" } };
     } finally { redeeming.delete(code!); }
   };
   return { protectedResource, metadata, authorize, token };
