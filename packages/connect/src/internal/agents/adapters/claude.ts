@@ -184,6 +184,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
     ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
   });
+  const mcpCliEnvironment = (installation: AgentInstallationV1): NodeJS.ProcessEnv => ({
+    ...plainEnvironment(installation),
+    HOME: dirname(dirname(installation.configPath)),
+  });
 
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
     const binaryPath = onPath("claude", searchPath);
@@ -356,7 +360,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (!same(held, expected)) throw new Error("the tool server changed underneath this write");
     if (same(held, wanted)) return;
     const binary = installation.binaryPath;
-    const environment = plainEnvironment(installation);
+    const environment = mcpCliEnvironment(installation);
     if (held !== undefined) {
       if (await ask(binary, ["mcp", "remove", "--scope", "user", ownName], 30_000, environment) === undefined) throw new Error("the tool server could not be taken out");
     }
