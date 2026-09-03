@@ -53,7 +53,6 @@ const ours = {
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "http_headers_helper", "default_tools_approval_mode"] },
   ],
 } as const;
 const legacyOurs = {
@@ -145,7 +144,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const modelKey = tomlString(surface.modelKey);
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
-    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && toolUrl === undefined)) return undefined;
+    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || surface.toolUrl !== undefined) return undefined;
     const bytes = writeTomlFragment(source, {
       preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
       tables: [
@@ -161,16 +160,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         `command = "${surface.credentialLeaf.command}"`,
         `args = [${(surface.credentialLeaf.args ?? []).map((value) => `"${value}"`).join(", ")}]`,
         "refresh_interval_ms = 0",
-        ...(toolUrl === undefined ? [] : [
-          "",
-          `[mcp_servers.${ownName}]`,
-          `url = ${toolUrl}`,
-          `http_headers_helper = ${tomlString([surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? []), "--format", "http-headers"].map((value) => /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`).join(" "))}`,
-          // The owner approved this exact local Connect server as part of the
-          // attachment plan. Codex keeps every other MCP server on the owner's
-          // existing policy while allowing this server's tools to run.
-          `default_tools_approval_mode = "approve"`,
-        ]),
+        ...(toolUrl === undefined ? [] : []),
       ],
       ownedTables: ours.tables,
       ownedKeys: ours.keys,
@@ -295,12 +285,11 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const authCommand = tomlValueAt(source, `model_providers.${ownName}.auth.command`);
     const authArgs = tomlValueAt(source, `model_providers.${ownName}.auth.args`);
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
-    const headersHelper = tomlValueAt(source, `mcp_servers.${ownName}.http_headers_helper`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
-      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && typeof headersHelper === "string" && helperCommandShape(headersHelper)));
+      && toolUrl === undefined;
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
