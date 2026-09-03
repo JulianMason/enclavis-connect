@@ -50,4 +50,5 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   packages: EMPTY_PACKAGES,
   workbench: EMPTY_WORKBENCH,
   toolkits: EMPTY_TOOLKITS,
+  channels: { schema: "ChannelDeliverySnapshotV1", status: "empty", deliveries: [] },
 });

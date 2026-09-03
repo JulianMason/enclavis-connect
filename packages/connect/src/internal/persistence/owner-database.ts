@@ -52,6 +52,7 @@ export const plannedTableNames = [
   "toolkit_generations",
   "model_route_generations",
   "product_state_generations",
+  "channel_deliveries",
 ] as const;
 
 const defaultDataDirectory = (): string =>

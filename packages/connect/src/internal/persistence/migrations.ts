@@ -5,7 +5,7 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable } from "./migration-schema-definitions.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -401,6 +401,11 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "DROP INDEX model_connections_endpoint",
     "CREATE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state <> 'disconnected'",
   ] },
+  { version: 50, statements: [
+    channelDeliveriesTable,
+    "CREATE UNIQUE INDEX channel_deliveries_binding ON channel_deliveries (provider, connection_id, connection_generation, account_id, conversation_id, sender_id) WHERE lifecycle_state = 'active'",
+    "CREATE INDEX channel_deliveries_agent ON channel_deliveries (agent_id, attachment_generation) WHERE lifecycle_state = 'active'",
+  ] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -646,6 +651,7 @@ const packageProjectionIntentColumns: readonly string[] = ["installation_id", "p
 const agentInstallationColumns: readonly string[] = ["installation_id", "agent_id", "generation", "lifecycle_state", "source_manifest", "publisher", "version", "artifact_sha256", "ownership_marker", "receipt_json", "recovery_state", "removal_state", "last_error", "created_at", "updated_at"];
 const toolkitGenerationColumns: readonly string[] = ["toolkit_id", "generation", "slug", "label", "default_action", "rules_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
 const modelRouteGenerationColumns: readonly string[] = ["route_id", "generation", "revision", "label", "model_id", "targets_json", "policy_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
+const channelDeliveryColumns: readonly string[] = ["delivery_id", "provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id", "agent_id", "attachment_generation", "toolkit_id", "ingress_cursor", "recent_event_ids_json", "receipt_json", "status", "lifecycle_state", "created_at", "updated_at"];
 const currentTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
@@ -743,6 +749,8 @@ const currentIndexesWithCanaryCandidates: readonly IndexExpectation[] = [
   { name: "tool_canary_candidates_selection", table: "tool_canary_candidates", columns: ["candidate_priority", "connection_id", "connection_generation", "operation_key"], unique: false, where: undefined },
 ];
 const currentIndexesWithPooledModels: readonly IndexExpectation[] = currentIndexesWithCanaryCandidates.map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index);
+const currentTablesWithChannels: readonly TableExpectation[] = [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }, { name: "channel_deliveries", columns: channelDeliveryColumns }];
+const currentIndexesWithChannels: readonly IndexExpectation[] = [...currentIndexesWithPooledModels, { name: "channel_deliveries_binding", table: "channel_deliveries", columns: ["provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id"], unique: true, where: "lifecycle_state = 'active'" }, { name: "channel_deliveries_agent", table: "channel_deliveries", columns: ["agent_id", "attachment_generation"], unique: false, where: "lifecycle_state = 'active'" }];
 const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
   { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
   { name: "package_revisions_trust_immutable", table: "package_revisions", statement: packageRevisionsTrustImmutableTrigger },
@@ -995,6 +1003,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 47, tables: currentTablesWithCanaryCandidatesSourceBinding, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 48, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 49, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithPooledModels], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 50, tables: currentTablesWithChannels, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

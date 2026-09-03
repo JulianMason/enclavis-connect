@@ -22,7 +22,7 @@ const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: P
 
 export const createProductProjection = (control: ProductControlQuery): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, productState] = await Promise.all([
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, productState] = await Promise.all([
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools),
@@ -30,6 +30,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.packages),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.workbench),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.toolkits),
+      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.channels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.productState),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded";
@@ -48,6 +49,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       packages: packageSnapshot,
       workbench,
       toolkits: toolkitSnapshot,
+      channels,
     };
   },
 });

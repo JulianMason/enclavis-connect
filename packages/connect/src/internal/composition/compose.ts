@@ -45,6 +45,8 @@ import { markExecutableIntegrationsUnavailable } from "../persistence/tool-conne
 import { installedAcquisitionBinaryDirectory } from "../../agent-access/acquisition-installer.js";
 import { createProductState, type ProductState } from "../control/product-state.js";
 import { createProductControlQuery } from "../control/product-control.js";
+import { createLocalChannelDelivery } from "../../channels/local-owner.js";
+import type { ChannelDelivery } from "../../channels/index.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -52,6 +54,7 @@ export interface ProductionHost {
   readonly agentAccess: AgentAccess;
   readonly packages: Packages;
   readonly toolkits: Toolkits;
+  readonly channels: ChannelDelivery;
   readonly herdr: HerdrHost;
   readonly projection: ProductProjection;
   readonly database: OwnerDatabase;
@@ -175,6 +178,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const acquisitionRoot = join(dataDirectory(), "agents");
     const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex") });
     const toolkits: Toolkits = createLocalToolkits({ database: database.database });
+    const channels: ChannelDelivery = createLocalChannelDelivery({ database: database.database });
     const productState = createProductState(database.database);
     const agentAccess = createLocalAgentAccess({
       database: database.database,
@@ -191,7 +195,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost();
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, productState });
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState });
     const projection = createProductProjection(productControlQuery);
     const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     agent = startedAgent;
@@ -217,6 +221,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       agentAccess,
       packages,
       toolkits,
+      channels,
       herdr,
       projection,
       database,

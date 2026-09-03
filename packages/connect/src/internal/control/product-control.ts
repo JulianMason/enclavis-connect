@@ -1,7 +1,8 @@
 import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
-import type { AgentCommandV1, AgentSnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { ChannelDelivery } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
@@ -36,6 +37,7 @@ export const PRODUCT_CONTROL_QUERY_ACTIONS = {
   packages: "packages.snapshot",
   workbench: "workbench.snapshot",
   toolkits: "toolkits.snapshot",
+  channels: "channels.snapshot",
   productState: "product_state.get",
 } as const;
 export type ProductControlQueryActionV1 = typeof PRODUCT_CONTROL_QUERY_ACTIONS[keyof typeof PRODUCT_CONTROL_QUERY_ACTIONS];
@@ -47,9 +49,10 @@ export interface ProductControlQuery {
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.workbench): Promise<WorkbenchSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.channels): Promise<ChannelDeliverySnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
 }
-export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; productState: ProductState }>;
+export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState }>;
 export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry">;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
@@ -76,6 +79,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.packages, version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.workbench, version: 1, effect: "owner.query", owner: "Herdr", legalOperations: ["query"], inputContract: "WorkbenchSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.toolkits, version: 1, effect: "owner.query", owner: "Toolkits", legalOperations: ["query"], inputContract: "ToolkitSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.channels, version: 1, effect: "owner.query", owner: "ChannelDelivery", legalOperations: ["query"], inputContract: "ChannelDeliverySnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.productState, version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.patch", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStatePatchV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.clear", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStateClearV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
@@ -127,8 +131,9 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.workbench): Promise<WorkbenchSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.channels): Promise<ChannelDeliverySnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
-  async function query(action: ProductControlQueryActionV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ProductStateSnapshotV1> {
+  async function query(action: ProductControlQueryActionV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1> {
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot({ authorityId: "local" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels) return parts.catalogue.search({ resourceKind: "model" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools) return parts.catalogue.search({ resourceKind: "tool" });
@@ -136,6 +141,7 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.packages) return parts.packages.snapshot();
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.workbench) return workbenchSnapshot(parts.herdr);
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.toolkits) return parts.toolkits.snapshot({});
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.channels) return parts.channels.snapshot();
     return parts.productState.get();
   }
   return query;

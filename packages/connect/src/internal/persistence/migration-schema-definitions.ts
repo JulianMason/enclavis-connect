@@ -518,3 +518,26 @@ CREATE TABLE model_route_generations (
   PRIMARY KEY (route_id, generation)
 ) STRICT
 `.trim();
+
+/** ChannelDelivery owns only binding, bounded deduplication and provider-safe receipt facts. */
+export const channelDeliveriesTable = `
+CREATE TABLE channel_deliveries (
+  delivery_id            TEXT    NOT NULL PRIMARY KEY CHECK (length(delivery_id) BETWEEN 1 AND 128),
+  provider               TEXT    NOT NULL CHECK (provider IN ('imessage', 'telegram', 'whatsapp_business')),
+  connection_id          TEXT    NOT NULL CHECK (length(connection_id) BETWEEN 1 AND 128),
+  connection_generation  INTEGER NOT NULL CHECK (connection_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  account_id             TEXT    NOT NULL CHECK (length(account_id) BETWEEN 1 AND 512),
+  conversation_id        TEXT    NOT NULL CHECK (length(conversation_id) BETWEEN 1 AND 512),
+  sender_id              TEXT    NOT NULL CHECK (length(sender_id) BETWEEN 1 AND 512),
+  agent_id               TEXT    NOT NULL CHECK (length(agent_id) BETWEEN 1 AND 64),
+  attachment_generation  INTEGER NOT NULL CHECK (attachment_generation BETWEEN 1 AND ${maximumSafeInteger}),
+  toolkit_id             TEXT    NOT NULL CHECK (length(toolkit_id) BETWEEN 1 AND 128),
+  ingress_cursor         TEXT             CHECK (ingress_cursor IS NULL OR length(ingress_cursor) BETWEEN 1 AND 2048),
+  recent_event_ids_json  TEXT    NOT NULL CHECK (length(recent_event_ids_json) BETWEEN 2 AND 16384),
+  receipt_json           TEXT             CHECK (receipt_json IS NULL OR length(receipt_json) BETWEEN 2 AND 16384),
+  status                 TEXT    NOT NULL CHECK (status IN ('ready', 'degraded')),
+  lifecycle_state        TEXT    NOT NULL CHECK (lifecycle_state IN ('active', 'revoked')),
+  created_at             TEXT    NOT NULL,
+  updated_at             TEXT    NOT NULL
+) STRICT
+`.trim();
