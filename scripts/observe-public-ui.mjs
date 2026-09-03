@@ -139,7 +139,14 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
 };
 
 const ownedChildStartIdentity = async (pid) => {
-  const output = await runOwnedCommand("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 2_000, label: "Chrome observer start identity" });
+  let output;
+  try {
+    output = await runOwnedCommand("/bin/ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 2_000, label: "Chrome observer start identity" });
+  } catch (error) {
+    // macOS ps exits 1 when the inspected PID has already terminated.
+    if (error?.status === 1) return undefined;
+    throw error;
+  }
   const identity = output.trim();
   return identity || undefined;
 };
