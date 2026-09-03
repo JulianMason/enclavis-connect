@@ -916,7 +916,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const normalized = normalizeModelRequest(path, asked);
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
         const requestedModel = normalized.model;
-        const model = requestedModel === claudeLocalModelAlias && grants.ownerOf(token) === "claude-code" ? selectedModel() : requestedModel;
+        const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code"
+          ? (principal.kind === "attachment" ? attachment?.credentialModelKey ?? selectedModel() : selectedModel())
+          : requestedModel;
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         const connection = servingConnection(model);
         if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
@@ -934,7 +936,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // any attached Chat-Completions client receives the same compatible
         // Responses reply. API-key connections retain their approved bytes.
         const codexChatCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/chat/completions";
-        const codexMessagesCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && grants.ownerOf(token) === "claude-code";
+        const codexMessagesCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && principal.agentId === "claude-code";
         const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
         const compatibility = codexCompatibility || needsChatCompatibility(connection.provider, path, asked);
         const directCodexResponses = connection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;

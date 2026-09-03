@@ -19,12 +19,8 @@ import { packagedHelperCommand } from "../attachment-credentials.js";
  * it goes, so Connect does not edit that file at all. It drives the official
  * `claude mcp` commands instead and reads back what they wrote.
  *
- * Claude Code will run a command of the owner's choosing to fetch its
- * credential. Connect writes a command that prints the pass out of the
- * environment, so no file holds a credential. Like Codex, Claude Code is
- * started through `enclavis-connect run claude-code`, which puts the pass into
- * the environment for as long as that agent runs. Started any other way it
- * finds nothing to print, and sends no pass at all.
+ * Claude Code runs a Connect-owned command to fetch its generation-bound
+ * credential. No credential is written to either configuration file.
  *
  * Everything here is format and version knowledge. Nothing here decides whether
  * an attachment happened.
@@ -55,7 +51,6 @@ const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
 const shellArg = (value: string): string => { if (value.includes("\0")) throw new Error("credential helper argument contains NUL"); return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`; };
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
-const headerValue = `Bearer \${${connectTokenEnvName}}`;
 /** The keys Connect writes, named rather than matched. */
 const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolModeName, unknownModelWindowName, autoCompactWindowName] as const;
 /**
@@ -109,8 +104,14 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
  * its shape: it speaks HTTP and its credential is the launcher's, which holds
  * no value of the owner's.
  */
+const headersHelperShape = (value: unknown): value is string => {
+  if (typeof value !== "string" || helperCommand === undefined) return false;
+  const prefix = `${shellArg(helperCommand)} credential-helper --agent ${agentId} --generation `;
+  if (!value.startsWith(prefix)) return false;
+  return /^[1-9][0-9]* --socket \/[^\0 ]+ --format http-headers$/.test(value.slice(prefix.length));
+};
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
-  entry.type === "http" && typeof entry.url === "string" && record(entry.headers) && entry.headers.Authorization === headerValue;
+  entry.type === "http" && typeof entry.url === "string" && headersHelperShape(entry.headersHelper);
 
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
@@ -190,10 +191,11 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
     ...(token === undefined ? {} : { [connectTokenEnvName]: token }),
   });
-  const mcpCliEnvironment = (installation: AgentInstallationV1): NodeJS.ProcessEnv => ({
-    ...plainEnvironment(installation),
-    HOME: dirname(dirname(installation.configPath)),
-  });
+  const mcpCliEnvironment = (installation: AgentInstallationV1): NodeJS.ProcessEnv => {
+    const environment = plainEnvironment(installation);
+    delete environment.CLAUDE_CONFIG_DIR;
+    return { ...environment, HOME: dirname(dirname(installation.configPath)) };
+  };
 
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
     const binaryPath = onPath("claude", searchPath);
@@ -245,7 +247,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return {
       bytes: sourceBytes({
         settings: settingsBytes(value, settings),
-        tools: surface.toolUrl === undefined ? undefined : { type: "http", url: surface.toolUrl, headersHelper: [surface.credentialLeaf?.command ?? "", ...(surface.credentialLeaf?.args ?? [])].join(" ") + " --format http-headers" },
+        tools: surface.toolUrl === undefined ? undefined : { type: "http", url: surface.toolUrl, headersHelper: [surface.credentialLeaf?.command ?? "", ...(surface.credentialLeaf?.args ?? [])].map(shellArg).join(" ") + " --format http-headers" },
       }),
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
@@ -254,7 +256,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         "Sends Claude Code to Connect for models, and names the model you chose.",
         "Lets Claude Code use a recognised local model name; Connect maps it to the model you chose with its standard 200k context window.",
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
-        "Sets the command Claude Code runs to fetch its pass. It reads the pass from your environment.",
+        "Sets the generation-bound command Claude Code runs to fetch its pass.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
         "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
       ],
@@ -445,12 +447,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
     const configuredHelper = typeof settings.apiKeyHelper === "string" ? settings.apiKeyHelper : undefined;
-    const expectedHelper = helperCommand === undefined ? undefined : `${shellArg(helperCommand)} credential-helper --agent claude-code --generation ${Number(configuredHelper?.split("--generation ").at(-1))}`;
-    if (typeof settings.apiKeyHelper !== "string" || !settings.apiKeyHelper.startsWith(`${shellArg(helperCommand ?? "")} credential-helper --agent claude-code --generation `) || !/--generation [1-9][0-9]* --socket \/.+$/.test(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
+    if (!headersHelperShape(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
-    const headers = record(held.tools.headers) ? held.tools.headers : undefined;
-    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headers?.Authorization === headerValue;
+    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headersHelperShape(held.tools.headersHelper);
   };
 
   const launchArguments = (installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
