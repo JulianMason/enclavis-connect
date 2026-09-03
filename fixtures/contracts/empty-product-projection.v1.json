@@ -30,5 +30,20 @@
   "packages": {
     "schema": "PackageSnapshotV1",
     "packages": []
+  },
+  "workbench": {
+    "schema": "WorkbenchSnapshotV1",
+    "status": "unavailable",
+    "reason": "herdr_protocol_unsupported",
+    "desktopOnly": true
+  },
+  "toolkits": {
+    "schema": "ToolkitSnapshotV1",
+    "toolkits": []
+  },
+  "channels": {
+    "schema": "ChannelDeliverySnapshotV1",
+    "status": "empty",
+    "deliveries": []
   }
 }

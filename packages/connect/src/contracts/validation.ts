@@ -44,7 +44,17 @@ export const validateApprovalResume = (input: unknown, invocationId: string, con
 
 /** Runtime boundary validation for JSON/control responses. */
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
-  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages) || !record(input.workbench)) return false;
+  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages) || !record(input.workbench) || !record(input.channels)) return false;
+  const channels = input.channels;
+  if (channels.schema !== "ChannelDeliverySnapshotV1" || !["empty", "ready", "degraded"].includes(String(channels.status)) || !Array.isArray(channels.deliveries)) return false;
+  if ((channels.status === "empty") !== (channels.deliveries.length === 0)) return false;
+  if (!channels.deliveries.every((delivery) => record(delivery)
+    && typeof delivery.deliveryId === "string" && delivery.deliveryId.length > 0
+    && ["imessage", "telegram", "whatsapp_business"].includes(String(delivery.provider))
+    && typeof delivery.connectionId === "string" && delivery.connectionId.length > 0 && typeof delivery.connectionGeneration === "number" && Number.isSafeInteger(delivery.connectionGeneration) && delivery.connectionGeneration > 0
+    && typeof delivery.accountId === "string" && delivery.accountId.length > 0 && typeof delivery.conversationId === "string" && delivery.conversationId.length > 0 && typeof delivery.senderId === "string" && delivery.senderId.length > 0
+    && typeof delivery.agentId === "string" && delivery.agentId.length > 0 && typeof delivery.attachmentGeneration === "number" && Number.isSafeInteger(delivery.attachmentGeneration) && delivery.attachmentGeneration > 0 && typeof delivery.toolkitId === "string" && delivery.toolkitId.length > 0
+    && ["ready", "degraded"].includes(String(delivery.status)))) return false;
   const projection = input as unknown as ProductProjectionV1;
   if (!Array.isArray(projection.connections.models) || !Array.isArray(projection.connections.toolSources) || !Array.isArray(projection.catalogue.models) || !Array.isArray(projection.catalogue.tools) || !Number.isSafeInteger(projection.catalogue.modelCount) || !Number.isSafeInteger(projection.catalogue.toolCount) || projection.catalogue.modelCount < projection.catalogue.models.length || projection.catalogue.toolCount < projection.catalogue.tools.length || !Array.isArray(projection.agentAccess.agents) || projection.packages.schema !== "PackageSnapshotV1" || !Array.isArray(projection.packages.packages) || projection.workbench.schema !== "WorkbenchSnapshotV1" || projection.workbench.desktopOnly !== true) return false;
   if (projection.workbench.status === "ready" && (!Array.isArray(projection.workbench.compatibleAgentIds) || !projection.workbench.compatibleAgentIds.every((agentId) => typeof agentId === "string" && agentId.length > 0))) return false;
@@ -57,7 +67,7 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   // An empty product is one they have not used yet, so what counts here is an
   // agent they attached, not an agent they happen to have.
   const anyAttached = projection.agentAccess.agents.some((agent) => record(agent) && agent.attached === true);
-  const empty = connectionsEmpty && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached;
+  const empty = connectionsEmpty && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached && channels.status === "empty";
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;
@@ -67,8 +77,9 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   if (agentsEmpty && projection.agentAccess.agents.length !== 0) return false;
   if (!agentsEmpty && projection.agentAccess.agents.length === 0) return false;
   if (!["empty", "ready", "degraded"].includes(projection.connections.status) || !["empty", "ready", "degraded"].includes(projection.catalogue.status) || !["empty", "ready", "degraded"].includes(projection.agentAccess.status)) return false;
-  if (projection.daemon.status === "healthy" && projection.daemon.mode !== (empty ? "empty" : "active")) return false;
-  if (projection.daemon.status === "degraded" && projection.daemon.mode !== "degraded") return false;
+  const degraded = projection.connections.status === "degraded" || projection.catalogue.status === "degraded" || projection.agentAccess.status === "degraded" || channels.status === "degraded";
+  if (projection.daemon.status === "healthy" && (degraded || projection.daemon.mode !== (empty ? "empty" : "active"))) return false;
+  if (projection.daemon.status === "degraded" && (!degraded || projection.daemon.mode !== "degraded")) return false;
   return true;
 };
 

@@ -32,6 +32,14 @@ describe("C0 public contracts", () => {
 
   it("rejects malformed control projections without throwing", () => {
     expect(validateProductProjection({ schema: "ProductProjectionV1", daemon: {}, connections: { models: null }, catalogue: {}, agentAccess: {} })).toBe(false);
+    expect(validateProductProjection({ ...emptyProductProjection(), channels: { schema: "ChannelDeliverySnapshotV1", status: "empty", deliveries: [{ deliveryId: "unexpected" }] } })).toBe(false);
+  });
+
+  it("lets ChannelDelivery state determine whether the product is empty or degraded", () => {
+    const readyChannel = { deliveryId: "delivery-1", provider: "telegram", connectionId: "connection-1", connectionGeneration: 1, accountId: "account-1", conversationId: "conversation-1", senderId: "sender-1", agentId: "pi", attachmentGeneration: 1, toolkitId: "default", status: "ready" } as const;
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "healthy", mode: "active", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(true);
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "healthy", mode: "empty", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(false);
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "degraded", deliveries: [{ ...readyChannel, status: "degraded" }] } })).toBe(true);
   });
 
   it("calls a machine with an agent installed empty, and one with an agent attached active", () => {
