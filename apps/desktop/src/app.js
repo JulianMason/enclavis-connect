@@ -557,6 +557,8 @@ const connectPanel = ({ name, draft, success, credential = () => {
 };
 
 const named = (id) => { const name = value(id).trim(); return name ? { label: name } : {}; };
+/** @type {Readonly<Record<string, string>> | undefined} */
+let selectedToolAuthorizationParameters;
 const connectionCredential = (name) => {
   const kind = value(`#${name}-credential-kind`);
   // Narrow DOM harnesses from the pre-provider UI have only the key field;
@@ -614,12 +616,6 @@ connectPanel({
     }
     if (kind === "onepassword" || kind === "file") return connectionCredential("tool");
     if (kind !== "oauth") return { kind: "none" };
-    const rawParameters = document.querySelector("#tool-oauth-fields")?.dataset.authorizationParameters ?? "{}";
-    let parameters = {};
-    try {
-      const candidate = JSON.parse(rawParameters);
-      if (isJsonRecord(candidate)) parameters = candidate;
-    } catch { /* invalid optional parameters stay absent */ }
     const credential = {
       kind: "oauth",
       provider: value("#tool-oauth-provider").trim(),
@@ -628,7 +624,7 @@ connectPanel({
       clientId: value("#tool-oauth-client-id").trim(),
       scopes: value("#tool-oauth-scopes").split(/[\s,]+/).map((scope) => scope.trim()).filter(Boolean),
     };
-    if (Object.keys(parameters).length > 0) credential.authorizationParameters = parameters;
+    if (selectedToolAuthorizationParameters) credential.authorizationParameters = selectedToolAuthorizationParameters;
     const deliveryAudience = value("#tool-oauth-delivery-audience").trim();
     if (deliveryAudience) credential.deliveryAudience = deliveryAudience;
     return credential;
@@ -709,8 +705,7 @@ const providerProfilePicker = () => {
   };
   select.addEventListener("change", () => {
     const profile = profiles[select.value];
-    const oauthFields = document.querySelector("#tool-oauth-fields");
-    if (oauthFields) delete oauthFields.dataset.authorizationParameters;
+    selectedToolAuthorizationParameters = profile?.authorizationParameters;
     if (!profile) { summary.textContent = "A profile fills only public protocol and OAuth details. You provide your own OAuth client ID, then review the exact connection."; return; }
     document.querySelector("#tool-protocol").value = profile.protocol;
     document.querySelector("#tool-source").value = profile.source;
@@ -723,7 +718,6 @@ const providerProfilePicker = () => {
     document.querySelector("#tool-oauth-scopes").value = profile.scopes;
     document.querySelector("#tool-oauth-delivery-audience").value = profile.deliveryAudience;
     if (profile.defaultClientId) document.querySelector("#tool-oauth-client-id").value = profile.defaultClientId;
-    if (profile.authorizationParameters && oauthFields) oauthFields.dataset.authorizationParameters = JSON.stringify(profile.authorizationParameters);
     summary.textContent = profile.defaultClientId
       ? `${profile.provider} is prefilled with Connect's public desktop client ID. You can replace it with your own; Connect will send its grant only to graph.microsoft.com after you review the connection.`
       : "Google Drive needs a public desktop OAuth client ID. Connect requests offline refresh access and will send its grant only to www.googleapis.com after you review the connection.";
