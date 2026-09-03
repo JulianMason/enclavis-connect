@@ -224,14 +224,20 @@ const modelConnection = async () => {
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
       if (modelAuth === "oauth") {
         await until("Desktop model authorization surface", () => connectionPage(observer).then((page) => page.modelAuthorization ? page : undefined), 90_000);
-        await observer.cdp.evaluate('document.getElementById("model-authorization-link")?.click()');
+        const pendingAuthorization = await until("Canonical pending model authorization", async () => {
+          const status = await jsonStatus(state.paths.socket);
+          return status.product?.connections?.pendingAuthorizations?.find((entry) => entry.state === "authorization_pending");
+        });
         await until("Desktop subscription authorization", async () => {
-          const page = await connectionPage(observer);
-          if (modelSourcePresent(page)) return page;
-          if (!page.modelAuthorization) return undefined;
-          await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
-          return undefined;
-        }, 10 * 60_000, 2_000);
+          const status = await jsonStatus(state.paths.socket);
+          const authorized = status.product?.connections?.pendingAuthorizations?.some((entry) => entry.planId === pendingAuthorization.planId && entry.planDigest === pendingAuthorization.planDigest && entry.state === "authorized");
+          return authorized ? status : undefined;
+        }, 10 * 60_000, 500);
+        await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
+        await until("Desktop model connection after authorization", () => connectionPage(observer).then((page) => {
+          if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !modelSourcePresent(page)) fail(`Desktop model connection failed: ${page.modelMessage}`);
+          return modelSourcePresent(page) && !page.modelMessage.startsWith("Saving") ? page : undefined;
+        }), 90_000);
       } else await until("Desktop model connection", () => connectionPage(observer).then((page) => {
           if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !modelSourcePresent(page)) fail(`Desktop model connection failed: ${page.modelMessage}`);
           return modelSourcePresent(page) && !page.modelMessage.startsWith("Saving") ? page : undefined;

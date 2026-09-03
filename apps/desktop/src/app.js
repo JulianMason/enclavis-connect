@@ -484,7 +484,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
   // One answer settles one plan. Both buttons stay on screen while the first
   // answer is being carried out, so a second one is refused here rather than
   // sent.
-  const decide = async (decision) => {
+  const decide = async (decision, { openAuthorization = false } = {}) => {
     if (!pending || answering) return;
     answering = true;
     const { planId, planDigest } = pending;
@@ -501,7 +501,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
         }
         try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
         message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
-        void (async () => {
+        if (openAuthorization) void (async () => {
           try { await host.openAuthorization(result.authorizationUrl); }
           catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
         })();
@@ -533,7 +533,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     }
   };
 
-  approve.addEventListener("click", () => void decide("approve"));
+  approve.addEventListener("click", () => void decide("approve", { openAuthorization: true }));
   cancel.addEventListener("click", () => void decide("deny"));
   authorizationComplete?.addEventListener("click", () => void decide("approve"));
   authorizationLink?.addEventListener("click", (event) => {
