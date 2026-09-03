@@ -826,7 +826,7 @@ const connectionPanel = () => {
         if (reauthorizing && authorization && authorizationLink) {
           authorizationLink.href = result.authorizationUrl;
           authorization.hidden = false;
-          try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
+          try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, connectionId, name, authorizationUrl: result.authorizationUrl })); } catch {}
           message.textContent = "Authorize in your system browser, then return here.";
           void host.openAuthorization(result.authorizationUrl).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; });
         }
@@ -896,6 +896,20 @@ const connectionPanel = () => {
   cancel.addEventListener("click", () => void decide("deny"));
   authorizationComplete?.addEventListener("click", () => void decide("approve"));
   authorizationLink?.addEventListener("click", (event) => { event.preventDefault(); void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; }); });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
+    if (saved?.planId && saved?.planDigest && saved?.connectionId && saved?.authorizationUrl && authorization && authorizationLink) {
+      void host.status().then((status) => {
+        const models = status.product?.connections?.models ?? [];
+        const connected = models.some((model) => model.connectionId === saved.connectionId && model.lifecycleState === "connected");
+        if (!connected) { sessionStorage.removeItem(recoveryKey); return; }
+        pending = { planId: saved.planId, planDigest: saved.planDigest, connectionId: saved.connectionId, name: saved.name ?? "this model", actionId: "connections.reauthorize", action: "reauthorize" };
+        authorizationLink.href = saved.authorizationUrl;
+        authorization.hidden = false;
+        message.textContent = "Authorization is still waiting. Finish it in your system browser, then continue here.";
+      }).catch(() => undefined);
+    }
+  } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
   return reflect;
 };
 
