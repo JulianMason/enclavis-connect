@@ -11,7 +11,7 @@ import { listCatalogueModels, listModelConnections, type ModelConnectionRow } fr
 import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
-import { readAttachmentCredential } from "./attachment-credentials.js";
+import { readAttachmentCredential, resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -26,6 +26,10 @@ import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./mo
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
+
+type AuthenticatedPrincipal =
+  | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number }
+  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number };
 /**
  * The endpoint an attached agent talks to.
  *
@@ -756,9 +760,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
       const token = bearer(request);
-      const attachment = token === undefined ? undefined : (await Promise.all(liveAttachments(database).filter((row) => row.verifierDigest !== undefined).map(async (row) => ({ row, secret: await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest!) })))).find((candidate) => candidate.secret === token)?.row;
-      const attachmentAuthorized = attachment !== undefined;
-      if (!attachmentAuthorized && !grants.holds(token)) {
+      const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, liveAttachments(database));
+      const principal: AuthenticatedPrincipal | undefined = attachment === undefined
+        ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token) } : undefined)
+        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000 };
+      if (principal === undefined) {
         // A tool client is told where to ask, in the words its protocol uses.
         const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
@@ -792,8 +798,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          const agentId = attachment?.agentId ?? grants.ownerOf(token);
-          const currentAttachment = attachment ?? (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
+          const agentId = principal.agentId;
+          const currentAttachment = principal.kind === "attachment" ? attachment : (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
