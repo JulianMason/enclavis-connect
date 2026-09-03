@@ -18,20 +18,25 @@ let cleanupHooksInstalled = false;
 const installCleanupHooks = () => {
   if (cleanupHooksInstalled) return;
   cleanupHooksInstalled = true;
-  const signal = (name) => {
-    process.once(name, () => {
-      void Promise.allSettled([...activeObservers].map((observer) => observer.close())).finally(() => process.kill(process.pid, name));
-    });
+  let cleaning = false;
+  const cleanup = async () => {
+    if (cleaning) return;
+    cleaning = true;
+    await Promise.allSettled([...activeObservers].map((observer) => observer.close()));
   };
+  const signal = (name) => process.once(name, () => {
+    void cleanup().finally(() => process.kill(process.pid, name));
+  });
   signal("SIGINT");
   signal("SIGTERM");
-  process.once("exit", () => {
-    for (const observer of activeObservers) {
-      // Exit handlers cannot await identity verification; leave signalling to
-      // the bounded async signal/close path rather than risking PID reuse.
-      try { removeOwnedDirectory(observer.profile, "enclavis-connect-cdp-profile-"); } catch {}
-    }
-  });
+  const failure = (error) => {
+    void cleanup().finally(() => {
+      process.stderr.write(`${error instanceof Error ? error.stack ?? error.message : String(error)}\n`);
+      process.exit(1);
+    });
+  };
+  process.once("uncaughtException", failure);
+  process.once("unhandledRejection", failure);
 };
 
 export class CdpConnection {
@@ -143,11 +148,11 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     profile,
     close: async () => {
       if (startupClosed) return;
-      startupClosed = true;
       const identity = startupIdentity ?? await ownedChildStartIdentity(child.pid);
       if (startupIdentity !== undefined && identity !== startupIdentity) {
         throw new Error("Chrome observer process identity changed before cleanup");
       }
+      startupClosed = true;
       await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 });
       removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
     },
@@ -240,9 +245,9 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {
     if (!activeObservers.has(observer)) return;
-    cdp.close();
     const identity = await ownedChildStartIdentity(child.pid);
     if (identity !== startIdentity) throw new Error("Chrome observer process identity changed before cleanup");
+    cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally {
       activeObservers.delete(observer);
       removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
