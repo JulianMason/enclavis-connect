@@ -578,13 +578,20 @@ pub fn run() {
     builder
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
+            let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
-                invoke_sidecar(&app.handle(), &["start"]).map_err(std::io::Error::other)?;
+                if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {
+                    eprintln!("Connect startup failed; showing the diagnostic window: {error}");
+                }
             }
             if let Some(action) = C0_LIFECYCLE_ACTION.get() {
                 let args = lifecycle_args(action).ok_or_else(|| std::io::Error::other("unsupported C0 lifecycle action"))?;
-                invoke_sidecar(&app.handle(), args).map_err(std::io::Error::other)?;
+                if let Err(error) = invoke_sidecar(&app.handle(), args) {
+                    eprintln!("Connect lifecycle failed; showing the diagnostic window: {error}");
+                }
             }
+            window.show().map_err(std::io::Error::other)?;
+            window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_workbench_open, authorization::connect_open_authorization, report_rendered_frame])
