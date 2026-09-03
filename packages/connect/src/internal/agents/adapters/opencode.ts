@@ -62,7 +62,7 @@ const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
   const model = providerModel(value);
   return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKey === surface.modelKey;
 };
-const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "codemode"]) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false;
+const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && value.oauth === false;
 
 /**
  * The signature Connect can still establish without the live surface that
@@ -81,7 +81,7 @@ const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   if (leaf?.command === undefined || leaf.args === undefined) return undefined;
   const command = JSON.stringify(leaf.command);
   const args = JSON.stringify(leaf.args);
-  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { const provider = config.provider?.[${JSON.stringify(ownName)}]; if (!provider) return; const result = Bun.spawnSync([${command}, ...${args}], { stdout: "pipe", stderr: "ignore" }); if (result.exitCode !== 0) throw new Error("Enclavis Connect credential unavailable"); const key = new TextDecoder().decode(result.stdout).trim(); if (key.length === 0) throw new Error("Enclavis Connect credential unavailable"); provider.options = { ...provider.options, apiKey: key }; } });\n`;
+  return `// ENCLAVIS_CONNECT_PLUGIN_V1\nexport const EnclavisConnect = async () => ({ config: async (config) => { const result = Bun.spawnSync([${command}, ...${args}], { stdout: "pipe", stderr: "ignore" }); if (result.exitCode !== 0) throw new Error("Enclavis Connect credential unavailable"); const key = new TextDecoder().decode(result.stdout).trim(); if (key.length === 0) throw new Error("Enclavis Connect credential unavailable"); const provider = config.provider?.[${JSON.stringify(ownName)}]; if (provider) provider.options = { ...provider.options, apiKey: key }; const server = config.mcp?.[${JSON.stringify(ownName)}]; if (server) server.headers = { Authorization: \`Bearer \${key}\` }; } });\n`;
 };
 
 /**
@@ -128,6 +128,7 @@ export const openCodeCanaryConfig = (surface: ConnectSurfaceV1): string => JSON.
         type: "remote",
         url: surface.toolUrl,
         codemode: false,
+        oauth: false,
       },
     },
   }),
@@ -165,7 +166,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     // Mode to synthesize another tool layer around it.
     const nextMcp = surface.toolUrl === undefined
       ? (mcpIsOwned ? Object.fromEntries(Object.entries(mcp).filter(([key]) => key !== ownName)) : mcp)
-      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false } };
+      : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false } };
     const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: { [surface.modelKey]: { name: surface.modelKey } } } } };
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
