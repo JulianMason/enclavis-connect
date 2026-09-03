@@ -621,7 +621,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // after that pass has gone: a launcher killed part way through an
             // answer ends its agent's authority at that moment, not five
             // minutes later.
-            if (grants.remainingMs(token) <= 0) { fault = "grant"; stop.abort(); return true; }
+            if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
             if (upstreamStatus >= 200 && upstreamStatus <= 299) responsesOutcome?.read(bytes);
             if (responsesOutcome?.refused() === true) { fault = "responses"; stop.abort(); return true; }
