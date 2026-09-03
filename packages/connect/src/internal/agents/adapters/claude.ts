@@ -74,7 +74,7 @@ const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
  */
 const isLocalCliProxyRoute = (settings: Record<string, unknown>, env: Record<string, unknown>): boolean =>
   typeof settings.apiKeyHelper === "string"
-  && /^\/bin\/sh -c 'grep -A1 "\^api-keys:" [^']*\/\.config\/cli-proxy-api\/config\.yaml \| tail -1 \| sed -E "s\/\.\*\\\"\(\[\^\\\"\]\+\)\\\"\.\*\/\\1\/"'?$/.test(settings.apiKeyHelper)
+  && /^\/bin\/sh -c 'grep -A1 "\^api-keys:" \/[^']+\/\.config\/cli-proxy-api\/config\.yaml \| tail -1 \| sed -E "s\/\.\*\\"\(\[\^\\"\]\+\)\\"\.\*\/\\1\/"'\/$/.test(settings.apiKeyHelper)
   && (env.ANTHROPIC_BASE_URL === undefined || env.ANTHROPIC_BASE_URL === "http://127.0.0.1:8317");
 /** The first version this was proved against by running the real binary. */
 const provedFrom = [2, 1, 235] as const;
