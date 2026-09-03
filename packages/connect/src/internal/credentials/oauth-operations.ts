@@ -181,6 +181,17 @@ interface StoredGrant extends OAuthGrantMaterial {
   readonly clientSecret?: string;
 }
 
+const accessTokenExpiry = (accessToken: string): string | undefined => {
+  const payload = accessToken.split(".")[1];
+  if (payload === undefined) return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { exp?: unknown };
+    return typeof claims.exp === "number" && Number.isSafeInteger(claims.exp) && claims.exp > 0
+      ? new Date(claims.exp * 1000).toISOString()
+      : undefined;
+  } catch { return undefined; }
+};
+
 const storedGrant = (value: string | undefined): StoredGrant | undefined => {
   try {
     const candidate = JSON.parse(value ?? "{}") as Record<string, unknown>;
@@ -190,12 +201,12 @@ const storedGrant = (value: string | undefined): StoredGrant | undefined => {
     if (candidate.tokenEndpoint !== undefined && (typeof candidate.tokenEndpoint !== "string" || safeUrl(candidate.tokenEndpoint, true) === undefined)) return undefined;
     if (candidate.clientId !== undefined && (typeof candidate.clientId !== "string" || candidate.clientId.length === 0 || candidate.clientId.length > 512)) return undefined;
     if (candidate.clientSecret !== undefined && (typeof candidate.clientSecret !== "string" || candidate.clientSecret.length === 0 || candidate.clientSecret.length > 512 || /[\r\n]/.test(candidate.clientSecret))) return undefined;
-    return candidate as unknown as StoredGrant;
+    return { ...candidate, ...(candidate.expiresAt === undefined ? { expiresAt: accessTokenExpiry(candidate.accessToken) } : {}) } as unknown as StoredGrant;
   } catch { return undefined; }
 };
 
 const needsRefresh = (grant: StoredGrant, now: Date): boolean =>
-  grant.expiresAt !== undefined && Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs;
+  grant.expiresAt === undefined || Date.parse(grant.expiresAt) <= now.getTime() + refreshSkewMs;
 
 /**
  * The private OAuth lifecycle beneath Connections.
