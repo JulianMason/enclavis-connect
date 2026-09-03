@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
@@ -92,6 +92,12 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  */
 const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
 const binaryIdentity = (path: string): string => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return "missing"; } };
+const canonicalExecutablePath = (path: string): string | undefined => {
+  try {
+    const canonical = realpathSync(path);
+    return isAbsolute(canonical) && statSync(canonical).isFile() ? canonical : undefined;
+  } catch { return undefined; }
+};
 
 /** A bounded adapter diagnostic; canary reports never carry raw credentials. */
 const canaryDiagnosticDetail = (value: unknown, grantToken: string): string => typeof value !== "string" ? "" : value.trim().slice(-4_096)
@@ -930,8 +936,10 @@ export const createLocalAgentAccess = ({
           || current.lifecycleState !== "attached"
           || current.modelCanary !== "pass"
           || (current.toolCanary !== "pass" && current.toolCanary !== "skipped")) return undefined;
+        const executablePath = canonicalExecutablePath(installation.binaryPath);
+        if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath: installation.binaryPath, argv: [installation.binaryPath, ...argv], cwd: cwd ?? homedir() };
+        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
       } catch { return undefined; }
     },
 

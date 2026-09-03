@@ -109,19 +109,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
 ] as const);
 export const PRODUCT_CONTROL_DESCRIPTORS = descriptors;
 
-const unavailableWorkbench: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true };
-const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => new Promise((resolve) => {
-  let settled = false;
-  const finish = (snapshot: WorkbenchSnapshotV1): void => {
-    if (settled) return;
-    settled = true;
-    clearTimeout(timeout);
-    resolve(snapshot);
-  };
-  const timeout = setTimeout(() => finish(unavailableWorkbench), 500);
-  timeout.unref();
-  void herdr.snapshot().then(finish, () => finish(unavailableWorkbench));
-});
+const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => herdr.snapshot();
 
 /** The sole Product Control read boundary for the projection's owner facts. */
 export const createProductControlQueryDispatcher = (parts: ProductControlQueryOwners): ProductControlQuery["query"] => {

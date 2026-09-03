@@ -249,10 +249,12 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
   return {
     snapshot: async () => {
       if (options.attachmentLeaf === undefined) return unavailable("herdr_incompatible");
+      const attachmentLeaf = options.attachmentLeaf;
       const inspection = await inspectBinary();
       if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? unavailable("herdr_incompatible") : unavailable(inspection.reason);
-      const compatibleAgentIds: string[] = [];
-      for (const agentId of COMPATIBLE_AGENTS) if (await isAttachmentLeaf(await options.attachmentLeaf(agentId), agentId)) compatibleAgentIds.push(agentId);
+      const compatibleAgentIds: string[] = (await Promise.all(COMPATIBLE_AGENTS.map(async (agentId): Promise<string | undefined> =>
+        await isAttachmentLeaf(await attachmentLeaf(agentId), agentId) ? agentId : undefined
+      ))).filter((agentId): agentId is string => agentId !== undefined);
       return compatibleAgentIds.length === 0 ? unavailable("herdr_incompatible") : { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds };
     },
     issueFolderHandle: async (folderPath) => {
