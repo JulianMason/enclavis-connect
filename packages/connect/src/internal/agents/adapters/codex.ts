@@ -34,6 +34,7 @@ const displayName = "Codex";
 const ownName = "enclavis-connect";
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
+const helperCommandShape = (value: string): boolean => /^\/[^\0]* credential-helper --agent codex --generation [1-9][0-9]* --socket \/[^\0]* --format http-headers$/.test(value);
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -290,7 +291,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
-      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && typeof headersHelper === "string" && headersHelper.includes("--format http-headers")));
+      && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && typeof headersHelper === "string" && helperCommandShape(headersHelper)));
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
