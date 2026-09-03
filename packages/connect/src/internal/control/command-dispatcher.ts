@@ -53,6 +53,18 @@ const snapshotValidation = (owner: string, status: "ready" | "empty" | "degraded
   if (count === undefined) return { diagnostics: status === "degraded" ? [{ code: "owner_degraded", message: `${owner} is degraded` }] : [], prerequisites: [prerequisite] };
   return { diagnostics: status === "degraded" ? [{ code: "owner_degraded", message: `${owner} is degraded` }] : [], prerequisites: [{ ...prerequisite, count }] };
 };
+const requestedConnectionId = (action: { readonly kind: string; readonly connectionId?: string }): string | undefined => {
+  switch (action.kind) {
+    case "select_model":
+    case "reauthorize":
+    case "enable":
+    case "disable":
+    case "disconnect":
+      return action.connectionId;
+    default:
+      return undefined;
+  }
+};
 
 /**
  * The command vocabulary after a caller has authenticated and supplied a
@@ -87,8 +99,15 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined, async (owner) => {
-        if (owner === "Connections") { const snapshot = await connections.snapshot({}); return snapshotValidation(owner, snapshot.status); }
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined, async (owner, action) => {
+        if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
+        if (owner === "Connections") {
+          const snapshot = await connections.snapshot({});
+          const result = snapshotValidation(owner, snapshot.status);
+          const connectionId = requestedConnectionId(action);
+          if (connectionId === undefined || snapshot.models.some((item) => item.connectionId === connectionId) || snapshot.toolSources.some((item) => item.connectionId === connectionId) || snapshot.pendingAuthorizations?.some((item) => item.connectionId === connectionId)) return result;
+          return { diagnostics: [...result.diagnostics, { code: "connection_not_found", message: "The requested connection is not present" }], prerequisites: [{ owner, status: "not_found" as const, reason: "connection_not_found" }] };
+        }
         if (owner === "AgentAccess") { const snapshot = await agents.snapshot({}); return snapshotValidation(owner, snapshot.status); }
         if (owner === "Packages" && packages) { const snapshot = await packages.snapshot(); return snapshotValidation(owner, "ready", snapshot.packages.length); }
         if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }

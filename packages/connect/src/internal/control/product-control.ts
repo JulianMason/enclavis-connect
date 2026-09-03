@@ -17,7 +17,7 @@ export type DraftPersistenceClassV1 = "safe" | "memory_only" | "credential_refer
 export type DraftPersistenceSchemaV1 = Readonly<{ classification: DraftPersistenceClassV1; fields: readonly string[]; credentialReferences?: readonly string[] }>;
 export type ProductControlDescriptorV1 = { readonly actionId: string; readonly version: 1; readonly effect: ProductControlEffectV1; readonly owner: string; readonly legalOperations: readonly ProductControlOperationV1[]; readonly inputContract: string; readonly privacy: "public" | "sensitive"; readonly readiness: "required" | "optional"; readonly draftPersistence: DraftPersistenceSchemaV1; readonly path?: string };
 export type ProductControlDiagnosticV1 = Readonly<{ code: string; message: string }>;
-export type ProductControlPrerequisiteV1 = Readonly<{ owner: string; status: "ready" | "empty" | "degraded" | "unavailable" | "not_found" | "not_evaluated"; reason?: string; count?: number }>;
+export type ProductControlPrerequisiteV1 = Readonly<{ owner: string; status: "ready" | "empty" | "degraded" | "unavailable" | "not_found" | "not_evaluated"; reason?: string; count?: number; generation?: number }>;
 export type ProductControlOwnerValidationV1 = (owner: string, action: ProductControlActionV1) => Promise<{ readonly diagnostics: readonly ProductControlDiagnosticV1[]; readonly prerequisites: readonly ProductControlPrerequisiteV1[] }>;
 export type ProductControlEnvelopeV1 = { readonly schema: "connect.control.v1"; readonly operation: ProductControlOperationV1; readonly actionId?: string; readonly input?: ProductControlActionV1 };
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
