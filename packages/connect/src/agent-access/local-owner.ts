@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
@@ -88,6 +89,7 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  * adapter treats them differently, so they cannot share a digest.
  */
 const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
+const binaryIdentity = (path: string): string => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return "missing"; } };
 
 /** A bounded adapter diagnostic; canary reports never carry raw credentials. */
 const canaryDiagnosticDetail = (value: unknown, grantToken: string): string => typeof value !== "string" ? "" : value.trim().slice(-4_096)
@@ -157,6 +159,7 @@ interface PreparedPlan {
   readonly installation: AgentInstallationV1;
   readonly expectedGeneration: number;
   readonly nextGeneration: number;
+  readonly binaryIdentity: string;
   readonly expectedSourceDigest: string;
   /** The bytes to write when the owner approves. Nothing means remove the file. */
   readonly bytes: string | undefined;
@@ -804,7 +807,7 @@ export const createLocalAgentAccess = ({
       baseline = removal.bytes;
       restoreAfterApply = baseline;
     }
-    const shared = { command, installation, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
+    const shared = { command, installation, binaryIdentity: binaryIdentity(installation.binaryPath), expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -1018,15 +1021,16 @@ export const createLocalAgentAccess = ({
           // The world is read again, after the approval. An agent that has been
           // upgraded, or a file that has changed since the owner looked, is not
           // the thing they agreed to.
-          const installation = await adapter.detect();
-          if (installation === undefined || installation.binaryPath !== plan.installation.binaryPath || installation.binaryVersion !== plan.installation.binaryVersion || installation.configPath !== plan.installation.configPath) {
+          if (binaryIdentity(plan.installation.binaryPath) !== plan.binaryIdentity) {
             pending.delete(planId);
             return rejectedResult(planId, "generation_conflict");
           }
-          const source = await adapter.readSource(installation);
+          const installation = plan.installation;
+          const source = await adapter.readSource(plan.installation);
           if (sourceDigest(source) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
           const live = findLiveAttachment(database, plan.command.agentId);
           if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+          if (plan.command.kind !== "detach" && lastAttachmentGeneration(database, plan.command.agentId) !== plan.nextGeneration - 1) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
           pending.delete(planId);
 
           if (plan.command.kind === "detach") {
@@ -1061,7 +1065,7 @@ export const createLocalAgentAccess = ({
             attachmentId: newId(),
             toolkitId: defaultToolkitId,
             agentId: plan.command.agentId,
-            generation: nextAttachmentGeneration(database, plan.command.agentId),
+            generation: plan.nextGeneration,
             lifecycleState: "staging",
             binaryPath: installation.binaryPath,
             binaryVersion: installation.binaryVersion,
