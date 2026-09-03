@@ -902,7 +902,8 @@ const connectionPanel = () => {
       void host.status().then((status) => {
         const models = status.product?.connections?.models ?? [];
         const connected = models.some((model) => model.connectionId === saved.connectionId && model.lifecycleState === "connected");
-        if (!connected) { sessionStorage.removeItem(recoveryKey); return; }
+        const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.some((entry) => entry.connectionId === saved.connectionId && entry.planId === saved.planId && entry.planDigest === saved.planDigest && entry.state === "authorization_pending");
+        if (!connected || !pendingAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
         pending = { planId: saved.planId, planDigest: saved.planDigest, connectionId: saved.connectionId, name: saved.name ?? "this model", actionId: "connections.reauthorize", action: "reauthorize" };
         authorizationLink.href = saved.authorizationUrl;
         authorization.hidden = false;
