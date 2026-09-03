@@ -48,7 +48,9 @@ const until = async (label, predicate, timeoutMs = 30_000, pollMs = 100) => {
   const diagnostic = latest === undefined ? "<no rendered state>" : JSON.stringify(latest).slice(0, 300);
   fail(`${label} did not settle: ${diagnostic}`);
 };
-const useDesktop = async (act, { route, marker } = {}) => {
+// This runner's CDP browser is an observer only. It cannot satisfy Desktop
+// acceptance; real Desktop proof belongs to Browser QA/Computer Use.
+const useBrowserObserver = async (act, { route, marker } = {}) => {
   const ticket = await controlJson(state.paths.socket, "/v1/control/browser-ticket");
   if (typeof ticket?.origin !== "string" || typeof ticket?.ticket !== "string") fail("installed daemon did not issue a browser ticket");
   const observer = await launchChromeObserver({ headless: true });
@@ -204,7 +206,7 @@ const modelConnection = async () => {
   if (modelAuth === "oauth" && modelKeyPath !== undefined) fail("C1 subscription mode cannot use an API-key credential file");
   const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
   if (key !== undefined && key.length === 0) fail("C1 model credential is empty");
-  return useDesktop(async (observer) => {
+  return useBrowserObserver(async (observer) => {
     await until("Desktop model provider form", () => modelFormReady(observer));
     const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
     if (!modelSourcePresent(before)) {
@@ -248,11 +250,11 @@ const modelConnection = async () => {
     const modelsBefore = catalogueCount(before.catalogue, "models");
     const modelsAfter = catalogueCount(after.catalogue, "models");
     if (modelAuth === "oauth" && modelsAfter <= modelsBefore) fail("subscription authorization did not discover any models");
-    return { upstream: modelProviderForAssertion, models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, surface: "desktop" };
+    return { upstream: modelProviderForAssertion, models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, surface: "browser-observer-nonaccepting" };
   }, { route: "add-model", marker: "Connect a model" });
 };
 
-const toolSourceConnection = async () => useDesktop(async (observer) => {
+const toolSourceConnection = async () => useBrowserObserver(async (observer) => {
   const before = await until("Desktop tool projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
   if (!before.sources.some((row) => row.includes("Everything tools"))) {
     await typeIn(observer, "tool-source", toolSource); await typeIn(observer, "tool-name", "Everything tools");
@@ -266,7 +268,7 @@ const toolSourceConnection = async () => useDesktop(async (observer) => {
   }
   const after = await connectionPage(observer);
   if (!after.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not show the connected tool source");
-  return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "desktop" };
+  return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "browser-observer-nonaccepting" };
 }, { route: "add-tool", marker: "Connect a tool source" });
 
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -321,7 +323,7 @@ const agentAttachment = async () => {
       const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
       progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress); continue;
     }
-    await useDesktop(async (observer) => {
+    await useBrowserObserver(async (observer) => {
       await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes("attach")) ? page : undefined), 60_000);
       await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action="attach"]')?.click()`);
       await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
@@ -337,10 +339,10 @@ const agentAttachment = async () => {
     const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
     progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress);
   }
-  return { agents: progress.agents, shared_transition: true, surface: "desktop" };
+  return { agents: progress.agents, shared_transition: true, surface: "browser-observer-nonaccepting" };
 };
 
-const approveDesktopAgentAction = async ({ id, action, label, afterApprove }) => useDesktop(async (observer) => {
+const approveBrowserObserverAgentAction = async ({ id, action, label, afterApprove }) => useBrowserObserver(async (observer) => {
   await until(`Desktop ${label} projection`, () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes(action)) ? page : undefined), 60_000);
   await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action=${JSON.stringify(action)}]')?.click()`);
   const reviewed = await until(`Desktop ${label} review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
@@ -416,7 +418,7 @@ const secondSource = async () => {
     nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
   ];
   const beforeDigests = new Map(agents.map((agent) => [agent.name, agent.before_digest]));
-  const observed = await useDesktop(async (observer) => {
+  const observed = await useBrowserObserver(async (observer) => {
     const before = await until("Desktop second tool projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
     if (!before.sources.some((row) => row.includes("Second tools"))) {
       await typeIn(observer, "tool-source", secondToolSource); await typeIn(observer, "tool-name", "Second tools");
@@ -441,7 +443,7 @@ const secondSource = async () => {
     if (digestAfter !== beforeDigests.get(agent.name)) fail(`${agent.name} configuration changed while adding the second tool source`);
     return { ...agent, saw_new_tool: true, digest_before: beforeDigests.get(agent.name), digest_after: digestAfter };
   });
-  return { upstream: "second-mcp", ...observed, agents: verified, surface: "desktop" };
+  return { upstream: "second-mcp", ...observed, agents: verified, surface: "browser-observer-nonaccepting" };
 };
 
 const healthyStatus = async () => {
@@ -457,7 +459,7 @@ const restart = async () => {
   // GUI session (and risking unrelated unsaved work).
   const priorPid = launchedDaemonPid();
   if (priorPid === undefined) fail("installed LaunchAgent had no daemon PID before reset");
-  await useDesktop(async (observer) => until("Desktop before LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+  await useBrowserObserver(async (observer) => until("Desktop before LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
   await runOwnedCommand(cli, ["stop"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 boot out installed LaunchAgent" });
   await until("installed LaunchAgent bootout", async () => {
     try { await jsonStatus(state.paths.socket); return undefined; } catch { return launchedDaemonPid() === undefined ? true : undefined; }
@@ -483,7 +485,7 @@ const restart = async () => {
     const prior = attachment.agents.find((entry) => entry?.name === agent.name);
     if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the LaunchAgent reset unchanged`);
   }
-  const desktop = await useDesktop(async (observer) => until("Desktop after LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
+  const desktop = await useBrowserObserver(async (observer) => until("Desktop after LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
   if (!modelSourcePresent(desktop) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after LaunchAgent reset");
   return { desktop_reopened: true, daemon_restarted: true, installed_service_rebooted: true, surfaces_agree: true, launch_service: state.launch_label, prior_daemon_pid: priorPid, restarted_daemon_pid: restarted.pid };
 };
@@ -502,7 +504,7 @@ const midAttachRecovery = async () => {
     if (!before.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true)) fail("crash-recovery target was not attached before the approved transition");
     const otherDigest = sourceDigest(other.paths);
     if (otherDigest !== otherAttached.after_digest) fail("the unrelated agent changed before crash recovery");
-    await approveDesktopAgentAction({ id: target.id, action: "detach", label: "crash-recovery disconnect" });
+    await approveBrowserObserverAgentAction({ id: target.id, action: "detach", label: "crash-recovery disconnect" });
     await until("crash-recovery target disconnect", async () => {
       const status = await healthyStatus();
       return !status.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true) ? status : undefined;
@@ -510,7 +512,7 @@ const midAttachRecovery = async () => {
     const restored = sourceDigest(target.paths);
     if (restored !== targetAttached.before_digest) fail("crash-recovery target settings were not restored before the fresh attachment");
     const priorPid = launchedDaemonPid(); if (priorPid === undefined) fail("owned daemon PID was unavailable before crash recovery");
-    const reviewed = await approveDesktopAgentAction({ id: target.id, action: "attach", label: "crash-recovery attachment", afterApprove: async (page) => {
+    const reviewed = await approveBrowserObserverAgentAction({ id: target.id, action: "attach", label: "crash-recovery attachment", afterApprove: async (page) => {
       await until("approved managed fragment", () => sourceDigest(target.paths) !== restored ? true : undefined, 30_000, 5);
       return page;
     } });
@@ -536,7 +538,7 @@ const midAttachRecovery = async () => {
   }
   if (progress.phase === "reattach_started") fail("post-recovery attachment was already approved but did not activate");
   saveMidAttachmentProgress({ ...progress, phase: "reattach_started" });
-  await approveDesktopAgentAction({ id: target.id, action: "attach", label: "post-recovery attachment", afterApprove: async () => {
+  await approveBrowserObserverAgentAction({ id: target.id, action: "attach", label: "post-recovery attachment", afterApprove: async () => {
     await until("post-recovery attachment", async () => {
       const observed = await healthyStatus();
       return observed.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true) ? observed : undefined;
@@ -557,7 +559,7 @@ const detach = async () => {
   if (typeof detachedAttached?.before_digest !== "string" || typeof otherAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for detach comparison");
   const otherBefore = sourceDigest(other.paths);
   if (otherBefore !== otherAttached.after_digest) fail("the other agent configuration changed before detach");
-  await useDesktop(async (observer) => {
+  await useBrowserObserver(async (observer) => {
     await until("Desktop detach projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.actions.includes("detach")) ? page : undefined), 60_000);
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(detached.id)}][data-agent-action="detach"]')?.click()`);
     await until("Desktop detach review", () => agentPage(observer).then((page) => page.plan ? page : undefined));
@@ -575,7 +577,7 @@ const detach = async () => {
   try { await runOwnedCommand(cli, ["token", detached.id], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 detached-agent grant check" }); }
   catch { grantRevoked = true; }
   if (!grantRevoked) fail("detached agent could still receive a Connect grant");
-  return { surface: "desktop", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
+  return { surface: "browser-observer-nonaccepting", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
 };
 
 const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };

@@ -13,6 +13,27 @@ const boundedText = (limit) => {
 };
 
 const getJson = (port, path) => requestJson({ port, path, timeoutMs: 2_000 });
+const activeObservers = new Set();
+let cleanupHooksInstalled = false;
+const installCleanupHooks = () => {
+  if (cleanupHooksInstalled) return;
+  cleanupHooksInstalled = true;
+  const signal = (name) => {
+    process.once(name, () => {
+      void Promise.allSettled([...activeObservers].map((observer) => observer.close())).finally(() => process.kill(process.pid, name));
+    });
+  };
+  signal("SIGINT");
+  signal("SIGTERM");
+  process.once("exit", () => {
+    for (const observer of activeObservers) {
+      // exit handlers cannot await. The PID is the exact detached process-group
+      // leader created by this run; never scan or signal by executable name.
+      try { process.kill(-observer.child.pid, "SIGKILL"); } catch {}
+      try { removeOwnedDirectory(observer.profile, "enclavis-connect-cdp-profile-"); } catch {}
+    }
+  });
+};
 
 export class CdpConnection {
   #socket;
@@ -200,10 +221,15 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   const close = async () => {
+    if (!activeObservers.has(observer)) return;
+    activeObservers.delete(observer);
     cdp.close();
     try { await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 }); } finally { removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-"); }
   };
-  return { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
+  const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
+  installCleanupHooks();
+  activeObservers.add(observer);
+  return observer;
 };
 
 export const navigateAndObserve = async (observer, url, expectedText = []) => {

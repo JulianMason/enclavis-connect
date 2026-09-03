@@ -317,12 +317,21 @@ const packageRecipePanel = () => {
   const message = document.querySelector("#package-recipe-message");
   const approve = document.querySelector("#package-recipe-approve");
   const cancel = document.querySelector("#package-recipe-cancel");
+  const authorization = document.createElement("div");
+  authorization.id = "package-recipe-authorization";
+  authorization.className = "plan";
+  authorization.hidden = true;
+  authorization.innerHTML = '<p class="plan-title">Finish authorization in your system browser.</p><p class="hint">When authorization is complete, return here and let Connect finish the same reviewed recipe.</p><div class="plan-actions"><a id="package-recipe-authorization-link" class="button primary" target="_blank" rel="noopener noreferrer">Open provider sign-in</a><button id="package-recipe-authorization-complete" type="button">I finished authorizing</button></div>';
+  message?.after(authorization);
+  const authorizationLink = authorization.querySelector("#package-recipe-authorization-link");
+  const authorizationComplete = authorization.querySelector("#package-recipe-authorization-complete");
+  const recoveryKey = "enclavis-pending-package-recipe-authorization";
   const credentialKind = document.querySelector("#package-recipe-credential-kind");
   const apiKeyField = document.querySelector("#package-recipe-api-key-field");
   const oauthFields = document.querySelector("#package-recipe-oauth-fields");
   if (!select || !review || !planBox || !changes || !message || !approve || !cancel || !credentialKind || !apiKeyField || !oauthFields || host.preparePackageRecipe === undefined) return;
   let pending;
-  const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); };
+  const clear = () => { pending = undefined; planBox.hidden = true; changes.replaceChildren(); authorization.hidden = true; authorizationLink.removeAttribute("href"); try { sessionStorage.removeItem(recoveryKey); } catch {} };
   const applyMicrosoftRecipeHints = () => {
     let recipe;
     try { recipe = JSON.parse(select.value); } catch { return; }
@@ -372,13 +381,33 @@ const packageRecipePanel = () => {
       planBox.hidden = false; message.textContent = "Review the separate Connection change, then approve it.";
     }).catch((error) => { message.textContent = `Connections could not prepare that recipe: ${failureText(error)}`; });
   });
-  approve.addEventListener("click", () => {
+  const decide = (decision, { openAuthorization = false } = {}) => {
     if (!pending) return;
     const current = pending;
     pending = undefined;
-    void host.applyConnection(current.planId, current.planDigest, "approve", "connections.add_tool_source").then((result) => { clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Connections refused that change."; }).catch((error) => { message.textContent = `Connections could not settle that recipe: ${failureText(error)}`; });
-  });
+    void host.applyConnection(current.planId, current.planDigest, decision, "connections.add_tool_source").then(async (result) => {
+      if (result.status === "authorization_pending") {
+        pending = current; authorizationLink.href = result.authorizationUrl; authorization.hidden = false;
+        try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId: current.planId, planDigest: current.planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
+        message.textContent = "Authorize this source in your system browser, then return here.";
+        if (openAuthorization) try { await host.openAuthorization(result.authorizationUrl); } catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
+        return;
+      }
+      clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Connections refused that change.";
+    }).catch((error) => { message.textContent = `Connections could not settle that recipe: ${failureText(error)}`; });
+  };
+  approve.addEventListener("click", () => decide("approve", { openAuthorization: true }));
+  authorizationComplete.addEventListener("click", () => decide("approve"));
+  authorizationLink.addEventListener("click", (event) => { event.preventDefault(); void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; }); });
   cancel.addEventListener("click", () => { if (pending) void host.applyConnection(pending.planId, pending.planDigest, "deny", "connections.add_tool_source"); clear(); message.textContent = "Nothing was changed."; });
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
+    if (saved?.planId && saved?.planDigest && saved?.authorizationUrl) void host.status().then((current) => {
+      const waiting = current.product?.connections?.pendingAuthorizations?.some((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && entry.state === "authorization_pending");
+      if (!waiting) { sessionStorage.removeItem(recoveryKey); return; }
+      pending = { planId: saved.planId, planDigest: saved.planDigest }; authorizationLink.href = saved.authorizationUrl; authorization.hidden = false; message.textContent = "Authorization is still waiting. Finish it in your system browser, then continue here.";
+    }).catch(() => undefined);
+  } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
 };
 
 packageRecipePanel();
