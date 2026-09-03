@@ -252,6 +252,13 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
 };
 
 const start = async (): Promise<void> => {
+  if (existsSync(socketPath())) {
+    try { await requestStatus(socketPath()); }
+    catch (error) {
+      if (ownerLockIsHeld(dataDirectory())) throw new Error(`connectd socket is unavailable while its owner lock is held: ${error instanceof Error ? error.message : String(error)}`);
+      unlinkSync(socketPath());
+    }
+  }
   // A user LaunchAgent can be registered immediately after macOS login while
   // launchd is still bringing the owner session's services online.  Keep an
   // ordinary install prompt, but give an explicit start enough time to
