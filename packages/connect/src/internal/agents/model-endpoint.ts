@@ -226,12 +226,14 @@ const bearer = (request: IncomingMessage): string | undefined => {
 const readBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
   const chunks: Buffer[] = [];
   let read = 0;
+  let refused = false;
   request.on("data", (chunk: Buffer) => {
     // Counted as it arrives. Measuring the whole body again for every piece
     // would let a caller who sends one byte at a time spend this daemon's time
     // in proportion to the square of what they sent.
+    if (refused) return;
     read += chunk.byteLength;
-    if (read > maximumRequestBytes) { request.destroy(); reject(new EndpointRefusal(413, "Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
+    if (read > maximumRequestBytes) { refused = true; request.resume(); reject(new EndpointRefusal(413, "Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
     chunks.push(chunk);
   });
   request.on("end", () => {

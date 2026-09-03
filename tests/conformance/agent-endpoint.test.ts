@@ -209,6 +209,22 @@ describe("the endpoint an agent talks to", () => {
     expect(server.seen).toEqual([]);
   });
 
+  it("returns a typed refusal for a model request over one MiB without provider dispatch", async () => {
+    const server = await upstream(() => { throw new Error("oversized request must not reach a provider"); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+    const response = await fetch(`${connect.origin}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
+      body: JSON.stringify({ model: "small", messages: [{ role: "user", content: "x".repeat(1024 * 1024) }] }),
+    });
+
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { type: "invalid_request" } });
+    expect(server.seen).toEqual([]);
+  });
+
   it("maintains a Codex subscription and sends its account-bound wire headers", async () => {
     const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
     cleanup.push(() => server.close());
