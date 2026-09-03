@@ -4,6 +4,9 @@ import type {
   ConductorRunRequestV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
+  InvocationContinuationUnsupportedV1,
+  InvocationInspectRequestV1,
+  InvocationInspectionV1,
   ResourceAddressV1,
   ResourceDescriptionV1,
   ResumeRequestV1,
@@ -32,6 +35,9 @@ export const createEmptyCatalogue = (): Catalogue => ({
   resume: async (_request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.resume");
   },
+  inspect: async (_request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => ({ schema: "InvocationInspectionV1", status: "ready", continuations: [] }),
+  cancel: async (_request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1> => ({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "cancel", reason: "owner_not_supported" }),
+  retry: async (_request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1> => ({ schema: "InvocationContinuationResultV1", status: "unsupported", operation: "retry", reason: "owner_not_supported" }),
   result: async (_invocationId: string, _continuationId: string, _attachmentId: string): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.result");
   },

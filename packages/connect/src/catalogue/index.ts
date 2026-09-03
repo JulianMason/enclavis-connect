@@ -2,6 +2,9 @@ import type {
   ConductorRunRequestV1,
   InvocationRequestV1,
   InvocationOutcomeV1,
+  InvocationContinuationUnsupportedV1,
+  InvocationInspectRequestV1,
+  InvocationInspectionV1,
   ResourceAddressV1,
   ResourceDescriptionV1,
   ResumeRequestV1,
@@ -17,6 +20,9 @@ export interface Catalogue {
   /** Runs bounded code through the same durable invocation ledger as tool calls. */
   execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
+  inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
+  cancel(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
+  retry(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
 }
 

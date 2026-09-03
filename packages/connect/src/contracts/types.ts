@@ -571,6 +571,7 @@ export interface ApprovalResumeV1 { readonly continuationKind: "approval"; reado
 export interface AuthorizationResumeV1 { readonly continuationKind: "authorization"; readonly completionReference: string; readonly completionDigest: string }
 export type ContinuationCompletionV1 = ApprovalResumeV1 | AuthorizationResumeV1;
 export interface ResumeRequestV1 { readonly schema: "ResumeRequestV1"; readonly invocationId: string; readonly continuationId: string; readonly completion: ContinuationCompletionV1 }
+export interface InvocationInspectRequestV1 { readonly schema: "InvocationInspectRequestV1"; readonly invocationId?: string; readonly continuationId?: string }
 export interface InvocationInlineOutputV1 { readonly kind: "inline_json"; readonly canonicalJson: string; readonly sha256: string; readonly mediaType: "application/json"; readonly size: number }
 export interface InvocationArtifactOutputV1 { readonly kind: "artifact"; readonly artifactId: string; readonly sha256: string; readonly mediaType: string; readonly size: number }
 export type InvocationOutputV1 = InvocationInlineOutputV1 | InvocationArtifactOutputV1;
@@ -601,6 +602,8 @@ export interface WorkbenchReadySnapshotV1 {
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchReadySnapshotV1;
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
+export interface InvocationInspectionV1 { readonly schema: "InvocationInspectionV1"; readonly status: "ready"; readonly continuations: readonly PendingInvocationApprovalV1[] }
+export interface InvocationContinuationUnsupportedV1 { readonly schema: "InvocationContinuationResultV1"; readonly status: "unsupported"; readonly operation: "cancel" | "retry"; readonly reason: "owner_not_supported" }
 export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" }; readonly pendingApprovals: readonly PendingInvocationApprovalV1[] }
 
 export interface BrowserOpenReceiptV1 {

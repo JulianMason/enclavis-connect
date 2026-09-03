@@ -1,7 +1,7 @@
 import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
-import type { AgentCommandV1, AgentSnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentSnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
@@ -16,9 +16,10 @@ import { parseToolkitCommand } from "./toolkit-commands.js";
 import { parseProductState, ProductStateConflictError, ProductStateValidationError, type ProductState, type ProductStateV1, type ProductStateSnapshotV1, type ProductStateDraftPolicyV1, type ProductStateDraftValidatorV1 } from "./product-state.js";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
+import { createApprovalResume } from "../../contracts/validation.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
-export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "present";
+export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
 export type DraftPersistenceClassV1 = "safe" | "memory_only" | "credential_reference" | "forbidden";
 export type DraftPersistenceSchemaV1 = Readonly<{ classification: DraftPersistenceClassV1; fields: readonly string[]; credentialReferences?: readonly string[] }>;
 export type ProductControlDescriptorV1 = { readonly actionId: string; readonly version: 1; readonly effect: ProductControlEffectV1; readonly owner: string; readonly legalOperations: readonly ProductControlOperationV1[]; readonly inputContract: string; readonly privacy: "public" | "sensitive"; readonly readiness: "required" | "optional"; readonly draftPersistence: DraftPersistenceSchemaV1; readonly path?: string; readonly internal?: boolean };
@@ -48,18 +49,22 @@ export interface ProductControlQuery {
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
 }
 export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; productState: ProductState }>;
+export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry">;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
 type ProductStateWriteV1 = ProductStatePatchV1 | ProductStateClearV1;
 type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny" };
+type InvocationInspectV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_inspect" };
+type InvocationCancelV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_cancel"; readonly invocationId: string; readonly continuationId: string };
+type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_retry"; readonly invocationId: string; readonly continuationId: string };
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
+type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -82,7 +87,10 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/packages" },
   { actionId: "packages.recipe", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare"], inputContract: "PackageRecipeReferenceV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/package-recipes" },
-  { actionId: "invocations.resume", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["commit"], inputContract: "InvocationResumeV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/invocations" },
+  { actionId: "invocations.inspect", version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["inspect"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
+  { actionId: "invocations.resume", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["resume"], inputContract: "ResumeRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
+  { actionId: "invocations.cancel", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["cancel"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
+  { actionId: "invocations.retry", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["retry"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
@@ -133,8 +141,8 @@ type AjvSchema = { readonly type?: string; readonly required?: readonly string[]
 type AjvValidator = (value: WireObject) => boolean;
 type Ajv = { compile(schema: AjvSchema): AjvValidator };
 const ajv: Ajv = new AjvModule.Ajv2020({ allErrors: false, strict: false });
-const envelopeValidator = ajv.compile({ type: "object", required: ["schema", "operation"], additionalProperties: false, properties: { schema: { const: "connect.control.v1" }, operation: { enum: ["discover", "describe", "query", "validate", "prepare", "commit", "present"] }, actionId: { type: "string", pattern: "^[a-z][a-z0-9_.-]{1,127}$" }, input: { type: "object" } } });
-const controlOperation = (value: WireValue | undefined): ProductControlOperationV1 | undefined => value === "discover" || value === "describe" || value === "query" || value === "validate" || value === "prepare" || value === "commit" || value === "present" ? value : undefined;
+const envelopeValidator = ajv.compile({ type: "object", required: ["schema", "operation"], additionalProperties: false, properties: { schema: { const: "connect.control.v1" }, operation: { enum: ["discover", "describe", "query", "validate", "prepare", "commit", "inspect", "resume", "cancel", "retry", "present"] }, actionId: { type: "string", pattern: "^[a-z][a-z0-9_.-]{1,127}$" }, input: { type: "object" } } });
+const controlOperation = (value: WireValue | undefined): ProductControlOperationV1 | undefined => value === "discover" || value === "describe" || value === "query" || value === "validate" || value === "prepare" || value === "commit" || value === "inspect" || value === "resume" || value === "cancel" || value === "retry" || value === "present" ? value : undefined;
 const wire = (value: WireObject): ControlWire | undefined => {
   if (!envelopeValidator(value)) return undefined;
   // SAFETY: the AJV schema above establishes the envelope's exact fields and value types.
@@ -143,6 +151,22 @@ const wire = (value: WireObject): ControlWire | undefined => {
 const object = (value: WireValue | undefined): WireObject | undefined => isWireObject(value) ? value : undefined;
 const exact = (item: WireObject, keys: readonly string[]): boolean => Object.keys(item).every((key) => keys.includes(key));
 const boundedId = (value: WireValue | undefined): value is string => isWireText(value) && value.length > 0 && value.length <= 256;
+const invocationDigest = (value: WireValue | undefined): value is string => isWireText(value) && /^[0-9a-f]{64}$/.test(value);
+const inspectInvocation = (value: WireValue | undefined): InvocationInspectV1 | undefined => {
+  const item = object(value);
+  if (item === undefined || !exact(item, ["invocationId", "continuationId"]) || (item.invocationId !== undefined && !invocationDigest(item.invocationId)) || (item.continuationId !== undefined && !invocationDigest(item.continuationId))) return undefined;
+  const base = { kind: "invocation_inspect" as const, schema: "InvocationInspectRequestV1" as const };
+  if (item.invocationId === undefined && item.continuationId === undefined) return base;
+  if (item.invocationId === undefined) return { ...base, continuationId: item.continuationId };
+  if (item.continuationId === undefined) return { ...base, invocationId: item.invocationId };
+  return { ...base, invocationId: item.invocationId, continuationId: item.continuationId };
+};
+const targetInvocation = (value: WireValue | undefined, kind: "invocation_cancel" | "invocation_retry"): InvocationCancelV1 | InvocationRetryV1 | undefined => {
+  const item = object(value);
+  return item !== undefined && exact(item, ["invocationId", "continuationId"]) && invocationDigest(item.invocationId) && invocationDigest(item.continuationId)
+    ? { kind, schema: "InvocationInspectRequestV1", invocationId: item.invocationId, continuationId: item.continuationId }
+    : undefined;
+};
 const confirmation = (value: WireValue | undefined): OwnerConfirmationV1 | undefined => {
   const item = object(value);
   if (item === undefined || !isWireText(item.planId) || !isWireText(item.planDigest) || !/^[a-f0-9]{64}$/.test(item.planDigest) || (item.decision !== "approve" && item.decision !== "deny") || (item.recoveryChoice !== undefined && item.recoveryChoice !== "complete_original_generation" && item.recoveryChoice !== "rollback_original_generation")) return undefined;
@@ -171,7 +195,10 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "packages.install") return parsePackageCommand(value);
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
   const item = object(value); if (item === undefined) return undefined;
-  if (id === "invocations.resume" && operation === "commit" && exact(item, ["invocationId", "continuationId", "decision"]) && boundedId(item.invocationId) && boundedId(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
+  if (id === "invocations.inspect" && operation === "inspect") return inspectInvocation(value);
+  if (id === "invocations.resume" && operation === "resume" && exact(item, ["invocationId", "continuationId", "decision"]) && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
+  if (id === "invocations.cancel" && operation === "cancel") return targetInvocation(value, "invocation_cancel");
+  if (id === "invocations.retry" && operation === "retry") return targetInvocation(value, "invocation_retry");
   if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId"]) && boundedId(item.artifactId)) return { kind: "mcp_app_open", artifactId: item.artifactId };
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
@@ -189,7 +216,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
   const canonicalInput = descriptor.privacy === "public" ? typed : { kind: "redacted", canonicalDigest: createHash("sha256").update(encoded ?? "").digest("hex") };
   return { status: 200, body: JSON.stringify({ schema: "ProductControlValidationV1", version: 1, actionId: descriptor.actionId, valid: ownerResult.diagnostics.length === 0, canonicalInput, ...ownerResult }) };
 };
-export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1): Promise<CommandResponse> => {
+export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
   if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
@@ -218,8 +245,24 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "product_state_patch" || typed.kind === "product_state_clear") {
     try { const result = typed.kind === "product_state_clear" ? await productState!.clear(typed.authority, typed.expectedGeneration) : await productState!.patch(typed.state, typed.authority, typed.expectedGeneration, draftPolicy); return { status: 200, body: JSON.stringify(result) }; } catch (cause) { return error(cause instanceof ProductStateConflictError ? 409 : cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateConflictError ? cause.code : cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }
+  if (typed.kind === "invocation_inspect") {
+    if (continuation === undefined) return error(503, "catalogue_unavailable");
+    const result = await continuation.inspect({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId });
+    return { status: 200, body: JSON.stringify(result) };
+  }
+  if (typed.kind === "invocation_resume") {
+    if (continuation === undefined) return error(503, "catalogue_unavailable");
+    const result = await continuation.resume({ schema: "ResumeRequestV1", invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
+    return { status: 200, body: JSON.stringify(result) };
+  }
+  if (typed.kind === "invocation_cancel" || typed.kind === "invocation_retry") {
+    if (continuation === undefined) return error(503, "catalogue_unavailable");
+    const result = typed.kind === "invocation_cancel"
+      ? await continuation.cancel({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId })
+      : await continuation.retry({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId });
+    return { status: 200, body: JSON.stringify(result) };
+  }
   if (typed.kind === "package_recipe") return (await execute("/package-recipes/prepare", JSON.stringify({ packageId: typed.packageId, revision: typed.revision, contributionId: typed.contributionId, credential: typed.credential }))) ?? error(404, "not_found");
-  if (typed.kind === "invocation_resume") return (await execute("/invocations/resume", JSON.stringify(typed))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify({ artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");

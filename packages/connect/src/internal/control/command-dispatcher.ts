@@ -5,7 +5,6 @@ import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
-import { handleInvocationResume } from "./invocation-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead, type McpAppBridge } from "./mcp-app-commands.js";
 import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
 import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
@@ -84,7 +83,6 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
     if (path === "/toolkits/prepare") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitPrepare(toolkits, raw);
     if (path === "/toolkits/apply") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitApply(toolkits, raw, source);
-    if (path === "/invocations/resume") return catalogue === undefined ? unavailable("catalogue_unavailable") : handleInvocationResume(catalogue, raw);
     if (path === "/apps/open") return handleMcpAppOpen(apps, raw);
     if (path === "/apps/read") return handleMcpAppRead(apps, raw);
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
@@ -113,7 +111,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
         if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }
         if (owner === "Herdr" && herdr) { const snapshot = await herdr.snapshot(); return snapshot.status === "ready" ? snapshotValidation(owner, "ready") : { diagnostics: [{ code: "owner_unavailable", message: snapshot.reason }], prerequisites: [{ owner, status: "unavailable", reason: snapshot.reason }] }; }
         return { diagnostics: [{ code: "owner_validation_unavailable", message: "The owner has no read-only validation query" }], prerequisites: [{ owner, status: "unavailable", reason: "owner_validation_unavailable" }] };
-      });
+      }, catalogue);
   };
   return { execute, executeEnvelope };
 };
