@@ -57,11 +57,28 @@ const policyFrom = (value: Json): ModelRoutePolicyV1 => {
   if (!object(affinity) || (affinity.enabled !== true && affinity.enabled !== false) || integerValue(affinity.ttlSeconds) === undefined) throw new Error("model route has invalid affinity");
   const result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution, affinity: { enabled: affinity.enabled, ttlSeconds: integerValue(affinity.ttlSeconds)! } }; if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy"); return result;
 };
+const hasExactly = (value: JsonRecord, names: readonly string[]): boolean => {
+  const keys = Object.keys(value);
+  return keys.length === names.length && names.every((name) => Object.prototype.hasOwnProperty.call(value, name));
+};
+const legacyDefault = (raw: Row, targetsValue: Json, policyValue: Json): { readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 } | undefined => {
+  if (readText(raw, "route_id") !== "default" || !object(policyValue) || stringValue(policyValue.schema) !== "DefaultModelRoutePolicyV1" || stringValue(policyValue.strategy) !== "owner_selected" || !hasExactly(policyValue, ["schema", "strategy"])) return undefined;
+  if (!Array.isArray(targetsValue) || targetsValue.length !== 1 || !object(targetsValue[0]) || !hasExactly(targetsValue[0], ["connectionId", "connectionGeneration", "modelKey"])) throw new Error("model route has invalid legacy default target");
+  const value = targetsValue[0];
+  const connectionId = stringValue(value.connectionId); const connectionGeneration = integerValue(value.connectionGeneration); const modelKey = stringValue(value.modelKey); const modelId = readText(raw, "model_id");
+  if (connectionId === undefined || connectionGeneration === undefined || connectionGeneration < 1 || modelKey === undefined || modelKey !== modelId) throw new Error("model route has invalid legacy default target");
+  const target: ModelRouteTargetV1 = { schema: "ModelRouteTargetV1", connectionId, connectionGeneration, upstreamModelId: modelKey, label: "Default model" };
+  const policy: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy: "direct", maxPhysicalAttempts: 1, substitution: "exact_model" };
+  if (!validateModelRouteDefinition(modelId, [target], policy)) throw new Error("model route has invalid legacy default target");
+  return { targets: [target], policy };
+};
 const columns = "route_id, generation, revision, label, model_id, targets_json, policy_json, lifecycle_state, plan_id, plan_digest, created_at";
 const fromRow = (raw: Row): ModelRouteGenerationRow => {
-  const lifecycleState = readText(raw, "lifecycle_state"); const targets = readJson(raw, "targets_json"); const policy = policyFrom(readJson(raw, "policy_json"));
-  if (lifecycleState !== "active" && lifecycleState !== "tombstoned" || !Array.isArray(targets)) throw new Error("model route row has invalid state");
-  const result: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: readText(raw, "route_id"), generation: readInteger(raw, "generation"), revision: readInteger(raw, "revision"), label: readText(raw, "label"), modelId: readText(raw, "model_id"), targets: targets.map(targetFrom), policy, lifecycleState: lifecycleState === "active" ? "active" : "tombstoned", planId: readText(raw, "plan_id"), planDigest: readText(raw, "plan_digest") };
+  const lifecycleState = readText(raw, "lifecycle_state"); const targetsValue = readJson(raw, "targets_json"); const policyValue = readJson(raw, "policy_json"); const legacy = legacyDefault(raw, targetsValue, policyValue); const normalTargets = legacy === undefined ? Array.isArray(targetsValue) ? targetsValue.map(targetFrom) : undefined : undefined; const targets = legacy?.targets ?? normalTargets;
+  if (targets === undefined) throw new Error("model route row has invalid state");
+  const policy = legacy?.policy ?? policyFrom(policyValue);
+  if (lifecycleState !== "active" && lifecycleState !== "tombstoned") throw new Error("model route row has invalid state");
+  const result: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: readText(raw, "route_id"), generation: readInteger(raw, "generation"), revision: readInteger(raw, "revision"), label: readText(raw, "label"), modelId: readText(raw, "model_id"), targets, policy, lifecycleState, planId: readText(raw, "plan_id"), planDigest: readText(raw, "plan_digest") };
   if (!validateModelRouteDefinition(result.modelId, result.targets, result.policy)) throw new Error("model route row has invalid definition");
   return result;
 };
