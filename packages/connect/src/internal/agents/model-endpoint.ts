@@ -20,7 +20,7 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
-import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
+import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./model-stream-refusal-watch.js";
 import { normalizeModelRequest } from "./model-contract.js";
@@ -335,7 +335,9 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
   for (const field of codexResponsesUnsupportedFields) delete normalized[field];
   if (normalized.service_tier !== "priority") delete normalized.service_tier;
   if (normalized.instructions === undefined || normalized.instructions === null) normalized.instructions = "";
-  if (isWireArray(normalized.input)) {
+  if (isWireText(normalized.input)) {
+    normalized.input = [{ type: "message", role: "user", content: [{ type: "input_text", text: normalized.input }] }];
+  } else if (isWireArray(normalized.input)) {
     normalized.input = normalized.input.map((item) => isWireObject(item) && item.role === "system" ? { ...item, role: "developer" } : item);
   }
   normalized.stream = true;
