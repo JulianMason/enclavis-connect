@@ -10,7 +10,8 @@ import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
-import { findLiveAttachment } from "../persistence/attachment-store.js";
+import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
+import { readAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -710,7 +711,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     }
   };
 
-  const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => {
+  const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, async (request, response) => {
     // Counted here, before a single byte of the body is read. A caller who
     // opens more requests than this endpoint will serve is told so straight
     // away rather than after Connect has held a megabyte for each of them.
@@ -755,7 +756,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
       const token = bearer(request);
-      if (!grants.holds(token)) {
+      const attachment = token === undefined ? undefined : (await Promise.all(liveAttachments(database).filter((row) => row.verifierDigest !== undefined).map(async (row) => ({ row, secret: await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest!) })))).find((candidate) => candidate.secret === token)?.row;
+      const attachmentAuthorized = attachment !== undefined;
+      if (!attachmentAuthorized && !grants.holds(token)) {
         // A tool client is told where to ask, in the words its protocol uses.
         const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
@@ -789,12 +792,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // apart is the attachment's job, and no part of a pass belongs in a
           // call's stored identity. What is left of that pass is the time the
           // call has: authority ends when the pass does.
-          const agentId = grants.ownerOf(token);
-          const attachment = agentId === undefined ? undefined : findLiveAttachment(database, agentId);
+          const agentId = attachment?.agentId ?? grants.ownerOf(token);
+          const currentAttachment = attachment ?? (agentId === undefined ? undefined : findLiveAttachment(database, agentId));
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), attachment?.attachmentId ?? "local-agent", message, grants.remainingMs(token), (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, grants.remainingMs(token)); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; });
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, grants.remainingMs(token), (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, grants.remainingMs(token)); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; });
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
