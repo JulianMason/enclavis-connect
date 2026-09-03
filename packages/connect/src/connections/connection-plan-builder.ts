@@ -13,7 +13,7 @@ const maximumLabelLength = 128;
 
 export type PlannedChange =
   | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
-  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string }
+  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
@@ -57,7 +57,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   if (command.kind === "reauthorize") {
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
-    return { change: { kind: "reauthorize", connectionId: row.connectionId, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
+    return { change: { kind: "reauthorize", connectionId: row.connectionId, generation: row.generation, revision: row.revision, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
   }
   if (command.kind === "select_model") {
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);

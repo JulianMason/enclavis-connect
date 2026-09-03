@@ -760,9 +760,12 @@ export const createLocalConnections = ({
         }
 
         const state = currentState();
-        if (!resumed && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+        if (!resumed && plan.change.kind !== "reauthorize" && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
         if (plan.change.kind === "reauthorize") {
+          const change = plan.change;
+          const target = state.models.find((row) => row.connectionId === change.connectionId);
+          if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
           if (oauth === undefined) return rejectedResult(planId, "apply_failed");
           const definition = oauthSubscriptionDefinition(plan.change.profile);
           if (definition === undefined) return rejectedResult(planId, "apply_failed");
