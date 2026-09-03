@@ -141,14 +141,20 @@ const mountPanel = () => {
   const panel = panelRoute();
   if (!dynamicPanels || panel === undefined) return;
   dynamicPanels.innerHTML = panelTemplates[panel];
+  focusPanel();
+};
+const focusPanel = () => {
+  if (!dynamicPanels) return;
   const heading = dynamicPanels.querySelector("h2");
-  const target = heading ?? dynamicPanels.querySelector("input, select, button");
-  if (!target) return;
-  if (target === heading) target.tabIndex = -1;
-  target.focus({ preventScroll: true });
-  target.scrollIntoView({ block: "start", inline: "nearest", behavior: "auto" });
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: "start", inline: "nearest", behavior: "auto" });
 };
 mountPanel();
+window.addEventListener("load", () => {
+  if (panelRoute() !== undefined) requestAnimationFrame(focusPanel);
+}, { once: true });
 window.addEventListener("hashchange", () => window.location.reload());
 const workbenchPanel = (() => {
   const form = document.querySelector("#workbench-open");
