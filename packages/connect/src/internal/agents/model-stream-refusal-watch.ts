@@ -54,7 +54,7 @@ export const createResponsesOutcomeWatch = () => {
   return {
     read: (bytes: Buffer): void => {
       if (outcome !== undefined) return;
-      pending = `${pending}${bytes.toString("utf8")}`.replace(/\r\n/g, "\n");
+      pending = `${pending}${bytes.toString("utf8")}`.replace(/\r\n/g, "\n").replace(/\n(?=event:\s*response\.)/g, "\n\n");
       const frames = pending.split("\n\n");
       pending = frames.pop() ?? "";
       for (const frame of frames) {
@@ -62,7 +62,13 @@ export const createResponsesOutcomeWatch = () => {
         if (outcome !== undefined) break;
       }
     },
-    done: (): boolean => outcome !== undefined,
+    done: (): boolean => {
+      if (outcome === undefined && pending.length > 0) {
+        inspect(pending);
+        pending = "";
+      }
+      return outcome !== undefined;
+    },
     succeeded: (): boolean => outcome === "completed",
     refused: (): boolean => outcome === "refused",
   };
