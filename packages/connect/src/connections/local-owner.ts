@@ -19,7 +19,7 @@ import { credentialLocator, type CredentialLocator, type CredentialStore } from 
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
-import { normalizeOAuthSubscriptionProfile } from "../internal/credentials/oauth-profile.js";
+import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import {
   clearModelConnectionCredential,
   deleteStagedModelConnection,
@@ -668,11 +668,11 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
-      const credential = command.kind === "disconnect" || command.kind === "select_model" ? { kind: "none" as const } : command.credential;
+      const credential = command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" ? { kind: "none" as const } : command.credential;
       if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
       const secret = credential.kind === "api_key" ? credential.value : undefined;
 
@@ -762,6 +762,20 @@ export const createLocalConnections = ({
         const state = currentState();
         if (!resumed && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
 
+        if (plan.change.kind === "reauthorize") {
+          if (oauth === undefined) return rejectedResult(planId, "apply_failed");
+          const prior = await oauth.statusForConnection(plan.change.connectionId);
+          if (prior.status === "succeeded") {
+            pending.delete(planId);
+            return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(currentState()), currentStateDigest: authorityDigest(currentState()) };
+          }
+          const definition = oauthSubscriptionDefinition(plan.change.profile);
+          if (definition === undefined) return rejectedResult(planId, "apply_failed");
+          try {
+            const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
+            return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+          } catch { return rejectedResult(planId, "apply_failed"); }
+        }
         if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
         if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
         return addConnection(plan, plan.change, state, at);

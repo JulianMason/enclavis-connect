@@ -73,7 +73,7 @@ const browserHost = async () => {
   return {
     status: () => control("product.status", "query", {}),
     lifecycle: (action) => control("product.lifecycle", "commit", { action }),
-    prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
+    prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
     prepareSelectModel: (command) => control("connections.select_model", "prepare", command),
     preparePackageRecipe: (command) => control("packages.recipe", "prepare", command),
     applyConnection: (planId, planDigest, decision, actionId = "connections.add") => control(actionId, "commit", { planId, planDigest, decision }),
@@ -103,7 +103,7 @@ const host = invoke
       control: (actionId, operation, input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation, input } }),
       status: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} } }),
       lifecycle: (action) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action } } }),
-      prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
+      prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
       prepareSelectModel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "connections.select_model", operation: "prepare", input: command } }),
       preparePackageRecipe: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: command } }),
       applyConnection: (planId, planDigest, decision, actionId = "connections.add") => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation: "commit", input: { planId, planDigest, decision } } }),

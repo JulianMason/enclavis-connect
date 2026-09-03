@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
-import { normalizeOAuthAudience, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
+import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import { findModelConnectionByEndpoint, listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
@@ -13,10 +13,11 @@ const maximumLabelLength = 128;
 
 export type PlannedChange =
   | { readonly kind: "add"; readonly draft: ConnectionDraft; readonly credentialKind: "api_key" | "none"; readonly secret: string | undefined; readonly oauth?: Extract<ConnectionCredentialInputV1, { readonly kind: "oauth" }> }
+  | { readonly kind: "reauthorize"; readonly connectionId: string; readonly provider: string; readonly profile: OAuthSubscriptionProfile; readonly locator: string }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly generation: number; readonly revision: number; readonly modelKey: string }
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
-type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "select_model" | "disconnect" }>;
+type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "select_model" | "disconnect" | "reauthorize" }>;
 type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" };
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
@@ -53,6 +54,11 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
   readonly secret: string | undefined;
   readonly executableIntegrations?: ExecutableIntegrationRegistrationMap;
 }): PlannedOutcome => {
+  if (command.kind === "reauthorize") {
+    const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
+    if (row === undefined || !isOAuthAccountLabel(row.accountLabel) || row.credentialLocator === undefined) return { reason: "conflict" };
+    return { change: { kind: "reauthorize", connectionId: row.connectionId, provider: row.provider, profile: row.subscriptionProfile, locator: row.credentialLocator }, command, changes: [`reauthorize ${row.label}`, `preserve its existing connection and model selection`, "authorize in your system browser", "replace its existing grant only after success"] };
+  }
   if (command.kind === "select_model") {
     const row = state.models.find((candidate) => candidate.connectionId === command.connectionId);
     const modelKey = command.modelKey.trim();

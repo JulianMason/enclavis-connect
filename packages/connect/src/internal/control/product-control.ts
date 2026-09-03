@@ -30,6 +30,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = [
   { actionId: "product_state.patch", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStatePatchV1", privacy: "public", readiness: "required" },
   { actionId: "product_state.clear", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStateClearV1", privacy: "public", readiness: "required" },
   { actionId: "connections.add", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "required", path: "/connections" },
+  { actionId: "connections.reauthorize", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "required", path: "/connections" },
   { actionId: "connections.add_tool_source", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "required", path: "/connections" },
   { actionId: "connections.disconnect", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "required", path: "/connections" },
   { actionId: "connections.select_model", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", path: "/connections" },
@@ -69,7 +70,7 @@ const confirmation = (value: WireValue | undefined): OwnerConfirmationV1 | undef
 };
 const stateAuthority = (item: WireObject): string | undefined => item.authority === undefined ? undefined : isWireText(item.authority) && /^[A-Za-z0-9_-]{1,128}$/.test(item.authority) ? item.authority : undefined;
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined): ProductControlActionV1 | undefined => {
-  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.disconnect", "connections.select_model", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
+  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.reauthorize", "connections.disconnect", "connections.select_model", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
   if (id === "product_state.get") { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
@@ -78,7 +79,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (id === "product_state.clear") { if (!Object.keys(item).every((key) => ["authority", "expectedGeneration"].includes(key))) return undefined; const result: ProductStateClearV1 = { kind: "product_state_clear" }; if (authority !== undefined) result.authority = authority; if (expected !== undefined) result.expectedGeneration = Number(expected); return result; }
     const state = parseProductState(item.state); if (!Object.keys(item).every((key) => ["state", "authority", "expectedGeneration"].includes(key)) || state === undefined) return undefined; const result: ProductStatePatchV1 = { kind: "product_state_patch", state }; if (authority !== undefined) result.authority = authority; if (expected !== undefined) result.expectedGeneration = Number(expected); return result;
   }
-  if (id === "connections.add" || id === "connections.add_tool_source" || id === "connections.disconnect" || id === "connections.select_model") return parseConnectionCommand(value);
+  if (id === "connections.add" || id === "connections.add_tool_source" || id === "connections.reauthorize" || id === "connections.disconnect" || id === "connections.select_model") return parseConnectionCommand(value);
   if (id === "agents.attach") return parseAgentCommand(value);
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);
