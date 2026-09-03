@@ -239,7 +239,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return {
       bytes: sourceBytes({
         settings: settingsBytes(value, settings),
-        tools: surface.toolUrl === undefined ? undefined : { type: "http", url: surface.toolUrl, headers: { Authorization: headerValue } },
+        tools: surface.toolUrl === undefined ? undefined : { type: "http", url: surface.toolUrl, headersHelper: [surface.credentialLeaf?.command ?? "", ...(surface.credentialLeaf?.args ?? [])].join(" ") + " --format http-headers" },
       }),
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
@@ -366,9 +366,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     }
     if (wanted !== undefined) {
       const url = wanted.url;
-      const header = record(wanted.headers) ? wanted.headers.Authorization : undefined;
-      if (typeof url !== "string" || typeof header !== "string") throw new Error("this tool server is not one Connect wrote");
-      const args = ["mcp", "add", "--scope", "user", "--transport", "http", ownName, url, "--header", `Authorization: ${header}`];
+      const helper = wanted.headersHelper;
+      if (typeof url !== "string" || typeof helper !== "string") throw new Error("this tool server is not one Connect wrote");
+      const args = ["mcp", "add-json", "--scope", "user", ownName, JSON.stringify({ type: "http", url, headersHelper: helper })];
       if (await ask(binary, args, 30_000, environment) === undefined) throw new Error("the tool server could not be written");
     }
     if (!same(ourToolEntry(installation), wanted)) throw new Error("the tool server is not what Connect asked for");
