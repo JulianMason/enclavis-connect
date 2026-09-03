@@ -808,9 +808,10 @@ const connectionPanel = () => {
     const { planId, planDigest, connectionId, name, actionId } = pending;
     approve.disabled = true;
     cancel.disabled = true;
-    working = { connectionId, label: decision === "approve" ? "Disconnecting…" : "Cancelling…" };
+    const reauthorizing = actionId === "connections.reauthorize";
+    working = { connectionId, label: reauthorizing ? (decision === "approve" ? "Authorizing…" : "Cancelling…") : (decision === "approve" ? "Disconnecting…" : "Cancelling…") };
     reflect();
-    message.textContent = decision === "approve" ? `Ending ${name}…` : "Cancelling…";
+    message.textContent = reauthorizing ? (decision === "approve" ? `Signing in to ${name}…` : "Cancelling…") : (decision === "approve" ? `Ending ${name}…` : "Cancelling…");
     try {
       const result = await host.applyConnection(planId, planDigest, decision, actionId);
       clearPlan();
@@ -820,7 +821,7 @@ const connectionPanel = () => {
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
       }
-      if (result.status === "applied") message.textContent = `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
+      if (result.status === "applied") message.textContent = reauthorizing ? `${name} is authorized again.` : `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
       else message.textContent = disconnectRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {
       // The daemon may have ended it before the answer was lost, so the owner is
