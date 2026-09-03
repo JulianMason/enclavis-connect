@@ -388,6 +388,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "effect_unknown") {
         return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: "connection_lost" }, new Date().toISOString(), providerEffect);
       }
+      if (providerEffect !== undefined && answer.outcome !== "answered") {
+        return settleInvocation(database, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: digest(`reconcile ${invocationId}`), reason: answer.outcome === "uncertain" && answer.message.includes("in time") ? "provider_timeout" : "connection_lost" }, new Date().toISOString(), providerEffect);
+      }
       if (answer.outcome === "unreachable") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "refused") return finish(failed(invocationId, "dispatch_failed", answer.message));
       if (answer.outcome === "uncertain") {
