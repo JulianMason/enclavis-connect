@@ -187,6 +187,12 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = parse(sourceFrom(source)?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || typeof held.model !== "string" || !held.model.startsWith(`${ownName}/`) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false); };
+  const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    // Native OpenCode reads Connect's selected provider/model from its managed
+    // config. These flags could redirect a credential-bearing process.
+    if (supplied.some((value) => value === "-m" || value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider=") || value === "--config" || value.startsWith("--config=") || value === "--config-dir" || value.startsWith("--config-dir="))) return undefined;
+    return supplied;
+  };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     const before = sourceFrom(expected); const after = sourceFrom(bytes);
     if (!before || !after) throw new Error("invalid managed OpenCode source");
@@ -252,5 +258,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

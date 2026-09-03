@@ -35,6 +35,15 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(JSON.stringify(config)).not.toContain("mcp.playwright");
   });
 
+  it("allows native arguments but rejects provider, model, and config overrides", () => {
+    const adapter = createOpenCodeAdapter();
+    expect(adapter.launchArguments?.(installation("/tmp/opencode.json"), undefined, [])).toEqual([]);
+    expect(adapter.launchArguments?.(installation("/tmp/opencode.json"), undefined, ["--print-logs"])).toEqual(["--print-logs"]);
+    for (const args of [["-m", "other/model"], ["--model=other/model"], ["--provider", "other"], ["--config", "/tmp/other.json"], ["--config-dir=/tmp/other"]]) {
+      expect(adapter.launchArguments?.(installation("/tmp/opencode.json"), undefined, args)).toBeUndefined();
+    }
+  });
+
   it("writes and removes only its provider for a model-first attachment", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {
