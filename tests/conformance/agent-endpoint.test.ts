@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type ClientRequest, type Server, type ServerResponse } from "node:http";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -222,6 +222,34 @@ describe("the endpoint an agent talks to", () => {
 
     expect(response.status).toBe(413);
     expect(await response.json()).toMatchObject({ error: { type: "invalid_request" } });
+    expect(server.seen).toEqual([]);
+  });
+
+  it("keeps each slow oversized request in the read bound until its body closes", async () => {
+    const server = await upstream(() => { throw new Error("oversized request must not reach a provider"); });
+    cleanup.push(() => server.close());
+    const connect = await daemon(server.origin);
+    const grant = connect.grants.issue();
+    const openOverflow = (): Promise<ClientRequest> => new Promise((resolve, reject) => {
+      const request = httpRequest(`${connect.origin}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` } }, async (response) => {
+        try {
+          expect(response.statusCode).toBe(413);
+          let body = "";
+          for await (const chunk of response) body += String(chunk);
+          expect(JSON.parse(body)).toMatchObject({ error: { type: "invalid_request" } });
+          resolve(request);
+        } catch (error) { reject(error); }
+      });
+      request.once("error", reject);
+      request.write('{"model":"small","messages":[{"role":"user","content":"');
+      request.write("x".repeat(1024 * 1024));
+    });
+    const slow = await Promise.all(Array.from({ length: 32 }, openOverflow));
+    const refused = await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } });
+    expect(refused.status).toBe(503);
+    await Promise.all(slow.map((request) => new Promise<void>((resolve) => { request.once("finish", resolve); request.end('"}]}'); })));
+    await new Promise<void>((resolve) => setTimeout(resolve, 50));
+    expect((await fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${grant.token}` } })).status).toBe(200);
     expect(server.seen).toEqual([]);
   });
 

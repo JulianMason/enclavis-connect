@@ -745,7 +745,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // away rather than after Connect has held a megabyte for each of them.
     if (reading >= maximumRequestsAtOnce) { send(response, 503, failure("Connect is reading as many requests as it can. Ask again in a moment.", "too_many_calls")); return; }
     reading += 1;
-    response.once("close", () => { reading -= 1; });
+    let requestFinished = false;
+    let responseFinished = false;
+    const releaseReading = (): void => { if (requestFinished && responseFinished) reading -= 1; };
+    const finishRequest = (): void => { if (!requestFinished) { requestFinished = true; releaseReading(); } };
+    request.once("end", finishRequest);
+    request.once("error", finishRequest);
+    request.once("close", finishRequest);
+    response.once("close", () => { responseFinished = true; releaseReading(); });
     void (async () => {
       // Only the address this endpoint listens on may reach it. A page in a
       // browser that resolves some other name to this port is not this endpoint.
