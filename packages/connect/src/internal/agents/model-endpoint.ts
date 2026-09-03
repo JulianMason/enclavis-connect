@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { dirname } from "node:path";
@@ -27,7 +27,6 @@ import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
-import { selectModelRouteTarget } from "./model-route-selection.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -498,11 +497,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   /** The settled connection that serves this model, and the model's own name. */
   const servingConnection = (model: string): ModelConnectionRow | undefined => {
     const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
-    const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
-    if (route !== undefined) {
-      const target = selectModelRouteTarget(database, route);
-      return target === undefined ? undefined : listModelConnections(database).find((row) => row.connectionId === target.connectionId && row.generation === target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
-    }
     const legacyRoute = readDefaultModelRoute(database);
     const offered = legacyRoute === undefined ? (offeredModels.length === 1 ? offeredModels[0] : undefined) : offeredModels.find((row) => row.connectionId === legacyRoute.connectionId && row.connectionGeneration === legacyRoute.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
     if (offered === undefined) return undefined;
@@ -926,11 +920,32 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           ? (principal.kind === "attachment" ? attachment?.credentialModelKey ?? selectedModel() : selectedModel())
           : requestedModel;
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
-        const connection = servingConnection(model);
-        if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        let connection = servingConnection(model);
+        if (connection === undefined && listCurrentModelRoutes(database).every((candidate) => candidate.modelId !== model)) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (model !== requestedModel) asked = { ...asked, model };
-        if (!supportsConnectionDialect(connection, path)) { send(response, 400, failure("This model requires the Anthropic Messages dialect.", "unsupported_model_dialect")); return; }
-        if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+        let modelInvocationId: string | undefined;
+        let modelOutputStarted = false;
+        let modelTerminalClass: "success" | "provider_failure" | "local_failure" = "provider_failure";
+        const counted = countsTokensOnly(path);
+        if (!counted) {
+          const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
+          if (route !== undefined) {
+            const requestIdHeader = request.headers["x-client-request-id"];
+            const requestId = Array.isArray(requestIdHeader) ? "" : requestIdHeader ?? "";
+            const invocationId = createHash("sha256").update(`${principal.kind}:${principal.kind === "attachment" ? principal.attachmentId : principal.agentId ?? "local"}:${requestId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+            const clientRequestId = requestId.length > 0 ? requestId : invocationId;
+            const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+            const body = JSON.stringify(asked);
+            const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
+            if (admission.status !== "accepted") { send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return; }
+            modelInvocationId = admission.invocationId;
+            connection = listModelConnections(database).find((row) => row.connectionId === admission.target.connectionId && row.generation === admission.target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
+            if (connection === undefined) { catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("The selected model route target is no longer connected.", "target_unavailable")); return; }
+          }
+        }
+        if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (!supportsConnectionDialect(connection, path)) { if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 400, failure("This model requires the Anthropic Messages dialect.", "unsupported_model_dialect")); return; }
+        if (carrying >= maximumCallsAtOnce) { if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
         // An agent that walks away must not leave a call running upstream in
         // its name, so its going stops the call it started.
         const stop = new AbortController();
@@ -961,14 +976,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         };
         // A price is not an answer, so asking one proves nothing about whether
         // this agent can reach a model.
-        const counted = countsTokensOnly(path);
         carrying += 1;
         try {
           if (codexChatCompatibility && asked.stream === true) {
             const watch = createModelStreamRefusalWatch();
             const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
             const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
-            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused() && rewrite.succeeded()) witness?.saw(token, "model", model);
+            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused() && rewrite.succeeded()) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
             return;
           }
           if (compatibility) {
@@ -984,12 +998,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               // a malformed stream. The attachment witness records only a
               // complete answer the agent actually received.
               const convertedRefusal = bodyRefuses(body) || (path !== "/v1/messages" && body.includes("event: response.failed\n"));
-              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) witness?.saw(token, "model", model);
+              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) { modelOutputStarted = body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
               response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
               response.end(body);
             } else {
               const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
-              if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) witness?.saw(token, "model", model);
+              if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
               send(response, answer.status, value);
             }
             return;
@@ -1000,23 +1014,25 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite);
             // Recorded on the same rule as an answer that arrives whole: the
             // upstream said yes, in the status and in what it then sent.
-            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) witness?.saw(token, "model", model);
+            if (!counted && relayed !== undefined && relayed >= 200 && relayed <= 299 && !watch.refused()) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
             return;
           }
           const answer = await forward(call, token, principal, stop);
           // Recorded only for an answer the agent actually received, because
           // this is the evidence an attachment is judged on. An upstream that
           // reports a failure under a 200 has not answered the agent.
-          if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) witness?.saw(token, "model", model);
+          if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
           sendRaw(response, answer.status, answer.body);
         } catch (error) {
           // What the upstream said is never invented here. The agent is told the
           // call did not complete rather than handed an answer nobody gave.
+          modelTerminalClass = error instanceof EndpointRefusal ? "provider_failure" : "local_failure";
           if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
           else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
         } finally {
           carrying -= 1;
           response.off("close", halt);
+          if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: modelOutputStarted, terminalClass: modelTerminalClass });
         }
         return;
       }

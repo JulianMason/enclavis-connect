@@ -1,5 +1,6 @@
 import { C0BoundaryError } from "../contracts/errors.js";
 import type { Catalogue } from "./index.js";
+import type { ModelAttemptSettlement, ModelInvocationAdmissionInput } from "../internal/persistence/invocation-store.js";
 import type {
   ConductorRunRequestV1,
   InvocationRequestV1,
@@ -41,4 +42,6 @@ export const createEmptyCatalogue = (): Catalogue => ({
   result: async (_invocationId: string, _continuationId: string, _attachmentId: string): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.result");
   },
+  admitModelInvocation: (_input: ModelInvocationAdmissionInput) => { throw new C0BoundaryError("Catalogue.admitModelInvocation"); },
+  settleModelInvocation: (_invocationId: string, _settlement: ModelAttemptSettlement) => { throw new C0BoundaryError("Catalogue.settleModelInvocation"); },
 });

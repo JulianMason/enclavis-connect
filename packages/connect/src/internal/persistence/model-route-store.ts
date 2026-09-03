@@ -79,7 +79,7 @@ export const insertModelRouteGeneration = (db: DatabaseSync, row: Omit<ModelRout
 
 export interface DefaultModelRoute { readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string }
 export const readDefaultModelRoute = (db: DatabaseSync): DefaultModelRoute | undefined => {
-  const route = listCurrentModelRoutes(db).find((candidate) => candidate.policy.strategy === "direct" && candidate.targets.length === 1);
+  const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === "default" && candidate.policy.strategy === "direct" && candidate.targets.length === 1);
   const target = route?.targets[0];
   return route === undefined || target === undefined ? undefined : { connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, modelKey: target.upstreamModelId };
 };

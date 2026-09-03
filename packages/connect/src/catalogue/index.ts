@@ -11,6 +11,7 @@ import type {
   SearchQueryV1,
   SearchPageV1,
 } from "../contracts/types.js";
+import type { ModelAttemptSettlement, ModelInvocationAdmissionInput, ModelAdmissionResult } from "../internal/persistence/invocation-store.js";
 
 export interface Catalogue {
   search(query: SearchQueryV1): Promise<SearchPageV1>;
@@ -24,6 +25,8 @@ export interface Catalogue {
   cancel(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
   retry(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
+  admitModelInvocation(input: ModelInvocationAdmissionInput): ModelAdmissionResult;
+  settleModelInvocation(invocationId: string, settlement: ModelAttemptSettlement): void;
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";

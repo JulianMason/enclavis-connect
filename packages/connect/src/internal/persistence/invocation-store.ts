@@ -1,5 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
+import { listCurrentModelRoutes, type ModelRouteGenerationRow } from "./model-route-store.js";
+import { selectModelRouteTarget } from "../agents/model-route-selection.js";
+import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject } from "../agents/wire-value.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
@@ -16,6 +20,17 @@ export interface InvocationIdentity {
   readonly policyContext: string;
   readonly parentInvocationId?: string; readonly childOrdinal?: number;
 }
+export interface ModelInvocationAdmissionInput {
+  readonly identity: InvocationIdentity;
+  readonly modelId: string;
+  readonly routeId: string;
+  readonly routeGeneration: number;
+}
+export type ModelAdmissionResult =
+  | Exclude<BeginInvocation, { readonly status: "accepted" }>
+  | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
+  | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown" }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -48,6 +63,41 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
   }
   db.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'accepted', ?, ?)").run(identity.invocationId, identity.request.attachmentId, identity.request.clientRequestId, identity.resourceAddress, identity.request.catalogueRevision, identity.inputDigest, identity.requestInline, identity.policyContext, identity.parentInvocationId ?? null, identity.childOrdinal ?? null, at, at);
   return { status: "accepted", invocationId: identity.invocationId };
+};
+
+/** Atomically freezes the current route target before a model request leaves Connect. */
+export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdmissionInput, at: string): ModelAdmissionResult => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const begun = beginInvocation(db, input.identity, at);
+    if (begun.status !== "accepted") { db.exec("COMMIT"); return begun; }
+    const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === input.routeId);
+    if (route === undefined || input.routeGeneration !== route.generation || route.modelId !== input.modelId) { db.exec("ROLLBACK"); return { status: "refused", reason: "stale_route" }; }
+    const target = selectModelRouteTarget(db, route);
+    if (target === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
+    // SAFETY: this query selects one SQLite row; the only field consumed below is the nullable model_key value.
+    const selected = db.prepare("SELECT model_key FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(target.connectionId, target.connectionGeneration) as { model_key?: string | null } | undefined;
+    const modelKeyMatches = selected?.model_key === target.upstreamModelId;
+    const catalogueMatches = db.prepare("SELECT 1 AS present FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
+    if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
+    const changed = db.prepare("UPDATE invocations SET route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND model_attempts_json = '[]'").run(route?.routeId ?? null, route?.generation ?? null, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([{ schema: "ModelAttemptFactV1", attempt: 0, status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false }]), at, input.identity.invocationId).changes;
+    if (Number(changed) !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
+    db.exec("COMMIT");
+    return { status: "accepted", invocationId: input.identity.invocationId, route, target };
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+};
+
+/** Records the terminal state of the frozen physical attempt without changing its target. */
+export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string): void => {
+  // SAFETY: the query projects only the nullable model_attempts_json column from one invocation row.
+  const row = db.prepare("SELECT model_attempts_json FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").get(invocationId) as { model_attempts_json?: string } | undefined;
+  if (row?.model_attempts_json === undefined) return;
+  let parsed: ReturnType<typeof parseWireValue>;
+  try { parsed = parseWireValue(JSON.parse(row.model_attempts_json)); } catch { throw new Error("connectd found invalid model attempt facts"); }
+  if (!isWireArray(parsed) || parsed.length !== 1 || !isWireObject(parsed[0])) throw new Error("connectd found invalid model attempt facts");
+  const attempt: WireObject = parsed[0];
+  if (attempt.schema !== "ModelAttemptFactV1" || !isWireNumber(attempt.attempt) || attempt.status !== "admitted" || !isWireText(attempt.connectionId) || !isWireNumber(attempt.connectionGeneration) || !isWireText(attempt.upstreamModelId) || !isWireText(attempt.admittedAt) || !isWireBoolean(attempt.outputStarted)) throw new Error("connectd found invalid model attempt facts");
+  db.prepare("UPDATE invocations SET model_attempts_json = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(JSON.stringify([{ ...attempt, status: "settled", outputStarted: settlement.outputStarted, terminalClass: settlement.terminalClass }]), at, invocationId);
 };
 
 export const claimInvocation = (db: DatabaseSync, invocationId: string, at: string): boolean => db.prepare("UPDATE invocations SET lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, invocationId).changes === 1;
