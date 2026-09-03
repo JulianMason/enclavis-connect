@@ -141,6 +141,12 @@ const mountPanel = () => {
   const panel = panelRoute();
   if (!dynamicPanels || panel === undefined) return;
   dynamicPanels.innerHTML = panelTemplates[panel];
+  const heading = dynamicPanels.querySelector("h2");
+  const target = heading ?? dynamicPanels.querySelector("input, select, button");
+  if (!target) return;
+  if (target === heading) target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  target.scrollIntoView({ block: "start", inline: "nearest", behavior: "auto" });
 };
 mountPanel();
 window.addEventListener("hashchange", () => window.location.reload());
