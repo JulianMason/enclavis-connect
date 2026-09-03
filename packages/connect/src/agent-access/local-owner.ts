@@ -1076,12 +1076,21 @@ export const createLocalAgentAccess = ({
             verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
             deliveryMode: credentials === undefined ? undefined : "managed_credential_file",
           };
-          if (credentials !== undefined && attachmentSecret !== undefined) await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
           try {
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
             else supersedeAttachment(database, live, row, at.toISOString());
           }
           catch { return rejectedResult(planId, "generation_conflict"); }
+
+          // Keep the staged row as the recovery record before touching Keychain.
+          // A failed write therefore cannot leave a credential without an owner.
+          if (credentials !== undefined && attachmentSecret !== undefined) {
+            try {
+              await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
+            } catch {
+              return rejectedResult(planId, "apply_failed");
+            }
+          }
 
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
