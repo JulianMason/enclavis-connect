@@ -64,7 +64,7 @@ import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 
 /**
  * The one attachment transition.
@@ -1061,7 +1061,7 @@ export const createLocalAgentAccess = ({
           // on, a daemon that dies has everything it needs to put the file back.
           verifyDatabaseIdentity();
           const attachmentLeaf = adapter.attachmentCredentialLeaf;
-          const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : randomUUID();
+          const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : issueAttachmentCredential();
           const attachmentId = newId();
           const generation = plan.nextGeneration;
           const row: AttachmentRow = {

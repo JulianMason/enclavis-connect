@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { isAbsolute, basename } from "node:path";
 import { execPath } from "node:process";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -39,6 +39,7 @@ export interface AttachmentCredentialEffectV1 {
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 export const credentialVerifierDigest = digest;
+export const issueAttachmentCredential = (): string => randomBytes(32).toString("base64url");
 export const attachmentCredentialLocator = (attachmentId: string, generation: number) => ({ kind: "attachment_credential" as const, account: digest(`com.enclavis.connect attachment ${attachmentId} ${generation}`) });
 export const attachmentCredentialBindingDigest = (binding: AttachmentCredentialBindingV1): string => digest(JSON.stringify(binding));
 export const attachmentCredentialEffectDigest = (leaf: AttachmentCredentialLeafV1, managedBytes: string | undefined): string => digest(JSON.stringify({ leaf, managedBytes: managedBytes === undefined ? "absent" : digest(managedBytes) }));
@@ -55,9 +56,11 @@ export const readAttachmentCredential = async (credentials: CredentialStore, att
 export const resolveCurrentAttachmentCredential = async <T extends { attachmentId: string; agentId: string; generation: number; lifecycleState: string; verifierDigest?: string; credentialBindingDigest?: string }>(database: DatabaseSync, credentials: CredentialStore, token: string, rows: readonly T[] | (() => readonly T[]), allowStaging = false): Promise<T | undefined> => {
   const currentRows = (): readonly T[] => typeof rows === "function" ? rows() : rows;
   const eligible = (row: T): boolean => row.lifecycleState === "attached" || (allowStaging && row.lifecycleState === "staging");
-  const candidate = currentRows().find((row) => eligible(row) && row.verifierDigest !== undefined);
-  if (candidate === undefined || candidate.verifierDigest === undefined || !matchesAttachmentCredential(token, candidate.verifierDigest)) return undefined;
-  const stored = await readAttachmentCredential(credentials, candidate.attachmentId, candidate.generation, candidate.verifierDigest);
-  const current = currentRows().find((row) => row.attachmentId === candidate.attachmentId && row.generation === candidate.generation && eligible(row) && row.verifierDigest === candidate.verifierDigest);
-  return stored === token ? current : undefined;
+  for (const candidate of currentRows().filter((row) => eligible(row) && row.verifierDigest !== undefined)) {
+    if (candidate.verifierDigest === undefined || !matchesAttachmentCredential(token, candidate.verifierDigest)) continue;
+    const stored = await readAttachmentCredential(credentials, candidate.attachmentId, candidate.generation, candidate.verifierDigest);
+    const current = currentRows().find((row) => row.attachmentId === candidate.attachmentId && row.generation === candidate.generation && eligible(row) && row.verifierDigest === candidate.verifierDigest);
+    if (stored === token && current !== undefined) return current;
+  }
+  return undefined;
 };
