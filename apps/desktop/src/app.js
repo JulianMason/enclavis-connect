@@ -1,6 +1,6 @@
 import { createVisibleRefreshController } from "./refresh-controller.js";
 import { createAgentPanel, isJsonRecord, mcpAppReadRequest, validMcpApp, validMcpAppArtifact } from "./render.js";
-import { modelProviderProfiles, oauthPublicClients, createPackagePanel, createToolkitPanel } from "./render.js";
+import { modelProviderProfiles, oauthPublicClients, oauthSubscriptionProfiles, createPackagePanel, createToolkitPanel } from "./render.js";
 import { render } from "./render.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
