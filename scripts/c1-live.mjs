@@ -129,11 +129,10 @@ const nativeEnvironment = Object.fromEntries(Object.entries(environment).filter(
 // agent: those flags can make a human-like proof invocation inherit this
 // orchestrator's tools instead of reading the attached configuration.
 nativeEnvironment.CODEX_HOME = state.paths.codex_home;
-// Native proof calls do not need the owner's login home: their model and MCP
-// authority is the disposable Connect grant above.  Keeping HOME inside this
-// run prevents a Codex child from recovering the delivery orchestrator's own
-// session metadata or tool set from the logged-in user's home directory.
-nativeEnvironment.HOME = state.paths.home;
+// Subscription proof must use the invoking user's login session so the native
+// CLI can reach the macOS Keychain authorization established by the browser.
+// API-key proof remains isolated from the user's agent/session metadata.
+nativeEnvironment.HOME = modelAuth === "oauth" ? homedir() : state.paths.home;
 
 // Codex changes its MCP behaviour when it is made a detached process-group
 // leader: its ordinary `exec` turn still completes, but it declines the MCP
