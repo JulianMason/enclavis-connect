@@ -47,9 +47,10 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
 } else if (command === "credential-helper") {
   const agentId = process.argv[3] === "--agent" ? process.argv[4] : undefined;
   const generation = Number(process.argv[5] === "--generation" ? process.argv[6] : NaN);
+  const socketPath = process.argv[7] === "--socket" ? process.argv[8] : undefined;
   const format = process.argv.includes("--format") ? process.argv[process.argv.indexOf("--format") + 1] : "raw";
   if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
-  else { try { const value = await requestAttachmentCredential(agentId, generation); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
+  else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
   // Starts an attached agent with its pass in its environment.
   //

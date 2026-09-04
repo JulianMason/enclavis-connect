@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -33,6 +33,28 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(config.provider).toHaveProperty("enclavis-connect");
     expect(config.mcp).toHaveProperty("enclavis-connect");
     expect(JSON.stringify(config)).not.toContain("mcp.playwright");
+  });
+
+  it("awaits the helper before applying a valid attachment credential", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-plugin-"));
+    try {
+      const helper = join(directory, "helper.mjs");
+      const plugin = join(directory, "plugin.js");
+      const adapter = createOpenCodeAdapter();
+      const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), "{}", { ...surface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: [helper], refreshBehavior: "per_request", removal: "revoke_store_entry" } });
+      const source = JSON.parse(compiled!.bytes) as { plugin: string };
+      writeFileSync(plugin, source.plugin);
+      const run = (body: string): Record<string, unknown> => {
+        writeFileSync(helper, body);
+        const runner = join(directory, "run.mjs");
+        writeFileSync(runner, `const plugin = await import(${JSON.stringify(plugin)}); const config = { provider: { "enclavis-connect": { options: { baseURL: "http://127.0.0.1/v1" } } }, mcp: { "enclavis-connect": {} } }; try { await (await plugin.EnclavisConnect()).config(config); console.log(JSON.stringify(config)); } catch (error) { console.log(JSON.stringify({ error: error instanceof Error ? error.message : String(error), config })); }`);
+        return JSON.parse(execFileSync("bun", [runner], { encoding: "utf8" }));
+      };
+      const key = "a".repeat(43);
+      expect(run(`process.stdout.write(${JSON.stringify(key)})`)).toMatchObject({ provider: { "enclavis-connect": { options: { apiKey: key } } }, mcp: { "enclavis-connect": { headers: { Authorization: `Bearer ${key}` } } } });
+      expect(run("process.exit(1)")).toMatchObject({ error: "Enclavis Connect credential unavailable: exit_nonzero", config: { provider: { "enclavis-connect": { options: { baseURL: "http://127.0.0.1/v1" } } } } });
+      expect(run("")).toMatchObject({ error: "Enclavis Connect credential unavailable: stdout_empty_or_invalid" });
+    } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
   it("allows native arguments but rejects provider, model, and config overrides", () => {
