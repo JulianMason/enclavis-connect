@@ -67,6 +67,24 @@ describe("sole C0 composition path", () => {
     }
   });
 
+  it("keeps an empty status after ProductState selects a presentation view, including after restart", async () => {
+    const directory = isolatedDataDirectory();
+    let host: ProductionHost = await composeProductionHost();
+    try {
+      await expect(requestStatus(host.control.socketPath)).resolves.toMatchObject({ product: { daemon: { status: "healthy", mode: "empty" } } });
+      await expect(host.productState.patch({ view: "model" })).resolves.toMatchObject({ generation: 1, state: { view: "model" } });
+      await expect(requestStatus(host.control.socketPath)).resolves.toMatchObject({ product: { daemon: { status: "healthy", mode: "empty" } } });
+
+      await host.close();
+      host = await composeProductionHost();
+      await expect(host.productState.get()).resolves.toMatchObject({ generation: 1, state: { view: "model" } });
+      await expect(requestStatus(host.control.socketPath)).resolves.toMatchObject({ product: { daemon: { status: "healthy", mode: "empty" } } });
+    } finally {
+      await host.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("moves an issued browser ticket from pending to redeemed without returning tokens", async () => {
     const dataDirectory = `/tmp/enclavis-connect-receipt-test-${process.pid}`;
     const socketPath = `${dataDirectory}/connectd.sock`;

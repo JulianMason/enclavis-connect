@@ -22,7 +22,9 @@ const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: P
 
 export const createProductProjection = (control: ProductControlQuery): ProductProjection => ({
   snapshot: async () => {
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, productState] = await Promise.all([
+    // ProductState is queried as part of the shared projection topology, but its
+    // presentation context does not determine whether the product is active.
+    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels] = await Promise.all([
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools),
@@ -39,7 +41,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
     // never heard of Connect, and that laptop is still empty. What counts is
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
-    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty" && Object.keys(productState.state).length === 0;
+    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
