@@ -5,6 +5,7 @@ main { max-width: 900px; margin: 0 auto; padding: 12vh 7vw; }
 h1 { max-width: 680px; margin: 1rem 0; font: 600 clamp(2.8rem, 7vw, 5.6rem)/.95 Georgia, serif; letter-spacing: -.05em; }
 .lede { max-width: 520px; color: #b6c5bb; font-size: 1.15rem; line-height: 1.5; }
 .status { display: flex; justify-content: space-between; gap: 1rem; margin: 4rem 0 1rem; padding: 1rem 0; border-top: 1px solid #3b4a40; border-bottom: 1px solid #3b4a40; color: #b6c5bb; }
+.startup-error { flex-basis: 100%; margin: 0; color: #f0b1a4; }
 .dot { display: inline-block; width: .55rem; height: .55rem; margin-right: .5rem; border-radius: 50%; background: #e07a7a; }
 .dot[data-indicator-state="healthy"] { background: #88d5a7; }
 .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1rem; }
