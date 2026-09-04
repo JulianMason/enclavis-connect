@@ -11,7 +11,9 @@ import { dispatchProductControl, type ProductControlContinuationOwner } from "..
 import type { CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import type { SurfaceCallerV1 } from "../../packages/connect/src/internal/control/surface-session-authority.js";
 import type { WireObject, WireValue } from "../../packages/connect/src/internal/agents/wire-value.js";
+import type { CatalogueSearchQueryV1 } from "../../packages/connect/src/catalogue/search-query.js";
 import type { PolicyExplanationAvailableV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "../../packages/connect/src/catalogue/policy-explanation.js";
+import type { SearchPageV1 } from "../../packages/connect/src/contracts/types.js";
 
 describe("tool approval policy", () => {
   it("allows only declared read methods and keeps unknown operations behind approval", () => {
@@ -88,7 +90,7 @@ describe("Product Control policy explanation transport", () => {
     operationDescription: "List countries", toolkitId: "review", toolkitGeneration: 1, toolkitLabel: "Review Toolkit", visible: true,
     action: "allow", toolkitAction: "allow", sourceMinimum: "allow", effectiveReason: "toolkit_and_source", policySource: "toolkit_default",
   });
-  const continuation: ProductControlContinuationOwner = { inspect: vi.fn(), resume: vi.fn(), cancel: vi.fn(), retry: vi.fn(), explainPolicy: vi.fn(async (query: PolicyExplanationQueryV1): Promise<PolicyExplanationV1> => query.address.authorityId === "local" ? explanation(query) : { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "unknown_address", message: "the requested address is not owned by this catalogue" }) };
+  const continuation: ProductControlContinuationOwner = { inspect: vi.fn(), resume: vi.fn(), cancel: vi.fn(), retry: vi.fn(), search: vi.fn(async (): Promise<SearchPageV1> => ({ schema: "SearchPageV1", status: "ready", items: [{ address: address("countries"), label: "Countries", sourceLabel: "Source", description: "List countries" }], nextCursor: null, total: 1, authorityRevision: 1 })), explainPolicy: vi.fn(async (query: PolicyExplanationQueryV1): Promise<PolicyExplanationV1> => query.address.authorityId === "local" ? explanation(query) : { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "unknown_address", message: "the requested address is not owned by this catalogue" }) };
   const run = (input: WireValue, caller: SurfaceCallerV1 = { kind: "local-control" }) => dispatchProductControl(raw(input), async () => undefined, undefined, () => true, undefined, continuation, undefined, caller);
   it("preserves exact fields, bounds addresses and routes only human callers", async () => {
     const valid = await run({ agentId: "agent-1", address: address("countries"), catalogueRevision: 1 }, { kind: "local-control" });
@@ -111,5 +113,54 @@ describe("Product Control policy explanation transport", () => {
     expect(attachment.status).toBe(403);
     expect(JSON.parse(attachment.body)).toEqual({ error: "local_user_required" });
     expect(vi.mocked(continuation.explainPolicy).mock.calls).toHaveLength(callsBeforeAttachment);
+  });
+});
+
+describe("Product Control catalogue search transport", () => {
+  const raw = (input: WireValue): WireObject => ({ schema: "connect.control.v1", operation: "query", actionId: "catalogue.search", input });
+  const page = (query: CatalogueSearchQueryV1): SearchPageV1 => ({ schema: "SearchPageV1", status: "ready", items: [{ address: address("countries"), label: "Countries", sourceLabel: query.sourceLabel ?? "Source", description: "List countries" }], nextCursor: null, total: 1, authorityRevision: 7 });
+  const continuation: ProductControlContinuationOwner = { inspect: vi.fn(), resume: vi.fn(), cancel: vi.fn(), retry: vi.fn(), explainPolicy: vi.fn(), search: vi.fn(async (query: CatalogueSearchQueryV1) => page(query)) };
+  const run = (input: WireValue, caller: SurfaceCallerV1 = { kind: "local-control" }) => dispatchProductControl(raw(input), async () => undefined, undefined, () => true, undefined, continuation, undefined, caller);
+
+  it("registers, describes, canonicalizes exact input and routes human callers", async () => {
+    const discovery = await dispatchProductControl({ schema: "connect.control.v1", operation: "discover" }, async () => undefined);
+    expect(discovery.body).toContain("catalogue.search");
+    const described = await dispatchProductControl({ schema: "connect.control.v1", operation: "describe", actionId: "catalogue.search" }, async () => undefined);
+    expect(JSON.parse(described.body)).toMatchObject({ actionId: "catalogue.search", effect: "owner.query", owner: "Catalogue", inputContract: "CatalogueSearchQueryV1" });
+    const validInput = { text: " Countries ", resourceKind: "tool", sourceLabel: "Source Exact", cursor: "signed.cursor" };
+    const valid = await run(validInput);
+    expect(valid.status).toBe(200);
+    expect(vi.mocked(continuation.search)).toHaveBeenCalledWith(validInput);
+    expect(JSON.parse(valid.body)).toMatchObject({ schema: "SearchPageV1", status: "ready", authorityRevision: 7, items: [{ address: { schema: "ResourceAddressV1", operationKey: "countries" }, sourceLabel: "Source Exact" }] });
+    expect((await run({ ...validInput, attachmentId: "attachment-1" })).status).toBe(400);
+    expect((await run({ ...validInput, extra: true })).status).toBe(400);
+    expect((await run({ resourceKind: "other" })).status).toBe(400);
+    const callsBeforeDenied = vi.mocked(continuation.search).mock.calls.length;
+    expect((await run(validInput, { kind: "local-control", identity: "attachment-1" })).status).toBe(403);
+    expect(vi.mocked(continuation.search)).toHaveBeenCalledTimes(callsBeforeDenied);
+    expect((await run(validInput, { kind: "browser-local-user", surfaceSessionId: "session", generation: 1, identity: "user" })).status).toBe(200);
+  });
+
+  it("dispatches to the Catalogue owner page contract", async () => {
+    const fixture = owner();
+    const result = await dispatchProductControl(raw({ resourceKind: "tool", sourceLabel: "Source" }), async () => undefined, undefined, () => true, undefined, fixture.catalogue, undefined, { kind: "local-control" });
+    const body: SearchPageV1 = JSON.parse(result.body);
+    expect(body).toMatchObject({ schema: "SearchPageV1", status: "ready", authorityRevision: 1 });
+    expect(body.items.some((item) => item.address.operationKey === "countries" && item.address.schema === "ResourceAddressV1" && item.address.connectionId === "source" && item.address.resourceKind === "tool" && item.sourceLabel === "Source")).toBe(true);
+  });
+});
+
+describe("Product Control catalogue search owner paging", () => {
+  it("preserves bounded pages and rejects a cursor after the authority revision changes", async () => {
+    const fixture = owner();
+    const at = new Date(0).toISOString();
+    replaceCatalogueTools(fixture.database.database, "source", Array.from({ length: 51 }, (_, index) => ({ connectionId: "source", connectionGeneration: 1, operationKey: `tool-${index}`, label: `Tool ${index}`, description: "A tool", inputSchema: "{}", deliveryRecipe: `{"schema":"McpDeliveryRecipeV1","operationKey":"tool-${index}","readOnly":true}` })), at);
+    const first = await fixture.catalogue.search({ resourceKind: "tool", sourceLabel: "Source" });
+    expect(first).toMatchObject({ schema: "SearchPageV1", status: "ready", total: 51, authorityRevision: 1, nextCursor: expect.any(String) });
+    expect(first.items).toHaveLength(50);
+    expect(await fixture.catalogue.search({ resourceKind: "tool", sourceLabel: "source" })).toMatchObject({ schema: "SearchPageV1", status: "ready", total: 0, items: [] });
+    insertStagedToolConnection(fixture.database.database, { connectionId: "source-2", protocol: "mcp", source: "https://source-2.example/mcp", label: "Source 2", enabled: true, generation: 1, lifecycleState: "staging", credentialKind: "none", credentialLocator: undefined, accountLabel: undefined, planId: "source-2-plan", planDigest: "2".repeat(64), revision: 2 }, at);
+    settleStagedToolConnection(fixture.database.database, "source-2", at);
+    expect(await fixture.catalogue.search({ resourceKind: "tool", sourceLabel: "Source", cursor: first.nextCursor! })).toMatchObject({ schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: 2 });
   });
 });

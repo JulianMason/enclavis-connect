@@ -33,4 +33,5 @@ export interface Catalogue {
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";
+export type { CatalogueSearchQueryV1 } from "./search-query.js";
 export type { PolicyExplanationQueryV1, PolicyExplanationMatchedRuleV1, PolicyExplanationAvailableV1, PolicyExplanationFailureReasonV1, PolicyExplanationFailedV1, PolicyExplanationV1 } from "./policy-explanation.js";
