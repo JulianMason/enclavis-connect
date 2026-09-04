@@ -256,12 +256,12 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (asked === "search") {
       const text = arguments_.text;
       const resourceKind = arguments_.resourceKind;
-      const sourceLabel = arguments_.sourceLabel;
+      const sourceLabel = typeof arguments_.sourceLabel === "string" ? arguments_.sourceLabel.trim() : arguments_.sourceLabel;
       const cursor = arguments_.cursor;
       if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (sourceLabel !== undefined && typeof sourceLabel !== "string") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
       // OpenCode serializes an omitted optional cursor as an empty string;
       // cursors themselves are authenticated, non-empty continuation tokens.
-      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof sourceLabel === "string" ? { sourceLabel } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
+      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(sourceLabel ? { sourceLabel } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
     }
     if (asked === "result") {
       const invocationId = arguments_.invocationId;
