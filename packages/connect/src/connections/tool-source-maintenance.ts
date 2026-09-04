@@ -38,19 +38,26 @@ export const createToolSourceMaintenance = ({ database, credentials, protocols, 
       try {
         for (const source of listToolConnections(database)) {
           if (!source.enabled || (source.lifecycleState !== "connected" && source.lifecycleState !== "verification_required")) continue;
+          const startedAt = Date.now();
+          const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
+          trace("tool_source_maintenance_start");
           let secret: string | undefined;
           let discovered;
           try {
             secret = await readConnectionSecret(credentials, source);
             discovered = !needsConnectionSecret(source) || secret !== undefined ? await protocols.discover(source.protocol, source.source, secret) : undefined;
           } catch { discovered = undefined; }
+          const bytes = discovered?.tools.reduce((total, tool) => total + Buffer.byteLength(tool.operationKey) + Buffer.byteLength(tool.label) + Buffer.byteLength(tool.description) + Buffer.byteLength(tool.inputSchema) + Buffer.byteLength(tool.deliveryRecipe ?? "") + (tool.appResource?.bytes.byteLength ?? 0), 0) ?? 0;
+          trace("tool_source_maintenance_download_done", bytes);
           const stamp = now().toISOString();
           if (discovered === undefined || discovered.tools.length === 0
             || secret !== undefined && secret.length >= 8 && (JSON.stringify(discovered.tools).includes(secret) || discovered.tools.some((tool) => tool.appResource?.bytes.includes(Buffer.from(secret, "utf8"))))
             || discovered.tools.some((tool) => tool.appResource !== undefined && (artifacts === undefined || !isMcpAppDocument(tool.appResource.bytes, tool.appResource.mediaType)))) {
+            trace("tool_source_maintenance_parse_done", bytes);
             markToolSourceUnavailable(database, source, stamp);
             continue;
           }
+          trace("tool_source_maintenance_parse_done", bytes);
           const current = listCatalogueTools(database).filter((tool) => tool.connectionId === source.connectionId && tool.connectionGeneration === source.generation);
           if (toolDigest(current, artifacts) === toolDigest(discovered.tools, artifacts)) restoreToolSource(database, source, stamp);
           else publishRefreshedToolSource(database, source, discovered.tools.map((tool) => ({
@@ -61,6 +68,7 @@ export const createToolSourceMaintenance = ({ database, credentials, protocols, 
             deliveryRecipe: tool.deliveryRecipe,
             appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
           })), nextAuthorityRevision(database), stamp);
+          trace("tool_source_maintenance_publish_done", bytes);
         }
       } finally { running = false; }
     },

@@ -66,13 +66,17 @@ export const requestBrowserReceipt = (ticketSha256: string, socketPath = control
 });
 
 export const requestAttachmentCredential = (agentId: string, generation: number, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<string> => new Promise((resolve, reject) => {
+  const startedAt = Date.now();
+  const trace = (event: string, status?: number): void => console.error(JSON.stringify({ event, agentId, generation, elapsedMs: Date.now() - startedAt, ...(status === undefined ? {} : { status }) }));
+  trace("credential_helper_start");
   const suffix = `&generation=${generation}`;
   const req = request({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}${suffix}`, method: "GET", timeout: timeoutMs }, (res) => {
     let body = ""; res.setEncoding("utf8"); res.on("data", (chunk: string) => { body += chunk; if (body.length > 32_768) req.destroy(new Error("credential response exceeded limit")); });
-    res.on("end", () => res.statusCode === 200 ? resolve(body) : reject(new Error("attachment credential unavailable")));
+    res.on("end", () => { trace("credential_helper_response_status", res.statusCode ?? 0); res.statusCode === 200 ? resolve(body) : reject(new Error("attachment credential unavailable")); });
   });
-  req.setTimeout(timeoutMs, () => req.destroy(new Error("credential helper timed out")));
-  req.on("error", reject); req.end();
+  req.once("socket", () => trace("credential_helper_socket_connected"));
+  req.setTimeout(timeoutMs, () => { trace("credential_helper_timeout"); req.destroy(new Error("credential helper timed out")); });
+  req.on("error", (error) => { trace("credential_helper_error"); reject(error); }); req.end();
 });
 
 /** What a helper receives: where to send model calls, and a pass that soon expires. */
