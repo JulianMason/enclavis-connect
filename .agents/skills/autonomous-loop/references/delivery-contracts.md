@@ -74,6 +74,10 @@ nodes[] {work_package_id, dependencies[]}
 This is a content-addressed derived view, not another task ledger. Validation recompiles the exact
 plan bytes and rejects duplicate, unknown or cyclic nodes. The plan digest must equal the tracked
 bytes recorded by the Delivery-baseline precondition. Routing and writer packets bind one node.
+Historical predecessor graphs resolve plan bytes from Git history by that recorded digest; current
+graphs remain validated against the authoritative checkout path.
+Historical plan lookup is anchored to the completed predecessor's CandidateManifest
+`target_base_commit`, addressed directly as a Git commit object rather than ambient refs.
 
 ## Routing decision
 
@@ -135,6 +139,14 @@ repair? {
   investigation_ref?
 }
 ```
+
+For each satisfied predecessor, `proof_graph_ref` is a `canonical_product_proof`
+evidence reference. Its validated `autonomous-evidence.v1` envelope must contain
+exactly one repository-relative attachment; that attachment is the JSON array
+delivery graph used for recursive historical validation.
+Historical graph attachments are bounded to 8 MiB and 1024 artifacts; historical plan bytes to
+2 MiB and plan nodes to 1024; predecessor depth is 32, with at most 64 distinct graphs and
+64 MiB cumulative bytes across distinct attachment digests.
 
 Owned and forbidden paths are repository-relative authority prefixes. Prefix overlap fails, so
 `backend` conflicts with `backend/kernel`; exact-string comparison is insufficient.

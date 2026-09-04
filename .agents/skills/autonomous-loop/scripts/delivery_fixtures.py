@@ -15,7 +15,16 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from delivery_graph import validate_graph, verify_decision_note_copy, verify_evidence
+from delivery_graph import (
+    MAX_ARTIFACTS,
+    MAX_GRAPH_ATTACHMENT_BYTES,
+    MAX_HISTORICAL_BYTES,
+    MAX_HISTORICAL_GRAPHS,
+    MAX_PREDECESSOR_DEPTH,
+    validate_graph,
+    verify_decision_note_copy,
+    verify_evidence,
+)
 from delivery_schema import (
     ContractError,
     SCHEMA_VERSION,
@@ -677,6 +686,571 @@ def run_git_evals() -> tuple[int, int]:
             "process_identity": graph[8]["process_identity"],
         })
         restamp_all(graph)
+
+        def write_proof(
+            name: str,
+            prior: list[dict[str, Any]],
+            *,
+            attachment_bytes: bytes | None = None,
+            attachments: list[dict[str, str]] | None = None,
+        ) -> tuple[dict[str, str], Path]:
+            graph_path = root / "proofs" / f"{name}.json"
+            graph_path.parent.mkdir(parents=True, exist_ok=True)
+            graph_path.write_bytes(
+                canonical_bytes(prior) if attachment_bytes is None else attachment_bytes
+            )
+            attachment = {
+                "locator": str(graph_path.relative_to(root)),
+                "sha256": hashlib.sha256(graph_path.read_bytes()).hexdigest(),
+            }
+            envelope = {
+                "schema_version": "autonomous-evidence.v1",
+                "role": "canonical_product_proof",
+                "producer": "fixture-producer",
+                "subject": "predecessor",
+                "result": "pass",
+                "observed_at": "2026-08-19T12:00:00Z",
+                "attachments": [attachment] if attachments is None else attachments,
+            }
+            envelope_path = root / "evidence" / f"{name}-envelope.json"
+            envelope_path.parent.mkdir(parents=True, exist_ok=True)
+            envelope_path.write_bytes(canonical_bytes(envelope))
+            return {
+                "role": "canonical_product_proof",
+                "locator": str(envelope_path.relative_to(root)),
+                "sha256": hashlib.sha256(envelope_path.read_bytes()).hexdigest(),
+            }, graph_path
+
+        def predecessor_packet(proof: dict[str, str]) -> list[dict[str, Any]]:
+            current = copy.deepcopy(graph[:3])
+            current[0]["selected_work_package_ids"] = ["P2"]
+            current[1]["work_package_id"] = "P2"
+            current[2]["objective"]["work_package_id"] = "P2"
+            current[2]["lane"]["base_sha"] = graph[6]["integration_commit"]
+            current[2]["satisfied_predecessors"] = [
+                {"work_package_id": "P1", "proof_graph_ref": proof}
+            ]
+            restamp_all(current)
+            return current
+
+        def predecessor_case(
+            name: str,
+            prior: list[dict[str, Any]],
+            *,
+            attachment_bytes: bytes | None = None,
+            attachments: list[dict[str, str]] | None = None,
+        ) -> tuple[str, list[dict[str, Any]]]:
+            proof, _ = write_proof(
+                name, prior, attachment_bytes=attachment_bytes, attachments=attachments
+            )
+            return name, predecessor_packet(proof)
+
+        (root / "docs/plan-wrong.md").write_text(
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            "| P2 | none | wrong predecessor package |\n",
+            encoding="utf-8",
+        )
+        wrong_package = copy.deepcopy(graph)
+        wrong_nodes = [{"work_package_id": "P2", "dependencies": []}]
+        wrong_package[0].update({
+            "plan_path": "docs/plan-wrong.md",
+            "plan_digest": hashlib.sha256((root / "docs/plan-wrong.md").read_bytes()).hexdigest(),
+            "nodes": wrong_nodes,
+            "nodes_digest": hashlib.sha256(canonical_bytes(wrong_nodes)).hexdigest(),
+            "selected_work_package_ids": ["P2"],
+        })
+        wrong_package[1]["work_package_id"] = "P2"
+        wrong_package[2]["objective"].update({
+            "plan_path": "docs/plan-wrong.md",
+            "plan_digest": wrong_package[0]["plan_digest"],
+            "work_package_id": "P2",
+        })
+        wrong_package[12]["plan_digest"] = wrong_package[0]["plan_digest"]
+        restamp_all(wrong_package)
+
+        predecessor_cases: list[tuple[str, list[dict[str, Any]]]] = []
+        predecessor_cases.append(predecessor_case("valid_predecessor_proof", graph))
+        predecessor_cases.append(
+            predecessor_case("invalid_predecessor_zero_attachments", graph, attachments=[])
+        )
+        valid_attachment = {
+            "locator": "proofs/invalid_predecessor_multi_attachments.json",
+            "sha256": hashlib.sha256(canonical_bytes(graph)).hexdigest(),
+        }
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_multi_attachments", graph,
+                attachments=[valid_attachment, valid_attachment],
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_missing_attachment", graph,
+                attachments=[{"locator": "proofs/missing.json", "sha256": "0" * 64}],
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_digest", graph,
+                attachments=[{"locator": "proofs/invalid_predecessor_digest.json", "sha256": "0" * 64}],
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_malformed", graph, attachment_bytes=b"not json",
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_not_list", graph,
+                attachment_bytes=canonical_bytes({"not": "a graph"}),
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case(
+                "invalid_predecessor_wrong_package", wrong_package,
+            )
+        )
+        predecessor_cases.append(
+            predecessor_case("invalid_predecessor_incomplete", graph[:3])
+        )
+        nonvalidated = copy.deepcopy(graph)
+        nonvalidated[11]["status"] = "authorized_not_merged"
+        for key in ("target_commit", "merged_tree_id", "merged_smoke_ref"):
+            nonvalidated[11].pop(key)
+        restamp_all(nonvalidated)
+        predecessor_cases.append(predecessor_case("invalid_predecessor_nonvalidated", nonvalidated))
+
+        side_commit = graph[6]["integration_commit"]
+        run_command(root, "git", "checkout", "-qb", "proof-nonancestor", side_commit)
+        (root / "backend/gateway/nonancestor.txt").write_text("side", encoding="utf-8")
+        run_command(root, "git", "add", "backend/gateway/nonancestor.txt")
+        run_command(root, "git", "commit", "-qm", "proof nonancestor")
+        side_commit = run_command(root, "git", "rev-parse", "HEAD").decode().strip()
+        side_tree = run_command(root, "git", "rev-parse", "HEAD^{tree}").decode().strip()
+        run_command(root, "git", "checkout", "-q", "main")
+        nonancestor = copy.deepcopy(graph)
+        nonancestor[11].update({"target_commit": side_commit, "merged_tree_id": side_tree})
+        restamp_all(nonancestor)
+        predecessor_cases.append(predecessor_case("invalid_predecessor_nonancestor", nonancestor))
+
+        for name, candidate in predecessor_cases:
+            cases_expected = name == "valid_predecessor_proof"
+            try:
+                validate_graph(candidate, root)
+                actual = True
+            except ContractError:
+                actual = False
+            if actual == cases_expected:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL {name}: expected={cases_expected}, actual={actual}", file=sys.stderr)
+
+        cycle_proof, cycle_path = write_proof("invalid_predecessor_cycle", graph)
+        cycle = predecessor_packet(cycle_proof)
+        try:
+            validate_graph(cycle, root, history_stack={cycle_path.resolve()})
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_predecessor_cycle: expected=False, actual=True", file=sys.stderr)
+
+        advanced_plan = (
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            "| P1 | none | build |\n| P2 | P1 | follow-up |\n| P3 | P2 | advanced |\n"
+        ).encode()
+        (root / "docs/plan.md").write_bytes(advanced_plan)
+        advanced = predecessor_packet(write_proof("valid_historical_plan", graph)[0])
+        advanced_nodes = [
+            {"work_package_id": "P1", "dependencies": []},
+            {"work_package_id": "P2", "dependencies": ["P1"]},
+            {"work_package_id": "P3", "dependencies": ["P2"]},
+        ]
+        advanced_digest = hashlib.sha256(advanced_plan).hexdigest()
+        advanced[0].update({
+            "plan_digest": advanced_digest,
+            "nodes": advanced_nodes,
+            "nodes_digest": hashlib.sha256(canonical_bytes(advanced_nodes)).hexdigest(),
+        })
+        advanced[2]["objective"].update({
+            "plan_digest": advanced_digest,
+        })
+        restamp_all(advanced)
+        try:
+            validate_graph(advanced, root)
+            actual = True
+        except ContractError:
+            actual = False
+        if actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL valid_historical_plan: expected=True, actual=False", file=sys.stderr)
+        (root / "docs/plan.md").write_text(
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            "| P1 | none | build |\n| P2 | P1 | follow-up |\n",
+            encoding="utf-8",
+        )
+        run_command(root, "git", "checkout", "-qb", "many-plan-commits", graph[6]["integration_commit"])
+        for revision in range(65):
+            (root / "docs/plan.md").write_text(
+                "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+                "| P1 | none | build |\n| P2 | P1 | follow-up |\n"
+                f"<!-- revision {revision} -->\n",
+                encoding="utf-8",
+            )
+            run_command(root, "git", "add", "docs/plan.md")
+            run_command(root, "git", "commit", "-qm", f"plan revision {revision}")
+        run_command(root, "git", "checkout", "-q", "main")
+
+        def anchored_graph(anchor: str) -> list[dict[str, Any]]:
+            result = copy.deepcopy(graph)
+            result[6]["target_base_commit"] = anchor
+            restamp_all(result)
+            return result
+
+        missing_digest = copy.deepcopy(graph)
+        missing_digest[0]["plan_digest"] = "0" * 64
+        missing_digest[2]["objective"]["plan_digest"] = missing_digest[0]["plan_digest"]
+        missing_digest[12]["plan_digest"] = missing_digest[0]["plan_digest"]
+        restamp_all(missing_digest)
+        predecessor_cases.append(predecessor_case("invalid_predecessor_missing_digest", missing_digest))
+
+        anchor_tree = run_command(
+            root, "git", "rev-parse", f"{graph[6]['target_base_commit']}^{{tree}}"
+        ).decode().strip()
+        orphan_commit = run_command(root, "git", "commit-tree", anchor_tree, "-m", "orphan")
+        orphan_commit = orphan_commit.decode().strip()
+        predecessor_cases.append(
+            predecessor_case("invalid_predecessor_orphan_anchor", anchored_graph(orphan_commit))
+        )
+        run_command(root, "git", "tag", "-a", "annotated-anchor", graph[6]["target_base_commit"], "-m", "tag")
+        annotated_anchor = run_command(
+            root, "git", "rev-parse", "refs/tags/annotated-anchor^{tag}"
+        ).decode().strip()
+        predecessor_cases.append(
+            predecessor_case("invalid_predecessor_annotated_anchor", anchored_graph(annotated_anchor))
+        )
+        future_commit = run_command(
+            root, "git", "commit-tree", anchor_tree, "-p",
+            graph[6]["integration_commit"], "-m", "future",
+        ).decode().strip()
+        predecessor_cases.append(
+            predecessor_case("invalid_predecessor_future_anchor", anchored_graph(future_commit))
+        )
+
+        oversized_proof, _ = write_proof(
+            "invalid_predecessor_oversized_graph", graph,
+            attachment_bytes=b"x" * (MAX_GRAPH_ATTACHMENT_BYTES + 1),
+        )
+        oversized_graph = predecessor_packet(oversized_proof)
+        try:
+            validate_graph(oversized_graph, root)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_predecessor_oversized_graph: expected=False, actual=True", file=sys.stderr)
+
+        sibling_proof, sibling_path = write_proof("valid_predecessor_sibling_reuse", graph)
+        sibling = predecessor_packet(sibling_proof)
+        sibling_digest = hashlib.sha256(sibling_path.read_bytes()).hexdigest()
+        sibling_context = {
+            "graphs": MAX_HISTORICAL_GRAPHS - 1,
+            "bytes": MAX_HISTORICAL_BYTES - 1,
+            "seen_digests": {sibling_digest},
+            "plan_cache": {},
+        }
+        try:
+            validate_graph(sibling, root, history_context=sibling_context)
+            actual = True
+        except ContractError:
+            actual = False
+        if actual and sibling_context["bytes"] == MAX_HISTORICAL_BYTES - 1:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL valid_predecessor_sibling_reuse: expected=True, actual=False", file=sys.stderr)
+
+        distinct_graph = copy.deepcopy(graph)
+        distinct_graph[0]["trace_ref"] = "tasks/traces/distinct/trace.jsonl"
+        restamp_all(distinct_graph)
+        distinct_proof, distinct_path = write_proof("valid_predecessor_at_limit", distinct_graph)
+        distinct = predecessor_packet(distinct_proof)
+        distinct_size = distinct_path.stat().st_size
+        distinct_context = {
+            "graphs": MAX_HISTORICAL_GRAPHS - 1,
+            "bytes": MAX_HISTORICAL_BYTES - distinct_size,
+            "seen_digests": {sibling_digest},
+            "plan_cache": {},
+        }
+        try:
+            validate_graph(distinct, root, history_context=distinct_context)
+            actual = (
+                distinct_context["graphs"] == MAX_HISTORICAL_GRAPHS
+                and distinct_context["bytes"] == MAX_HISTORICAL_BYTES
+            )
+        except ContractError:
+            actual = False
+        if actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL valid_predecessor_distinct_at_limit: expected=True, actual=False", file=sys.stderr)
+
+        multi_oversized_path = root / "proofs" / "multi-oversized.json"
+        multi_oversized_path.write_bytes(b"x" * (MAX_GRAPH_ATTACHMENT_BYTES + 1))
+        multi_oversized, _ = write_proof(
+            "invalid_predecessor_multi_oversized", graph,
+            attachments=[
+                {"locator": "proofs/invalid_predecessor_multi_oversized.json",
+                 "sha256": hashlib.sha256(canonical_bytes(graph)).hexdigest()},
+                {"locator": str(multi_oversized_path.relative_to(root)),
+                 "sha256": hashlib.sha256(multi_oversized_path.read_bytes()).hexdigest()},
+            ],
+        )
+        try:
+            validate_graph(predecessor_packet(multi_oversized), root)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_predecessor_multi_oversized: expected=False, actual=True", file=sys.stderr)
+
+        for label, envelope_value in (("list", []), ("scalar", "not an object")):
+            raw_proof, raw_path = write_proof(f"invalid_predecessor_envelope_{label}", graph)
+            raw_path = root / raw_proof["locator"]
+            raw_path.write_bytes(canonical_bytes(envelope_value))
+            raw_proof["sha256"] = hashlib.sha256(raw_path.read_bytes()).hexdigest()
+            try:
+                validate_graph(predecessor_packet(raw_proof), root)
+                actual = True
+            except ContractError:
+                actual = False
+            if not actual:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL invalid_predecessor_envelope_{label}: expected=False, actual=True", file=sys.stderr)
+
+        outside = root.parent / "escaping-predecessor.json"
+        outside.write_bytes(canonical_bytes(graph))
+        escape_path = root / "proofs" / "escaping.json"
+        escape_path.parent.mkdir(parents=True, exist_ok=True)
+        escape_path.write_bytes(outside.read_bytes())
+        escape_proof, _ = write_proof(
+            "invalid_predecessor_escaping_symlink", graph,
+            attachments=[{"locator": "proofs/escaping.json", "sha256": hashlib.sha256(outside.read_bytes()).hexdigest()}],
+        )
+        escape_path.unlink()
+        escape_path.symlink_to(outside)
+        try:
+            validate_graph(predecessor_packet(escape_proof), root)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_predecessor_escaping_symlink: expected=False, actual=True", file=sys.stderr)
+
+        sibling_plan = (
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            "| P1 | none | build |\n| P2 | P1 | first sibling |\n| P3 | P1 | second sibling |\n"
+        ).encode()
+        (root / "docs/plan.md").write_bytes(sibling_plan)
+        sibling_nodes = [
+            {"work_package_id": "P1", "dependencies": []},
+            {"work_package_id": "P2", "dependencies": ["P1"]},
+            {"work_package_id": "P3", "dependencies": ["P1"]},
+        ]
+        sibling_current = predecessor_packet(write_proof("valid_current_siblings", graph)[0])
+        sibling_current[0].update({
+            "plan_digest": hashlib.sha256(sibling_plan).hexdigest(),
+            "nodes": sibling_nodes,
+            "nodes_digest": hashlib.sha256(canonical_bytes(sibling_nodes)).hexdigest(),
+            "selected_work_package_ids": ["P2", "P3"],
+        })
+        sibling_current[1]["work_package_id"] = "P2"
+        sibling_current[2]["objective"].update({
+            "plan_digest": sibling_current[0]["plan_digest"],
+        })
+        sibling_current[2]["satisfied_predecessors"] = [
+            {"work_package_id": "P1", "proof_graph_ref": sibling_current[2]["satisfied_predecessors"][0]["proof_graph_ref"]}
+        ]
+        sibling_route = copy.deepcopy(sibling_current[1])
+        sibling_packet = copy.deepcopy(sibling_current[2])
+        sibling_route["artifact_id"] = "delivery:routing_decision:current-sibling"
+        sibling_route["work_package_id"] = "P3"
+        sibling_packet["artifact_id"] = "delivery:writer_packet:current-sibling"
+        sibling_packet["routing_decision_ref"] = ref(sibling_route)
+        sibling_packet["objective"]["work_package_id"] = "P3"
+        sibling_packet["lane"]["owned_paths"] = ["backend/other"]
+        sibling_packet["satisfied_predecessors"] = [
+            {"work_package_id": "P1", "proof_graph_ref": distinct_proof}
+        ]
+        sibling_current.extend([sibling_route, sibling_packet])
+        restamp_all(sibling_current)
+        dedup_current = copy.deepcopy(sibling_current)
+        dedup_current[4]["satisfied_predecessors"] = copy.deepcopy(
+            dedup_current[2]["satisfied_predecessors"]
+        )
+        restamp_all(dedup_current)
+        sibling_size = (root / "proofs/valid_current_siblings.json").stat().st_size
+        shared_context = {
+            "graphs": 0,
+            "bytes": MAX_HISTORICAL_BYTES - sibling_size - distinct_size + 1,
+            "seen_digests": set(),
+            "plan_cache": {},
+        }
+        try:
+            validate_graph(sibling_current, root, history_context=shared_context)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_current_sibling_aggregate_limit: expected=False, actual=True", file=sys.stderr)
+
+        dedup_context = {
+            "graphs": 0, "bytes": MAX_HISTORICAL_BYTES - 1,
+            "seen_digests": {hashlib.sha256((root / "proofs/valid_current_siblings.json").read_bytes()).hexdigest()},
+            "plan_cache": {},
+        }
+        try:
+            validate_graph(dedup_current, root, history_context=dedup_context)
+            actual = dedup_context["graphs"] == 0 and dedup_context["bytes"] == MAX_HISTORICAL_BYTES - 1
+        except ContractError:
+            actual = False
+        if actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL valid_current_sibling_repeated_digest: expected=True, actual=False", file=sys.stderr)
+
+        default_sibling_plan = (
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            + "\n".join(
+                f"| P{number} | {'none' if number == 1 else 'P1'} | sibling {number} |"
+                for number in range(1, 67)
+            )
+            + "\n"
+        ).encode()
+        (root / "docs/plan.md").write_bytes(default_sibling_plan)
+        default_sibling_nodes = [
+            {"work_package_id": "P1", "dependencies": []},
+            *(
+                {"work_package_id": f"P{number}", "dependencies": ["P1"]}
+                for number in range(2, 67)
+            ),
+        ]
+        default_sibling_nodes.sort(key=lambda node: node["work_package_id"])
+        default_proofs: list[dict[str, str]] = []
+        for number in range(2, 67):
+            prior = copy.deepcopy(graph)
+            prior[0]["trace_ref"] = f"tasks/traces/default-siblings/{number}.jsonl"
+            restamp_all(prior)
+            proof, _ = write_proof(f"valid_default_sibling_{number}", prior)
+            default_proofs.append(proof)
+        default_siblings = predecessor_packet(default_proofs[0])
+        default_siblings[0].update({
+            "plan_digest": hashlib.sha256(default_sibling_plan).hexdigest(),
+            "nodes": default_sibling_nodes,
+            "nodes_digest": hashlib.sha256(canonical_bytes(default_sibling_nodes)).hexdigest(),
+            "selected_work_package_ids": [f"P{number}" for number in range(2, 67)],
+        })
+        default_siblings[2]["objective"]["plan_digest"] = default_siblings[0]["plan_digest"]
+        default_siblings[2]["objective"]["work_package_id"] = "P2"
+        for number, proof in zip(range(2, 67), default_proofs):
+            if number == 2:
+                route = default_siblings[1]
+                packet = default_siblings[2]
+            else:
+                route = copy.deepcopy(default_siblings[1])
+                packet = copy.deepcopy(default_siblings[2])
+                route["artifact_id"] = f"delivery:routing_decision:default-sibling-{number}"
+                packet["artifact_id"] = f"delivery:writer_packet:default-sibling-{number}"
+                packet["routing_decision_ref"] = ref(route)
+                packet["objective"]["work_package_id"] = f"P{number}"
+                packet["lane"]["owned_paths"] = [f"backend/sibling-{number}"]
+                default_siblings.extend([route, packet])
+            route["work_package_id"] = f"P{number}"
+            packet["objective"]["work_package_id"] = f"P{number}"
+            packet["satisfied_predecessors"] = [
+                {"work_package_id": "P1", "proof_graph_ref": proof}
+            ]
+        restamp_all(default_siblings)
+        try:
+            validate_graph(default_siblings, root)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_default_sibling_aggregate_limit: expected=False, actual=True", file=sys.stderr)
+        (root / "docs/plan.md").write_text(
+            "# Plan\n\n| ID | Dependency | Work |\n|---|---|---|\n"
+            "| P1 | none | build |\n| P2 | P1 | follow-up |\n",
+            encoding="utf-8",
+        )
+
+        too_many_artifacts = copy.deepcopy(graph[:1])
+        too_many_artifacts.extend(
+            stamp(common("execution_graph", 1) | {
+                "artifact_id": f"delivery:execution_graph:limit-{i}",
+                "plan_path": graph[0]["plan_path"], "plan_digest": graph[0]["plan_digest"],
+                "nodes": graph[0]["nodes"], "nodes_digest": graph[0]["nodes_digest"],
+                "selected_work_package_ids": graph[0]["selected_work_package_ids"],
+            }) for i in range(MAX_ARTIFACTS)
+        )
+        too_many_artifact_proof, _ = write_proof("invalid_predecessor_artifact_limit", too_many_artifacts)
+        try:
+            validate_graph(predecessor_packet(too_many_artifact_proof), root)
+            actual = True
+        except ContractError:
+            actual = False
+        if not actual:
+            passed += 1
+        else:
+            failed += 1
+            print("FAIL invalid_predecessor_artifact_limit: expected=False, actual=True", file=sys.stderr)
+
+        for label, context in (
+            ("depth", {"graphs": 0, "bytes": 0, "seen_digests": set(), "plan_cache": {}}),
+            ("historical_graphs", {"graphs": MAX_HISTORICAL_GRAPHS, "bytes": 0, "seen_digests": set(), "plan_cache": {}}),
+            ("historical_bytes", {"graphs": 0, "bytes": MAX_HISTORICAL_BYTES, "seen_digests": set(), "plan_cache": {}}),
+        ):
+            candidate = predecessor_packet(write_proof(f"invalid_predecessor_{label}_limit", graph)[0])
+            kwargs = {"history_context": context}
+            if label == "depth":
+                kwargs["predecessor_depth"] = MAX_PREDECESSOR_DEPTH
+            try:
+                validate_graph(candidate, root, **kwargs)
+                actual = True
+            except ContractError:
+                actual = False
+            if not actual:
+                passed += 1
+            else:
+                failed += 1
+                print(f"FAIL invalid_predecessor_{label}_limit: expected=False, actual=True", file=sys.stderr)
+
         cases = [("valid_repository_graph", graph, True)]
         omitted = copy.deepcopy(graph)
         omitted[6]["integration_commit"] = omitted[6]["target_base_commit"]

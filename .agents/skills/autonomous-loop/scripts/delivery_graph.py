@@ -20,12 +20,22 @@ from delivery_schema import (
     fail,
     path_prefixes_overlap,
     require_digest,
+    require_git_id,
     require_list,
     require_safe_path,
     require_timestamp,
     validate,
 )
-from plan_graph import compile_plan
+from plan_graph import compile_plan, parse_plan_nodes, nodes_digest
+
+
+MAX_GRAPH_ATTACHMENT_BYTES = 8 * 1024 * 1024
+MAX_PLAN_BYTES = 2 * 1024 * 1024
+MAX_ARTIFACTS = 1024
+MAX_PLAN_NODES = 1024
+MAX_PREDECESSOR_DEPTH = 32
+MAX_HISTORICAL_GRAPHS = 64
+MAX_HISTORICAL_BYTES = 64 * 1024 * 1024
 
 
 def resolve_ref(
@@ -322,15 +332,67 @@ def verify_runtime_probe(document: dict[str, Any]) -> None:
 
 
 def verify_predecessor_graph(
-    repo_root: Path, proof: dict[str, str], work_package_id: str, target_base: str,
-    history_stack: set[Path] | None = None,
+    repo_root: Path, proof: dict[str, str], envelope: dict[str, Any], work_package_id: str,
+    target_base: str,
+    history_stack: set[Path] | None = None, history_digests: set[str] | None = None,
+    history_context: dict[str, Any] | None = None, depth: int = 0,
 ) -> None:
-    path = (repo_root / proof["locator"]).resolve()
+    if depth >= MAX_PREDECESSOR_DEPTH:
+        fail(proof["locator"], "predecessor proof depth limit exceeded")
+    if len(envelope["attachments"]) != 1:
+        fail(proof["locator"], "predecessor proof requires exactly one attachment")
+    attachment = envelope["attachments"][0]
+    locator = require_safe_path(attachment["locator"], f"{proof['locator']}.attachments[0].locator")
+    digest = require_digest(attachment["sha256"], f"{proof['locator']}.attachments[0].sha256")
+    path = (repo_root / locator).resolve()
     try:
-        prior = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        path.relative_to(repo_root.resolve())
+    except ValueError as exc:
+        raise ContractError(f"{proof['locator']}: predecessor graph escapes repository") from exc
+    try:
+        graph_size = path.stat().st_size
+    except OSError as exc:
+        raise ContractError(f"{proof['locator']}: predecessor graph attachment is missing") from exc
+    if graph_size > MAX_GRAPH_ATTACHMENT_BYTES:
+        fail(proof["locator"], "predecessor graph attachment is oversized")
+    try:
+        graph_bytes = path.read_bytes()
+    except OSError as exc:
+        raise ContractError(f"{proof['locator']}: predecessor graph attachment is missing") from exc
+    if len(graph_bytes) > MAX_GRAPH_ATTACHMENT_BYTES:
+        fail(proof["locator"], "predecessor graph attachment is oversized")
+    if hashlib.sha256(graph_bytes).hexdigest() != digest:
+        fail(proof["locator"], "predecessor graph attachment digest does not match")
+    if history_context is None:
+        history_context = {"graphs": 0, "bytes": 0, "seen_digests": set(), "plan_cache": {}}
+    context = history_context
+    context.setdefault("graphs", 0)
+    context.setdefault("bytes", 0)
+    context.setdefault("seen_digests", set())
+    context.setdefault("plan_cache", {})
+    ancestor_paths = history_stack or set()
+    ancestor_digests = history_digests or set()
+    if path in ancestor_paths or digest in ancestor_digests:
+        fail(proof["locator"], "predecessor proof graph cycle")
+    if digest not in context["seen_digests"]:
+        context["seen_digests"].add(digest)
+        context["graphs"] += 1
+        context["bytes"] += len(graph_bytes)
+        if context["graphs"] > MAX_HISTORICAL_GRAPHS:
+            fail(proof["locator"], "historical graph limit exceeded")
+        if context["bytes"] > MAX_HISTORICAL_BYTES:
+            fail(proof["locator"], "historical graph byte limit exceeded")
+    try:
+        prior = json.loads(graph_bytes)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ContractError(f"{proof['locator']}: predecessor proof must be a delivery graph") from exc
-    validate_graph(prior, repo_root, historical=True, history_stack=(history_stack or set()) | {path})
+    if not isinstance(prior, list):
+        fail(proof["locator"], "predecessor proof attachment must contain a delivery graph list")
+    validate_graph(
+        prior, repo_root, historical=True,
+        history_stack=ancestor_paths | {path}, history_digests=ancestor_digests | {digest},
+        history_context=context, predecessor_depth=depth + 1,
+    )
     outcomes = [item for item in prior if item.get("kind") == "delivery_outcome"]
     graphs = [item for item in prior if item.get("kind") == "execution_graph"]
     if len(outcomes) != 1 or outcomes[0]["result"] != "completed" or len(graphs) != 1:
@@ -348,7 +410,129 @@ def verify_predecessor_graph(
         fail(proof["locator"], "predecessor merge is not in the writer base ancestry")
 
 
-def validate_execution_graph(document: dict[str, Any], repo_root: Path | None) -> None:
+def historical_plan_graph(
+    repo_root: Path, document: dict[str, Any], index: dict[str, dict[str, Any]],
+    cache: dict[tuple[str, str, str], bytes],
+) -> tuple[str, list[dict[str, object]], str]:
+    outcomes = [item for item in index.values() if item["kind"] == "delivery_outcome"]
+    if len(outcomes) != 1 or outcomes[0]["result"] != "completed":
+        fail(document["artifact_id"], "historical plan requires one completed outcome")
+    outcome = outcomes[0]
+    merge = resolve_ref(outcome["merge_result_ref"], index, outcome)
+    if merge["status"] != "merged_validated":
+        fail(document["artifact_id"], "historical plan requires a validated merge")
+    bundle = resolve_ref(merge["integration_bundle_ref"], index, merge)
+    manifest = resolve_ref(bundle["candidate_manifest_ref"], index, bundle)
+    anchor = require_git_id(manifest["target_base_commit"], f"{manifest['artifact_id']}.target_base_commit")
+    try:
+        anchor_oid = str(git(repo_root, "rev-parse", "--verify", f"{anchor}^{{object}}")).strip()
+    except ContractError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan anchor is not addressable") from exc
+    if len(anchor_oid) != 40:
+        fail(document["artifact_id"], "historical plan anchor did not resolve to one commit")
+    try:
+        anchor_type = str(git(repo_root, "cat-file", "-t", anchor_oid)).strip()
+    except ContractError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan anchor is not a commit") from exc
+    if anchor_type != "commit":
+        fail(document["artifact_id"], "historical plan anchor is not a commit")
+    integration = require_git_id(
+        manifest["integration_commit"], f"{manifest['artifact_id']}.integration_commit"
+    )
+    try:
+        integration_oid = str(git(repo_root, "rev-parse", "--verify", f"{integration}^{{commit}}")).strip()
+    except ContractError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical integration is not a commit") from exc
+    ancestry = subprocess.run(
+        ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", anchor_oid, integration_oid],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    if ancestry.returncode:
+        fail(document["artifact_id"], "historical plan anchor is outside the accepted lineage")
+    plan_path = document["plan_path"]
+    try:
+        tree = git(repo_root, "ls-tree", "-z", "--full-tree", anchor_oid, "--", plan_path, binary=True)
+    except ContractError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan lookup failed") from exc
+    entries = tree.rstrip(b"\0").split(b"\0") if tree else []
+    if len(entries) != 1:
+        fail(document["artifact_id"], "historical plan path must resolve to exactly one Git entry")
+    fields, separator, entry_path = entries[0].partition(b"\t")
+    try:
+        _mode, object_type, blob_oid = fields.split()
+    except ValueError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan Git entry is malformed") from exc
+    if separator != b"\t" or entry_path != plan_path.encode() or object_type != b"blob":
+        fail(document["artifact_id"], "historical plan path is not one Git blob")
+    try:
+        plan_size = int(str(git(repo_root, "cat-file", "-s", blob_oid.decode())).strip())
+    except (ContractError, ValueError) as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan size lookup failed") from exc
+    if plan_size > MAX_PLAN_BYTES:
+        fail(document["artifact_id"], "historical plan is oversized")
+    cache_key = (anchor_oid, plan_path, blob_oid.decode())
+    if cache_key not in cache:
+        plan_bytes = git(repo_root, "cat-file", "blob", blob_oid.decode(), binary=True)
+        if len(plan_bytes) > MAX_PLAN_BYTES:
+            fail(document["artifact_id"], "historical plan is oversized")
+        cache[cache_key] = plan_bytes
+    plan_bytes = cache[cache_key]
+    if hashlib.sha256(plan_bytes).hexdigest() != document["plan_digest"]:
+        fail(document["artifact_id"], "historical plan digest differs from the anchored Git bytes")
+    try:
+        nodes = parse_plan_nodes(plan_bytes)
+    except ValueError as exc:
+        raise ContractError(f"{document['artifact_id']}: historical plan is malformed") from exc
+    if len(nodes) > MAX_PLAN_NODES:
+        fail(document["artifact_id"], "historical plan node limit exceeded")
+    return document["plan_digest"], nodes, nodes_digest(nodes)
+
+
+def preflight_predecessor_attachments(
+    repo_root: Path, documents: Iterable[dict[str, Any]]
+) -> None:
+    root = repo_root.resolve()
+    for document in documents:
+        if document["kind"] != "writer_packet":
+            continue
+        for predecessor in document["satisfied_predecessors"]:
+            proof = predecessor["proof_graph_ref"]
+            try:
+                envelope_path = (root / proof["locator"]).resolve()
+                envelope_path.relative_to(root)
+                envelope = json.loads(envelope_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+                raise ContractError(f"{proof['locator']}: predecessor proof envelope is unreadable") from exc
+            if not isinstance(envelope, dict):
+                fail(proof["locator"], "predecessor proof envelope must be an object")
+            attachments = envelope.get("attachments")
+            if not isinstance(attachments, list):
+                fail(proof["locator"], "predecessor proof attachments must be a list")
+            for position, attachment in enumerate(attachments):
+                label = f"{proof['locator']}.attachments[{position}]"
+                if not isinstance(attachment, dict) or set(attachment) != {"locator", "sha256"}:
+                    fail(label, "attachment must contain exactly locator and sha256")
+                try:
+                    locator = require_safe_path(attachment["locator"], f"{label}.locator")
+                    path = (root / locator).resolve()
+                    path.relative_to(root)
+                except (ContractError, ValueError) as exc:
+                    raise ContractError(f"{label}: attachment path is invalid") from exc
+                try:
+                    oversized = path.stat().st_size > MAX_GRAPH_ATTACHMENT_BYTES
+                except OSError:
+                    continue
+                if oversized:
+                    fail(label, "predecessor graph attachment is oversized")
+            if len(attachments) != 1:
+                fail(proof["locator"], "predecessor proof requires exactly one attachment")
+
+
+def validate_execution_graph(
+    document: dict[str, Any], repo_root: Path | None, *, historical: bool = False,
+    index: dict[str, dict[str, Any]] | None = None,
+    history_context: dict[str, Any] | None = None,
+) -> None:
     nodes = document["nodes"]
     ids = {item["work_package_id"] for item in nodes}
     selected = set(document["selected_work_package_ids"])
@@ -372,14 +556,25 @@ def validate_execution_graph(document: dict[str, Any], repo_root: Path | None) -
         visiting.remove(node)
         visited.add(node)
 
+    if historical and len(nodes) > MAX_PLAN_NODES:
+        fail(document["artifact_id"], "plan node limit exceeded")
     for node in dependencies:
         visit(node)
     if repo_root is not None:
-        plan_path = (repo_root / document["plan_path"]).resolve()
-        plan_digest, compiled_nodes, nodes_digest = compile_plan(plan_path)
+        if historical:
+            if index is None:
+                fail(document["artifact_id"], "historical plan requires delivery lineage")
+            if history_context is None:
+                fail(document["artifact_id"], "historical plan requires validation context")
+            plan_digest, compiled_nodes, compiled_nodes_digest = historical_plan_graph(
+                repo_root, document, index, history_context.setdefault("plan_cache", {})
+            )
+        else:
+            plan_path = (repo_root / document["plan_path"]).resolve()
+            plan_digest, compiled_nodes, compiled_nodes_digest = compile_plan(plan_path)
         if document["plan_digest"] != plan_digest or document["nodes"] != compiled_nodes:
             fail(document["artifact_id"], "execution graph differs from authoritative plan bytes")
-        if document["nodes_digest"] != nodes_digest:
+        if document["nodes_digest"] != compiled_nodes_digest:
             fail(document["artifact_id"], "nodes digest differs from authoritative plan")
     elif hashlib.sha256(canonical_bytes(nodes)).hexdigest() != document["nodes_digest"]:
         fail(document["artifact_id"], "nodes digest does not match nodes")
@@ -432,8 +627,15 @@ STAGE_NAME = {0: "admission", 1: "routing", 2: "implementation", 3: "package", 4
 def validate_graph(
     documents: Any, repo_root: Path | None = None, *, historical: bool = False,
     history_stack: set[Path] | None = None,
+    history_digests: set[str] | None = None,
+    history_context: dict[str, Any] | None = None,
+    predecessor_depth: int = 0,
 ) -> None:
     rows = require_list(documents, "$graph", non_empty=True)
+    if historical and len(rows) > MAX_ARTIFACTS:
+        fail("$graph", "artifact limit exceeded")
+    if repo_root is not None and history_context is None:
+        history_context = {"graphs": 0, "bytes": 0, "seen_digests": set(), "plan_cache": {}}
     index: dict[str, dict[str, Any]] = {}
     for position, raw in enumerate(rows):
         validate(raw)
@@ -447,6 +649,7 @@ def validate_graph(
             resolve_ref(ref, index, document)
     evidence_envelopes: dict[tuple[str, str, str], dict[str, Any]] | None = None
     if repo_root is not None:
+        preflight_predecessor_attachments(repo_root, index.values())
         evidence_envelopes = verify_evidence(repo_root, index.values())
         verify_external_blockers(repo_root, index.values())
     validate_writer_lanes(index)
@@ -454,7 +657,10 @@ def validate_graph(
     for document in index.values():
         kind = document["kind"]
         if kind == "execution_graph":
-            validate_execution_graph(document, repo_root)
+            validate_execution_graph(
+                document, repo_root, historical=historical, index=index,
+                history_context=history_context,
+            )
         elif kind == "routing_decision":
             graph = resolve_ref(document["execution_graph_ref"], index, document)
             if document["work_package_id"] not in graph["selected_work_package_ids"]:
@@ -488,11 +694,12 @@ def validate_graph(
                 fail(document["artifact_id"], "predecessor proof set must exactly match unmet dependencies")
             if repo_root is not None:
                 for dependency, proof in proof_rows.items():
-                    proof_path = (repo_root / proof["locator"]).resolve()
-                    if history_stack and proof_path in history_stack:
-                        fail(proof["locator"], "predecessor proof graph cycle")
+                    envelope = evidence_envelopes.get(evidence_identity(proof)) if evidence_envelopes else None
+                    if envelope is None:
+                        fail(proof["locator"], "predecessor proof envelope was not validated")
                     verify_predecessor_graph(
-                        repo_root, proof, dependency, document["lane"]["base_sha"], history_stack
+                        repo_root, proof, envelope, dependency, document["lane"]["base_sha"],
+                        history_stack, history_digests, history_context, predecessor_depth,
                     )
             if document["mode"] == "repair":
                 prior = resolve_ref(document["supersedes_writer_packet_ref"], index, document)
