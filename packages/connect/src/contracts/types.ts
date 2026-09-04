@@ -528,10 +528,16 @@ export interface ExpiredConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; 
 export type ConnectionPlanV1 = ReadyConnectionPlanV1 | RejectedConnectionPlanV1 | ExpiredConnectionPlanV1;
 
 /** Redacted description of a pinned official agent acquisition. */
-export interface AgentAcquisitionPlanV1 {
+interface AgentAcquisitionPlanBaseV1 {
   readonly agentId: string;
   readonly displayName: string;
   readonly officialUrl: string;
+  readonly targetDirectory: string;
+  readonly executablePath: string;
+  readonly normalAttachmentRequired: true;
+}
+export type AgentAcquisitionPlanV1 = AgentAcquisitionPlanBaseV1 & ({
+  readonly distribution: "npm";
   readonly registryUrl: string;
   readonly packageIdentity: string;
   readonly packageVersion: string;
@@ -539,10 +545,16 @@ export interface AgentAcquisitionPlanV1 {
   readonly platformPackageIdentity: string;
   readonly platformPackageVersion: string;
   readonly platformPackageIntegrity: `sha512-${string}`;
-  readonly targetDirectory: string;
-  readonly executablePath: string;
-  readonly normalAttachmentRequired: true;
-}
+} | {
+  readonly distribution: "archive";
+  readonly archiveUrl: string;
+  readonly archiveVersion: string;
+  readonly archiveSha256: string;
+  readonly publisher: string;
+  readonly signingIdentity: string;
+  readonly notarizationIdentity: string;
+  readonly executableRelativePath: string;
+});
 
 export interface ReadyAgentPlanV1 {
   readonly schema: "AgentPlanV1";

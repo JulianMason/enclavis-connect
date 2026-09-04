@@ -12,7 +12,7 @@ import { createDroidAdapter } from "./droid.js";
 import { createCursorAdapter } from "./cursor.js";
 import { createDeepSeekHarnessAdapter } from "./deepseek-harness.js";
 
-export interface AgentAdapterOptions { readonly acquiredCodexBinDirectory?: () => string | undefined }
+export interface AgentAdapterOptions { readonly acquiredCodexBinDirectory?: () => string | undefined; readonly acquiredKimiBinDirectory?: () => string | undefined }
 
 /**
  * Every agent Connect knows how to attach.
@@ -21,5 +21,5 @@ export interface AgentAdapterOptions { readonly acquiredCodexBinDirectory?: () =
  * Connect has never run, and it stays out until it has been.
  */
 export const createAgentAdapters = (options: AgentAdapterOptions = {}): readonly AgentAdapter[] => {
-  return [createCodexAdapter({ acquiredSearchPath: options.acquiredCodexBinDirectory }), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter(), createKiloAdapter(), createDroidAdapter(), createDeepSeekHarnessAdapter(), createCursorAdapter()];
+  return [createCodexAdapter({ acquiredSearchPath: options.acquiredCodexBinDirectory }), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter({ acquiredSearchPath: options.acquiredKimiBinDirectory }), createKiloAdapter(), createDroidAdapter(), createDeepSeekHarnessAdapter(), createCursorAdapter()];
 };

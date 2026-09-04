@@ -1068,7 +1068,7 @@ export const createLocalAgentAccess = ({
           expectedGeneration: 0,
           nextGeneration: 1,
           expectedSourceDigest: sourceDigest(undefined),
-          changeSummary: { redactedChanges: [`Install ${acquisitionPlan.displayName} ${acquisitionPlan.packageVersion} from its pinned official npm package into Connect-owned data.`] },
+          changeSummary: { redactedChanges: [`Install ${acquisitionPlan.displayName} ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} from its pinned official distribution into Connect-owned data.`] },
           acquisition: acquisitionPlan,
         };
       }

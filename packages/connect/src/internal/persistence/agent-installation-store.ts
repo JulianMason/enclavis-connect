@@ -1,14 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1 } from "../../contracts/types.js";
+import { isSafeArchiveExecutablePath } from "../../agent-access/acquisition-registry.js";
 
-export interface AgentAcquisitionReceiptV1 extends AgentAcquisitionPlanV1 {
+export type AgentAcquisitionReceiptV1 = AgentAcquisitionPlanV1 & {
   readonly installationId: string;
   readonly planId: string;
   readonly generation: number;
   readonly artifactSha256: string;
   readonly ownershipMarker: string;
   readonly installedAt: string;
-}
+};
 
 export type AgentInstallationReceipt = {
   readonly installationId: string;
@@ -55,6 +56,7 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const agentId = stringField("agentId");
     const displayName = stringField("displayName");
     const officialUrl = stringField("officialUrl");
+    const distribution = stringField("distribution");
     const registryUrl = stringField("registryUrl");
     const packageIdentity = stringField("packageIdentity");
     const packageVersion = stringField("packageVersion");
@@ -67,17 +69,18 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const artifactSha256 = stringField("artifactSha256");
     const ownershipMarker = stringField("ownershipMarker");
     const installedAt = stringField("installedAt");
-    const strings = [installationId, planId, agentId, displayName, officialUrl, registryUrl, packageIdentity, packageVersion, packageIntegrity, platformPackageIdentity, platformPackageVersion, platformPackageIntegrity, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
-    if (!strings || candidate.normalAttachmentRequired !== true || packageIntegrity === undefined || platformPackageIntegrity === undefined || !packageIntegrity.startsWith("sha512-") || !platformPackageIntegrity.startsWith("sha512-")) return undefined;
+    const archiveUrl = stringField("archiveUrl"); const archiveVersion = stringField("archiveVersion"); const archiveSha256 = stringField("archiveSha256");
+    const publisher = stringField("publisher"); const signingIdentity = stringField("signingIdentity"); const notarizationIdentity = stringField("notarizationIdentity"); const executableRelativePath = stringField("executableRelativePath");
+    const common = [installationId, planId, agentId, displayName, officialUrl, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
+    const npm = distribution === "npm" && [registryUrl, packageIdentity, packageVersion, packageIntegrity, platformPackageIdentity, platformPackageVersion, platformPackageIntegrity].every((field) => field !== undefined) && packageIntegrity!.startsWith("sha512-") && platformPackageIntegrity!.startsWith("sha512-");
+    const archive = distribution === "archive" && [archiveUrl, archiveVersion, archiveSha256, publisher, signingIdentity, notarizationIdentity, executableRelativePath].every((field) => field !== undefined);
+    if (!common || candidate.normalAttachmentRequired !== true || (!npm && !archive) || (archive && !isSafeArchiveExecutablePath(executableRelativePath!))) return undefined;
     const generation = Number(candidate.generation);
     if (!Number.isSafeInteger(generation) || generation < 1) return undefined;
     const required = (field: string | undefined): string => field ?? "";
-    // SAFETY: the prefix checks immediately above establish both SRI template
-    // values before these two narrow branded conversions.
-    const packageSRI = packageIntegrity as `sha512-${string}`;
-    // SAFETY: the prefix check immediately above establishes the SRI template.
-    const platformPackageSRI = platformPackageIntegrity as `sha512-${string}`;
-    return { installationId: required(installationId), planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageSRI, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageSRI, targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt) };
+    const base = { installationId: required(installationId), planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true as const, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt), distribution };
+    if (npm) return { ...base, distribution: "npm" as const, registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageIntegrity as `sha512-${string}`, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageIntegrity as `sha512-${string}` };
+    return { ...base, distribution: "archive" as const, archiveUrl: required(archiveUrl), archiveVersion: required(archiveVersion), archiveSha256: required(archiveSha256), publisher: required(publisher), signingIdentity: required(signingIdentity), notarizationIdentity: required(notarizationIdentity), executableRelativePath: required(executableRelativePath) };
   } catch { return undefined; }
 };
 

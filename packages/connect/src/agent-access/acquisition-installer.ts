@@ -1,17 +1,18 @@
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { gunzipSync } from "node:zlib";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
-import { findAgentAcquisition, type AgentAcquisition } from "./acquisition-registry.js";
+import { findAgentAcquisition, isSafeArchiveExecutablePath, type AgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
 import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstallationGeneration, settleAgentInstallation, stageAgentInstallation, stagedAgentInstallations, type AgentAcquisitionReceiptV1 } from "../internal/persistence/agent-installation-store.js";
 
 const maxArchiveBytes = 400 * 1024 * 1024;
 const maxExtractedBytes = 450 * 1024 * 1024;
 const versionBudgetMs = 10_000;
+const commandOutputBudget = 64 * 1024;
 const ownershipFile = ".connect-agent-owner";
 const stagingPrefix = ".acquisition-";
 
@@ -39,12 +40,12 @@ const sri = (bytes: Uint8Array, expected: `sha512-${string}`): void => {
 };
 
 const packageName = (identity: string): string => identity.startsWith("@") ? identity.slice(identity.indexOf("/") + 1) : identity;
-const packageUrl = (record: AgentAcquisition, identity: string, version: string): string => {
+const packageUrl = (record: Extract<AgentAcquisition, { distribution: "npm" }>, identity: string, version: string): string => {
   const encoded = identity.startsWith("@") ? identity.replace("/", "%2f") : encodeURIComponent(identity);
   return `${record.registryUrl}/${encoded}/-/${packageName(identity)}-${version}.tgz`;
 };
 
-const fixedRegistryUrl = (value: string, record: AgentAcquisition): URL => {
+const fixedRegistryUrl = (value: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): URL => {
   const url = new URL(value);
   const registry = new URL(record.registryUrl);
   if (url.protocol !== "https:" || url.origin !== registry.origin || url.hostname !== "registry.npmjs.org") throw new Error("acquisition URL is outside the pinned official npm registry");
@@ -57,6 +58,13 @@ const download = async (url: string, expected: `sha512-${string}`): Promise<Buff
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.byteLength > maxArchiveBytes) throw new Error("official package archive is too large");
   sri(bytes, expected);
+  return bytes;
+};
+const downloadArchive = async (url: string, expected: string): Promise<Buffer> => {
+  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
+  if (!response.ok) throw new Error(`official archive download failed (${response.status})`);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.byteLength > maxArchiveBytes || createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("official archive digest did not match the pinned release record");
   return bytes;
 };
 
@@ -146,10 +154,14 @@ const vacant = (path: string): void => {
   if (noFollow(path) !== undefined) throw new Error("Connect acquisition target is already present");
 };
 
-const targetDirectory = (root: string, record: AgentAcquisition): string => join(root, record.agentId, record.packageVersion);
-const executablePath = (target: string, record: AgentAcquisition): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+const targetDirectory = (root: string, record: AgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
+const executablePath = (target: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+const safeArchiveFilename = (value: string): string => {
+  if (!isSafeArchiveExecutablePath(value)) throw new Error("official archive executable path was unsafe");
+  return value;
+};
 
-const packageTree = (root: string, record: AgentAcquisition): string => {
+const packageTree = (root: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): string => {
   const main = join(root, "main", "package");
   const platform = join(root, "platform", "package");
   directory(main, false);
@@ -161,22 +173,36 @@ const packageTree = (root: string, record: AgentAcquisition): string => {
   if (entry === undefined || !entry.isFile() || entry.isSymbolicLink()) throw new Error("official package did not contain the pinned native executable");
   return binary;
 };
+const acquisitionVersion = (record: AgentAcquisition): string => record.distribution === "npm" ? record.packageVersion : record.archiveVersion;
+const executableFor = (target: string, record: AgentAcquisition): string => record.distribution === "npm" ? executablePath(target, record) : join(target, safeArchiveFilename(record.executableRelativePath));
+const extractZip = (archive: Uint8Array, destination: string, record: Extract<AgentAcquisition, { distribution: "archive" }>): void => {
+  safeArchiveFilename(record.executableRelativePath);
+  const zip = join(destination, ".archive.zip"); writeFileSync(zip, archive, { mode: 0o600 });
+  const listing = spawnSync("/usr/bin/unzip", ["-Z1", zip], { encoding: "utf8", maxBuffer: commandOutputBudget });
+  if (listing.status !== 0 || listing.stdout.trim() !== record.executableRelativePath) throw new Error("official archive contained an unexpected file layout");
+  const contents = spawnSync("/usr/bin/unzip", ["-p", zip, record.executableRelativePath], { maxBuffer: maxExtractedBytes + 1 });
+  if (contents.status !== 0 || contents.stdout.byteLength > maxExtractedBytes) throw new Error("official archive contents are too large");
+  const extracted = spawnSync("/usr/bin/unzip", ["-qq", "-o", zip, "-d", destination], { encoding: "utf8", maxBuffer: commandOutputBudget });
+  if (extracted.status !== 0) throw new Error("official archive extraction failed");
+  const entry = noFollow(join(destination, record.executableRelativePath));
+  if (entry === undefined || !entry.isFile() || entry.isSymbolicLink()) throw new Error("official archive executable was not a regular file");
+  unlinkSync(zip);
+};
 
 const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): AgentAcquisition | undefined => {
   const record = findAgentAcquisition(receipt.agentId);
   if (record === undefined) return undefined;
   const target = targetDirectory(root, record);
+  const matchesDistribution = record.distribution === "npm" && receipt.distribution === "npm"
+    ? receipt.registryUrl === record.registryUrl && receipt.packageIdentity === record.packageIdentity && receipt.platformPackageIdentity === record.platformPackageIdentity && receipt.packageVersion === record.packageVersion && receipt.packageIntegrity === record.packageIntegrity && receipt.platformPackageVersion === record.platformPackageVersion && receipt.platformPackageIntegrity === record.platformPackageIntegrity
+    : record.distribution === "archive" && receipt.distribution === "archive"
+      && receipt.archiveUrl === record.archiveUrl && receipt.archiveVersion === record.archiveVersion && receipt.archiveSha256 === record.archiveSha256 && receipt.publisher === record.publisher && receipt.signingIdentity === record.signingIdentity && receipt.notarizationIdentity === record.notarizationIdentity && receipt.executableRelativePath === record.executableRelativePath;
   return receipt.displayName === record.displayName
     && receipt.officialUrl === record.officialUrl
-    && receipt.registryUrl === record.registryUrl
-    && receipt.packageIdentity === record.packageIdentity
-    && receipt.packageVersion === record.packageVersion
-    && receipt.packageIntegrity === record.packageIntegrity
-    && receipt.platformPackageIdentity === record.platformPackageIdentity
-    && receipt.platformPackageVersion === record.platformPackageVersion
-    && receipt.platformPackageIntegrity === record.platformPackageIntegrity
+    && receipt.distribution === record.distribution
+    && matchesDistribution
     && receipt.targetDirectory === target
-    && receipt.executablePath === executablePath(target, record)
+    && receipt.executablePath === executableFor(target, record)
     && receipt.ownershipMarker === ownershipMarker
     ? record
     : undefined;
@@ -187,7 +213,7 @@ const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV
   directory(target, false);
   const marker = noFollow(join(target, ownershipFile));
   if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${receipt.installationId}\n`) throw new Error("acquisition target ownership marker did not match its receipt");
-  await runVersion(packageTree(target, record), record.packageVersion);
+  await runVersion(record.distribution === "npm" ? packageTree(target, record) : executableFor(target, record), acquisitionVersion(record));
 };
 
 /** A discovery path exists only for a durable, exact, already-installed receipt. */
@@ -207,7 +233,7 @@ export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root
     directory(target, false);
     const marker = noFollow(join(target, ownershipFile));
     if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${installation.receipt.installationId}\n`) return undefined;
-    return dirname(packageTree(target, record));
+    return record.distribution === "npm" ? dirname(packageTree(target, record)) : target;
   } catch { return undefined; }
 };
 
@@ -246,13 +272,8 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     agentId: plan.agentId,
     displayName: plan.displayName,
     officialUrl: plan.officialUrl,
-    registryUrl: plan.registryUrl,
-    packageIdentity: plan.packageIdentity,
-    packageVersion: plan.packageVersion,
-    packageIntegrity: plan.packageIntegrity,
-    platformPackageIdentity: plan.platformPackageIdentity,
-    platformPackageVersion: plan.platformPackageVersion,
-    platformPackageIntegrity: plan.platformPackageIntegrity,
+    distribution: plan.distribution,
+    ...(plan.distribution === "npm" ? { registryUrl: plan.registryUrl, packageIdentity: plan.packageIdentity, packageVersion: plan.packageVersion, packageIntegrity: plan.packageIntegrity, platformPackageIdentity: plan.platformPackageIdentity, platformPackageVersion: plan.platformPackageVersion, platformPackageIntegrity: plan.platformPackageIntegrity } : { archiveUrl: plan.archiveUrl, archiveVersion: plan.archiveVersion, archiveSha256: plan.archiveSha256, publisher: plan.publisher, signingIdentity: plan.signingIdentity, notarizationIdentity: plan.notarizationIdentity, executableRelativePath: plan.executableRelativePath }),
     targetDirectory: plan.targetDirectory,
     executablePath: plan.executablePath,
     normalAttachmentRequired: plan.normalAttachmentRequired,
@@ -269,11 +290,11 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       if (noFollow(agentRoot) !== undefined) directory(agentRoot, false);
       vacant(target);
     } catch { return { reason: "conflict" }; }
-    const plan: AgentAcquisitionPlanV1 = {
+    const plan: AgentAcquisitionPlanV1 = record.distribution === "npm" ? {
       agentId: record.agentId,
       displayName: record.displayName,
       officialUrl: record.officialUrl,
-      registryUrl: record.registryUrl,
+      distribution: "npm", registryUrl: record.registryUrl,
       packageIdentity: record.packageIdentity,
       packageVersion: record.packageVersion,
       packageIntegrity: record.packageIntegrity,
@@ -283,7 +304,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       targetDirectory: target,
       executablePath: executablePath(target, record),
       normalAttachmentRequired: true,
-    };
+    } : { agentId: record.agentId, displayName: record.displayName, officialUrl: record.officialUrl, distribution: "archive", archiveUrl: record.archiveUrl, archiveVersion: record.archiveVersion, archiveSha256: record.archiveSha256, publisher: record.publisher, signingIdentity: record.signingIdentity, notarizationIdentity: record.notarizationIdentity, executableRelativePath: record.executableRelativePath, targetDirectory: target, executablePath: executableFor(target, record), normalAttachmentRequired: true };
     const expiresAtMs = Date.parse(expiresAt);
     pending.set(planId, { plan, record, planDigest: planDigest(plan, planId), expiresAtMs });
     return plan;
@@ -300,33 +321,30 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       directory(join(root, record.agentId), true);
       vacant(plan.targetDirectory);
     } catch { return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" }; }
-    const mainUrl = fixedRegistryUrl(packageUrl(record, record.packageIdentity, record.packageVersion), record).toString();
-    const platformUrl = fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString();
     const staging = mkdtempSync(join(root, stagingPrefix));
     const installationId = newId();
     const generation = lastAgentInstallationGeneration(database, record.agentId) + 1;
     let staged = false;
     let promoted = false;
     try {
-      const main = await download(mainUrl, record.packageIntegrity);
-      const platform = await download(platformUrl, record.platformPackageIntegrity);
-      const artifactSha256 = digest([main, platform]);
+      const archive = record.distribution === "archive" ? await downloadArchive(record.archiveUrl, record.archiveSha256) : undefined;
+      const main = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.packageIdentity, record.packageVersion), record).toString(), record.packageIntegrity) : undefined;
+      const platform = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString(), record.platformPackageIntegrity) : undefined;
+      const artifactSha256 = digest([...(main === undefined ? [] : [main]), ...(platform === undefined ? [] : [platform]), ...(archive === undefined ? [] : [archive])]);
       const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
-      stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${record.packageVersion}`, publisher: "OpenAI", version: record.packageVersion, artifactSha256, ownershipMarker, receipt }, now().toISOString());
+      stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.distribution === "archive" ? record.publisher : "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt }, now().toISOString());
       staged = true;
-      extract(main, join(staging, "main"));
-      extract(platform, join(staging, "platform"));
-      await runVersion(packageTree(staging, record), record.packageVersion);
+      if (record.distribution === "npm") { extract(main!, join(staging, "main")); extract(platform!, join(staging, "platform")); } else { extractZip(archive!, staging, record); }
+      await runVersion(record.distribution === "npm" ? packageTree(staging, record) : executableFor(staging, record), acquisitionVersion(record));
       mkdirSync(join(staging, "install"), { recursive: true, mode: 0o700 });
-      renameSync(join(staging, "main"), join(staging, "install", "main"));
-      renameSync(join(staging, "platform"), join(staging, "install", "platform"));
+      if (record.distribution === "npm") { renameSync(join(staging, "main"), join(staging, "install", "main")); renameSync(join(staging, "platform"), join(staging, "install", "platform")); } else { renameSync(join(staging, "kimi"), join(staging, "install", "kimi")); }
       writeFileSync(join(staging, "install", ownershipFile), `${ownershipMarker}${installationId}\n`, { mode: 0o600 });
       directory(join(root, record.agentId), false);
       vacant(plan.targetDirectory);
       renameSync(join(staging, "install"), plan.targetDirectory);
       promoted = true;
       settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString());
-      return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: plan.packageVersion, executablePath: plan.executablePath, normalAttachmentRequired: true };
+      return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, normalAttachmentRequired: true };
     } catch (error) {
       if (staged && !promoted) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
@@ -362,7 +380,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     if (row === undefined || row.receipt === undefined || row.receipt.planId !== planId) return undefined;
     const expected = planDigest(row.receipt, planId);
     if (expected !== planDigestValue) return undefined;
-    if (row.lifecycleState === "installed") return { schema: "AgentResultV1", status: "acquired", planId, planDigest: expected, agentId: row.receipt.agentId, version: row.receipt.packageVersion, executablePath: row.receipt.executablePath, normalAttachmentRequired: true };
+    if (row.lifecycleState === "installed") return { schema: "AgentResultV1", status: "acquired", planId, planDigest: expected, agentId: row.receipt.agentId, version: row.receipt.distribution === "npm" ? row.receipt.packageVersion : row.receipt.archiveVersion, executablePath: row.receipt.executablePath, normalAttachmentRequired: true };
     return row.lifecycleState === "failed" ? { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" } : undefined;
   };
 

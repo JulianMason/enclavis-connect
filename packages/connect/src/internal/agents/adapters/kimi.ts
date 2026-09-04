@@ -17,7 +17,7 @@ const provedFrom = [0, 34, 0] as const;
 const provedBelow = [1, 0, 0] as const;
 const bearerEnvName = connectTokenEnvName;
 
-export interface KimiAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
+export interface KimiAdapterOptions { readonly searchPath?: string; readonly acquiredSearchPath?: () => string | undefined; readonly home?: string; readonly configPath?: string }
 type KimiJsonValue = string | number | boolean | null | KimiJsonValue[] | KimiJsonRecord;
 interface KimiJsonRecord { readonly [key: string]: KimiJsonValue | undefined }
 type KimiMcpServer = KimiJsonRecord & {
@@ -86,11 +86,11 @@ const isOwnedMcpServer = (value: KimiMcpServer | undefined): boolean => value !=
  * `$KIMI_CODE_HOME/mcp.json`, which is the one file this adapter owns.
  */
 export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapter => {
-  const searchPath = options.searchPath ?? process.env.PATH ?? "";
+  const searchPath = (): string => [options.acquiredSearchPath?.(), options.searchPath ?? process.env.PATH].filter((value): value is string => value !== undefined).join(":");
   const home = options.home ?? process.env.KIMI_CODE_HOME ?? join(homedir(), ".kimi-code");
   const configPath = options.configPath ?? join(home, "mcp.json");
   const detect = async (): Promise<AgentInstallationV1 | undefined> => {
-    const binaryPath = onPath("kimi", searchPath); if (binaryPath === undefined) return undefined;
+    const binaryPath = onPath("kimi", searchPath()); if (binaryPath === undefined) return undefined;
     const printed = await ask(binaryPath, ["--version"], 10_000, probeEnvironment());
     const version = printed === undefined ? undefined : versionOf(printed);
     if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false };
