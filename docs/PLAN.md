@@ -1544,6 +1544,81 @@ against frozen contracts and cannot support a product claim before its named liv
 
 ### 14.3 Parity phase closure
 
+#### Approved prospective release-hardening recovery, 2026-09-04
+
+The user approved a fresh release-hardening baseline and a narrowly scoped Herdr
+launch/resume repair on 2026-09-04. The exact pre-plan bootstrap is `b75dddc5`,
+whose product implementation bytes derive unchanged from
+`d521b625a7f020080041bd72b78f4098c6259ffc`. It also carries the existing
+`1930cf22` historical-proof validator fix with its original Git provenance; that
+fix grants no product acceptance. The trace records the full baseline SHA after
+this approved plan amendment is committed. This section supersedes the historical
+work-package dependencies for prospective repair admission and explicitly
+supersedes section 14's C3H statement that released Herdr 0.8.2 native resume
+suffices without an exact binding prerequisite. Released 0.8.2 cannot certify
+Connect-managed isolated-profile resume; the repaired binding is required for
+any prospective C3H resume claim. It does not grant historical acceptance, waive a
+milestone assertion, or replace the architecture and C5 inherited-regression rules.
+
+Preserve existing C1 bundles, the recorded C2 testing, P0.2 integration evidence,
+and the accepted focused C3 Kilo regression. Missing historical delivery graphs
+must not be fabricated or interpreted as missing implementation. The nodes below
+start from the existing code as an unaccepted current release baseline; their
+acceptance is new, exact-artifact proof. Original milestone tables remain the
+historical dependency projection. Current C3H acceptance still requires complete
+current C3 proof, and release acceptance requires all applicable inherited
+assertions. Independent fixes may be built and narrowly verified before that
+acceptance gate, without claiming C3H or C5 completion.
+
+| ID | Dependency | Work |
+| --- | --- | --- |
+| P6.1 | None | Desktop browser session recovery: re-admit the preserved three-file patch, independently review exact bytes, prove missing/expired and valid-session behavior through packaged UI and equivalent Product Control authentication |
+| P6.2 | None | Herdr upstream native executable/profile binding: isolated owner patch and exact build provenance; no installed binary replacement, arbitrary persisted environment or secret custody |
+| P6.3 | P6.2 | Connect AgentAccess/HerdrHost integration of the certified native start/resume contract, current attachment/profile identity and truthful unsupported state |
+| P6.4 | None | Existing inference owner reliability: recover only missing route eligibility, bounded pre-output retry, cooldown and affinity semantics; preserve durable effect uncertainty and newer OAuth/UAL paths |
+| P6.5 | None | Existing Desktop/Packages owner human controls and reproduced admission/rendering failures; preserve approval and canonical Packages authority |
+| P6.6 | P6.1, P6.3, P6.4, P6.5 | Current-artifact capability coverage and complete C1/C2/C3/C3H integrated human/UAL regression; resolve discovered gaps in their existing owners, never mark an unavailable provider/agent/path proven |
+| P6.7 | P6.6 | C5 exact signed/notarized public artifacts, inherited regression manifest, install/update/rollback/recovery and compatibility/provenance/security release gates |
+
+These are cohesive owner packages, not new product modules. Split an affected
+owner before dispatch if inspection finds independently mutable authorities; do
+not give one writer broad overlapping ownership. The supervisor alone updates
+this plan and its derived graph. Every repair retains the failed observation,
+real routing/review timestamps and exact bytes; existing uncommitted work is
+re-admitted without rewriting its original evidence or attributing a historical
+WriterPacket that did not exist.
+
+Herdr's existing native agent/session authority must carry a typed absolute
+executable plus agent-specific non-secret profile-home binding across start,
+official-session capture, persistence and native cold resume. Only a closed
+agent-kind mapping may produce profile environment values such as `CODEX_HOME`.
+Never persist a general environment map, token, credential or configuration
+contents. An explicitly bound session fails visibly when its binding cannot be
+honored; it cannot resume through PATH or the user's default profile. Herdr's
+ordinary unbound sessions retain upstream behavior. Connect still verifies the
+exact supported binary and active attachment generation and never owns copied
+pane/session state. This corrects the earlier assumption that the released 0.8.2
+native resume path sufficed for an isolated Connect-managed profile; no resume
+claim is made until the repaired exact build is proven.
+
+The upstream patch is built in its own Git worktree and returns an immutable
+source patch, source revision, license/provenance and artifact digest to the
+Connect owner. Do not claim an upstream release number or publish an upstream PR.
+Installed Herdr and active user profiles/processes remain untouched. No hidden
+second Herdr, wrapper, global PATH mutation or dispatcher is a product solution.
+A safe live environment must be established before patched-server journeys;
+absence of one blocks only that live slice, not independent implementation.
+
+P6.1's frozen live assertions are: missing and expired browser sessions render
+an actionable fresh-session instruction, unavailable owner/approval projections
+and disabled mutation controls; a fresh one-use browser ticket restores a healthy
+empty isolated product, real Add models form and ordinary navigation; replayed
+ticket/session access is denied without changing owner state. The UAL twin must
+show the same authorization boundary and unchanged owner state on denied calls,
+then healthy owner projections using an admitted local principal. Never store
+tickets or session credentials in the evidence. This is a narrow recovery slice,
+not a substitute for full C3 or release proof.
+
 Parity is evaluated from the exact `ParityOutcomeLedgerV1` bound to the integrated candidate. These rows add no second delivery graph; they state which existing milestone owns each parity cut and which obsolete path must be absent when that milestone closes.
 
 | Phase | Outcome-led parity work | Required same-cutover removal | Live acceptance |
