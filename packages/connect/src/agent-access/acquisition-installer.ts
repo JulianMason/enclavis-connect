@@ -4,6 +4,7 @@ import { gunzipSync } from "node:zlib";
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
+import { sendOutbound } from "../internal/upstream/http-request.js";
 import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
 import { findAgentAcquisition, isSafeArchiveExecutablePath, type AgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
@@ -52,18 +53,33 @@ const fixedRegistryUrl = (value: string, record: Extract<AgentAcquisition, { dis
   return url;
 };
 
+const requestBytes = async (url: string): Promise<{ readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly bytes: Buffer }> => {
+  const chunks: Buffer[] = [];
+  let status = 0;
+  const response = await sendOutbound({ url, method: "GET", timeoutMs: 60_000, overallTimeoutMs: 60_000, maximumBytes: maxArchiveBytes, incremental: { head: (value) => { status = value; }, chunk: (value) => { chunks.push(value); return true; } } });
+  return { status, headers: response.headers, bytes: Buffer.concat(chunks) };
+};
 const download = async (url: string, expected: `sha512-${string}`): Promise<Buffer> => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`official package download failed (${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const response = await requestBytes(url);
+  if (response.status < 200 || response.status > 299) throw new Error(`official package download failed (${response.status})`);
+  const bytes = response.bytes;
   if (bytes.byteLength > maxArchiveBytes) throw new Error("official package archive is too large");
   sri(bytes, expected);
   return bytes;
 };
 const downloadArchive = async (url: string, expected: string): Promise<Buffer> => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`official archive download failed (${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const first = await requestBytes(url);
+  let response = first;
+  if (first.status >= 300 && first.status < 400) {
+    const location = first.headers.location;
+    if (location === undefined) throw new Error("official archive redirect had no location");
+    const redirected = new URL(location, url);
+    if (redirected.protocol !== "https:" || redirected.hostname !== "release-assets.githubusercontent.com") throw new Error("official archive redirect was outside the pinned GitHub asset host");
+    response = await requestBytes(redirected.toString());
+    if (response.status >= 300 && response.status < 400) throw new Error("official archive returned more than one redirect");
+  }
+  if (response.status < 200 || response.status > 299) throw new Error(`official archive download failed (${response.status})`);
+  const bytes = response.bytes;
   if (bytes.byteLength > maxArchiveBytes || createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("official archive digest did not match the pinned release record");
   return bytes;
 };
