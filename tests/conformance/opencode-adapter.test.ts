@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -24,6 +24,27 @@ describe("the OpenCode configuration Connect writes", () => {
     try {
       expect(await initializeOpenCodeCanaryProject(directory, 10_000)).toBe(true);
       expect(execFileSync("git", ["-C", directory, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" }).trim()).toBe("true");
+    } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it("returns a redacted timeout report after its child has exited", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-timeout-"));
+    const token = "t".repeat(43);
+    try {
+      const binary = join(directory, "hang.cjs");
+      writeFileSync(binary, `#!${process.execPath}\nconst { writeFileSync } = require("node:fs"); const { dirname, join } = require("node:path"); writeFileSync(join(dirname(process.argv[1]), "pid"), String(process.pid)); process.stdout.write(JSON.stringify({ type: "step_start", part: { text: "private body ${token}" } }) + "\\n"); process.stderr.write("/private/path private body ${token}\\n"); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
+      const adapter = createOpenCodeAdapter();
+      const startedAt = Date.now();
+      const result = await adapter.runCanary!({ installation: { ...installation(join(directory, "opencode.jsonc")), binaryPath: binary }, surface: { ...modelOnlySurface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["-e", ""], refreshBehavior: "per_request", removal: "revoke_store_entry" } }, grantToken: token, budgetMs: 500 }, "model");
+      const detail = JSON.parse(result.detail) as { readonly schema: string; readonly stage: string; readonly elapsedMs: number; readonly exitCode: number | null; readonly signal: string | null; readonly stdoutTail: string; readonly stderrTail: string };
+      expect(result.ran).toBe(false);
+      expect(Date.now() - startedAt).toBeLessThan(500);
+      expect(detail).toMatchObject({ schema: "OpenCodeCanaryTimeoutV1", stage: "initialized", exitCode: null, signal: "SIGKILL", stdoutTail: "event:step_start", stderrTail: "[redacted]" });
+      expect(JSON.stringify(detail)).not.toContain(token);
+      expect(JSON.stringify(detail)).not.toContain("private body");
+      expect(JSON.stringify(detail)).not.toContain("/private/path");
+      const pid = Number(readFileSync(join(directory, "pid"), "utf8"));
+      expect(() => process.kill(pid, 0)).toThrow();
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 

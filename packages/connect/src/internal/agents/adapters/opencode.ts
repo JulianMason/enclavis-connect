@@ -32,6 +32,21 @@ const failureDetail = (message: string, stderr: string, grantToken: string): str
   const diagnostic = canaryDiagnostic(stderr, grantToken);
   return diagnostic.length === 0 ? message : `${message}; stderr: ${diagnostic}`;
 };
+const canaryStage = (stdout: string): "spawned" | "initialized" => stdout.split("\n").some((line) => {
+  try { return (JSON.parse(line) as { readonly type?: unknown }).type === "step_start"; } catch { return false; }
+}) ? "initialized" : "spawned";
+const diagnosticTail = (value: string, grantToken: string): string => {
+  const diagnostic = canaryDiagnostic(value, grantToken);
+  if (diagnostic.length === 0) return "";
+  return diagnostic.split("\n").slice(-8).map((line) => {
+    try {
+      const type = (JSON.parse(line) as { readonly type?: unknown }).type;
+      return typeof type === "string" && /^[a-z_]{1,64}$/i.test(type) ? `event:${type}` : "[redacted]";
+    } catch { return "[redacted]"; }
+  }).join("\n").slice(-1_024);
+};
+const timeoutDetail = (stdout: string, stderr: string, grantToken: string, elapsedMs: number, code: number | null, signal: NodeJS.Signals | null): string => JSON.stringify({ schema: "OpenCodeCanaryTimeoutV1", stage: canaryStage(stdout), elapsedMs, exitCode: code, signal, stdoutTail: diagnosticTail(stdout, grantToken), stderrTail: diagnosticTail(stderr, grantToken) });
+const cleanupReserveMs = (budgetMs: number): number => Math.min(1_000, Math.max(25, Math.floor(budgetMs / 10)));
 
 interface OpenCodeSourceV1 { readonly config?: string; readonly plugin?: string }
 const sourceBytes = (source: OpenCodeSourceV1): string | undefined => source.config === undefined && source.plugin === undefined ? undefined : JSON.stringify({ config: source.config ?? null, plugin: source.plugin ?? null });
@@ -203,11 +218,14 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     catch (error) { try { replaceOwnedFile(configPath, before.config, after.config); } catch { /* retain the original failure */ } throw error; }
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
+    const startedAt = process.hrtime.bigint();
+    const deadlineMs = Math.max(1, request.budgetMs - cleanupReserveMs(request.budgetMs));
+    const elapsedMs = (): number => Number((process.hrtime.bigint() - startedAt) / 1_000_000n);
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     const agentHome = join(directory, "home");
     mkdirSync(agentHome, { mode: 0o700 });
     try {
-      if (!await initializeOpenCodeCanaryProject(directory, request.budgetMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
+      if (!await initializeOpenCodeCanaryProject(directory, deadlineMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
       const canaryPlugin = pluginBytes(request.surface);
       if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
@@ -237,7 +255,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
             OPENCODE_CONFIG_CONTENT: openCodeCanaryConfig(request.surface),
           },
         });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs);
+        let timedOut = false;
+        const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, Math.max(1, deadlineMs - elapsedMs()));
         timer.unref();
         child.stdout.on("data", (chunk: Buffer) => {
           // The canary prompt has a tiny bounded answer. A broken agent must
@@ -249,7 +268,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
           if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
         });
         child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
-        child.on("close", (code) => {
+        child.on("close", (code, signal) => {
+          if (timedOut) return finish({ ran: false, detail: timeoutDetail(stdout, stderr, request.grantToken, elapsedMs(), code, signal) });
           if (code !== 0) return finish({ ran: false, detail: failureDetail(`the agent exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });
           return finish(hasOpenCodeCanaryReply(stdout)
             ? { ran: true, detail: "the agent returned a model reply" }
