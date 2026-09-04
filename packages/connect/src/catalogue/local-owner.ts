@@ -112,6 +112,7 @@ interface SearchCursorV1 {
   readonly sourceLabel?: string;
   readonly offset: number;
 }
+type MutableSearchQueryV1 = { -readonly [Key in keyof SearchQueryV1]: SearchQueryV1[Key] };
 
 const cursorPayload = (value: SearchCursorV1): string => Buffer.from(JSON.stringify(value)).toString("base64url");
 const cursorSignature = (key: Buffer, payload: string): Buffer => createHash("sha256").update(key).update(payload).digest();
@@ -153,6 +154,53 @@ const maximumCachedValidators = 128;
 const ajvConstructor = AjvModule.default as unknown as new (options: { allErrors: boolean; strict: boolean }) => { compile(value: Readonly<Record<string, unknown>>): InputValidator };
 const ajv = new ajvConstructor({ allErrors: false, strict: false });
 (FormatsModule.default as unknown as (value: unknown) => void)(ajv);
+
+const conductorInputAjv = new ajvConstructor({ allErrors: false, strict: false });
+const conductorSearchQueryValidator = conductorInputAjv.compile({
+  type: "object",
+  properties: {
+    text: { type: "string" },
+    resourceKind: { enum: ["model", "tool"] },
+    sourceLabel: { type: "string" },
+    cursor: { type: "string" },
+  },
+});
+const conductorResourceAddressValidator = conductorInputAjv.compile({
+  type: "object",
+  required: ["schema", "authorityId", "connectionId", "connectionGeneration", "resourceKind", "operationKey"],
+  properties: {
+    schema: { const: "ResourceAddressV1" },
+    authorityId: { enum: ["local", "enclavis"] },
+    connectionId: { type: "string", minLength: 1 },
+    connectionGeneration: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
+    resourceKind: { enum: ["model", "tool"] },
+    operationKey: { type: "string", minLength: 1 },
+  },
+});
+const decodeConductorSearchQuery = (record: ReturnType<typeof asRecord>): SearchQueryV1 | undefined => {
+  if (record === undefined) return undefined;
+  const canonical = { ...record };
+  if (!conductorSearchQueryValidator(canonical)) return undefined;
+  const query: MutableSearchQueryV1 = {};
+  if (canonical.text !== undefined) query.text = String(canonical.text);
+  if (canonical.resourceKind === "model" || canonical.resourceKind === "tool") query.resourceKind = canonical.resourceKind;
+  if (canonical.sourceLabel !== undefined) query.sourceLabel = String(canonical.sourceLabel);
+  if (canonical.cursor !== undefined) query.cursor = String(canonical.cursor);
+  return query;
+};
+const decodeConductorResourceAddress = (record: ReturnType<typeof asRecord>): ResourceAddressV1 | undefined => {
+  if (record === undefined) return undefined;
+  const canonical = { ...record };
+  if (!conductorResourceAddressValidator(canonical)) return undefined;
+  return {
+    schema: "ResourceAddressV1",
+    authorityId: canonical.authorityId === "local" ? "local" : "enclavis",
+    connectionId: String(canonical.connectionId),
+    connectionGeneration: Number(canonical.connectionGeneration),
+    resourceKind: canonical.resourceKind === "model" ? "model" : "tool",
+    operationKey: String(canonical.operationKey),
+  };
+};
 
 const prepareInput = (input: Readonly<Record<string, unknown>>, schema: string): string | undefined => {
   try {
@@ -469,16 +517,25 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const { runConductor } = await loadConductor();
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         search: async (input) => {
-          const query = asRecord(input);
-          if (query === undefined) throw new Error("search input must be an object");
-          return readCallback("search", query, () => owner.search(query as SearchQueryV1));
+          const record = asRecord(input);
+          const query = decodeConductorSearchQuery(record);
+          if (query === undefined) throw new Error("search input is invalid");
+          const canonicalQuery: MutableSearchQueryV1 = { attachmentId: request.attachmentId };
+          if (query.text !== undefined) canonicalQuery.text = query.text;
+          if (query.resourceKind !== undefined) canonicalQuery.resourceKind = query.resourceKind;
+          if (query.sourceLabel !== undefined && query.sourceLabel.trim().length > 0) canonicalQuery.sourceLabel = query.sourceLabel;
+          if (query.cursor !== undefined && query.cursor !== "") canonicalQuery.cursor = query.cursor;
+          return readCallback("search", canonicalQuery, () => owner.search(canonicalQuery));
         },
         describe: async (input) => {
           const described = asRecord(input);
-          const address = described?.address;
+          const addressInput = asRecord(described?.address);
+          const address = decodeConductorResourceAddress(addressInput);
           const revision = described?.catalogueRevision;
           if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
-          return readCallback("describe", described, () => owner.describe(address as ResourceAddressV1, revision as number));
+          const catalogueRevision = Number(revision);
+          const canonicalDescription = { address, catalogueRevision };
+          return readCallback("describe", canonicalDescription, () => owner.describe(address, catalogueRevision, request.attachmentId));
         },
         invoke: async (input) => {
           const childOrdinal = nextOrdinal();

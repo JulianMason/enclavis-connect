@@ -5,13 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { insertStagedToolConnection, listCatalogueTools, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { insertStagedAttachment, settleStagedAttachment } from "../../packages/connect/src/internal/persistence/attachment-store.js";
 import { currentAuthorityRevision } from "../../packages/connect/src/internal/persistence/authority-revision.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import type { InvocationRequestV1 } from "../../packages/connect/src/contracts/types.js";
-import { createApprovalResume } from "../../packages/connect/src/contracts/validation.js";
+import { createApprovalResume, createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 
 /**
  * Calling one connected tool, against a real tool source on loopback.
@@ -163,6 +165,64 @@ describe("calling one connected tool", () => {
     expect(lineage.filter((row) => row.parent_invocation_id === completed.invocationId).map((row) => row.child_ordinal)).toEqual([1, 2, 3]);
     expect(child).toMatchObject({ parent_invocation_id: completed.invocationId, child_ordinal: 1 });
     expect(server.seen.map((one) => one.method)).toEqual(["initialize", "notifications/initialized", "tools/call"]);
+  });
+
+  it("scopes Conductor catalogue reads to the attachment and fails closed on malformed cursors", async () => {
+    const server = await source((message, response) => {
+      if (message.method === "notifications/initialized") { response.writeHead(202).end(); return; }
+      const result = message.method === "initialize" ? opening : { content: [{ type: "text", text: "countries" }], isError: false };
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result }));
+    });
+    try {
+      const scoped = owner(server.origin, true, true);
+      replaceCatalogueTools(scoped.owner.database, "tools-1", [
+        { connectionId: "tools-1", connectionGeneration: 1, operationKey: "countries", label: "Countries", description: "Lists countries", inputSchema: JSON.stringify({ type: "object" }) },
+        { connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books", label: "Google Books", description: "Searches Google Books", inputSchema: JSON.stringify({ type: "object" }) },
+      ], new Date().toISOString());
+      const toolkits = createLocalToolkits({ database: scoped.owner.database });
+      const toolkitPlan = await toolkits.prepare({
+        kind: "create",
+        slug: "countries-only",
+        label: "Countries only",
+        defaultAction: "block",
+        capabilities: [],
+        rules: [{ ruleId: "allow-countries", position: 0, action: "allow", selector: { schema: "ToolkitSelectorV1", authorityId: "local", connectionId: "tools-1", resourceKind: "tool", operationKey: { kind: "exact", value: "countries" } } }],
+      });
+      if (toolkitPlan.status !== "ready") throw new Error("the restricted Toolkit was not ready");
+      const toolkit = await toolkits.apply(toolkitPlan.planId, createOwnerConfirmation({ planId: toolkitPlan.planId, planDigest: toolkitPlan.planDigest, decision: "approve", confirmationContext: "tool-invocation", confirmedAt: new Date().toISOString() }));
+      if (toolkit.status !== "applied") throw new Error("the restricted Toolkit was not applied");
+      const at = new Date().toISOString();
+      insertStagedAttachment(scoped.owner.database, {
+        attachmentId: "attachment-1", toolkitId: toolkit.toolkitId, agentId: "test-agent", generation: 1, lifecycleState: "staging",
+        binaryPath: "/bin/test", binaryVersion: "1.0.0", configPath: "/tmp/test", sourceDigest: "a".repeat(64), managedDigest: "b".repeat(64), restoreDigest: "a".repeat(64), restoreBytes: undefined,
+        modelCanary: "pending", toolCanary: "pending", planId: "attachment-plan", planDigest: "c".repeat(64),
+      }, at);
+      settleStagedAttachment(scoped.owner.database, "attachment-1", "pass", "pass", { restoreDigest: "a".repeat(64), restoreBytes: undefined }, at);
+      const program = `
+        const page = await catalogue.search({ resourceKind: "tool", sourceLabel: "   ", cursor: "", attachmentId: "spoofed" });
+        const blocked = await catalogue.describe({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books" }, catalogueRevision: page.authorityRevision, attachmentId: "spoofed", ignored: true });
+        const allowed = page.items.find((item) => item.address.operationKey === "countries");
+        const invoked = await catalogue.invoke({ address: allowed.address, catalogueRevision: page.authorityRevision, input: {} });
+        const malformed = await catalogue.search({ resourceKind: "tool", cursor: "malformed" });
+        return { labels: page.items.map((item) => item.label), blocked: blocked.status, invoked: invoked.status, malformed: malformed.status };
+      `;
+      const request = { schema: "ConductorRunRequestV1" as const, clientRequestId: "scoped-program", attachmentId: "attachment-1", code: program };
+      const completed = await scoped.catalogue.execute(request);
+      expect(completed).toMatchObject({ status: "completed" });
+      if (completed.status !== "completed" || completed.output.kind !== "inline_json") throw new Error("the scoped program did not complete inline");
+      expect(JSON.parse(completed.output.canonicalJson)).toEqual({ labels: ["Countries"], blocked: "not_found", invoked: "completed", malformed: "catalogue_changed" });
+      // SAFETY: The SELECT projects these three columns from invocation rows filtered to this parent.
+      const callbacks = scoped.owner.database.prepare("SELECT attachment_id, child_ordinal, request_inline FROM invocations WHERE parent_invocation_id = ? ORDER BY child_ordinal").all(completed.invocationId) as Array<{ attachment_id: string; child_ordinal: number; request_inline: string }>;
+      expect(callbacks).toHaveLength(4);
+      expect(callbacks.every((callback) => callback.attachment_id === "attachment-1")).toBe(true);
+      expect(JSON.parse(callbacks[0]?.request_inline ?? "null")).toEqual({ attachmentId: "attachment-1", resourceKind: "tool" });
+      expect(JSON.parse(callbacks[1]?.request_inline ?? "null")).toMatchObject({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books" }, catalogueRevision: expect.any(Number) });
+      expect(JSON.parse(callbacks[1]?.request_inline ?? "null")).not.toHaveProperty("attachmentId");
+      expect(JSON.parse(callbacks[3]?.request_inline ?? "null")).toEqual({ attachmentId: "attachment-1", resourceKind: "tool", cursor: "malformed" });
+      const invalid = await scoped.catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: "invalid-address-program", attachmentId: "attachment-1", code: `return await catalogue.describe({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 0, operationKey: "countries" }, catalogueRevision: 1 });` });
+      expect(invalid).toMatchObject({ status: "failed", reason: "dispatch_failed" });
+    } finally { await server.close(); }
   });
 
   it("pauses a bounded program at its write child, then reruns it without repeating prior reads", async () => {
