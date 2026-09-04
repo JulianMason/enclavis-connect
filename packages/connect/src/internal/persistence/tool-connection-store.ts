@@ -362,5 +362,6 @@ export const catalogueToolSummary = (row: CatalogueToolRow): ResourceSummaryV1 =
     operationKey: row.operationKey,
   },
   label: row.label,
+  sourceLabel: row.sourceLabel,
   description: row.description,
 });

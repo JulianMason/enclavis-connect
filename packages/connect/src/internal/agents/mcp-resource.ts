@@ -150,7 +150,7 @@ const toolTrouble = (id: unknown, message: string): McpAnswer =>
 
 /** The deliberately small vocabulary every attached agent learns once. */
 const catalogueTools = [
-  { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, cursor: { type: "string" } }, additionalProperties: false } },
+  { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to. When a user names a connection, pass its label verbatim as sourceLabel.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, sourceLabel: { type: "string" }, cursor: { type: "string" } }, additionalProperties: false } },
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
   { name: "result", description: "Read the durable result of an invocation after its Desktop approval decision. This never approves, denies, or re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
@@ -256,11 +256,12 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (asked === "search") {
       const text = arguments_.text;
       const resourceKind = arguments_.resourceKind;
+      const sourceLabel = arguments_.sourceLabel;
       const cursor = arguments_.cursor;
-      if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
+      if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (sourceLabel !== undefined && typeof sourceLabel !== "string") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
       // OpenCode serializes an omitted optional cursor as an empty string;
       // cursors themselves are authenticated, non-empty continuation tokens.
-      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
+      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(typeof sourceLabel === "string" ? { sourceLabel } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
     }
     if (asked === "result") {
       const invocationId = arguments_.invocationId;

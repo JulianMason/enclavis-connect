@@ -276,7 +276,15 @@ export interface OwnerConfirmationV1 {
 
 export interface ConnectionQueryV1 { readonly authorityId?: AuthorityIdV1 }
 export interface AgentQueryV1 { readonly includeUnsupported?: boolean }
-export interface SearchQueryV1 { readonly text?: string; readonly resourceKind?: ResourceKindV1; readonly cursor?: string; /** Present only for an attached-agent scoped catalogue view. */ readonly attachmentId?: string }
+export interface SearchQueryV1 {
+  readonly text?: string;
+  readonly resourceKind?: ResourceKindV1;
+  /** Exact connection label; pass the label verbatim when a user names a source. */
+  readonly sourceLabel?: string;
+  readonly cursor?: string;
+  /** Present only for an attached-agent scoped catalogue view. */
+  readonly attachmentId?: string;
+}
 
 export interface ConnectionModelSummaryV1 {
   readonly connectionId: string;
@@ -394,6 +402,8 @@ export interface PendingConnectionAuthorizationV1 { readonly schema: "PendingCon
 export interface ResourceSummaryV1 {
   readonly address: ResourceAddressV1;
   readonly label: string;
+  /** The user-facing connection label that offers a tool. */
+  readonly sourceLabel?: string;
   readonly description: string;
 }
 
