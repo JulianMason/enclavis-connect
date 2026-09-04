@@ -65,7 +65,7 @@ import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
 
 /**
@@ -204,6 +204,8 @@ interface PendingPlan extends PreparedPlan {
 export interface LocalAgentAccess extends AgentAccess {
   /** Undoes any change the last run of this daemon did not finish. */
   recover(): Promise<void>;
+  /** Daemon-private current attachment material for the local credential helper. */
+  readAttachmentCredential(agentId: string, generation: number): Promise<string | undefined>;
 }
 
 export interface LocalAgentAccessOptions {
@@ -288,6 +290,40 @@ export const createLocalAgentAccess = ({
   // Begin discovery with the daemon, rather than making its first status read
   // the point at which arbitrary native binaries are launched.
   const initialDiscovery = Promise.all(adapters.map(discover));
+  type CachedAttachmentCredential = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
+  const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
+
+  const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
+    const adapter = byId.get(row.agentId);
+    const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
+    const installation = discovery?.status === "ready" ? discovery.installation : undefined;
+    if (adapter === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
+    const source = await adapter.readSource(installation);
+    return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+  };
+
+  const cachedAttachmentCredential = async (agentId: string, generation: number): Promise<string | undefined> => {
+    const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
+    const cached = attachmentCredentials.get(agentId);
+    try { if (row !== undefined && cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest && await attestedAttachment(row) !== undefined) return cached.secret; }
+    catch { /* stale source fails closed below */ }
+    attachmentCredentials.delete(agentId);
+    return undefined;
+  };
+
+  const rehydrateAttachmentCredentials = async (): Promise<void> => {
+    attachmentCredentials.clear();
+    if (credentials === undefined) return;
+    for (const row of liveAttachments(database)) {
+      if (row.lifecycleState !== "attached" || row.verifierDigest === undefined) continue;
+      try {
+        if (await attestedAttachment(row) === undefined) continue;
+        const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
+        if (secret === undefined) { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage: "startup" })); continue; }
+        attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret });
+      } catch { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage: "startup" })); }
+    }
+  };
 
   /**
    * The settled answer for one adapter, sharing the daemon's discovery work.
@@ -735,9 +771,11 @@ export const createLocalAgentAccess = ({
       const row = live.get(adapter.agentId);
       let attached = row?.lifecycleState === "attached";
       let needsRepair = false;
+      const cached = attachmentCredentials.get(adapter.agentId);
+      if (attached && adapter.attachmentCredentialLeaf !== undefined && (cached === undefined || cached.attachmentId !== row?.attachmentId || cached.generation !== row?.generation || cached.verifierDigest !== row?.verifierDigest || cached.managedDigest !== row?.managedDigest)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
       if (attached && installation !== undefined) {
         try {
-          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin())) { attached = false; needsRepair = true; }
+          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin())) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
         } catch { attached = false; needsRepair = true; }
       }
       const acquired = currentAgentInstallation(database, adapter.agentId);
@@ -910,7 +948,7 @@ export const createLocalAgentAccess = ({
     // Startup recovery is limited to durable staged work. Legacy detached
     // cleanup is safely targeted when its owner next asks to attach, so it
     // cannot delay the control socket behind unrelated executable probes.
-    recover: async () => { await initialDiscovery; await serialize(recoverStaged); },
+    recover: async () => { await initialDiscovery; await serialize(recoverStaged); await rehydrateAttachmentCredentials(); },
     packageProjectionTargets,
 
     attachmentLeaf: async (agentId: string, cwd?: string): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
@@ -943,25 +981,14 @@ export const createLocalAgentAccess = ({
       } catch { return undefined; }
     },
 
-    isAttachmentCredentialCurrent: async (agentId: string, generation: number): Promise<boolean> => {
-      const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
-      if (row === undefined) return false;
-      const adapter = byId.get(agentId);
-      if (adapter === undefined) return false;
-      try {
-        const discovery = discoveries.get(agentId);
-        const installation = discovery?.status === "ready" ? discovery.installation : undefined;
-        if (installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
-        const source = await adapter.readSource(installation);
-        return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true);
-      } catch { return false; }
-    },
+    readAttachmentCredential: cachedAttachmentCredential,
 
     isAttached: async (agentId: string): Promise<boolean> => {
       const row = findLiveAttachment(database, agentId);
       if (row?.lifecycleState !== "attached") return false;
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
+      if (adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(agentId, row.generation) === undefined) return false;
       try {
         const installation = await adapter.detect();
         if (installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
@@ -1131,6 +1158,7 @@ export const createLocalAgentAccess = ({
             catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+            attachmentCredentials.delete(live.agentId);
             // The file is back, so the passes that file was for end here. An
             // agent already running would otherwise keep reaching this daemon
             // on a pass issued while it was attached, which is not what the
@@ -1199,6 +1227,7 @@ export const createLocalAgentAccess = ({
           if (credentials !== undefined && attachmentSecret !== undefined) {
             try {
               await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
+              if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
             } catch {
               return rejectedResult(planId, "apply_failed");
             }
@@ -1304,6 +1333,7 @@ export const createLocalAgentAccess = ({
           rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
           reinstateSupersededAttachment(database, row, at.toISOString());
+          await rehydrateAttachmentCredentials();
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
           grants.revokeFor(plan.command.agentId);

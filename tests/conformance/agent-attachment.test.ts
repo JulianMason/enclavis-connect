@@ -228,11 +228,12 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
     ], at);
     settleStagedToolConnection(owner.database, "tools-2", at);
   }
+  const attachmentSecrets = new Map<string, string>();
   const credentials: CredentialStore = {
-    put: async () => undefined,
-    read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
-    present: async (asked) => asked.account === modelLocator.account || asked.account === toolLocator.account,
-    remove: async () => undefined,
+    put: async (asked, secret) => { if (asked.kind === "attachment_credential") attachmentSecrets.set(asked.account, secret); },
+    read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : attachmentSecrets.get(asked.account)),
+    present: async (asked) => asked.account === modelLocator.account || asked.account === toolLocator.account || attachmentSecrets.has(asked.account),
+    remove: async (asked) => { attachmentSecrets.delete(asked.account); },
   };
   const grants = createGrantRegister();
   const witness = createCanaryWitness();
@@ -246,9 +247,9 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const toolkits = createLocalToolkits({ database: owner.database });
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
-  const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits });
-  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits };
+  const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number, attachmentCredentials?: CredentialStore) =>
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
+  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits, credentials };
 };
 
 const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
@@ -334,22 +335,28 @@ describe("the one attachment transition", () => {
     expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
   });
 
-  it("uses the startup-attested installation for attachment credential currentness", async () => {
+  it("hydrates an attached credential before helper readiness and invalidates it when the installation moves", async () => {
     const stage = await world();
     let detections = 0;
-    const adapter: FakeAgent = { ...stage.adapter, detect: async () => { detections += 1; return stage.adapter.detect(); } };
-    const access = stage.access(adapter);
+    let reads = 0;
+    const credentials: CredentialStore = { put: stage.credentials.put, read: async (locator) => { reads += 1; return stage.credentials.read(locator); }, present: stage.credentials.present, remove: stage.credentials.remove };
+    const adapter: FakeAgent = { ...stage.adapter, attachmentCredentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", refreshBehavior: "per_request", removal: "revoke_store_entry" }, detect: async () => { detections += 1; return stage.adapter.detect(); } };
+    const access = stage.access(adapter, 60_000, undefined, credentials);
     await access.recover();
     const plan = ready(await access.prepare({ kind: "attach_model", agentId: "test-agent" }));
     await expect(access.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
-    const beforeHotCheck = detections;
-    await expect(access.isAttachmentCredentialCurrent("test-agent", 1)).resolves.toBe(true);
-    expect(detections).toBe(beforeHotCheck);
+    reads = 0;
+    const restarted = stage.access(adapter, 60_000, undefined, credentials);
+    await restarted.recover();
+    expect(reads).toBe(1);
+    const beforeHotCheck = { detections, reads };
+    await expect(restarted.readAttachmentCredential?.("test-agent", 1)).resolves.toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect({ detections, reads }).toEqual(beforeHotCheck);
 
     const moved: FakeAgent = { ...adapter, detect: async () => ({ ...(await stage.adapter.detect())!, configPath: `${stage.configPath}.moved` }) };
-    const restarted = stage.access(moved);
-    await restarted.recover();
-    await expect(restarted.isAttachmentCredentialCurrent("test-agent", 1)).resolves.toBe(false);
+    const movedAfterRestart = stage.access(moved, 60_000, undefined, credentials);
+    await movedAfterRestart.recover();
+    await expect(movedAfterRestart.readAttachmentCredential?.("test-agent", 1)).resolves.toBeUndefined();
   });
 
   it("refuses an approved attachment when its selected Toolkit was removed", async () => {
