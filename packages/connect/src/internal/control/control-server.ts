@@ -184,7 +184,9 @@ export const startControlServer = async ({
       const rawGeneration = query.get("generation");
       const generation = rawGeneration === null ? NaN : Number(rawGeneration);
       const startedAt = Date.now();
-      const trace = (event: string, status?: number): void => console.error(JSON.stringify({ event, agentId: agentId ?? "", generation, elapsedMs: Date.now() - startedAt, ...(status === undefined ? {} : { status }) }));
+      const traceAgentId = agentId !== null && agentIds.includes(agentId) ? agentId : "invalid";
+      const traceGeneration = Number.isSafeInteger(generation) ? generation : "invalid";
+      const trace = (event: string, status?: number): void => console.error(JSON.stringify({ event, agentId: traceAgentId, generation: traceGeneration, elapsedMs: Date.now() - startedAt, ...(status === undefined ? {} : { status }) }));
       trace("credential_request_received");
       void (async () => {
         const secret = agentId === null || !Number.isSafeInteger(generation) ? undefined : await attachmentCredential(agentId, generation);
