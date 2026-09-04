@@ -346,6 +346,231 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
   return { bind, reflect, setToolkits };
 };
 
+/** Human-only Catalogue search and policy explanation for the attached-agent view. */
+export const policyExplanationTemplate = `<section class="connections" id="policy-explanation-panel" aria-label="Explain an attached agent's tool policy">
+        <h2>Explain an attached agent's tool policy</h2>
+        <p class="hint">Search the complete Catalogue, then select an exact tool to see the current owner policy for one attached agent. Results and explanations are generation-bound and are cleared when they become stale.</p>
+        <form id="policy-explanation-search" autocomplete="off">
+          <label>Attached agent<select id="policy-explanation-agent" required><option value="">Choose an attached agent</option></select></label>
+          <label>Source label <span class="optional">optional</span><input id="policy-explanation-source-label" type="text" maxlength="256"></label>
+          <label>Search text <span class="optional">optional</span><input id="policy-explanation-text" type="text" maxlength="256"></label>
+          <button id="policy-explanation-submit" type="submit" class="primary">Search Catalogue</button>
+        </form>
+        <p id="policy-explanation-message" class="hint" role="status"></p>
+        <ul id="policy-explanation-results" class="row-list"></ul>
+        <button id="policy-explanation-next" type="button" hidden>Next Catalogue page</button>
+        <div id="policy-explanation-facts" class="plan" hidden>
+          <p class="plan-title">Current policy facts</p>
+          <ul id="policy-explanation-facts-list"></ul>
+        </div>
+      </section>`;
+
+export const createPolicyExplanationPanel = ({ host, failureText }) => {
+  let form;
+  let agent;
+  let sourceLabel;
+  let text;
+  let search;
+  let message;
+  let results;
+  let next;
+  let explanation;
+  let facts;
+  let boundForm;
+  let epoch = 0;
+  let agents = [];
+  let page;
+  let selected;
+  let busy = false;
+  let latestCatalogueRevision;
+
+  const clearExplanation = () => {
+    selected = undefined;
+    if (explanation) explanation.hidden = true;
+    facts?.replaceChildren();
+  };
+  const clearResults = () => {
+    page = undefined;
+    clearExplanation();
+    results?.replaceChildren();
+    if (next) next.hidden = true;
+  };
+  const invalidateSelection = () => { epoch += 1; busy = false; clearResults(); };
+  const fact = (label, value) => {
+    const item = document.createElement("li");
+    item.textContent = `${label}: ${value}`;
+    return item;
+  };
+  const renderExplanation = (value) => {
+    if (!explanation) return;
+    facts?.replaceChildren();
+    if (value.status === "failed") {
+      facts?.append(fact("Policy explanation", value.message));
+      explanation.hidden = false;
+      return;
+    }
+    facts?.append(
+      fact("Operation", `${value.operationLabel} (${value.operationKey})`),
+      fact("Operation description", value.operationDescription),
+      fact("Source", value.sourceLabel ?? "Not labelled"),
+      fact("Address", JSON.stringify(value.address)),
+      fact("Visibility", value.visible ? "visible" : "hidden"),
+      fact("Effective action", value.action),
+      fact("Toolkit action", value.toolkitAction),
+      fact("Source minimum", value.sourceMinimum),
+      fact("Effective reason", value.effectiveReason),
+      fact("Policy source", value.policySource),
+      fact("Matched rule", value.matchedRule === undefined ? "none" : `${value.matchedRule.ruleId} (${value.matchedRule.action}) ${JSON.stringify(value.matchedRule.selector)}`),
+      fact("Required capability", value.requiredCapability ?? "none"),
+      fact("Capability included", value.capabilityIncluded === undefined ? "not required" : value.capabilityIncluded ? "yes" : "no"),
+      fact("Catalogue revision", value.catalogueRevision),
+      fact("Attachment generation", value.attachmentGeneration),
+      fact("Toolkit", `${value.toolkitLabel} (${value.toolkitId}) generation ${value.toolkitGeneration}`),
+    );
+    explanation.hidden = false;
+  };
+  const renderPage = () => {
+    if (!results || !page) return;
+    results.replaceChildren(...page.items.map((item, index) => {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.policyResult = String(index);
+      button.textContent = `${item.label}${item.sourceLabel ? ` · ${item.sourceLabel}` : ""}`;
+      const detail = (label, value) => {
+        const item = document.createElement("span");
+        item.textContent = `${label}: ${value}`;
+        return item;
+      };
+      row.append(button, detail("Description", item.description), detail("Catalogue revision", page.authorityRevision));
+      return row;
+    }));
+    if (page.items.length === 0) results.append(fact("Catalogue", "No matching tools."));
+    if (next) { next.hidden = page.nextCursor === null || page.nextCursor === undefined; next.disabled = busy; }
+  };
+  const setAgents = (value = []) => {
+    const nextAgents = Array.isArray(value) ? value.filter((item) => item?.attached === true) : [];
+    const currentSelection = selected && agents.find((item) => item.agentId === selected.agentId);
+    const nextSelection = selected && nextAgents.find((item) => item.agentId === selected.agentId);
+    if (selected && (nextSelection === undefined || currentSelection?.generation !== nextSelection.generation)) invalidateSelection();
+    agents = nextAgents;
+    if (!agent) return;
+    const current = agent.value;
+    agent.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose an attached agent" }), ...agents.map((item) => Object.assign(document.createElement("option"), { value: item.agentId, textContent: item.displayName })));
+    agent.value = agents.some((item) => item.agentId === current) ? current : "";
+    if (search) search.disabled = agents.length === 0 || busy;
+  };
+  const setCatalogueRevision = (revision) => {
+    if (!Number.isSafeInteger(revision)) return;
+    if (page && page.authorityRevision !== revision) {
+      invalidateSelection();
+      if (message) message.textContent = "The Catalogue changed. Search again to select a current result.";
+    }
+    latestCatalogueRevision = revision;
+  };
+  const runSearch = async (event, cursor) => {
+    event?.preventDefault?.();
+    if (busy || !search) return;
+    clearResults();
+    if (!agent?.value) { message.textContent = "Choose an attached agent first."; return; }
+    busy = true; search.disabled = true; if (next) next.disabled = true;
+    const requestEpoch = epoch;
+    const requestForm = form;
+    const currentRequest = () => requestEpoch === epoch && requestForm === form;
+    message.textContent = cursor ? "Loading the next Catalogue page…" : "Searching the Catalogue…";
+    const query = { resourceKind: "tool" };
+    if (cursor) query.cursor = cursor;
+    else {
+      const label = sourceLabel?.value;
+      const term = text?.value.trim();
+      if (label) query.sourceLabel = label;
+      if (term) query.text = term;
+    }
+    try {
+      const result = await host.searchCatalogue(query);
+      if (!currentRequest()) return;
+      if (!validCatalogueSearchPage(result)) throw new Error("Connect returned an invalid Catalogue page.");
+      if (latestCatalogueRevision !== undefined && result.authorityRevision !== latestCatalogueRevision) { clearResults(); message.textContent = "The Catalogue changed while loading. Search again to select a current result."; return; }
+      page = result;
+      renderPage();
+      message.textContent = result.status === "catalogue_changed" ? "The Catalogue changed. Search again to select a current result." : result.status === "degraded" ? "Catalogue results are available, but the source projection is currently degraded." : `${result.total} matching tool${result.total === 1 ? "" : "s"}. Select one to explain its policy.`;
+    } catch (error) {
+      if (!currentRequest()) return;
+      clearResults();
+      message.textContent = `Catalogue search failed: ${failureText(error)}`;
+    } finally {
+      if (currentRequest()) {
+        busy = false;
+        if (search) search.disabled = agents.length === 0;
+        if (next) next.disabled = false;
+        renderPage();
+      }
+    }
+  };
+  const explain = async (item) => {
+    if (busy || !page || !agent?.value) return;
+    selected = { agentId: agent.value, address: item.address, catalogueRevision: page.authorityRevision };
+    if (explanation) explanation.hidden = false;
+    facts?.replaceChildren(fact("Policy explanation", "Loading current policy facts…"));
+    busy = true; if (search) search.disabled = true; if (next) next.disabled = true;
+    const requestEpoch = epoch;
+    const requestForm = form;
+    const currentRequest = () => requestEpoch === epoch && requestForm === form;
+    message.textContent = "Loading current policy facts…";
+    try {
+      const result = await host.explainPolicy(selected);
+      if (!currentRequest()) return;
+      if (!validPolicyExplanation(result) || result.agentId !== selected.agentId || result.catalogueRevision !== selected.catalogueRevision || !sameAddress(result.address, selected.address)) throw new Error("Connect returned policy facts for a different selection.");
+      if (result.status === "available") selected = { ...selected, attachmentGeneration: result.attachmentGeneration };
+      if (result.status === "failed" && result.reason === "stale_catalogue") {
+        clearResults();
+        message.textContent = "The Catalogue changed while this was selected. Search again for a current result.";
+      } else {
+        renderExplanation(result);
+        message.textContent = result.status === "failed" ? `Policy explanation unavailable: ${result.message}` : "Showing the current owner policy facts.";
+      }
+    } catch (error) {
+      if (!currentRequest()) return;
+      clearExplanation();
+      message.textContent = `Policy explanation failed: ${failureText(error)}`;
+    } finally {
+      if (currentRequest()) {
+        busy = false;
+        if (search) search.disabled = agents.length === 0;
+        if (next) next.disabled = false;
+      }
+    }
+  };
+  const bind = () => {
+    form = document.querySelector("#policy-explanation-search");
+    agent = document.querySelector("#policy-explanation-agent");
+    sourceLabel = document.querySelector("#policy-explanation-source-label");
+    text = document.querySelector("#policy-explanation-text");
+    search = document.querySelector("#policy-explanation-submit");
+    message = document.querySelector("#policy-explanation-message");
+    results = document.querySelector("#policy-explanation-results");
+    next = document.querySelector("#policy-explanation-next");
+    explanation = document.querySelector("#policy-explanation-facts");
+    facts = document.querySelector("#policy-explanation-facts-list");
+    if (!form || !agent || !search || !message || !results || boundForm === form) return;
+    epoch += 1;
+    if (boundForm !== undefined) clearResults();
+    busy = false;
+    boundForm = form;
+    setAgents(agents);
+    form.addEventListener("submit", (event) => void runSearch(event));
+    next?.addEventListener("click", () => void runSearch(undefined, page?.nextCursor));
+    agent.addEventListener("change", () => { invalidateSelection(); message.textContent = "Choose Search Catalogue to load current results."; });
+    results.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-policy-result]");
+      const index = button ? Number(button.dataset.policyResult) : NaN;
+      if (Number.isSafeInteger(index) && page?.items[index]) void explain(page.items[index]);
+    });
+  };
+  bind();
+  return { bind, setAgents, setCatalogueRevision };
+};
+
 // Shared panel contract formerly split into package-panel.js.
 /**
  * The Home Package actions enter the Packages owner through one reviewed plan.
@@ -648,10 +873,69 @@ export const createToolkitPanel = ({ host, reconcile }) => {
 const valueTag = (value) => Object.prototype.toString.call(value);
 const isText = (value) => valueTag(value) === "[object String]";
 export const isJsonRecord = (value) => value !== null && !Array.isArray(value) && valueTag(value) === "[object Object]";
+const onlyKeys = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
+const identifier = (value, maximum = 512) => isText(value) && value.length > 0 && value.length <= maximum;
 const isArtifactId = (value) => isText(value) && /^[0-9a-f-]{36}$/.test(value);
 const isDigest = (value) => isText(value) && /^[0-9a-f]{64}$/.test(value);
 const isArtifactIdList = (value) => Array.isArray(value) && value.every(isArtifactId);
 const validMcpAppUrl = (value) => /^http:\/\/127\.0\.0\.1:\d+\/v1\/apps\/[A-Za-z0-9_-]{43}$/.test(value);
+const validResourceAddress = (value) => isJsonRecord(value)
+  && onlyKeys(value, ["schema", "authorityId", "connectionId", "connectionGeneration", "resourceKind", "operationKey"])
+  && value.schema === "ResourceAddressV1"
+  && (value.authorityId === "local" || value.authorityId === "enclavis")
+  && identifier(value.connectionId)
+  && Number.isSafeInteger(value.connectionGeneration) && value.connectionGeneration >= 1
+  && (value.resourceKind === "model" || value.resourceKind === "tool")
+  && identifier(value.operationKey);
+const sameAddress = (left, right) => validResourceAddress(left) && validResourceAddress(right) && left.schema === right.schema && left.authorityId === right.authorityId && left.connectionId === right.connectionId && left.connectionGeneration === right.connectionGeneration && left.resourceKind === right.resourceKind && left.operationKey === right.operationKey;
+const validResourceSummary = (value) => isJsonRecord(value)
+  && onlyKeys(value, ["address", "label", "sourceLabel", "description"])
+  && validResourceAddress(value.address)
+  && value.address.resourceKind === "tool"
+  && identifier(value.label) && isText(value.description)
+  && (value.sourceLabel === undefined || isText(value.sourceLabel));
+const validCatalogueSearchPage = (value) => {
+  if (!isJsonRecord(value) || value.schema !== "SearchPageV1" || !Array.isArray(value.items) || !value.items.every(validResourceSummary) || !Number.isSafeInteger(value.authorityRevision) || value.authorityRevision < 0 || !Number.isSafeInteger(value.total) || value.total < value.items.length || (value.nextCursor !== null && !identifier(value.nextCursor))) return false;
+  if (value.nextCursor !== null && (value.items.length === 0 || value.total <= value.items.length)) return false;
+  if (value.status === "empty") return onlyKeys(value, ["schema", "status", "items", "nextCursor", "total", "authorityRevision"]) && value.items.length === 0 && value.nextCursor === null && value.total === 0 && value.authorityRevision === 0;
+  if (value.status === "catalogue_changed") return onlyKeys(value, ["schema", "status", "items", "nextCursor", "total", "authorityRevision"]) && value.items.length === 0 && value.nextCursor === null && value.total === 0;
+  if (value.status === "ready") return onlyKeys(value, ["schema", "status", "items", "nextCursor", "total", "authorityRevision"]);
+  return value.status === "degraded" && onlyKeys(value, ["schema", "status", "items", "nextCursor", "total", "authorityRevision", "degradation"]) && ["authority_unavailable", "stale_projection", "partial_catalogue"].includes(value.degradation);
+};
+const validSelector = (value) => {
+  if (!isJsonRecord(value) || value.schema !== "ToolkitSelectorV1" || !onlyKeys(value, ["schema", "authorityId", "connectionId", "resourceKind", "operationKey"])) return false;
+  if (value.authorityId !== undefined && !["local", "enclavis"].includes(value.authorityId)) return false;
+  if (value.connectionId !== undefined && !identifier(value.connectionId)) return false;
+  if (value.resourceKind !== undefined && value.resourceKind !== "tool") return false;
+  return value.operationKey === undefined || isJsonRecord(value.operationKey) && onlyKeys(value.operationKey, ["kind", "value"]) && ["exact", "prefix"].includes(value.operationKey.kind) && identifier(value.operationKey.value);
+};
+const validMatchedRule = (value) => isJsonRecord(value)
+  && onlyKeys(value, ["ruleId", "action", "selector"])
+  && identifier(value.ruleId)
+  && ["allow", "require_approval", "block"].includes(value.action)
+  && validSelector(value.selector);
+const validPolicyExplanation = (value) => {
+  if (!isJsonRecord(value) || value.schema !== "PolicyExplanationV1" || !identifier(value.agentId) || !Number.isSafeInteger(value.catalogueRevision) || value.catalogueRevision < 0 || !validResourceAddress(value.address)) return false;
+  if (value.status === "failed") return onlyKeys(value, ["schema", "status", "agentId", "catalogueRevision", "address", "reason", "message"]) && ["stale_catalogue", "unknown_address", "unattached_agent", "missing_toolkit", "missing_operation"].includes(value.reason) && identifier(value.message);
+  if (value.status !== "available" || !onlyKeys(value, ["schema", "status", "agentId", "attachmentId", "attachmentGeneration", "catalogueRevision", "address", "sourceLabel", "operationKey", "operationLabel", "operationDescription", "toolkitId", "toolkitGeneration", "toolkitLabel", "visible", "action", "toolkitAction", "sourceMinimum", "effectiveReason", "policySource", "matchedRule", "requiredCapability", "capabilityIncluded"])) return false;
+  return identifier(value.attachmentId)
+    && Number.isSafeInteger(value.attachmentGeneration) && value.attachmentGeneration >= 1
+    && identifier(value.operationKey) && value.operationKey === value.address.operationKey
+    && isText(value.operationLabel) && isText(value.operationDescription)
+    && identifier(value.toolkitId) && Number.isSafeInteger(value.toolkitGeneration) && value.toolkitGeneration >= 1 && isText(value.toolkitLabel)
+    && valueTag(value.visible) === "[object Boolean]"
+    && ["allow", "require_approval", "block"].includes(value.action)
+    && ["allow", "require_approval", "block"].includes(value.toolkitAction)
+    && ["allow", "require_approval", "block"].includes(value.sourceMinimum)
+    && ["toolkit", "source_minimum", "missing_capability", "toolkit_and_source"].includes(value.effectiveReason)
+    && ["toolkit_default", "matched_rule"].includes(value.policySource)
+    && (value.sourceLabel === undefined || isText(value.sourceLabel))
+    && (value.matchedRule === undefined || validMatchedRule(value.matchedRule))
+    && (value.requiredCapability === undefined || value.requiredCapability === "financial")
+    && (value.capabilityIncluded === undefined || valueTag(value.capabilityIncluded) === "[object Boolean]")
+    && (value.policySource === "matched_rule") === (value.matchedRule !== undefined)
+    && (value.requiredCapability === undefined) === (value.capabilityIncluded === undefined);
+};
 
 export const mcpAppReadRequest = (value) => {
   if (!isJsonRecord(value) || value.schema !== "EnclavisMcpAppBridgeV1" || value.operation !== "read_artifact" || !isText(value.requestId) || value.requestId.length === 0 || value.requestId.length > 128 || !isArtifactId(value.artifactId)) return undefined;

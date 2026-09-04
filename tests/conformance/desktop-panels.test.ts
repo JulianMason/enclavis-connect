@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render } from "../../apps/desktop/src/render.js";
+import { createPolicyExplanationPanel, render } from "../../apps/desktop/src/render.js";
 
 /**
  * The smallest document these two files actually use.
@@ -65,7 +65,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#policy-explanation-search", "#policy-explanation-agent", "#policy-explanation-source-label", "#policy-explanation-text", "#policy-explanation-submit", "#policy-explanation-message", "#policy-explanation-results", "#policy-explanation-next", "#policy-explanation-facts", "#policy-explanation-facts-list", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -595,6 +595,140 @@ describe("the connections panel", () => {
     nodes.get("#tool-authorization-complete")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(2);
+  });
+});
+
+describe("the attached-agent policy explanation panel", () => {
+  afterEach(() => {
+    // SAFETY: this test suite installs the fake document on the global object and removes that exact property afterward.
+    delete (globalThis as { document?: unknown }).document;
+  });
+
+  it("searches and pages the Catalogue, then explains the exact selected address", async () => {
+    const { nodes, document } = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = document;
+    const address = { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 4, resourceKind: "tool", operationKey: "countries" } as const;
+    const nextAddress = { ...address, operationKey: "books" };
+    const first = { schema: "SearchPageV1", status: "ready", authorityRevision: 8, total: 2, nextCursor: "next", items: [{ address, label: "Countries", sourceLabel: "Source", description: "List countries" }] };
+    const second = { schema: "SearchPageV1", status: "ready", authorityRevision: 8, total: 2, nextCursor: null, items: [{ address: nextAddress, label: "Books", sourceLabel: "Source", description: "Search books" }] };
+    const explanation = { schema: "PolicyExplanationV1", status: "available", agentId: "agent-1", attachmentId: "attachment-1", attachmentGeneration: 3, catalogueRevision: 8, address, sourceLabel: "Source", operationKey: "countries", operationLabel: "Countries", operationDescription: "List countries", toolkitId: "review", toolkitGeneration: 7, toolkitLabel: "Review", visible: false, action: "block", toolkitAction: "block", sourceMinimum: "allow", effectiveReason: "toolkit", policySource: "matched_rule", matchedRule: { ruleId: "rule-1", action: "block", selector: { schema: "ToolkitSelectorV1", connectionId: "source", resourceKind: "tool", operationKey: { kind: "exact", value: "countries" } } }, requiredCapability: "financial", capabilityIncluded: false };
+    type PolicySearchQuery = { readonly cursor?: string };
+    const host = { searchCatalogue: vi.fn(async (query: PolicySearchQuery) => query.cursor ? second : first), explainPolicy: vi.fn(async () => explanation) };
+    const panel = createPolicyExplanationPanel({ host, failureText: (error: Error) => error.message });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 3 }]);
+    nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    nodes.get("#policy-explanation-source-label")!.value = "Source";
+    nodes.get("#policy-explanation-text")!.value = "countries";
+    nodes.get("#policy-explanation-search")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.searchCatalogue).toHaveBeenCalledWith({ resourceKind: "tool", sourceLabel: "Source", text: "countries" });
+    const results = nodes.get("#policy-explanation-results")!;
+    const selectedButton = descendants(results).find((node) => node.dataset.policyResult === "0")!;
+    expect(results.children.every((row) => row.children.every((child) => child.tagName !== "li"))).toBe(true);
+    results.listeners.get("click")?.({ target: { closest: () => selectedButton } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.explainPolicy).toHaveBeenCalledWith({ agentId: "agent-1", address, catalogueRevision: 8 });
+    const factText = nodes.get("#policy-explanation-facts-list")!.children.map((node) => node.textContent);
+    expect(nodes.get("#policy-explanation-facts-list")!.children.every((fact) => fact.tagName === "li")).toBe(true);
+    expect(factText).toContain("Effective reason: toolkit");
+    expect(factText.some((value) => value.startsWith("Matched rule: rule-1 (block)"))).toBe(true);
+    nodes.get("#policy-explanation-next")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.searchCatalogue).toHaveBeenCalledWith({ resourceKind: "tool", cursor: "next" });
+  });
+
+  it("clears a selected explanation when the attached agent generation changes", () => {
+    const { nodes, document } = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = document;
+    const panel = createPolicyExplanationPanel({ host: { searchCatalogue: vi.fn(), explainPolicy: vi.fn() }, failureText: String });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 1 }]);
+    nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    nodes.get("#policy-explanation-facts")!.hidden = false;
+    nodes.get("#policy-explanation-agent")!.dispatchEvent({ type: "change" });
+    expect(nodes.get("#policy-explanation-facts")!.hidden).toBe(true);
+  });
+
+  it("fails visibly on an invalid Catalogue page instead of treating it as ready", async () => {
+    const { nodes, document } = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = document;
+    const panel = createPolicyExplanationPanel({
+      host: { searchCatalogue: vi.fn(async () => ({ schema: "SearchPageV1", status: "unexpected", items: [null], total: 1, authorityRevision: 4, nextCursor: null })), explainPolicy: vi.fn() },
+      failureText: (error: Error) => error.message,
+    });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 1 }]);
+    nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    nodes.get("#policy-explanation-search")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#policy-explanation-message")!.textContent).toBe("Catalogue search failed: Connect returned an invalid Catalogue page.");
+    expect(nodes.get("#policy-explanation-results")!.children).toHaveLength(0);
+  });
+
+  it("discards an in-flight search when the SPA remounts the panel", async () => {
+    const firstPage = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = firstPage.document;
+    type EmptySearchPage = { schema: "SearchPageV1"; status: "empty"; items: []; nextCursor: null; total: 0; authorityRevision: 0 };
+    let resolveSearch: (value: EmptySearchPage) => void = () => undefined;
+    const host = { searchCatalogue: vi.fn(() => new Promise<EmptySearchPage>((resolve) => { resolveSearch = resolve; })), explainPolicy: vi.fn() };
+    const panel = createPolicyExplanationPanel({ host, failureText: (error: Error) => error.message });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 1 }]);
+    firstPage.nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    firstPage.nodes.get("#policy-explanation-search")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    const secondPage = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = secondPage.document;
+    panel.bind();
+    resolveSearch({ schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(secondPage.nodes.get("#policy-explanation-results")!.children).toHaveLength(0);
+    expect(secondPage.nodes.get("#policy-explanation-message")!.textContent).toBe("");
+  });
+
+  it("discards an in-flight explanation when the SPA remounts the panel", async () => {
+    const firstPage = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = firstPage.document;
+    const address = { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "countries" } as const;
+    const searchPage = { schema: "SearchPageV1", status: "ready", items: [{ address, label: "Countries", description: "List countries" }], nextCursor: null, total: 1, authorityRevision: 1 } as const;
+    const explanation = { schema: "PolicyExplanationV1", status: "available", agentId: "agent-1", attachmentId: "attachment-1", attachmentGeneration: 1, catalogueRevision: 1, address, operationKey: "countries", operationLabel: "Countries", operationDescription: "List countries", toolkitId: "default", toolkitGeneration: 1, toolkitLabel: "Default", visible: true, action: "allow", toolkitAction: "allow", sourceMinimum: "allow", effectiveReason: "toolkit_and_source", policySource: "toolkit_default" } as const;
+    let resolveExplain: (value: typeof explanation) => void = () => undefined;
+    const host = { searchCatalogue: vi.fn(async () => searchPage), explainPolicy: vi.fn(() => new Promise<typeof explanation>((resolve) => { resolveExplain = resolve; })) };
+    const panel = createPolicyExplanationPanel({ host, failureText: (error: Error) => error.message });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 1 }]);
+    firstPage.nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    firstPage.nodes.get("#policy-explanation-search")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const result = descendants(firstPage.nodes.get("#policy-explanation-results")!).find((node) => node.dataset.policyResult === "0")!;
+    firstPage.nodes.get("#policy-explanation-results")!.listeners.get("click")?.({ target: { closest: () => result } });
+    const secondPage = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = secondPage.document;
+    panel.bind();
+    resolveExplain(explanation);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(secondPage.nodes.get("#policy-explanation-facts-list")!.children).toHaveLength(0);
+    expect(secondPage.nodes.get("#policy-explanation-message")!.textContent).toBe("");
+  });
+
+  it("rejects an explanation whose operation identity differs from its address", async () => {
+    const { nodes, document } = page();
+    // SAFETY: page() returns the fake document shape installed for this browser-surface test.
+    (globalThis as { document?: unknown }).document = document;
+    const address = { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 4, resourceKind: "tool", operationKey: "countries" } as const;
+    const pageResult = { schema: "SearchPageV1", status: "ready", authorityRevision: 8, total: 1, nextCursor: null, items: [{ address, label: "Countries", description: "List countries" }] };
+    const host = { searchCatalogue: vi.fn(async () => pageResult), explainPolicy: vi.fn(async () => ({ schema: "PolicyExplanationV1", status: "available", agentId: "agent-1", attachmentId: "attachment-1", attachmentGeneration: 1, catalogueRevision: 8, address, operationKey: "different", operationLabel: "Countries", operationDescription: "List countries", toolkitId: "default", toolkitGeneration: 1, toolkitLabel: "Default", visible: true, action: "allow", toolkitAction: "allow", sourceMinimum: "allow", effectiveReason: "toolkit_and_source", policySource: "toolkit_default" })) };
+    const panel = createPolicyExplanationPanel({ host, failureText: (error: Error) => error.message });
+    panel.setAgents([{ agentId: "agent-1", displayName: "Agent One", attached: true, generation: 1 }]);
+    nodes.get("#policy-explanation-agent")!.value = "agent-1";
+    nodes.get("#policy-explanation-search")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const result = descendants(nodes.get("#policy-explanation-results")!).find((node) => node.dataset.policyResult === "0")!;
+    nodes.get("#policy-explanation-results")!.listeners.get("click")?.({ target: { closest: () => result } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#policy-explanation-message")!.textContent).toContain("Policy explanation failed: Connect returned policy facts for a different selection.");
   });
 });
 
