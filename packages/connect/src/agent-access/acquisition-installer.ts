@@ -327,13 +327,20 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     let staged = false;
     let promoted = false;
     try {
+      if (record.distribution === "archive") {
+        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256: record.archiveSha256, ownershipMarker, installedAt: now().toISOString() };
+        stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.publisher, version: acquisitionVersion(record), artifactSha256: record.archiveSha256, ownershipMarker, receipt }, now().toISOString());
+        staged = true;
+      }
       const archive = record.distribution === "archive" ? await downloadArchive(record.archiveUrl, record.archiveSha256) : undefined;
       const main = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.packageIdentity, record.packageVersion), record).toString(), record.packageIntegrity) : undefined;
       const platform = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString(), record.platformPackageIntegrity) : undefined;
       const artifactSha256 = digest([...(main === undefined ? [] : [main]), ...(platform === undefined ? [] : [platform]), ...(archive === undefined ? [] : [archive])]);
-      const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
-      stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.distribution === "archive" ? record.publisher : "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt }, now().toISOString());
-      staged = true;
+      if (record.distribution === "npm") {
+        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
+        stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt }, now().toISOString());
+        staged = true;
+      }
       if (record.distribution === "npm") { extract(main!, join(staging, "main")); extract(platform!, join(staging, "platform")); } else { extractZip(archive!, staging, record); }
       await runVersion(record.distribution === "npm" ? packageTree(staging, record) : executableFor(staging, record), acquisitionVersion(record));
       mkdirSync(join(staging, "install"), { recursive: true, mode: 0o700 });
