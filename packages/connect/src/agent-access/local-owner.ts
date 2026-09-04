@@ -305,7 +305,19 @@ export const createLocalAgentAccess = ({
   const cachedAttachmentCredential = async (agentId: string, generation: number): Promise<string | undefined> => {
     const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
     const cached = attachmentCredentials.get(agentId);
-    try { if (row !== undefined && cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest && await attestedAttachment(row) !== undefined) return cached.secret; }
+    // An unrecognised generation is never evidence that the current cache is
+    // stale. A helper may ask for a just-revoked generation while its agent is
+    // stopping, and that must not evict the current one.
+    if (row === undefined) return undefined;
+    try {
+      if (cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest && await attestedAttachment(row) !== undefined) {
+        const current = liveAttachments(database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
+        if (current?.lifecycleState === "attached" || current?.lifecycleState === "staging" && witness.isWatched(cached.secret)) return cached.secret;
+        // A staged helper can race its canary window opening or closing. It is
+        // not a stale binding, so retain it for the watched request.
+        if (current?.lifecycleState === "staging") return undefined;
+      }
+    }
     catch { /* stale source fails closed below */ }
     attachmentCredentials.delete(agentId);
     return undefined;

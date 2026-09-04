@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { createServer, type Server, type ServerResponse } from "node:http";
+import { createServer, request as httpRequest, type Server, type ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -18,6 +18,7 @@ import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
 import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
+import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 
@@ -39,6 +40,17 @@ afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await un
 
 const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
+
+const helper = (socketPath: string, agentId: string, generation: number): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+  const request = httpRequest({ socketPath, path: `/v1/control/credential-helper?agent=${encodeURIComponent(agentId)}&generation=${generation}`, method: "GET" }, (response) => {
+    let body = "";
+    response.setEncoding("utf8");
+    response.on("data", (chunk: string) => { body += chunk; });
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, body }));
+  });
+  request.on("error", reject);
+  request.end();
+});
 
 /** An upstream model that answers, and an MCP source that has one tool. */
 const upstreams = async (): Promise<{ readonly models: string; readonly tools: string }> => {
@@ -251,7 +263,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number, attachmentCredentials?: CredentialStore) =>
     createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
-  return { owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits, credentials };
+  return { directory, owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits, credentials };
 };
 
 const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
@@ -359,6 +371,47 @@ describe("the one attachment transition", () => {
     const movedAfterRestart = stage.access(moved, 60_000, undefined, credentials);
     await movedAfterRestart.recover();
     await expect(movedAfterRestart.readAttachmentCredential?.("test-agent", 1)).resolves.toBeUndefined();
+  });
+
+  it("serves a staged credential only in its watched canary window", async () => {
+    const stage = await world();
+    const socketPath = join(stage.directory, "control.sock");
+    let check: ((token: string) => Promise<boolean>) | undefined;
+    let failNext = false;
+    const adapter: FakeAgent = {
+      ...stage.adapter,
+      attachmentCredentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", refreshBehavior: "per_request", removal: "revoke_store_entry" },
+      runCanary: async (request, kind) => {
+        if (kind === "model" && failNext) return { ran: false, detail: "the replacement canary failed" };
+        if (kind === "model" && check !== undefined && !await check(request.grantToken)) return { ran: false, detail: "credential helper refused the staged pass" };
+        return await stage.adapter.runCanary(request, kind);
+      },
+    };
+    const access = stage.access(adapter, 60_000, undefined, stage.credentials);
+    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: access, attachmentCredential: access.readAttachmentCredential.bind(access), agent: {} as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
+    cleanup.push(() => control.close());
+    check = async (token) => {
+      const watched = await helper(socketPath, "test-agent", 1);
+      stage.witness.forget(token);
+      const unwatched = await helper(socketPath, "test-agent", 1);
+      stage.witness.watch(token);
+      return watched.status === 200 && watched.body === token && unwatched.status === 404;
+    };
+
+    const attach = ready(await access.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    await expect(access.apply(attach.planId, approval(attach))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    await expect(helper(socketPath, "test-agent", 2)).resolves.toMatchObject({ status: 404 });
+
+    stage.adapter.projection = "new";
+    failNext = true;
+    const repair = ready(await access.prepare({ kind: "repair", agentId: "test-agent" }));
+    await expect(access.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "rolled_back" });
+    await expect(helper(socketPath, "test-agent", 2)).resolves.toMatchObject({ status: 404 });
+    await expect(helper(socketPath, "test-agent", 1)).resolves.toMatchObject({ status: 200 });
+
+    const detach = ready(await access.prepare({ kind: "detach", agentId: "test-agent" }));
+    await expect(access.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
+    await expect(helper(socketPath, "test-agent", 1)).resolves.toMatchObject({ status: 404 });
   });
 
   it("refuses an approved attachment when its selected Toolkit was removed", async () => {
