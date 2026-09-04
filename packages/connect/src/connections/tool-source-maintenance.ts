@@ -66,7 +66,7 @@ export const createToolSourceMaintenance = ({ database, credentials, protocols, 
             deliveryRecipe: tool.deliveryRecipe,
             appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
           })), nextAuthorityRevision(database), stamp);
-          trace("tool_snapshot_published", bytes);
+          trace("tool_snapshot_applied", bytes);
         }
       } finally { running = false; }
     },
