@@ -493,6 +493,8 @@ export interface AgentSummaryV1 {
   readonly needsRepair?: boolean;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
   readonly toolsAttached?: boolean;
+  /** The active Toolkit selected for the current attachment. */
+  readonly toolkitId?: string;
   /** False means this is an MCP-only attachment and no model route was claimed. */
   readonly modelAttached?: boolean;
   readonly attachmentMode?: "model_and_tools" | "mcp_only";

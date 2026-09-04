@@ -17,15 +17,21 @@ interface Fake {
   hidden: boolean;
   disabled: boolean;
   value: string;
+  reset: () => void;
   href: string;
   removeAttribute: (name: string) => void;
   children: Fake[];
   listeners: Map<string, (event: unknown) => void>;
+  listenerHistory: Map<string, Array<(event: unknown) => void>>;
   append: (...kids: Fake[]) => void;
   replaceChildren: (...kids: Fake[]) => void;
+  after: (...kids: Fake[]) => void;
+  before: (...kids: Fake[]) => void;
+  querySelector: (selector: string) => Fake | undefined;
   querySelectorAll: (selector: string) => Fake[];
+  setAttribute: (name: string, value: string) => void;
   addEventListener: (name: string, handler: (event: unknown) => void) => void;
-  dispatchEvent: (event: { type?: string }) => boolean;
+  dispatchEvent: (event: { type?: string; target?: { closest: (selector: string) => Fake | undefined } }) => boolean;
 }
 
 const descendants = (node: Fake): Fake[] => node.children.flatMap((child) => [child, ...descendants(child)]);
@@ -40,20 +46,26 @@ const element = (tagName: string): Fake => {
     hidden: false,
     disabled: false,
     value: "",
+    reset: () => { node.value = ""; },
     href: "",
     children: [],
     listeners: new Map(),
+    listenerHistory: new Map(),
     append: (...kids) => { node.children.push(...kids); },
     replaceChildren: (...kids) => { node.children = [...kids]; },
+    after: () => undefined,
+    before: () => undefined,
+    querySelector: (selector) => selector.startsWith("#") ? element(selector) : descendants(node).find((child) => child.tagName === selector),
     querySelectorAll: (selector) => descendants(node).filter((child) => child.tagName === selector),
-    addEventListener: (name, handler) => { node.listeners.set(name, handler); },
+    setAttribute: () => undefined,
+    addEventListener: (name, handler) => { node.listeners.set(name, handler); node.listenerHistory.set(name, [...(node.listenerHistory.get(name) ?? []), handler]); },
     dispatchEvent: (event) => { const type = typeof event.type === "string" ? event.type : ""; node.listeners.get(type)?.(event); return true; },
     removeAttribute: (name) => { if (name === "href") node.href = ""; },
   };
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -85,7 +97,17 @@ const status = (agents: ReadonlyArray<ReturnType<typeof agent>>, models: Readonl
   database: { owner: "connectd" },
 });
 
+const agentStatus = (toolkitId: string) => {
+  const current = status([{ ...agent(true, true), toolkitId }]);
+  current.product.toolkits = { toolkits: [
+    { toolkitId: "default", label: "Default", lifecycleState: "active" },
+    { toolkitId: "engineering", label: "Engineering", lifecycleState: "active" },
+  ] };
+  return current;
+};
+
 const buttons = (list: Fake): Fake[] => list.querySelectorAll("button");
+const agentToolkit = (list: Fake, agentId = "claude-code"): Fake | undefined => descendants(list).find((node) => node.dataset.agentToolkitFor === agentId);
 
 describe("the agent rows", () => {
   afterEach(() => { delete (globalThis as { document?: unknown }).document; });
@@ -109,6 +131,64 @@ describe("the agent rows", () => {
     render(status([agent(false, false)]));
     expect(buttons(list)).toStrictEqual([]);
   });
+
+  it("names the attached agent's active Toolkit and carries it on Repair", () => {
+    const { nodes, document } = page();
+    (globalThis as { document?: unknown }).document = document;
+    const current = status([{ ...agent(true, true), toolkitId: "engineering" }]);
+    current.product.toolkits = { toolkits: [{ toolkitId: "engineering", label: "Engineering", lifecycleState: "active" }] };
+
+    render(current);
+
+    const list = nodes.get("#agent-list")!;
+    expect(descendants(list).some((node) => node.textContent === "Connected · Toolkit Engineering (engineering)")).toBe(true);
+    expect(buttons(list).find((button) => button.dataset.agentAction === "repair")?.dataset.agentToolkitId).toBe("engineering");
+  });
+
+  it("keeps a drifted attachment repairable with its current Toolkit", () => {
+    const { nodes, document } = page();
+    (globalThis as { document?: unknown }).document = document;
+    const current = status([{ ...agent(true, false), needsRepair: true, toolkitId: "engineering" }]);
+    current.product.toolkits = { toolkits: [{ toolkitId: "engineering", label: "Engineering", lifecycleState: "active" }] };
+
+    render(current);
+
+    const list = nodes.get("#agent-list")!;
+    expect(descendants(list).some((node) => node.textContent === "Repair required · Toolkit Engineering (engineering)")).toBe(true);
+    expect(buttons(list).map((button) => button.dataset.agentAction)).toEqual(["repair", "detach"]);
+    expect(buttons(list).map((button) => button.textContent)).toEqual(["Repair", "Disconnect"]);
+    expect(buttons(list).some((button) => button.dataset.agentAction === "attach_model")).toBe(false);
+    expect(buttons(list).find((button) => button.dataset.agentAction === "repair")?.dataset.agentToolkitId).toBe("engineering");
+  });
+
+  it("keeps attached agents' Toolkit choices independent", () => {
+    const { nodes, document } = page();
+    (globalThis as { document?: unknown }).document = document;
+    const current = status([
+      { ...agent(true, true), toolkitId: "engineering" },
+      { ...agent(true, true), agentId: "kilo", displayName: "Kilo", toolkitId: "default" },
+    ]);
+    current.product.toolkits = { toolkits: [
+      { toolkitId: "default", label: "Default", lifecycleState: "active" },
+      { toolkitId: "engineering", label: "Engineering", lifecycleState: "active" },
+    ] };
+
+    render(current);
+
+    const list = nodes.get("#agent-list")!;
+    const claudeToolkit = agentToolkit(list)!;
+    const kiloToolkit = agentToolkit(list, "kilo")!;
+    const repair = (agentId: string) => buttons(list).find((button) => button.dataset.agentAction === "repair" && button.dataset.agentId === agentId)!;
+    claudeToolkit.value = "default";
+    claudeToolkit.dispatchEvent({ type: "change" });
+    expect(repair("claude-code").dataset.agentToolkitId).toBe("default");
+    expect(kiloToolkit.value).toBe("default");
+    expect(repair("kilo").dataset.agentToolkitId).toBe("default");
+    kiloToolkit.value = "engineering";
+    kiloToolkit.dispatchEvent({ type: "change" });
+    expect(repair("claude-code").dataset.agentToolkitId).toBe("default");
+    expect(repair("kilo").dataset.agentToolkitId).toBe("engineering");
+  });
 });
 
 describe("the agent panel", () => {
@@ -119,6 +199,120 @@ describe("the agent panel", () => {
   });
 
   const plan = { schema: "AgentPlanV1", status: "ready", planId: "plan-1", planDigest: "a".repeat(64), changeSummary: { redactedChanges: ["Sends Claude Code to Connect for models."] } };
+
+  it("lets app mountPanel bind fresh Agent controls once per navigation", async () => {
+    const first = page();
+    const second = page();
+    const third = page();
+    for (const nodes of [first.nodes, second.nodes, third.nodes]) {
+      nodes.delete("#agent-toolkit");
+      nodes.get("#agent-list")!.before = (...kids) => {
+        const selector = kids.flatMap((kid) => [kid, ...descendants(kid)]).find((kid) => kid.tagName === "select");
+        if (selector) nodes.set("#agent-toolkit", selector);
+      };
+    }
+    const dynamicPanels = element("#dynamic-panels");
+    let mounted = false;
+    let current = first.nodes;
+    const agentSelectors = new Set(["#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-generation", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel"]);
+    Object.defineProperty(dynamicPanels, "innerHTML", { set: () => { mounted = true; } });
+    const document = { ...first.document, createElement: (tagName: string) => { const node = element(tagName); node.querySelector = (selector) => element(selector); return node; }, querySelector: (selector: string) => selector === "#dynamic-panels" ? dynamicPanels : agentSelectors.has(selector) && !mounted ? undefined : current.get(selector) };
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
+      if (name !== "connect_control") return Promise.resolve();
+      if (args?.envelope?.actionId === "product_state.get") return Promise.resolve({ generation: 0, state: { view: "agents" } });
+      if (args?.envelope?.actionId === "product.status") return Promise.resolve(agentStatus("engineering"));
+      if (args?.envelope?.actionId === "agents.attach" && args.envelope.operation === "prepare") return Promise.resolve({ ...plan, nextGeneration: 2, command: { kind: "repair", agentId: "claude-code", toolkitId: "engineering" } });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    const app = await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(first.nodes.get("#agent-toolkit")).toBeDefined();
+    render(agentStatus("engineering"));
+    let list = first.nodes.get("#agent-list")!;
+    expect(list.listenerHistory.get("click")).toHaveLength(1);
+    expect(agentToolkit(list)?.value).toBe("engineering");
+    list.listeners.get("click")?.({ target: { closest: () => buttons(list).find((button) => button.dataset.agentAction === "repair") } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.nodes.get("#agent-plan")!.hidden).toBe(false);
+    expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "agents.attach" && args.envelope.operation === "prepare")?.[1]).toMatchObject({ envelope: { input: { toolkitId: "engineering" } } });
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "agents.attach" && args.envelope.operation === "prepare")).toHaveLength(1);
+
+    current = second.nodes;
+    mounted = false;
+    app.mountPanel("agents");
+    render(agentStatus("engineering"));
+    list = second.nodes.get("#agent-list")!;
+    expect(list.listenerHistory.get("click")).toHaveLength(1);
+    const secondToolkit = agentToolkit(list)!;
+    expect(secondToolkit.value).toBe("engineering");
+    secondToolkit.value = "default";
+    secondToolkit.dispatchEvent({ type: "change" });
+    list.listeners.get("click")?.({ target: { closest: () => buttons(list).find((button) => button.dataset.agentAction === "repair") } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const prepares = () => invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "agents.attach" && args.envelope.operation === "prepare");
+    expect(prepares()).toHaveLength(2);
+    expect(prepares()[1]?.[1]).toMatchObject({ envelope: { input: { toolkitId: "default" } } });
+
+    current = third.nodes;
+    mounted = false;
+    app.mountPanel("agents");
+    render(agentStatus("default"));
+    list = third.nodes.get("#agent-list")!;
+    expect(list.listenerHistory.get("click")).toHaveLength(1);
+    const thirdToolkit = agentToolkit(list)!;
+    expect(thirdToolkit.value).toBe("default");
+    thirdToolkit.value = "engineering";
+    thirdToolkit.dispatchEvent({ type: "change" });
+    list.listeners.get("click")?.({ target: { closest: () => buttons(list).find((button) => button.dataset.agentAction === "repair") } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(prepares()).toHaveLength(3);
+    expect(prepares()[2]?.[1]).toMatchObject({ envelope: { input: { toolkitId: "engineering" } } });
+  });
+
+  it("lets app mountPanel bind a fresh Toolkit form once per navigation", async () => {
+    const first = page();
+    const second = page();
+    for (const selector of ["#toolkit-list", "#toolkit-form", "#toolkit-slug", "#toolkit-label", "#toolkit-default-action", "#toolkit-rules", "#toolkit-add-rule", "#toolkit-reset", "#toolkit-mode", "#toolkit-plan", "#toolkit-plan-changes", "#toolkit-approve", "#toolkit-cancel", "#toolkit-message"]) {
+      first.nodes.set(selector, element(selector === "#toolkit-list" ? "ul" : selector === "#toolkit-form" ? "form" : "div"));
+      second.nodes.set(selector, element(selector === "#toolkit-list" ? "ul" : selector === "#toolkit-form" ? "form" : "div"));
+    }
+    const dynamicPanels = element("#dynamic-panels");
+    let mounted = false;
+    let current = first.nodes;
+    const toolkitSelectors = new Set(["#toolkit-list", "#toolkit-form", "#toolkit-slug", "#toolkit-label", "#toolkit-default-action", "#toolkit-rules", "#toolkit-add-rule", "#toolkit-reset", "#toolkit-mode", "#toolkit-plan", "#toolkit-plan-changes", "#toolkit-approve", "#toolkit-cancel", "#toolkit-message"]);
+    Object.defineProperty(dynamicPanels, "innerHTML", { set: () => { mounted = true; } });
+    const document = { ...first.document, createElement: (tagName: string) => { const node = element(tagName); node.querySelector = (selector) => element(selector); return node; }, querySelector: (selector: string) => selector === "#dynamic-panels" ? dynamicPanels : toolkitSelectors.has(selector) && !mounted ? undefined : current.get(selector) };
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
+      if (name !== "connect_control") return Promise.resolve();
+      if (args?.envelope?.actionId === "product_state.get") return Promise.resolve({ generation: 0, state: { view: "toolkits" } });
+      if (args?.envelope?.actionId === "product.status") return Promise.resolve({ ...status([]), product: { ...status([]).product, toolkits: { toolkits: [] } } });
+      if (args?.envelope?.actionId === "toolkits.configure" && args.envelope.operation === "prepare") return Promise.resolve({ status: "ready", planId: "toolkit-plan", planDigest: "b".repeat(64), command: { kind: "create" } });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    const app = await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const submit = (form: Fake) => form.listeners.get("submit")?.({ preventDefault: () => undefined });
+    let form = first.nodes.get("#toolkit-form")!;
+    expect(form.listenerHistory.get("submit")).toHaveLength(1);
+    submit(form);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "toolkits.configure" && args.envelope.operation === "prepare")).toHaveLength(1);
+
+    current = second.nodes;
+    mounted = false;
+    app.mountPanel("toolkits");
+    form = second.nodes.get("#toolkit-form")!;
+    expect(form.listenerHistory.get("submit")).toHaveLength(1);
+    submit(form);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "toolkits.configure" && args.envelope.operation === "prepare")).toHaveLength(2);
+  });
 
   it("sends one answer for one plan, whichever button the owner reaches next", async () => {
     const { nodes, document } = page();

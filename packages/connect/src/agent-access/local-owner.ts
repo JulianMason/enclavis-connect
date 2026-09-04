@@ -802,10 +802,11 @@ export const createLocalAgentAccess = ({
         // "missing" state during daemon startup.
         installed: installation !== undefined || row?.lifecycleState === "attached" || acquired?.lifecycleState === "installed",
         attached,
-        ...(needsRepair ? { needsRepair: true } : {}),
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
+      if ((attached || needsRepair) && row?.toolkitId !== undefined) summary = { ...summary, toolkitId: row.toolkitId };
+      if (needsRepair) summary = { ...summary, needsRepair: true };
       const availableAcquisition = findAgentAcquisition(adapter.agentId);
       if (!summary.installed && availableAcquisition?.platform === process.platform && availableAcquisition.architecture === process.arch) summary = { ...summary, acquisitionAvailable: true };
       if (detecting) summary = { ...summary, detecting: true };

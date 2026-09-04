@@ -55,5 +55,20 @@ describe("C0 public contracts", () => {
     // telling the owner something that is not so.
     expect(validateProductProjection(withAgent(true, "active"))).toBe(true);
     expect(validateProductProjection(withAgent(true, "empty"))).toBe(false);
+
+    const attached = withAgent(true, "active");
+    expect(validateProductProjection(attached)).toBe(true);
+    expect(validateProductProjection({
+      ...attached,
+      agentAccess: { ...attached.agentAccess, agents: [{ ...attached.agentAccess.agents[0], toolkitId: "engineering" }] },
+    })).toBe(true);
+    expect(validateProductProjection({
+      ...attached,
+      agentAccess: { ...attached.agentAccess, agents: [{ ...attached.agentAccess.agents[0], toolkitId: "" }] },
+    })).toBe(false);
+    expect(validateProductProjection({
+      ...attached,
+      agentAccess: { ...attached.agentAccess, agents: [{ ...attached.agentAccess.agents[0], toolkitId: 42 }] },
+    })).toBe(false);
   });
 });

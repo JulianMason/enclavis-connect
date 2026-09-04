@@ -346,7 +346,21 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(toolKey);
     expect(stage.owner.database.prepare("SELECT toolkit_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent")).toEqual({ toolkit_id: toolkit.toolkitId });
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
+    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: toolkit.toolkitId, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
+  });
+
+  it("keeps the current Toolkit in a drifted attachment snapshot", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const create = await stage.toolkits.prepare({ kind: "create", slug: "engineering", label: "Engineering", defaultAction: "allow", capabilities: [], rules: [] });
+    if (create.status !== "ready") throw new Error("custom Toolkit was not ready");
+    const toolkit = await stage.toolkits.apply(create.planId, createOwnerConfirmation({ planId: create.planId, planDigest: create.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }));
+    if (toolkit.status !== "applied") throw new Error("custom Toolkit was not applied");
+    const attach = ready(await connect.prepare({ kind: "attach", agentId: "test-agent", toolkitId: toolkit.toolkitId }));
+    await connect.apply(attach.planId, approval(attach));
+
+    writeFileSync(stage.configPath, `${stage.ownSettings}owner_drift = true\n`, { mode: 0o600 });
+    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false, needsRepair: true, toolkitId: toolkit.toolkitId }] });
   });
 
   it("hydrates an attached credential before helper readiness and invalidates it when the installation moves", async () => {
@@ -841,7 +855,7 @@ describe("the one attachment transition", () => {
     expect(written).toContain(managedMarker);
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
-    expect(snapshot.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 2, lastGeneration: 2 }]);
+    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: "default", modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 2, lastGeneration: 2 }]);
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
     // A successful repair now owns the owner's current drifted file as its

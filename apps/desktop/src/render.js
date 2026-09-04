@@ -84,8 +84,8 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
  * repaired after the owner reviews the exact same kind of managed change, or
  * disconnected to restore its prior settings.
  */
-const agentRows = (agents, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify(agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.attached, agent.toolsAttached, agent.generation, agent.lastGeneration]));
+const agentRows = (agents, toolkits, unavailable) => {
+  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -96,7 +96,9 @@ const agentRows = (agents, unavailable) => {
       name.textContent = agent.displayName;
       const state = document.createElement("span");
       state.className = "row-state";
-      state.textContent = agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
+      state.textContent = agent.needsRepair ? "Repair required" : agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
+      const currentToolkit = (agent.attached || agent.needsRepair) && agent.toolkitId ? toolkits.find((item) => item.toolkitId === agent.toolkitId && item.lifecycleState === "active") : undefined;
+      if ((agent.attached || agent.needsRepair) && agent.toolkitId) state.textContent += ` · Toolkit ${currentToolkit?.label ?? agent.toolkitId} (${agent.toolkitId})`;
       item.append(name, state);
       if (!agent.installed && agent.acquisitionAvailable === true) {
         const acquire = document.createElement("button");
@@ -113,15 +115,23 @@ const agentRows = (agents, unavailable) => {
       // back, and leaving the owner attached with no way to undo it would be the
       // one state this surface must never reach.
       if (agent.installed || agent.attached) {
-        if (agent.attached && agent.installed) {
+        if (agent.installed && (agent.attached || agent.needsRepair)) {
           const repair = document.createElement("button");
           repair.type = "button";
           repair.dataset.agentId = agent.agentId;
           repair.dataset.agentName = agent.displayName;
           repair.dataset.agentAction = "repair";
+          if (agent.toolkitId) repair.dataset.agentToolkitId = agent.toolkitId;
           repair.textContent = "Repair";
-          item.append(repair);
-          if (agent.toolsAttached === false) {
+          const repairToolkit = document.createElement("select");
+          repairToolkit.dataset.agentToolkitFor = agent.agentId;
+          repairToolkit.setAttribute("aria-label", `${agent.displayName} Toolkit for repair`);
+          const activeToolkits = toolkits.filter((item) => item.lifecycleState === "active");
+          repairToolkit.append(...activeToolkits.map((item) => Object.assign(document.createElement("option"), { value: item.toolkitId, textContent: item.label })));
+          repairToolkit.value = activeToolkits.some((item) => item.toolkitId === agent.toolkitId) ? agent.toolkitId : activeToolkits.some((item) => item.toolkitId === "default") ? "default" : "";
+          repairToolkit.addEventListener("change", () => { repair.dataset.agentToolkitId = repairToolkit.value; });
+          item.append(repairToolkit, repair);
+          if (agent.attached && agent.toolsAttached === false) {
             const upgrade = document.createElement("button");
             upgrade.type = "button";
             upgrade.dataset.agentId = agent.agentId;
@@ -136,11 +146,11 @@ const agentRows = (agents, unavailable) => {
         button.type = "button";
         button.dataset.agentId = agent.agentId;
         button.dataset.agentName = agent.displayName;
-        button.dataset.agentAction = agent.attached ? "detach" : "attach_model";
-        if (!agent.attached) button.className = "primary";
-        button.textContent = agent.attached ? "Disconnect" : "Connect models";
+        button.dataset.agentAction = agent.attached || agent.needsRepair ? "detach" : "attach_model";
+        if (!agent.attached && !agent.needsRepair) button.className = "primary";
+        button.textContent = agent.attached || agent.needsRepair ? "Disconnect" : "Connect models";
         item.append(button);
-        if (!agent.attached) {
+        if (!agent.attached && !agent.needsRepair) {
           const withTools = document.createElement("button");
           withTools.type = "button";
           withTools.dataset.agentId = agent.agentId;
@@ -201,7 +211,7 @@ export const render = (value) => {
     "#agents": "Unavailable while connectd is stopped",
   };
   connectionRows(value?.product.connections.models ?? [], value?.product.connections.toolSources ?? [], value?.product.catalogue.models ?? [], value === undefined);
-  agentRows(agents, value === undefined);
+  agentRows(agents, value?.product.toolkits?.toolkits ?? [], value === undefined);
   for (const [selector, text] of Object.entries({ "#daemon-status": projection.status, ...details })) {
     const node = document.querySelector(selector);
     if (node.textContent !== text) node.textContent = text;
@@ -238,32 +248,28 @@ export const modelProviderProfile = (id) => modelProviderProfiles.find((profile)
 // Shared panel contract formerly split into agent-panel.js.
 /** Temporary state for the reviewed agent attachment workflow. */
 export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }) => {
-  const list = document.querySelector("#agent-list");
-  const planBox = document.querySelector("#agent-plan");
-  const changes = document.querySelector("#agent-plan-changes");
-  const generation = document.querySelector("#agent-plan-generation");
-  const message = document.querySelector("#agent-message");
-  const approve = document.querySelector("#agent-approve");
-  const cancel = document.querySelector("#agent-cancel");
-  let toolkit = document.querySelector("#agent-toolkit");
-  if (!list || !planBox || !changes || !message || !approve || !cancel) return { reflect: () => undefined, setToolkits: () => undefined };
-  if (!toolkit) {
-    const label = Object.assign(document.createElement("label"), { textContent: "Toolkit" });
-    toolkit = Object.assign(document.createElement("select"), { id: "agent-toolkit" });
-    label.append(toolkit, Object.assign(document.createElement("span"), { className: "hint", textContent: "The selected Toolkit controls the tools this agent can use." }));
-    list.before(label);
-  }
+  let list;
+  let planBox;
+  let changes;
+  let generation;
+  let message;
+  let approve;
+  let cancel;
+  let toolkit;
+  let boundList;
+  let availableToolkits = [];
   let pending;
   let working;
-  const clearPlan = () => { pending = undefined; planBox.hidden = true; if (generation) generation.textContent = ""; changes.replaceChildren(); };
+  const clearPlan = () => { pending = undefined; if (planBox) planBox.hidden = true; if (generation) generation.textContent = ""; changes?.replaceChildren(); };
   const reflect = () => {
-    for (const button of list.querySelectorAll("button")) {
+    for (const button of list?.querySelectorAll("button") ?? []) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
       button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
   };
   const setToolkits = (toolkits) => {
+    availableToolkits = toolkits;
     if (!toolkit) return;
     const selected = toolkit.value || "default";
     const available = toolkits.filter((item) => item.lifecycleState === "active");
@@ -272,6 +278,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
   };
   const decide = async (decision) => {
     if (!pending || working !== undefined) return;
+    if (!approve || !cancel || !message) return;
     const { planId, planDigest, agentId, name, kind } = pending;
     approve.disabled = true; cancel.disabled = true;
     working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : kind === "repair" ? "Repairing…" : kind === "acquire" ? "Installing…" : "Connecting…") : "Cancelling…" };
@@ -292,29 +299,51 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     } catch (error) { message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check your agents above before trying again.`; }
     finally { working = undefined; approve.disabled = false; cancel.disabled = false; reflect(); reconcile(); }
   };
-  list.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-agent-action]");
-    if (!button || working !== undefined) return;
-    const { agentId, agentName: name, agentAction: kind } = button.dataset;
-    void (async () => {
-      clearPlan(); working = { agentId, label: "Preparing…" }; reflect(); message.textContent = "Preparing this change…";
-      try {
-        const selectedToolkitId = toolkit?.value;
-        const command = (kind === "attach" || kind === "repair") && selectedToolkitId ? { kind, agentId, toolkitId: selectedToolkitId } : { kind, agentId };
-        const plan = await host.prepareAgent(command);
-        if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
-        message.textContent = "";
-        pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
-        if (generation) generation.textContent = plan.command.kind === "detach" ? "This will end the current attachment generation." : plan.command.kind === "acquire" ? "This installs only the pinned official agent package. Connecting its models and tools is a separate approval." : `This will use attachment generation ${plan.nextGeneration}.`;
-        changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
-        planBox.hidden = false;
-      } catch (error) { message.textContent = `Connect could not prepare that change: ${failureText(error)}`; }
-      finally { working = undefined; reflect(); }
-    })();
-  });
-  approve.addEventListener("click", () => void decide("approve"));
-  cancel.addEventListener("click", () => void decide("deny"));
-  return { reflect, setToolkits };
+  const bind = () => {
+    list = document.querySelector("#agent-list");
+    planBox = document.querySelector("#agent-plan");
+    changes = document.querySelector("#agent-plan-changes");
+    generation = document.querySelector("#agent-plan-generation");
+    message = document.querySelector("#agent-message");
+    approve = document.querySelector("#agent-approve");
+    cancel = document.querySelector("#agent-cancel");
+    toolkit = document.querySelector("#agent-toolkit");
+    if (!list || !planBox || !changes || !message || !approve || !cancel || boundList === list) return;
+    if (!toolkit) {
+      const label = Object.assign(document.createElement("label"), { textContent: "Toolkit for new attachments" });
+      toolkit = Object.assign(document.createElement("select"), { id: "agent-toolkit" });
+      label.append(toolkit, Object.assign(document.createElement("span"), { className: "hint", textContent: "The selected Toolkit controls tools for a new attachment." }));
+      list.before?.(label);
+    }
+    if (boundList !== undefined) clearPlan();
+    boundList = list;
+    setToolkits(availableToolkits);
+    approve.addEventListener("click", () => void decide("approve"));
+    cancel.addEventListener("click", () => void decide("deny"));
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-agent-action]");
+      if (!button || working !== undefined) return;
+      const { agentId, agentName: name, agentAction: kind } = button.dataset;
+      void (async () => {
+        clearPlan(); working = { agentId, label: "Preparing…" }; reflect(); message.textContent = "Preparing this change…";
+        try {
+          const selectedToolkitId = kind === "repair" ? button.dataset.agentToolkitId : toolkit?.value;
+          const command = (kind === "attach" || kind === "repair") && selectedToolkitId ? { kind, agentId, toolkitId: selectedToolkitId } : { kind, agentId };
+          const plan = await host.prepareAgent(command);
+          if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
+          message.textContent = "";
+          pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
+          if (generation) generation.textContent = plan.command.kind === "detach" ? "This will end the current attachment generation." : plan.command.kind === "acquire" ? "This installs only the pinned official agent package. Connecting its models and tools is a separate approval." : `This will use attachment generation ${plan.nextGeneration}.`;
+          changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+          planBox.hidden = false;
+        } catch (error) { message.textContent = `Connect could not prepare that change: ${failureText(error)}`; }
+        finally { working = undefined; reflect(); }
+      })();
+    });
+    reflect();
+  };
+  bind();
+  return { bind, reflect, setToolkits };
 };
 
 // Shared panel contract formerly split into package-panel.js.
@@ -446,21 +475,21 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 /** A compact, dependency-free editor shared by the native window and browser. */
 export const createToolkitPanel = ({ host, reconcile }) => {
-  const list = document.querySelector("#toolkit-list");
-  const form = document.querySelector("#toolkit-form");
-  const slug = document.querySelector("#toolkit-slug");
-  const label = document.querySelector("#toolkit-label");
-  const defaultAction = document.querySelector("#toolkit-default-action");
-  const rules = document.querySelector("#toolkit-rules");
-  const addRule = document.querySelector("#toolkit-add-rule");
-  const reset = document.querySelector("#toolkit-reset");
-  const mode = document.querySelector("#toolkit-mode");
-  const planBox = document.querySelector("#toolkit-plan");
-  const planChanges = document.querySelector("#toolkit-plan-changes");
-  const approve = document.querySelector("#toolkit-approve");
-  const cancel = document.querySelector("#toolkit-cancel");
-  const message = document.querySelector("#toolkit-message");
-  if (!list || !form || !slug || !label || !defaultAction || !rules || !addRule || !reset || !mode || !planBox || !planChanges || !approve || !cancel || !message) return { render: () => undefined };
+  let list;
+  let form;
+  let slug;
+  let label;
+  let defaultAction;
+  let rules;
+  let addRule;
+  let reset;
+  let mode;
+  let planBox;
+  let planChanges;
+  let approve;
+  let cancel;
+  let message;
+  let boundForm;
 
   let selected;
   let ruleState = [];
@@ -560,21 +589,43 @@ export const createToolkitPanel = ({ host, reconcile }) => {
     } catch (error) { text(message, `Connect could not prepare that Toolkit: ${error instanceof Error ? error.message : String(error)}`); }
     finally { working = false; }
   };
-  form.addEventListener("submit", (event) => { event.preventDefault(); void review(command()); });
-  addRule.addEventListener("click", () => { ruleState.push(emptyRule(ruleState.length + 1)); renderRules(); });
-  reset.addEventListener("click", resetEditor);
-  approve.addEventListener("click", () => void decide("approve"));
-  cancel.addEventListener("click", () => void decide("deny"));
-  list.addEventListener("click", (event) => {
-    const button = event.target.closest("button[data-toolkit-action]");
-    if (!button || working) return;
-    const toolkit = latest.find((item) => item.toolkitId === button.dataset.toolkitId);
-    if (!toolkit) return;
-    if (button.dataset.toolkitAction === "delete") { void review({ kind: "delete", toolkitId: toolkit.toolkitId, generation: toolkit.generation }); return; }
-    selected = toolkit; slug.value = toolkit.slug; label.value = toolkit.label; defaultAction.value = toolkit.defaultAction; ruleState = clone(toolkit.rules); text(mode, `Edit ${toolkit.label}`); text(reset, "Create another"); clearPlan(); renderRules();
-  });
+  const bind = () => {
+    list = document.querySelector("#toolkit-list");
+    form = document.querySelector("#toolkit-form");
+    slug = document.querySelector("#toolkit-slug");
+    label = document.querySelector("#toolkit-label");
+    defaultAction = document.querySelector("#toolkit-default-action");
+    rules = document.querySelector("#toolkit-rules");
+    addRule = document.querySelector("#toolkit-add-rule");
+    reset = document.querySelector("#toolkit-reset");
+    mode = document.querySelector("#toolkit-mode");
+    planBox = document.querySelector("#toolkit-plan");
+    planChanges = document.querySelector("#toolkit-plan-changes");
+    approve = document.querySelector("#toolkit-approve");
+    cancel = document.querySelector("#toolkit-cancel");
+    message = document.querySelector("#toolkit-message");
+    if (!list || !form || !slug || !label || !defaultAction || !rules || !addRule || !reset || !mode || !planBox || !planChanges || !approve || !cancel || !message || boundForm === form) return;
+    if (boundForm !== undefined) clearPlan();
+    boundForm = form;
+    form.addEventListener("submit", (event) => { event.preventDefault(); void review(command()); });
+    addRule.addEventListener("click", () => { ruleState.push(emptyRule(ruleState.length + 1)); renderRules(); });
+    reset.addEventListener("click", resetEditor);
+    approve.addEventListener("click", () => void decide("approve"));
+    cancel.addEventListener("click", () => void decide("deny"));
+    list.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-toolkit-action]");
+      if (!button || working) return;
+      const toolkit = latest.find((item) => item.toolkitId === button.dataset.toolkitId);
+      if (!toolkit) return;
+      if (button.dataset.toolkitAction === "delete") { void review({ kind: "delete", toolkitId: toolkit.toolkitId, generation: toolkit.generation }); return; }
+      selected = toolkit; slug.value = toolkit.slug; label.value = toolkit.label; defaultAction.value = toolkit.defaultAction; ruleState = clone(toolkit.rules); text(mode, `Edit ${toolkit.label}`); text(reset, "Create another"); clearPlan(); renderRules();
+    });
+    resetEditor();
+    render(latest);
+  };
   const render = (toolkits = []) => {
     latest = toolkits;
+    if (!list) return;
     const signature = JSON.stringify(toolkits.map((item) => [item.toolkitId, item.generation, item.label, item.defaultAction, item.rules?.length]));
     if (list.dataset.signature === signature) return;
     list.dataset.signature = signature;
@@ -589,8 +640,8 @@ export const createToolkitPanel = ({ host, reconcile }) => {
     }));
     if (toolkits.length === 0) list.replaceChildren(Object.assign(document.createElement("li"), { textContent: "No Toolkits are available." }));
   };
-  resetEditor();
-  return { render };
+  bind();
+  return { bind, render };
 };
 
 // Shared panel contract formerly split into mcp-app-boundary.js.
