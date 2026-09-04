@@ -10,6 +10,10 @@ export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
   join(dataDirectory(), "connectd.sock");
 
+// A session grant may perform one native attachment probe. Keep its client
+// deadline bounded, but give that probe the same order of time as --version.
+const sessionGrantTimeoutMs = 12_000;
+
 // Status includes the caller-visible catalogue. It uses the same finite Product
 // Control query as Desktop and browser callers; only the bootstrap ticket and
 // agent-grant endpoints remain transport-specific.
@@ -151,7 +155,7 @@ const decodeLaunch = (value: unknown): AgentAttachmentLeafV1 | undefined => {
   return { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }) };
 };
 
-export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
   // from closing that stream immediately after the first line is read.

@@ -108,7 +108,7 @@ export interface ControlServerParts {
   readonly socketPath?: string;
 }
 
-type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch: AgentAttachmentLeafV1 } | { readonly error: string };
+type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
 
 export const startControlServer = async ({
   projection,
@@ -150,26 +150,20 @@ export const startControlServer = async ({
    * asked for, so a detach that has already released the record closes this door
    * before it finishes putting the file back.
    */
-  const passFor = async (url: string | undefined): Promise<Asked> => {
+  const passFor = async (url: string | undefined, includeLaunch: boolean): Promise<Asked> => {
     const parsed = new URL(url ?? "/", "http://connect.invalid");
     const named = parsed.searchParams.get("agent");
     if (named === null || !agentIds.includes(named)) return { error: "unknown_agent" };
-    // Reading the record takes time, and a detach can finish inside that time.
-    // A detach puts the file back first and ends the agent's passes last, so a
-    // count that has not moved by the time the pass is minted means no detach
-    // finished while this answer was being worked out. Without it, a read that
-    // said attached could be followed by the detach, and the pass minted after
-    // it would be one nothing takes away.
     const revokedBefore = grants.timesRevoked(named);
-    let attached: boolean;
-    // A grant needs one fact: this agent's current attachment. Reading the
-    // complete product projection—or even the status view that starts native
-    // executable discovery—would put a large catalogue or slow binary behind
-    // the owner's small, latency-sensitive request. AgentAccess owns the
-    // durable fact and keeps the same fail-closed answer if it cannot be read.
-    try { attached = await agents.isAttached(named); }
-    catch { return { error: "agent_not_attached" }; }
-    if (!attached) return { error: "agent_not_attached" };
+    if (!includeLaunch) {
+      let attached: boolean;
+      try { attached = await agents.isAttached(named); }
+      catch { return { error: "agent_not_attached" }; }
+      return attached ? { agentId: named, revokedBefore } : { error: "agent_not_attached" };
+    }
+    // A session launch needs the complete attachment leaf. It is already the
+    // single owner of live attachment, canary, binary, config, and source
+    // validation, so an earlier isAttached probe would repeat that work.
     let supplied: readonly string[] = [];
     try { const value: unknown = JSON.parse(parsed.searchParams.get("args") ?? "[]"); if (!Array.isArray(value) || value.length > 128 || value.some((entry) => typeof entry !== "string" || entry.length > 4096)) return { error: "invalid_launch_arguments" }; supplied = value; } catch { return { error: "invalid_launch_arguments" }; }
     const launch = await agents.attachmentLeaf?.(named, undefined, supplied);
@@ -228,7 +222,7 @@ export const startControlServer = async ({
     // door, so a helper that can open it is already the owner; what it receives
     // is not the owner's key but a five minute pass to this daemon.
     if (req.method === "POST" && routeIs(req.url, "/v1/control/grants")) {
-      void passFor(req.url).then((asked) => {
+      void passFor(req.url, false).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
         if (detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
         const issued = grants.issue(asked.agentId);
@@ -248,9 +242,9 @@ export const startControlServer = async ({
       // the record is being read is still seen to have gone.
       let gone = false;
       res.once("close", () => { gone = true; });
-      void passFor(req.url).then((asked) => {
+      void passFor(req.url, true).then((asked) => {
         if (!("agentId" in asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: asked.error })); return; }
-        if (detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
+        if (asked.launch === undefined || detachedSince(asked)) { res.writeHead(400, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "agent_not_attached" })); return; }
         // This pass ends when the connection asking for it ends. A caller that
         // has already gone will never end it again, so a pass minted for it
         // would hold a launcher's place for as long as this daemon runs.
