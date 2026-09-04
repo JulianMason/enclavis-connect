@@ -795,7 +795,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
       const token = bearer(request);
       const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token));
-      if (attachment !== undefined && !(await isAgentCurrent(attachment.agentId))) {
+      // A settled attachment must still point at this endpoint. A staging
+      // attachment is different: its exact credential is admitted only while
+      // the canary witness watches it, so the current-route probe must not
+      // veto the canary before the agent can prove that route.
+      if (attachment?.lifecycleState === "attached" && !(await isAgentCurrent(attachment.agentId))) {
         send(response, 401, failure("This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
         return;
       }

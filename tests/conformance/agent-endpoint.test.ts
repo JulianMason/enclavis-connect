@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
+import { attachmentCredentialLocator, credentialVerifierDigest } from "../../packages/connect/src/internal/agents/attachment-credentials.js";
+import { insertStagedAttachment, settleStagedAttachment } from "../../packages/connect/src/internal/persistence/attachment-store.js";
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
@@ -68,7 +70,15 @@ const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 /** A daemon with one connected model, its catalogue and its stored key. */
-interface DaemonModelOptions { readonly credentialValue?: string; readonly accountLabel?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile; readonly wireProfile?: ModelWireProfile; readonly oauth?: OAuthOperations }
+interface DaemonModelOptions {
+  readonly credentialValue?: string;
+  readonly attachmentCredentials?: ReadonlyMap<string, string>;
+  readonly accountLabel?: string;
+  readonly subscriptionProfile?: OAuthSubscriptionProfile;
+  readonly wireProfile?: ModelWireProfile;
+  readonly oauth?: OAuthOperations;
+  readonly isAgentCurrent?: (agentId: string) => Promise<boolean>;
+}
 const daemon = async (endpoint: string, now: () => number = Date.now, addressFile?: string, provider = "test", modelOptions: DaemonModelOptions = {}) => {
   const directory = mkdtempSync(join(tmpdir(), "connect-agent-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -87,7 +97,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   settleStagedModelConnection(owner.database, connectionId, at);
   const credentials: CredentialStore = {
     put: async () => undefined,
-    read: async (asked) => (asked.account === locator.account ? modelOptions.credentialValue ?? secret : undefined),
+    read: async (asked) => asked.account === locator.account ? modelOptions.credentialValue ?? secret : modelOptions.attachmentCredentials?.get(asked.account),
     present: async (asked) => asked.account === locator.account,
     remove: async () => undefined,
   };
@@ -95,7 +105,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
   const catalogue = {} as Catalogue;
   let grants = createGrantRegister(now);
-    const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, isAgentCurrent: async () => true, ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
+  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, isAgentCurrent: modelOptions.isAgentCurrent ?? (async () => true), ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
   let endpointServer = await start();
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.
@@ -145,6 +155,48 @@ describe("the endpoint an agent talks to", () => {
 
     expect(models.status).toBe(401);
     expect(called.status).toBe(401);
+    expect(server.seen).toEqual([]);
+  });
+
+  it("admits a watched staged attachment but rejects unwatched and stale ones", async () => {
+    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    cleanup.push(() => server.close());
+    const token = "a".repeat(43);
+    const attachmentId = "11111111-1111-4111-8111-111111111111";
+    const generation = 1;
+    const connect = await daemon(server.origin, Date.now, undefined, "test", {
+      attachmentCredentials: new Map([[attachmentCredentialLocator(attachmentId, generation).account, token]]),
+      isAgentCurrent: async () => false,
+    });
+    const at = new Date(0).toISOString();
+    insertStagedAttachment(connect.database, {
+      attachmentId,
+      toolkitId: "default",
+      agentId: "opencode",
+      generation,
+      lifecycleState: "staging",
+      binaryPath: "/usr/local/bin/opencode",
+      binaryVersion: "1.18.20",
+      configPath: "/tmp/opencode.json",
+      sourceDigest: "1".repeat(64),
+      managedDigest: "2".repeat(64),
+      restoreDigest: "3".repeat(64),
+      restoreBytes: undefined,
+      modelCanary: "pending",
+      toolCanary: "pending",
+      planId: "staged-plan",
+      planDigest: "4".repeat(64),
+      verifierDigest: credentialVerifierDigest(token),
+    }, at);
+    const call = () => fetch(`${connect.origin}/v1/models`, { headers: { authorization: `Bearer ${token}` } });
+
+    connect.witness.watch(token);
+    expect((await call()).status).toBe(200);
+    connect.witness.forget(token);
+    expect((await call()).status).toBe(401);
+
+    settleStagedAttachment(connect.database, attachmentId, "pass", "skipped", { restoreDigest: "3".repeat(64), restoreBytes: undefined }, at);
+    expect((await call()).status).toBe(401);
     expect(server.seen).toEqual([]);
   });
 
