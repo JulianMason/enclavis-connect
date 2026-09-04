@@ -19,6 +19,7 @@ import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
 import { createApprovalResume } from "../../contracts/validation.js";
 import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
+import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type PolicyExplanationV1 } from "../../catalogue/policy-explanation.js";
 
 export type ProductControlEffectV1 = "owner.query" | "owner.command" | "presentation.intent";
 export type ProductControlOperationV1 = "discover" | "describe" | "query" | "validate" | "prepare" | "commit" | "inspect" | "resume" | "cancel" | "retry" | "present";
@@ -39,6 +40,7 @@ export const PRODUCT_CONTROL_QUERY_ACTIONS = {
   toolkits: "toolkits.snapshot",
   channels: "channels.snapshot",
   productState: "product_state.get",
+  policyExplanation: "catalogue.explain_policy",
 } as const;
 export type ProductControlQueryActionV1 = typeof PRODUCT_CONTROL_QUERY_ACTIONS[keyof typeof PRODUCT_CONTROL_QUERY_ACTIONS];
 export type ProductControlCatalogueSearchPageV1 = Awaited<ReturnType<Catalogue["search"]>>;
@@ -51,9 +53,10 @@ export interface ProductControlQuery {
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.channels): Promise<ChannelDeliverySnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
 }
 export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState }>;
-export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry">;
+export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry" | "explainPolicy">;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
@@ -67,14 +70,16 @@ type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: strin
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
+type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueModelsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueToolsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "PolicyExplanationQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.agents, version: 1, effect: "owner.query", owner: "AgentAccess", legalOperations: ["query"], inputContract: "AgentAccessSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.packages, version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.workbench, version: 1, effect: "owner.query", owner: "Herdr", legalOperations: ["query"], inputContract: "WorkbenchSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
@@ -121,7 +126,8 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.toolkits): Promise<ToolkitSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.channels): Promise<ChannelDeliverySnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
-  async function query(action: ProductControlQueryActionV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1> {
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
+  async function query(action: ProductControlQueryActionV1, input?: PolicyExplanationQueryV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1 | PolicyExplanationV1> {
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot({ authorityId: "local" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels) return parts.catalogue.search({ resourceKind: "model" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools) return parts.catalogue.search({ resourceKind: "tool" });
@@ -130,6 +136,10 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.workbench) return workbenchSnapshot(parts.herdr);
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.toolkits) return parts.toolkits.snapshot({});
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.channels) return parts.channels.snapshot();
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation) {
+      if (input === undefined) throw new Error("Catalogue policy explanation requires input");
+      return parts.catalogue.explainPolicy(input);
+    }
     return parts.productState.get();
   }
   return query;
@@ -181,6 +191,10 @@ const policyFor = (id: string): ProductStateDraftPolicyV1 | undefined => {
 };
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined, draftPolicy?: ProductStateDraftPolicyV1): ProductControlActionV1 | undefined => {
   if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
+  if (id === PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation && operation === "query") {
+    const query = parsePolicyExplanationQuery(value);
+    return query === undefined ? undefined : { kind: "catalogue_explain_policy", query };
+  }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
@@ -247,6 +261,12 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (presentation === undefined) return error(503, "unsupported_target");
     if (caller.kind === "local-control" && caller.identity === undefined) return error(503, "unsupported_target");
     return { status: 200, body: JSON.stringify(await presentation(typed, caller)) };
+  }
+  if (typed.kind === "catalogue_explain_policy") {
+    const humanCaller = caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined;
+    if (!humanCaller) return error(403, "local_user_required");
+    if (continuation?.explainPolicy === undefined) return error(503, "catalogue_unavailable");
+    return { status: 200, body: JSON.stringify(await continuation.explainPolicy(typed.query)) };
   }
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }

@@ -14,6 +14,7 @@ import type {
   SearchQueryV1,
   SearchPageV1,
 } from "../contracts/types.js";
+import type { PolicyExplanationQueryV1 } from "./policy-explanation.js";
 
 export const createEmptyCatalogue = (): Catalogue => ({
   search: async (_query: SearchQueryV1): Promise<SearchPageV1> => ({
@@ -26,6 +27,9 @@ export const createEmptyCatalogue = (): Catalogue => ({
   }),
   describe: async (_address: ResourceAddressV1, _revision: number): Promise<ResourceDescriptionV1> => {
     throw new C0BoundaryError("Catalogue.describe");
+  },
+  explainPolicy: async (_query: PolicyExplanationQueryV1) => {
+    throw new C0BoundaryError("Catalogue.explainPolicy");
   },
   invoke: async (_request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
     throw new C0BoundaryError("Catalogue.invoke");

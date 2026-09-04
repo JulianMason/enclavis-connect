@@ -91,7 +91,7 @@ export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, 
 export { emptyProductProjection } from "./contracts/empty.js";
 export type { Connections } from "./connections/index.js";
 export type { AgentAccess } from "./agent-access/index.js";
-export type { Catalogue } from "./catalogue/index.js";
+export type { Catalogue, PolicyExplanationQueryV1, PolicyExplanationMatchedRuleV1, PolicyExplanationAvailableV1, PolicyExplanationFailureReasonV1, PolicyExplanationFailedV1, PolicyExplanationV1 } from "./catalogue/index.js";
 export type { Packages } from "./packages/index.js";
 export type { Toolkits } from "./toolkits/index.js";
 export { createConnectClient, type ConnectClient } from "./client.js";

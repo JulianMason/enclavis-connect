@@ -20,7 +20,7 @@ import type {
   SearchPageV1,
 } from "../contracts/types.js";
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
-import { findAttachedById } from "../internal/persistence/attachment-store.js";
+import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { admitModelInvocation, beginInvocation, claimInvocation, frozenInvocation, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, settleModelInvocation } from "../internal/persistence/invocation-store.js";
@@ -38,6 +38,7 @@ import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
+import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -347,6 +348,63 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         // A model takes the shape of the chat protocol, not one it declares.
         inputSchema: schema === undefined ? {} : parsedSchema(schema),
         outputSchema: {},
+      };
+    },
+
+    explainPolicy: async (query: PolicyExplanationQueryV1): Promise<PolicyExplanationV1> => {
+      const failedExplanation = (reason: PolicyExplanationFailureReasonV1, message: string): PolicyExplanationV1 => ({
+        schema: "PolicyExplanationV1",
+        status: "failed",
+        agentId: query.agentId,
+        catalogueRevision: query.catalogueRevision,
+        address: query.address,
+        reason,
+        message,
+      });
+      if (query.address.authorityId !== "local") return failedExplanation("unknown_address", "the requested address is not owned by this catalogue");
+      if (query.catalogueRevision !== currentAuthorityRevision(database)) return failedExplanation("stale_catalogue", "the catalogue revision is no longer current");
+      const attachment = findLiveAttachment(database, query.agentId);
+      if (attachment === undefined || attachment.lifecycleState !== "attached") return failedExplanation("unattached_agent", "the agent has no current attachment");
+      const toolkit = currentToolkit(database, attachment.toolkitId);
+      if (toolkit === undefined) return failedExplanation("missing_toolkit", "the attachment's Toolkit is no longer available");
+      const operation = query.address.resourceKind === "tool"
+        ? listCatalogueTools(database).find((candidate) => candidate.connectionId === query.address.connectionId && candidate.connectionGeneration === query.address.connectionGeneration && candidate.operationKey === query.address.operationKey)
+        : undefined;
+      if (operation === undefined) return failedExplanation("missing_operation", "the requested operation is not in the current catalogue");
+      const sourceMinimum = toolPolicy(operation.deliveryRecipe);
+      const requiredCapability = requiredCapabilityForToolRecipe(operation.deliveryRecipe);
+      const resolved = resolveToolkitPolicy(toolkit, query.address, sourceMinimum, requiredCapability);
+      const matchedRule = resolved.matchedRuleId === undefined ? undefined : toolkit.rules.find((rule) => rule.ruleId === resolved.matchedRuleId);
+      const capabilityMissing = resolved.requiredCapability !== undefined && !toolkit.capabilities.includes(resolved.requiredCapability);
+      const effectiveReason = capabilityMissing
+        ? "missing_capability"
+        : isMoreRestrictive(resolved.toolkitAction, resolved.sourceMinimum)
+          ? "toolkit"
+          : isMoreRestrictive(resolved.sourceMinimum, resolved.toolkitAction) ? "source_minimum" : "toolkit_and_source";
+      return {
+        schema: "PolicyExplanationV1",
+        status: "available",
+        agentId: query.agentId,
+        attachmentId: attachment.attachmentId,
+        attachmentGeneration: attachment.generation,
+        catalogueRevision: query.catalogueRevision,
+        address: query.address,
+        sourceLabel: operation.sourceLabel,
+        operationKey: operation.operationKey,
+        operationLabel: operation.label,
+        operationDescription: operation.description,
+        toolkitId: resolved.toolkitId,
+        toolkitGeneration: resolved.toolkitGeneration,
+        toolkitLabel: toolkit.label,
+        visible: resolved.action !== "block",
+        action: resolved.action,
+        toolkitAction: resolved.toolkitAction,
+        sourceMinimum: resolved.sourceMinimum,
+        effectiveReason,
+        policySource: matchedRule === undefined ? "toolkit_default" : "matched_rule",
+        matchedRule: matchedRule === undefined ? undefined : { ruleId: matchedRule.ruleId, action: matchedRule.action, selector: matchedRule.selector },
+        requiredCapability: resolved.requiredCapability,
+        capabilityIncluded: resolved.requiredCapability === undefined ? undefined : toolkit.capabilities.includes(resolved.requiredCapability),
       };
     },
 
