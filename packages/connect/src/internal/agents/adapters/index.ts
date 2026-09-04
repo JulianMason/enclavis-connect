@@ -1,4 +1,4 @@
-import type { AgentAdapter } from "../agent-adapter.js";
+import { agentDisplayName, type AgentAdapter } from "../agent-adapter.js";
 import { createClaudeAdapter } from "./claude.js";
 import { createCodexAdapter } from "./codex.js";
 import { createOpenCodeAdapter } from "./opencode.js";
@@ -21,5 +21,5 @@ export interface AgentAdapterOptions { readonly acquiredCodexBinDirectory?: () =
  * Connect has never run, and it stays out until it has been.
  */
 export const createAgentAdapters = (options: AgentAdapterOptions = {}): readonly AgentAdapter[] => {
-  return [createCodexAdapter({ acquiredSearchPath: options.acquiredCodexBinDirectory }), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter({ acquiredSearchPath: options.acquiredKimiBinDirectory }), createKiloAdapter(), createDroidAdapter(), createDeepSeekHarnessAdapter(), createCursorAdapter()];
+  return [createCodexAdapter({ acquiredSearchPath: options.acquiredCodexBinDirectory }), createClaudeAdapter(), createPiAdapter(), createOpenCodeAdapter(), createHermesAdapter(), createOpenClawAdapter(), createGrokAdapter(), createKimiAdapter({ acquiredSearchPath: options.acquiredKimiBinDirectory }), createKiloAdapter(), createDroidAdapter(), createDeepSeekHarnessAdapter(), createCursorAdapter()].map((adapter) => ({ ...adapter, displayName: agentDisplayName(adapter.agentId) ?? adapter.displayName }));
 };

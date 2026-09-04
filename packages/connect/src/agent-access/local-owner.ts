@@ -21,7 +21,7 @@ import type {
   ResultRejectReasonV1,
 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import { connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { agentGrantTokenEnvironment, connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { grantLifetimeMs, type GrantRegister } from "../internal/agents/grants.js";
 import {
@@ -977,7 +977,7 @@ export const createLocalAgentAccess = ({
     recover: async () => { await initialDiscovery; await serialize(recoverStaged); await rehydrateAttachmentCredentials(); },
     packageProjectionTargets,
 
-    attachmentLeaf: async (agentId: string, cwd?: string): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
+    attachmentLeaf: async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);
       const row = findLiveAttachment(database, agentId);
       if (adapter === undefined || row?.lifecycleState !== "attached"
@@ -992,8 +992,13 @@ export const createLocalAgentAccess = ({
         const source = await adapter.readSource(installation);
         if (!adapter.holdsConnect(source, modelOrigin())
           || (sourceDigest(source) !== row.managedDigest && adapter.holdsConnectAfterCanary?.(source, modelOrigin()) !== true)) return undefined;
-        const argv = adapter.launchArguments?.(installation, source, []);
+        const runtime = agentId === "pi" ? (() => { const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION; return path !== undefined && isAbsolute(path) ? { piExtensionPath: path } : undefined; })() : undefined;
+        if (agentId === "pi" && runtime === undefined) return undefined;
+        const argv = adapter.launchArguments?.(installation, source, supplied, runtime);
         if (argv === undefined) return undefined;
+        const credential = await cachedAttachmentCredential(agentId, row.generation);
+        const environment = adapter.launchEnvironment?.({ installation, source, modelOrigin: modelOrigin(), grantToken: agentGrantTokenEnvironment(agentId) === undefined ? credential ?? "" : "" });
+        if (adapter.launchEnvironment !== undefined && environment === undefined) return undefined;
         const current = findLiveAttachment(database, agentId);
         if (current?.attachmentId !== row.attachmentId
           || current.generation !== row.generation
@@ -1003,7 +1008,7 @@ export const createLocalAgentAccess = ({
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
+        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(environment === undefined ? {} : { environment }), ...(agentGrantTokenEnvironment(agentId) === undefined ? {} : { grantTokenEnvironmentVariable: agentGrantTokenEnvironment(agentId) }) };
       } catch { return undefined; }
     },
 

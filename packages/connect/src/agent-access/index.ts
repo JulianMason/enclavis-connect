@@ -14,7 +14,7 @@ import type {
 } from "../internal/agents/package-projection.js";
 
 export interface AgentAccess {
-  attachmentLeaf?(agentId: string, cwd?: string): Promise<AgentAttachmentLeafV1 | undefined>;
+  attachmentLeaf?(agentId: string, cwd?: string, supplied?: readonly string[]): Promise<AgentAttachmentLeafV1 | undefined>;
   isAttached(agentId: string): Promise<boolean>;
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   prepare(command: AgentCommandV1): Promise<AgentPlanV1>;
@@ -39,4 +39,6 @@ export interface AgentAttachmentLeafV1 {
   readonly executablePath: string;
   readonly argv: readonly string[];
   readonly cwd: string;
+  readonly environment?: Readonly<Record<string, string>>;
+  readonly grantTokenEnvironmentVariable?: string;
 }

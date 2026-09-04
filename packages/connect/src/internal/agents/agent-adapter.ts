@@ -1,5 +1,15 @@
 import type { ResourceAddressV1 } from "../../contracts/types.js";
 
+/** Static identity metadata used by side-effect-free callers such as the CLI. */
+export const AGENT_METADATA = [
+  ["codex", "Codex"], ["claude-code", "Claude Code"], ["pi", "Pi"], ["opencode", "OpenCode"],
+  ["hermes", "Hermes"], ["openclaw", "OpenClaw"], ["grok-build", "Grok Build"], ["kimi-code", "Kimi Code"],
+  ["kilo-code", "Kilo Code"], ["droid", "Droid"], ["cursor-cli", "Cursor CLI"], ["deepseek-harness", "DeepSeek Harness"],
+] as const;
+
+export const agentDisplayName = (agentId: string): string | undefined => AGENT_METADATA.find(([id]) => id === agentId)?.[1];
+export const agentGrantTokenEnvironment = (agentId: string): string | undefined => agentId === "kimi-code" ? "KIMI_MODEL_API_KEY" : undefined;
+
 /**
  * What Connect needs to know about one kind of agent.
  *

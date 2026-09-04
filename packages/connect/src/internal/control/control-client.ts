@@ -4,6 +4,7 @@ import type { ControlStatusV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
+import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
@@ -133,18 +134,31 @@ export interface HeldAgentGrant {
   readonly model_origin: string;
   readonly token: string;
   readonly pi_extension_path?: string;
+  readonly launch?: AgentAttachmentLeafV1;
   readonly isCurrent: () => boolean;
   release(): void;
 }
+const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
+const decodeLaunch = (value: unknown): AgentAttachmentLeafV1 | undefined => {
+  if (!isRecord(value)) return undefined;
+  const candidate = value;
+  const argv = candidate.argv;
+  if (typeof candidate.attachmentGeneration !== "number" || !Number.isSafeInteger(candidate.attachmentGeneration) || candidate.attachmentGeneration < 1 || typeof candidate.installationVersion !== "string" || typeof candidate.herdrKind !== "string" || typeof candidate.executablePath !== "string" || !candidate.executablePath.startsWith("/") || typeof candidate.cwd !== "string" || !candidate.cwd.startsWith("/") || !Array.isArray(argv) || argv.length < 1 || argv[0] !== candidate.executablePath || argv.some((item) => typeof item !== "string")) return undefined;
+  const environment = candidate.environment;
+  if (environment !== undefined && (!isRecord(environment) || !Object.values(environment).every((item) => typeof item === "string"))) return undefined;
+  if (candidate.grantTokenEnvironmentVariable !== undefined && (typeof candidate.grantTokenEnvironmentVariable !== "string" || candidate.grantTokenEnvironmentVariable.length === 0)) return undefined;
+  const environmentRecord = environment === undefined ? undefined : Object.fromEntries(Object.entries(environment).map(([key, item]) => [key, String(item)]));
+  return { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }) };
+};
 
-export const holdGrant = (agentId: string, socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
+export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
   // The response stream is the lifetime of the held grant. A dedicated
   // keep-alive agent prevents Node's default `Connection: close` behaviour
   // from closing that stream immediately after the first line is read.
   const agent = new Agent({ keepAlive: true });
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); agent.destroy(); reject(error); } };
-  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}`, method: "POST", timeout: timeoutMs }, (res) => {
+  const req = request({ agent, socketPath, path: `/v1/control/grants/session?agent=${encodeURIComponent(agentId)}&args=${encodeURIComponent(JSON.stringify(supplied))}`, method: "POST", timeout: timeoutMs }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     // The answer is one line and the connection then stays open, so this reads
@@ -158,8 +172,8 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
       if (line < 0) return;
       if (res.statusCode !== 200) { fail(refusal(res.statusCode ?? 0, body)); return; }
       try {
-        const value = JSON.parse(body.slice(0, line)) as { schema?: unknown; model_origin?: unknown; token?: unknown; pi_extension_path?: unknown };
-        if (value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || (value.pi_extension_path !== undefined && (typeof value.pi_extension_path !== "string" || !value.pi_extension_path.startsWith("/")))) throw new Error();
+        const value: unknown = JSON.parse(body.slice(0, line));
+        if (!isRecord(value) || value.schema !== "AgentSessionGrantV1" || typeof value.model_origin !== "string" || !value.model_origin.startsWith("http://127.0.0.1:") || typeof value.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.token) || (value.pi_extension_path !== undefined && (typeof value.pi_extension_path !== "string" || !value.pi_extension_path.startsWith("/")))) throw new Error();
         settled = true;
         // The read timeout goes now. A pass that is meant to outlive a long
         // agent session must not be cut short by a clock meant for an answer.
@@ -170,7 +184,8 @@ export const holdGrant = (agentId: string, socketPath = controlSocketPath(), tim
         res.once("end", () => { current = false; });
         req.once("close", () => { current = false; });
         req.once("error", () => { current = false; });
-        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
+        const launch = decodeLaunch(value.launch);
+        resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), ...(launch === undefined ? {} : { launch }), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });
     // A refusal is one short body with no newline, so it arrives as an end

@@ -43,9 +43,9 @@ const commandEnvironment = (): NodeJS.ProcessEnv => ({
   PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
   LANG: "en_US.UTF-8",
 });
-const runHerdr = async (binaryPath: string, args: readonly string[]): Promise<unknown> => {
+const runHerdr = async (binaryPath: string, args: readonly string[], environment?: Readonly<Record<string, string>>): Promise<unknown> => {
   try {
-    const { stdout } = await execFileAsync(binaryPath, [...args], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+    const { stdout } = await execFileAsync(binaryPath, [...args], { cwd: homedir(), env: { ...commandEnvironment(), ...(environment ?? {}) }, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
     return JSON.parse(stdout);
   } catch (error) {
     const failure = error as { stdout?: string; stderr?: string; code?: number; message?: string };
@@ -215,7 +215,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   if (target === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
   const name = `connect-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   try {
-    const started = await runHerdr(binaryPath, ["agent", "start", name, "--kind", kind, "--pane", target, "--timeout", "30000", "--", ...leaf.argv.slice(1)]);
+    const started = await runHerdr(binaryPath, ["agent", "start", name, "--kind", kind, "--pane", target, "--timeout", "30000", "--", ...leaf.argv.slice(1)], leaf.environment);
     const agent = responseResult(started)?.agent;
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target) return { status: "unknown", reason: "open_outcome_unknown" };
     return { status: "started", paneId: target };
@@ -229,7 +229,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
 
 const isAttachmentLeaf = async (leaf: HerdrAttachmentLeaf | undefined, agentId: string, folder?: string): Promise<boolean> => {
   const expectedKind = HERDR_KINDS[agentId];
-  if (leaf === undefined || expectedKind === undefined || !Number.isSafeInteger(leaf.attachmentGeneration) || leaf.attachmentGeneration < 1 || !text(leaf.installationVersion) || leaf.herdrKind !== expectedKind || !isAbsolute(leaf.executablePath) || !Array.isArray(leaf.argv) || leaf.argv.length === 0 || !leaf.argv.every(text) || leaf.argv[0] !== leaf.executablePath || !isAbsolute(leaf.cwd)) return false;
+  if (leaf === undefined || expectedKind === undefined || (leaf.environment !== undefined && Object.keys(leaf.environment).length > 0) || leaf.grantTokenEnvironmentVariable !== undefined || !Number.isSafeInteger(leaf.attachmentGeneration) || leaf.attachmentGeneration < 1 || !text(leaf.installationVersion) || leaf.herdrKind !== expectedKind || !isAbsolute(leaf.executablePath) || !Array.isArray(leaf.argv) || leaf.argv.length === 0 || !leaf.argv.every(text) || leaf.argv[0] !== leaf.executablePath || !isAbsolute(leaf.cwd)) return false;
   try {
     if (!(await stat(leaf.executablePath)).isFile() || await realpath(leaf.executablePath) !== leaf.executablePath) return false;
     return folder === undefined || await realpath(leaf.cwd) === folder;

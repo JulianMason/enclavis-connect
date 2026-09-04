@@ -5,6 +5,7 @@ import { controlSocketPath } from "./control-client.js";
 import type { BrowserServer } from "./browser-server.js";
 import type { Connections } from "../../connections/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
+import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import type { GrantRegister } from "../agents/grants.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Packages } from "../../packages/index.js";
@@ -107,7 +108,7 @@ export interface ControlServerParts {
   readonly socketPath?: string;
 }
 
-type Asked = { readonly agentId: string; readonly revokedBefore: bigint } | { readonly error: string };
+type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch: AgentAttachmentLeafV1 } | { readonly error: string };
 
 export const startControlServer = async ({
   projection,
@@ -150,7 +151,8 @@ export const startControlServer = async ({
    * before it finishes putting the file back.
    */
   const passFor = async (url: string | undefined): Promise<Asked> => {
-    const named = new URL(url ?? "/", "http://connect.invalid").searchParams.get("agent");
+    const parsed = new URL(url ?? "/", "http://connect.invalid");
+    const named = parsed.searchParams.get("agent");
     if (named === null || !agentIds.includes(named)) return { error: "unknown_agent" };
     // Reading the record takes time, and a detach can finish inside that time.
     // A detach puts the file back first and ends the agent's passes last, so a
@@ -167,7 +169,11 @@ export const startControlServer = async ({
     // durable fact and keeps the same fail-closed answer if it cannot be read.
     try { attached = await agents.isAttached(named); }
     catch { return { error: "agent_not_attached" }; }
-    return attached ? { agentId: named, revokedBefore } : { error: "agent_not_attached" };
+    if (!attached) return { error: "agent_not_attached" };
+    let supplied: readonly string[] = [];
+    try { const value: unknown = JSON.parse(parsed.searchParams.get("args") ?? "[]"); if (!Array.isArray(value) || value.length > 128 || value.some((entry) => typeof entry !== "string" || entry.length > 4096)) return { error: "invalid_launch_arguments" }; supplied = value; } catch { return { error: "invalid_launch_arguments" }; }
+    const launch = await agents.attachmentLeaf?.(named, undefined, supplied);
+    return launch === undefined ? { error: "agent_not_attached" } : { agentId: named, revokedBefore, launch };
   };
   /**
    * Whether the owner detached this agent while its pass was being worked out.
@@ -255,7 +261,7 @@ export const startControlServer = async ({
         res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
         // No content-length and no end: the body is one line now, and the rest
         // of this connection is the life of the pass.
-        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, pi_extension_path: piExtensionPath() })}\n`);
+        res.write(`${JSON.stringify({ schema: "AgentSessionGrantV1", model_origin: agent.origin, token: held.token, pi_extension_path: piExtensionPath(), launch: asked.launch })}\n`);
         res.once("close", () => held.release());
       });
       return;
