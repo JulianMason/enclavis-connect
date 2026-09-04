@@ -209,7 +209,7 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
     // The attachment being replaced keeps the outcomes it actually had. It is
     // ending because the owner asked for a repair, not because it failed.
     releaseAttachment(db, previous.attachmentId, { model: previous.modelCanary, tool: previous.toolCanary }, at);
-    insertStagedAttachment(db, row, at);
+    insertStagedAttachment(db, { ...row, predecessorAttachmentId: previous.attachmentId }, at);
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -227,20 +227,19 @@ export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, m
 /**
  * Puts back the exact attachment a failed replacement superseded.
  *
- * `supersedeAttachment` releases the prior row and stages its replacement in
- * one transaction with one timestamp. When rollback restored the staged row's
- * own pre-image, that timestamp identifies this one replacement transition;
- * it cannot select an older detached generation from a previous owner action.
+ * `supersedeAttachment` records the predecessor's identity with the staged
+ * replacement. Rollback must never infer it from timestamps or generations:
+ * an older detached record can share either of those values.
  * This covers a full repair as well as a model-only-to-tools upgrade: a repair
  * deliberately restores owner drift, so the prior row's old managed digest is
  * not expected to equal the restored file bytes.
  */
 export const reinstateSupersededAttachment = (db: DatabaseSync, staged: AttachmentRow, at: string): boolean => {
+  const predecessorAttachmentId = (db.prepare("SELECT predecessor_attachment_id FROM attachments WHERE attachment_id = ? AND lifecycle_state = 'detached'").get(staged.attachmentId) as { readonly predecessor_attachment_id?: string | null } | undefined)?.predecessor_attachment_id ?? undefined;
+  if (predecessorAttachmentId === undefined) return false;
   const changes = db.prepare(
-    "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ("
-      + "SELECT attachment_id FROM attachments WHERE attachment_id <> ? AND agent_id = ? AND lifecycle_state = 'detached' AND updated_at = ? AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped') ORDER BY generation DESC LIMIT 1"
-      + ")",
-  ).run(at, staged.attachmentId, staged.agentId, at).changes;
+    "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ? AND agent_id = ? AND lifecycle_state = 'detached' AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped')",
+  ).run(at, predecessorAttachmentId, staged.agentId).changes;
   return Number(changes) === 1;
 };
 

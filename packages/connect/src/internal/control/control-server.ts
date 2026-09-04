@@ -195,7 +195,10 @@ export const startControlServer = async ({
         if (row?.verifierDigest === undefined) { trace("credential_response_status", 404); res.writeHead(404); res.end(); return; }
         const current = liveAttachments(database.database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
         if (secret === undefined || current === undefined) { trace("credential_response_status", 404); res.writeHead(404); res.end(); return; }
-        trace("credential_response_status", 200); res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(secret);
+        const finalSecret = current.lifecycleState === "staging" ? await attachmentCredential(agentId!, generation) : secret;
+        const final = liveAttachments(database.database).find((candidate) => candidate.attachmentId === current.attachmentId && candidate.generation === current.generation && candidate.verifierDigest === current.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
+        if (finalSecret !== secret || final === undefined) { trace("credential_response_status", 404); res.writeHead(404); res.end(); return; }
+        trace("credential_response_status", 200); res.writeHead(200, { "content-type": "text/plain", "cache-control": "no-store" }); res.end(finalSecret);
       })().catch(() => { if (!res.headersSent) { trace("credential_response_status", 500); res.writeHead(500); res.end(); } });
       return;
     }

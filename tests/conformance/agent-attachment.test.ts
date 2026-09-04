@@ -199,7 +199,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
 };
 
 /** One owner with a connected model, a connected tool source and a running endpoint. */
-const world = async (options: { readonly twinSource?: boolean; readonly selectedModel?: string } = {}) => {
+const world = async (options: { readonly twinSource?: boolean; readonly selectedModel?: string; readonly now?: () => Date } = {}) => {
   const addresses = await upstreams();
   const directory = mkdtempSync(join(tmpdir(), "connect-attach-"));
   cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
@@ -262,7 +262,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const adapter = fakeAgent(configPath);
   const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number, attachmentCredentials?: CredentialStore) =>
-    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
+    createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(options.now === undefined ? {} : { now: options.now }), ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
   return { directory, owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits, credentials };
 };
 
@@ -374,39 +374,53 @@ describe("the one attachment transition", () => {
   });
 
   it("serves a staged credential only in its watched canary window", async () => {
-    const stage = await world();
+    const at = new Date();
+    const stage = await world({ now: () => at });
     const socketPath = join(stage.directory, "control.sock");
     let check: ((token: string) => Promise<boolean>) | undefined;
-    let failNext = false;
+    let generation = 1;
+    let forgetBeforeResponse = false;
+    let canaryHelperStatus = 0;
     const adapter: FakeAgent = {
       ...stage.adapter,
       attachmentCredentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", refreshBehavior: "per_request", removal: "revoke_store_entry" },
       runCanary: async (request, kind) => {
-        if (kind === "model" && failNext) return { ran: false, detail: "the replacement canary failed" };
         if (kind === "model" && check !== undefined && !await check(request.grantToken)) return { ran: false, detail: "credential helper refused the staged pass" };
         return await stage.adapter.runCanary(request, kind);
       },
     };
     const access = stage.access(adapter, 60_000, undefined, stage.credentials);
-    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: access, attachmentCredential: access.readAttachmentCredential.bind(access), agent: {} as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
+    const attachmentCredential = async (agentId: string, askedGeneration: number): Promise<string | undefined> => {
+      const secret = await access.readAttachmentCredential(agentId, askedGeneration);
+      if (forgetBeforeResponse && secret !== undefined) { forgetBeforeResponse = false; stage.witness.forget(secret); }
+      return secret;
+    };
+    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: access, attachmentCredential, agent: {} as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
     cleanup.push(() => control.close());
     check = async (token) => {
-      const watched = await helper(socketPath, "test-agent", 1);
+      const watched = await helper(socketPath, "test-agent", generation);
+      canaryHelperStatus = watched.status;
       stage.witness.forget(token);
-      const unwatched = await helper(socketPath, "test-agent", 1);
+      const unwatched = await helper(socketPath, "test-agent", generation);
       stage.witness.watch(token);
       return watched.status === 200 && watched.body === token && unwatched.status === 404;
     };
 
     const attach = ready(await access.prepare({ kind: "attach_model", agentId: "test-agent" }));
     await expect(access.apply(attach.planId, approval(attach))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    const predecessor = stage.owner.database.prepare("SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent") as { readonly attachment_id: string };
+    stage.owner.database.prepare("INSERT INTO attachments (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key) SELECT ?, agent_id, ?, 'detached', binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, 'pass', 'skipped', ?, plan_digest, ?, ?, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, NULL, credential_model_key, credential_tool_key FROM attachments WHERE attachment_id = ?").run("older-detached", 2, "older-detached-plan", at.toISOString(), at.toISOString(), predecessor.attachment_id);
     await expect(helper(socketPath, "test-agent", 2)).resolves.toMatchObject({ status: 404 });
 
     stage.adapter.projection = "new";
-    failNext = true;
+    generation = 3;
+    forgetBeforeResponse = true;
     const repair = ready(await access.prepare({ kind: "repair", agentId: "test-agent" }));
     await expect(access.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "rolled_back" });
-    await expect(helper(socketPath, "test-agent", 2)).resolves.toMatchObject({ status: 404 });
+    expect(canaryHelperStatus).toBe(404);
+    expect(stage.owner.database.prepare("SELECT predecessor_attachment_id FROM attachments WHERE plan_id = ?").get(repair.planId)).toEqual({ predecessor_attachment_id: predecessor.attachment_id });
+    expect(stage.owner.database.prepare("SELECT attachment_id, generation FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent")).toEqual({ attachment_id: predecessor.attachment_id, generation: 1 });
+    await expect(helper(socketPath, "test-agent", 3)).resolves.toMatchObject({ status: 404 });
     await expect(helper(socketPath, "test-agent", 1)).resolves.toMatchObject({ status: 200 });
 
     const detach = ready(await access.prepare({ kind: "detach", agentId: "test-agent" }));
