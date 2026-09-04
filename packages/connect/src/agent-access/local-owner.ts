@@ -861,10 +861,11 @@ export const createLocalAgentAccess = ({
     // fragment Connect wrote. Restore the recorded owner preimage, then compile
     // the current literal endpoint onto that baseline. Shape-only or arbitrary
     // loopback configuration is never rewritten.
+    const repairingExactManagedSource = command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId;
     let repairBaseline: string | undefined;
-    if (command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId) {
-      if (adapter.holdsConnect(source, modelOrigin()) || live.restoreBytes === undefined) return { reason: "conflict" };
-      repairBaseline = live.restoreBytes;
+    if (repairingExactManagedSource) {
+      if (live.restoreBytes === undefined) return { reason: "conflict" };
+      if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = live.restoreBytes;
     }
     const adapterCapabilities = capabilities(adapter);
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
@@ -934,14 +935,27 @@ export const createLocalAgentAccess = ({
     const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
-    const credentialLeaf = adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(shared.nextGeneration), "--socket", controlSocketPath()] };
+    const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
+    const credentialLeaf = credentialLeafFor(shared.nextGeneration);
     const mcpOAuth = adapter.agentId === "codex" && surface.toolUrl !== undefined
       ? { clientId: "com.enclavis.connect.codex", callbackUrl: `http://127.0.0.1:${49152 + (Number.parseInt(randomUUID().slice(0, 4), 16) % 16384)}/callback/${randomUUID().replaceAll("-", "")}` }
       : undefined;
     const plannedSurface = { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) };
-    const fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
+    let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
-    return { ...shared, bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
+    if (repairingExactManagedSource && repairBaseline === undefined) {
+      // A restart deliberately leaves an accepted attachment alone. An owner
+      // can explicitly repair it when the current deterministic projection no
+      // longer matches the exact bytes Connect recorded as its own.
+      if (mcpOAuth !== undefined || live?.restoreBytes === undefined) return { reason: "conflict" };
+      const current = adapter.compileManagedFragment(installation, live.restoreBytes, { ...surface, credentialLeaf: credentialLeafFor(live.generation) });
+      if (current === undefined || sourceDigest(current.bytes) === expectedSourceDigest) return { reason: "conflict" };
+      repairBaseline = live.restoreBytes;
+      restoreAfterApply = repairBaseline;
+      fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface);
+      if (fragment === undefined) return { reason: "unsupported_in_c0" };
+    }
+    return { ...shared, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }), bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
   };
 
   return {

@@ -84,6 +84,7 @@ interface FakeAgent extends AgentAdapter {
   version: string;
   supported: boolean;
   style: CanaryStyle;
+  projection: string;
   capabilities: { readonly model: boolean; readonly tools: boolean };
   /**
    * Writes only the first half of the fragment, as a daemon stopped between two
@@ -111,13 +112,14 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     supported: true,
     capabilities: { model: true, tools: true },
     style,
+    projection: "old",
     landsHalf: false,
     lastPass: undefined,
     written,
     detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
     readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
     compileManagedFragment: (_installation, source, surface: ConnectSurfaceV1) => ({
-      bytes: `${source ?? ""}${managedMarker}\nmodel_url = "${surface.modelOrigin}"\nmodel = "${surface.modelKey}"\n${surface.toolUrl === undefined ? "" : `tool_url = "${surface.toolUrl}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\n`}token_env = "${surface.tokenEnvName}"\n`,
+      bytes: `${source ?? ""}${managedMarker}\nprojection = "${agent.projection}"\nmodel_url = "${surface.modelOrigin}"\nmodel = "${surface.modelKey}"\n${surface.toolUrl === undefined ? "" : `tool_url = "${surface.toolUrl}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\n`}token_env = "${surface.tokenEnvName}"\n`,
       redactedChanges: ["point the agent at Connect on this machine", "name the model and the tool Connect serves", "read the pass from the environment, never from this file"],
     }),
     holdsOwnFragment: (source) => source !== undefined && source.includes(managedMarker),
@@ -648,6 +650,37 @@ describe("the one attachment transition", () => {
     writeFileSync(stage.configPath, `${stage.ownSettings}someone_else = "edited this"\n`, { mode: 0o600 });
     const drifted = await connect.prepare({ kind: "repair", agentId: "test-agent" });
     expect(drifted.status).toBe("ready");
+  });
+
+  it("updates an exact owned projection only after the owner explicitly repairs it", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attached = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(connect.apply(attached.planId, approval(attached))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    const oldDigest = (stage.owner.database.prepare("SELECT managed_digest FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent") as { readonly managed_digest: string }).managed_digest;
+    stage.adapter.projection = "new";
+
+    await connect.recover();
+    expect(readFileSync(stage.configPath, "utf8")).toContain('projection = "old"');
+
+    const repair = ready(await connect.prepare({ kind: "repair", agentId: "test-agent" }));
+    await expect(connect.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "applied", currentGeneration: 2 });
+    const bytes = readFileSync(stage.configPath, "utf8");
+    expect(bytes).toContain('projection = "new"');
+    expect((stage.owner.database.prepare("SELECT managed_digest FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent") as { readonly managed_digest: string }).managed_digest).not.toBe(oldDigest);
+  });
+
+  it("refuses a projection repair when the adapter cannot own the changed source", async () => {
+    const stage = await world();
+    const connect = stage.access();
+    const attached = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
+    await connect.apply(attached.planId, approval(attached));
+    stage.adapter.projection = "new";
+    const foreign = `${stage.ownSettings}foreign = "owner"\n`;
+    writeFileSync(stage.configPath, foreign, { mode: 0o600 });
+    const guarded: FakeAgent = { ...stage.adapter, compileManagedFragment: (installation, source, surface) => source?.includes("foreign") ? undefined : stage.adapter.compileManagedFragment(installation, source, surface) };
+    await expect(stage.access(guarded).prepare({ kind: "repair", agentId: "test-agent" })).resolves.toMatchObject({ status: "rejected", reason: "unsupported_in_c0" });
+    expect(readFileSync(stage.configPath, "utf8")).toBe(foreign);
   });
 
   it("puts the file back and gives up the generation when the owner detaches", async () => {
