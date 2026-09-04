@@ -38,6 +38,9 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@24.13.3)(jiti@2.7.0)(tsx@4.23.12)(yaml@2.9.0)
+      zod:
+        specifier: 4.1.8
+        version: 4.1.8
 
   apps/daemon:
     dependencies:

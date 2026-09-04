@@ -36,6 +36,8 @@ describe("the OpenCode configuration Connect writes", () => {
         "package.json": Buffer.from('{"dependencies":{"@opencode-ai/plugin":"1.18.20"}}').toString("base64"),
         "package-lock.json": Buffer.from('{"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.18.20"}}}}').toString("base64"),
         "node_modules/@opencode-ai/plugin/package.json": Buffer.from('{"name":"@opencode-ai/plugin","version":"1.18.20"}').toString("base64"),
+        "node_modules/zod/package.json": Buffer.from('{"name":"zod","version":"4.1.8"}').toString("base64"),
+        "node_modules/zod/index.js": Buffer.from("export {}; ").toString("base64"),
       } });
       mkdirSync(join(directory, "assets"));
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime.json"), payload);
@@ -44,6 +46,11 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(materializeOpenCodePluginRuntime(join(directory, "home"))).toBe(true);
       expect(readFileSync(join(directory, "home", "package-lock.json"), "utf8")).toContain("@opencode-ai/plugin");
       expect(readFileSync(join(directory, "home", "node_modules", "@opencode-ai", "plugin", "package.json"), "utf8")).toContain("1.18.20");
+      expect(readFileSync(join(directory, "home", "node_modules", "zod", "index.js"), "utf8")).toContain("export");
+      const escaped = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: { ...JSON.parse(payload).files, "node_modules/zod/dist/../../escape.js": Buffer.from("no").toString("base64") } });
+      writeFileSync(join(directory, "assets", "opencode-plugin-runtime.json"), escaped);
+      writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(escaped).digest("hex") }));
+      expect(materializeOpenCodePluginRuntime(join(directory, "escaped"))).toBe(false);
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: "0".repeat(64) }));
       expect(materializeOpenCodePluginRuntime(join(directory, "rejected"))).toBe(false);
     } finally {

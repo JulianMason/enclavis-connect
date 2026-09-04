@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
 import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
@@ -65,9 +65,13 @@ export const materializeOpenCodePluginRuntime = (directory: string): boolean => 
     if (manifest.schema !== "OpenCodePluginRuntimeManifestV1" || manifest.fileName !== pluginRuntimeFile || manifest.version !== pluginRuntimeVersion || typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256) || createHash("sha256").update(source.bytes).digest("hex") !== manifest.sha256) return false;
     const payload = JSON.parse(source.bytes) as { readonly schema?: unknown; readonly version?: unknown; readonly files?: unknown };
     if (payload.schema !== "OpenCodePluginRuntimeV1" || payload.version !== pluginRuntimeVersion || !record(payload.files)) return false;
-    for (const [path, encoded] of Object.entries(payload.files)) {
-      if (!/^(?:package(?:-lock)?\.json|node_modules\/@opencode-ai\/plugin\/(?:package\.json|dist\/[A-Za-z0-9._/-]+\.js))$/.test(path) || typeof encoded !== "string") return false;
-      const destination = join(directory, path);
+    const files = payload.files;
+    if (!["package.json", "package-lock.json", "node_modules/@opencode-ai/plugin/package.json", "node_modules/zod/package.json", "node_modules/zod/index.js"].every((path) => typeof files[path] === "string")) return false;
+    const root = resolve(directory);
+    for (const [path, encoded] of Object.entries(files)) {
+      if (path.split("/").some((part) => part === "." || part === "..") || !/^(?:package(?:-lock)?\.json|node_modules\/(?:@opencode-ai\/plugin|zod)\/(?:package\.json|(?:dist\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js))$/.test(path) || typeof encoded !== "string") return false;
+      const destination = resolve(root, path);
+      if (!destination.startsWith(`${root}${sep}`)) return false;
       mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
       writeFileSync(destination, Buffer.from(encoded, "base64"), { mode: 0o600 });
     }

@@ -36,22 +36,30 @@ const conductorManifest = {
 const conductorManifestPath = join(artifacts, "conductor-runtime-manifest.json");
 writeFileSync(conductorManifestPath, `${JSON.stringify(conductorManifest, null, 2)}\n`);
 const pluginPackage = join(root, "node_modules", "@opencode-ai", "plugin");
+const zodPackage = join(root, "node_modules", "zod");
 const pluginRuntime = join(artifacts, "opencode-plugin-runtime.json");
 const pluginRuntimeManifestPath = join(artifacts, "opencode-plugin-runtime-manifest.json");
 const pluginFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
   const relative = join(prefix, entry.name);
   if (entry.isDirectory()) return pluginFiles(join(directory, entry.name), relative);
-  return entry.isFile() && (relative === "package.json" || (relative.startsWith("dist/") && relative.endsWith(".js"))) ? [[relative, readFileSync(join(directory, entry.name)).toString("base64")]] : [];
+  return entry.isFile() && (relative === "package.json" || relative.endsWith(".js")) ? [[relative, readFileSync(join(directory, entry.name)).toString("base64")]] : [];
 });
 const pluginPackageJson = JSON.parse(readFileSync(join(pluginPackage, "package.json"), "utf8"));
-if (pluginPackageJson.name !== "@opencode-ai/plugin" || pluginPackageJson.version !== "1.18.20") throw new Error("packaging requires @opencode-ai/plugin@1.18.20");
+const zodPackageJson = JSON.parse(readFileSync(join(zodPackage, "package.json"), "utf8"));
+if (pluginPackageJson.name !== "@opencode-ai/plugin" || pluginPackageJson.version !== "1.18.20" || zodPackageJson.name !== "zod" || zodPackageJson.version !== "4.1.8") throw new Error("packaging requires @opencode-ai/plugin@1.18.20 and zod@4.1.8");
+const runtimeFiles = [
+  ...pluginFiles(pluginPackage).map(([path, bytes]) => [`node_modules/@opencode-ai/plugin/${path}`, bytes]),
+  ...pluginFiles(zodPackage).map(([path, bytes]) => [`node_modules/zod/${path}`, bytes]),
+].sort(([left], [right]) => left.localeCompare(right));
+const runtimeSourceDigest = createHash("sha256").update(JSON.stringify(runtimeFiles.map(([path, bytes]) => [path, createHash("sha256").update(Buffer.from(bytes, "base64")).digest("hex")]))).digest("hex");
+if (runtimeSourceDigest !== "f7f6f4c16108248f3fcfa90cef5d9bc4a43b5d72a6a2e527f936d14217150d3e") throw new Error("pinned OpenCode plugin runtime source changed");
 const pluginPayload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: {
   "package.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", private: true, dependencies: { "@opencode-ai/plugin": "1.18.20" } })).toString("base64"),
-  "package-lock.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", lockfileVersion: 3, requires: true, packages: { "": { dependencies: { "@opencode-ai/plugin": "1.18.20" } }, "node_modules/@opencode-ai/plugin": { version: "1.18.20", resolved: "https://registry.npmjs.org/@opencode-ai/plugin/-/plugin-1.18.20.tgz", integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==" } } })).toString("base64"),
-  ...Object.fromEntries(pluginFiles(pluginPackage).map(([path, bytes]) => [`node_modules/@opencode-ai/plugin/${path}`, bytes])),
+  "package-lock.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", lockfileVersion: 3, requires: true, packages: { "": { dependencies: { "@opencode-ai/plugin": "1.18.20" } }, "node_modules/@opencode-ai/plugin": { version: "1.18.20", resolved: "https://registry.npmjs.org/@opencode-ai/plugin/-/plugin-1.18.20.tgz", integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==", dependencies: { zod: "4.1.8" } }, "node_modules/zod": { version: "4.1.8", resolved: "https://registry.npmjs.org/zod/-/zod-4.1.8.tgz", integrity: "sha512-5R1P+WwQqmmMIEACyzSvo4JXHY5WiAFHRMg+zBZKgKS+Q1viRa0C1hmUKtHltoIFKtIdki3pRxkmpP74jnNYHQ==" } } })).toString("base64"),
+  ...Object.fromEntries(runtimeFiles),
 } });
 writeFileSync(pluginRuntime, pluginPayload);
-writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { package: "@opencode-ai/plugin", version: "1.18.20", integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==" } }, null, 2)}\n`);
+writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { plugin_integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==", zod_integrity: "sha512-5R1P+WwQqmmMIEACyzSvo4JXHY5WiAFHRMg+zBZKgKS+Q1viRa0C1hmUKtHltoIFKtIdki3pRxkmpP74jnNYHQ==", tree_sha256: runtimeSourceDigest } }, null, 2)}\n`);
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
