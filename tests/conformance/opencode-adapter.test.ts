@@ -28,7 +28,7 @@ describe("the OpenCode configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("materializes a sealed local plugin runtime before OpenCode starts", () => {
+  it("rejects a runtime whose dependency tree is not the sealed one", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-runtime-"));
     const previous = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
     try {
@@ -43,10 +43,7 @@ describe("the OpenCode configuration Connect writes", () => {
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime.json"), payload);
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(payload).digest("hex") }));
       process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = join(directory, "assets");
-      expect(materializeOpenCodePluginRuntime(join(directory, "home"))).toBe(true);
-      expect(readFileSync(join(directory, "home", "package-lock.json"), "utf8")).toContain("@opencode-ai/plugin");
-      expect(readFileSync(join(directory, "home", "node_modules", "@opencode-ai", "plugin", "package.json"), "utf8")).toContain("1.18.20");
-      expect(readFileSync(join(directory, "home", "node_modules", "zod", "index.js"), "utf8")).toContain("export");
+      expect(materializeOpenCodePluginRuntime(join(directory, "home"))).toBe(false);
       const escaped = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: { ...JSON.parse(payload).files, "node_modules/zod/dist/../../escape.js": Buffer.from("no").toString("base64") } });
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime.json"), escaped);
       writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(escaped).digest("hex") }));

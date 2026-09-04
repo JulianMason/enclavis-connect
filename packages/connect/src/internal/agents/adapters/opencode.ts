@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
 import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
@@ -22,6 +22,7 @@ const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const
 const pluginRuntimeFile = "opencode-plugin-runtime.json";
 const pluginRuntimeManifestFile = "opencode-plugin-runtime-manifest.json";
 const pluginRuntimeVersion = "1.18.20";
+const pluginRuntimeRootSha256 = "69515f014bcb3423b94b906f585c6b76d60ffec54856427949247b3c52c96773";
 
 export interface OpenCodeAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -66,14 +67,22 @@ export const materializeOpenCodePluginRuntime = (directory: string): boolean => 
     const payload = JSON.parse(source.bytes) as { readonly schema?: unknown; readonly version?: unknown; readonly files?: unknown };
     if (payload.schema !== "OpenCodePluginRuntimeV1" || payload.version !== pluginRuntimeVersion || !record(payload.files)) return false;
     const files = payload.files;
-    if (!["package.json", "package-lock.json", "node_modules/@opencode-ai/plugin/package.json", "node_modules/zod/package.json", "node_modules/zod/index.js"].every((path) => typeof files[path] === "string")) return false;
+    if (!["package.json", "package-lock.json", "node_modules/@opencode-ai/plugin/package.json", "node_modules/@opencode-ai/plugin/node_modules/@ai-sdk/provider/package.json", "node_modules/@opencode-ai/plugin/node_modules/@opencode-ai/sdk/package.json", "node_modules/@opencode-ai/plugin/node_modules/effect/package.json", "node_modules/@opencode-ai/plugin/node_modules/zod/package.json"].every((path) => typeof files[path] === "string")) return false;
+    const rootDigest = createHash("sha256").update(JSON.stringify(Object.entries(files).filter(([path]) => path.startsWith("node_modules/")).sort(([left], [right]) => left.localeCompare(right)).map(([path, encoded]) => [path, typeof encoded === "string" ? createHash("sha256").update(Buffer.from(encoded, "base64")).digest("hex") : null]))).digest("hex");
+    if (rootDigest !== pluginRuntimeRootSha256) return false;
     const root = resolve(directory);
+    if (!existsSync(root)) mkdirSync(root, { recursive: true, mode: 0o700 });
+    if (!lstatSync(root).isDirectory() || lstatSync(root).isSymbolicLink()) return false;
     for (const [path, encoded] of Object.entries(files)) {
-      if (path.split("/").some((part) => part === "." || part === "..") || !/^(?:package(?:-lock)?\.json|node_modules\/(?:@opencode-ai\/plugin|zod)\/(?:package\.json|(?:dist\/)?[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js))$/.test(path) || typeof encoded !== "string") return false;
+      if (path.split("/").some((part) => part === "." || part === "..") || !/^(?:package(?:-lock)?\.json|node_modules\/(?:@?[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+(?:\/node_modules\/(?:@?[A-Za-z0-9_.-]+\/)*[A-Za-z0-9_.-]+)*(?:\/(?:package\.json|[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.js))?)$/.test(path) || typeof encoded !== "string") return false;
       const destination = resolve(root, path);
       if (!destination.startsWith(`${root}${sep}`)) return false;
-      mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
-      writeFileSync(destination, Buffer.from(encoded, "base64"), { mode: 0o600 });
+      const parent = dirname(destination);
+      let current = root;
+      for (const part of relative(root, parent).split(sep).filter(Boolean)) { current = join(current, part); if (existsSync(current) && (!lstatSync(current).isDirectory() || lstatSync(current).isSymbolicLink())) return false; }
+      mkdirSync(parent, { recursive: true, mode: 0o700 });
+      if (!lstatSync(parent).isDirectory() || lstatSync(parent).isSymbolicLink() || existsSync(destination)) return false;
+      writeFileSync(destination, Buffer.from(encoded, "base64"), { mode: 0o600, flag: "wx" });
     }
     return true;
   } catch { return false; }
