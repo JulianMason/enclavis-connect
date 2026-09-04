@@ -886,7 +886,7 @@ export const createLocalAgentAccess = ({
     let baseline = repairBaseline ?? source;
     let restoreAfterApply: string | undefined;
     if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
-    if ((command.kind === "attach" || command.kind === "attach_model") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
+    if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
       const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false });
       if (removal === undefined) return { reason: "conflict" };
       baseline = removal.bytes;
