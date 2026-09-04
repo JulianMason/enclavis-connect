@@ -910,7 +910,7 @@ export const createLocalAgentAccess = ({
     // Startup recovery is limited to durable staged work. Legacy detached
     // cleanup is safely targeted when its owner next asks to attach, so it
     // cannot delay the control socket behind unrelated executable probes.
-    recover: () => serialize(recoverStaged),
+    recover: async () => { await initialDiscovery; await serialize(recoverStaged); },
     packageProjectionTargets,
 
     attachmentLeaf: async (agentId: string, cwd?: string): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
@@ -949,8 +949,11 @@ export const createLocalAgentAccess = ({
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
       try {
-        const installation = await adapter.detect();
-        return installation !== undefined && installation.configPath === row.configPath && installation.binaryPath === row.binaryPath && installation.binaryVersion === row.binaryVersion && adapter.holdsConnect(await adapter.readSource(installation), modelOrigin());
+        const discovery = discoveries.get(agentId);
+        const installation = discovery?.status === "ready" ? discovery.installation : undefined;
+        if (installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
+        const source = await adapter.readSource(installation);
+        return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true);
       } catch { return false; }
     },
 

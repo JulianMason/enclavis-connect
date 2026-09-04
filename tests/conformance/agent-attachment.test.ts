@@ -334,6 +334,24 @@ describe("the one attachment transition", () => {
     expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
   });
 
+  it("uses the startup-attested installation for attachment credential currentness", async () => {
+    const stage = await world();
+    let detections = 0;
+    const adapter: FakeAgent = { ...stage.adapter, detect: async () => { detections += 1; return stage.adapter.detect(); } };
+    const access = stage.access(adapter);
+    await access.recover();
+    const plan = ready(await access.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    await expect(access.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    const beforeHotCheck = detections;
+    await expect(access.isAttachmentCredentialCurrent("test-agent", 1)).resolves.toBe(true);
+    expect(detections).toBe(beforeHotCheck);
+
+    const moved: FakeAgent = { ...adapter, detect: async () => ({ ...(await stage.adapter.detect())!, configPath: `${stage.configPath}.moved` }) };
+    const restarted = stage.access(moved);
+    await restarted.recover();
+    await expect(restarted.isAttachmentCredentialCurrent("test-agent", 1)).resolves.toBe(false);
+  });
+
   it("refuses an approved attachment when its selected Toolkit was removed", async () => {
     const stage = await world();
     const connect = stage.access();
