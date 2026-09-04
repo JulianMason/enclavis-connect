@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { getAsset, isSea } from "node:sea";
 import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -17,6 +19,9 @@ const provedFrom = [1, 14, 0] as const;
 const provedBelow = [2, 0, 0] as const;
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
+const pluginRuntimeFile = "opencode-plugin-runtime.json";
+const pluginRuntimeManifestFile = "opencode-plugin-runtime-manifest.json";
+const pluginRuntimeVersion = "1.18.20";
 
 export interface OpenCodeAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -47,6 +52,28 @@ const diagnosticTail = (value: string, grantToken: string): string => {
 };
 const timeoutDetail = (stdout: string, stderr: string, grantToken: string, elapsedMs: number, code: number | null, signal: NodeJS.Signals | null): string => JSON.stringify({ schema: "OpenCodeCanaryTimeoutV1", stage: canaryStage(stdout), elapsedMs, exitCode: code, signal, stdoutTail: diagnosticTail(stdout, grantToken), stderrTail: diagnosticTail(stderr, grantToken) });
 const cleanupReserveMs = (budgetMs: number): number => Math.min(1_000, Math.max(25, Math.floor(budgetMs / 10)));
+const pluginRuntimeSources = (): { readonly bytes: string; readonly manifest: string } | undefined => {
+  if (isSea()) return { bytes: getAsset(pluginRuntimeFile, "utf8"), manifest: getAsset(pluginRuntimeManifestFile, "utf8") };
+  const directory = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
+  return directory === undefined ? undefined : { bytes: readFileSync(join(directory, pluginRuntimeFile), "utf8"), manifest: readFileSync(join(directory, pluginRuntimeManifestFile), "utf8") };
+};
+export const materializeOpenCodePluginRuntime = (directory: string): boolean => {
+  try {
+    const source = pluginRuntimeSources();
+    if (source === undefined) return false;
+    const manifest = JSON.parse(source.manifest) as { readonly schema?: unknown; readonly fileName?: unknown; readonly sha256?: unknown; readonly version?: unknown };
+    if (manifest.schema !== "OpenCodePluginRuntimeManifestV1" || manifest.fileName !== pluginRuntimeFile || manifest.version !== pluginRuntimeVersion || typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256) || createHash("sha256").update(source.bytes).digest("hex") !== manifest.sha256) return false;
+    const payload = JSON.parse(source.bytes) as { readonly schema?: unknown; readonly version?: unknown; readonly files?: unknown };
+    if (payload.schema !== "OpenCodePluginRuntimeV1" || payload.version !== pluginRuntimeVersion || !record(payload.files)) return false;
+    for (const [path, encoded] of Object.entries(payload.files)) {
+      if (!/^(?:package(?:-lock)?\.json|node_modules\/@opencode-ai\/plugin\/(?:package\.json|dist\/[A-Za-z0-9._/-]+\.js))$/.test(path) || typeof encoded !== "string") return false;
+      const destination = join(directory, path);
+      mkdirSync(dirname(destination), { recursive: true, mode: 0o700 });
+      writeFileSync(destination, Buffer.from(encoded, "base64"), { mode: 0o600 });
+    }
+    return true;
+  } catch { return false; }
+};
 
 interface OpenCodeSourceV1 { readonly config?: string; readonly plugin?: string }
 const sourceBytes = (source: OpenCodeSourceV1): string | undefined => source.config === undefined && source.plugin === undefined ? undefined : JSON.stringify({ config: source.config ?? null, plugin: source.plugin ?? null });
@@ -230,6 +257,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
+      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: "the sealed OpenCode plugin runtime is unavailable" };
       writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;

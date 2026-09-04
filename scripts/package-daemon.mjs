@@ -1,4 +1,4 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -35,13 +35,30 @@ const conductorManifest = {
 };
 const conductorManifestPath = join(artifacts, "conductor-runtime-manifest.json");
 writeFileSync(conductorManifestPath, `${JSON.stringify(conductorManifest, null, 2)}\n`);
+const pluginPackage = join(root, "node_modules", "@opencode-ai", "plugin");
+const pluginRuntime = join(artifacts, "opencode-plugin-runtime.json");
+const pluginRuntimeManifestPath = join(artifacts, "opencode-plugin-runtime-manifest.json");
+const pluginFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+  const relative = join(prefix, entry.name);
+  if (entry.isDirectory()) return pluginFiles(join(directory, entry.name), relative);
+  return entry.isFile() && (relative === "package.json" || (relative.startsWith("dist/") && relative.endsWith(".js"))) ? [[relative, readFileSync(join(directory, entry.name)).toString("base64")]] : [];
+});
+const pluginPackageJson = JSON.parse(readFileSync(join(pluginPackage, "package.json"), "utf8"));
+if (pluginPackageJson.name !== "@opencode-ai/plugin" || pluginPackageJson.version !== "1.18.20") throw new Error("packaging requires @opencode-ai/plugin@1.18.20");
+const pluginPayload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: {
+  "package.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", private: true, dependencies: { "@opencode-ai/plugin": "1.18.20" } })).toString("base64"),
+  "package-lock.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", lockfileVersion: 3, requires: true, packages: { "": { dependencies: { "@opencode-ai/plugin": "1.18.20" } }, "node_modules/@opencode-ai/plugin": { version: "1.18.20", resolved: "https://registry.npmjs.org/@opencode-ai/plugin/-/plugin-1.18.20.tgz", integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==" } } })).toString("base64"),
+  ...Object.fromEntries(pluginFiles(pluginPackage).map(([path, bytes]) => [`node_modules/@opencode-ai/plugin/${path}`, bytes])),
+} });
+writeFileSync(pluginRuntime, pluginPayload);
+writeFileSync(pluginRuntimeManifestPath, `${JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(pluginPayload).digest("hex"), source: { package: "@opencode-ai/plugin", version: "1.18.20", integrity: "sha512-Gf0hlP1SY4XnSY3EgOwyLngjllnnJhAcdBooB6M/NBkqHJc6T3ORrIJ55RnWsWhpFR4C/0wN0PehHNxvTj0a7Q==" } }, null, 2)}\n`);
 const blobRelative = join("artifacts", "connectd-sea-prep.blob");
 const blob = join(root, blobRelative);
 const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 rmSync(executable, { force: true });
 // Keep the SEA daemon's V8 heap deterministic and within the packaged idle budget.
-writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "conductor-runtime-manifest.json": conductorManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: true }, null, 2));
+writeFileSync(config, JSON.stringify({ main: bundleRelative, mainFormat: "commonjs", output: blobRelative, execArgv: ["--jitless"], assets: { "pi-connect-extension.mjs": join(root, "packages/connect/src/runtime/pi-connect-extension.mjs"), "conductor-runtime-manifest.json": conductorManifestPath, "opencode-plugin-runtime.json": pluginRuntime, "opencode-plugin-runtime-manifest.json": pluginRuntimeManifestPath }, disableExperimentalSEAWarning: true, useSnapshot: false, useCodeCache: true }, null, 2));
 execFileSync(seaNode, ["--jitless", "--experimental-sea-config", config], { cwd: root, stdio: "inherit" });
 copyFileSync(seaNode, executable);
 chmodSync(executable, 0o755);
@@ -61,5 +78,7 @@ copyFileSync(executable, join(packageRuntime, "connectd-macos-arm64"));
 chmodSync(join(packageRuntime, "connectd-macos-arm64"), 0o755);
 copyFileSync(conductorRuntime, join(packageRuntime, "conductor-runtime.cjs"));
 copyFileSync(conductorManifestPath, join(packageRuntime, "conductor-runtime-manifest.json"));
+copyFileSync(pluginRuntime, join(packageRuntime, "opencode-plugin-runtime.json"));
+copyFileSync(pluginRuntimeManifestPath, join(packageRuntime, "opencode-plugin-runtime-manifest.json"));
 console.log(`created ${conductorRuntime} sha256=${conductorRuntimeSha256}`);
 console.log(`created ${executable} sha256=${digest}`);

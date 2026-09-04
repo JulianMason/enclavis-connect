@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
+import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
@@ -25,6 +26,31 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(await initializeOpenCodeCanaryProject(directory, 10_000)).toBe(true);
       expect(execFileSync("git", ["-C", directory, "rev-parse", "--is-inside-work-tree"], { encoding: "utf8" }).trim()).toBe("true");
     } finally { rmSync(directory, { recursive: true, force: true }); }
+  });
+
+  it("materializes a sealed local plugin runtime before OpenCode starts", () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-runtime-"));
+    const previous = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
+    try {
+      const payload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: {
+        "package.json": Buffer.from('{"dependencies":{"@opencode-ai/plugin":"1.18.20"}}').toString("base64"),
+        "package-lock.json": Buffer.from('{"packages":{"":{"dependencies":{"@opencode-ai/plugin":"1.18.20"}}}}').toString("base64"),
+        "node_modules/@opencode-ai/plugin/package.json": Buffer.from('{"name":"@opencode-ai/plugin","version":"1.18.20"}').toString("base64"),
+      } });
+      mkdirSync(join(directory, "assets"));
+      writeFileSync(join(directory, "assets", "opencode-plugin-runtime.json"), payload);
+      writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(payload).digest("hex") }));
+      process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = join(directory, "assets");
+      expect(materializeOpenCodePluginRuntime(join(directory, "home"))).toBe(true);
+      expect(readFileSync(join(directory, "home", "package-lock.json"), "utf8")).toContain("@opencode-ai/plugin");
+      expect(readFileSync(join(directory, "home", "node_modules", "@opencode-ai", "plugin", "package.json"), "utf8")).toContain("1.18.20");
+      writeFileSync(join(directory, "assets", "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: "0".repeat(64) }));
+      expect(materializeOpenCodePluginRuntime(join(directory, "rejected"))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
+      else process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("returns a redacted timeout report after its child has exited", async () => {

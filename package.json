@@ -47,6 +47,7 @@
     "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/executor-capability-manifest.json fixtures/executor/ExecutorCapabilityManifestV1.json docs/source/executor-preset-directory.json fixtures/executor/ExecutorPresetDirectoryV1.json apps/desktop/src/preset-directory.js"
   },
   "devDependencies": {
+    "@opencode-ai/plugin": "1.18.20",
     "@oxlint/plugins": "1.79.0",
     "@types/node": "^24.13.3",
     "ajv": "^8.17.1",
