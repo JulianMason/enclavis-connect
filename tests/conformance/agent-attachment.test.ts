@@ -8,11 +8,14 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { migrateOwnerDatabase } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
+import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 import { insertStagedAttachment, nextAttachmentGeneration, releaseAttachment } from "../../packages/connect/src/internal/persistence/attachment-store.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
+import { createModelDelivery } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
@@ -218,6 +221,7 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
     ...(options.selectedModel === undefined ? [] : [{ connectionId: "models-1", connectionGeneration: 1, operationKey: options.selectedModel, label: options.selectedModel, description: "selected model" }]),
   ], at);
   settleStagedModelConnection(owner.database, "models-1", at);
+  writeDefaultModelRoute(owner.database, { connectionId: "models-1", connectionGeneration: 1, modelKey: options.selectedModel ?? "small", revision: 1, planId: "model-route-plan", planDigest: "e".repeat(64) }, at);
   insertStagedToolConnection(owner.database, {
     connectionId: "tools-1", protocol: "mcp", source: addresses.tools, label: "Test tool source", enabled: true, generation: 1,
     lifecycleState: "staging", credentialKind: "api_key", credentialLocator: toolLocator.account,
@@ -252,7 +256,9 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   const grants = createGrantRegister();
   const witness = createCanaryWitness();
   const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
-    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness, isAgentCurrent: async () => true });
+  const connections = createLocalConnections({ database: owner.database, credentials });
+  const modelDelivery = createModelDelivery({ database: owner.database, eligibility: connections.modelTargetEligibility });
+  const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, witness, isAgentCurrent: async () => true });
   cleanup.push(() => endpoint.close());
 
   const configPath = join(directory, "agent.toml");

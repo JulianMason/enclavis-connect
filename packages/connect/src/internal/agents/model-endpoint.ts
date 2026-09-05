@@ -11,23 +11,25 @@ import { listCatalogueModels, listModelConnections, type ModelConnectionRow } fr
 import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
-import { readAttachmentCredential, resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
-import { mayCarryCredential, sendOutbound, type OutboundRequest } from "../upstream/http-request.js";
+import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
+import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelStreamRewriter } from "./opencode-responses-compat.js";
-import { isWireArray, isWireObject, isWireText, parseWireObject, type WireObject } from "./wire-value.js";
+import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
-import { createModelStreamRefusalWatch, createResponsesOutcomeWatch } from "./model-stream-refusal-watch.js";
-import { normalizeModelRequest } from "./model-contract.js";
+import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
+import { createIncrementalModelEventParser, normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
+import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
+import { currentModelAttempt } from "../persistence/invocation-store.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -61,6 +63,7 @@ export interface ModelEndpointOptions {
   readonly oauth?: OAuthOperations;
   readonly grants: GrantRegister;
   readonly catalogue: Catalogue;
+  readonly modelDelivery: ModelDeliveryOwnerV1;
   /** Immutable tool results, served only through this grant-bound endpoint. */
   readonly artifacts?: ArtifactStore;
   /**
@@ -96,7 +99,7 @@ const toolNamed = (message: unknown): string | undefined => {
 
 /** Whether a JSON-RPC answer carries an error rather than a result. */
 const refuses = (value: unknown): boolean =>
-  typeof value === "object" && value !== null && (value as { error?: unknown }).error !== undefined;
+  typeof value === "object" && value !== null && (value as { error?: unknown }).error != null;
 
 /**
  * Whether an answer that arrived whole says the model refused.
@@ -113,8 +116,96 @@ const bodyRefuses = (body: string): boolean => {
     // stream; do not let it satisfy an attachment canary.
     const watch = createModelStreamRefusalWatch();
     watch.read(Buffer.from(body));
+    watch.finish();
     return watch.refused();
   }
+};
+
+const providerErrorCode = (connection: ModelConnectionRow, path: string, body: string): ProviderNoEffectEvidenceV1 | undefined => {
+  try {
+    const value = parseWireObject(JSON.parse(body));
+    if (value === undefined) return undefined;
+    const error = isWireObject(value.error) ? value.error : undefined;
+    const dialect = path === "/v1/messages" || path === "/messages" ? "anthropic_messages" : path === "/v1/responses" || path === "/responses" ? "openai_responses" : "openai_chat";
+    // Provider is user-supplied metadata. Only the built-in cards with their
+    // exact approved origin/profile establish the vocabulary needed to prove
+    // a no-effect retry; compatible or custom origins remain non-retryable.
+    const certified = connection.provider === "OpenAI" && connection.endpoint === "https://api.openai.com/v1" && connection.wireProfile === "openai_compatible" && connection.subscriptionProfile === "generic_oauth"
+      ? "OpenAI"
+      : connection.provider === "Claude" && connection.endpoint === "https://api.anthropic.com/v1" && (connection.subscriptionProfile === "claude_subscription" || connection.wireProfile === "anthropic_api")
+        ? "Claude"
+        : undefined;
+    if (certified === undefined) return undefined;
+    // OpenAI's retry vocabulary is error.code; Anthropic's is error.type.
+    // Keep these provider/dialect pairs exact so a compatible endpoint cannot
+    // smuggle an arbitrary field into the retry classifier.
+    const code = certified === "Claude" && dialect === "anthropic_messages" ? error?.type : certified === "OpenAI" ? error?.code : undefined;
+    if (!isWireText(code) || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
+    return { schema: "ProviderNoEffectEvidenceV1", provider: certified, dialect, code, source: "structured_error_code" };
+  } catch { return undefined; }
+};
+
+const providerRequestId = (headers: Readonly<Record<string, string>>): string | undefined => {
+  const value = headers["x-request-id"] ?? headers["request-id"];
+  return value !== undefined && value.length > 0 && value.length <= 256 && /^[\x21-\x7e]+$/.test(value) ? value : undefined;
+};
+
+const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undefined => {
+  const value = headers["retry-after"];
+  if (value === undefined || !/^\d{1,4}$/.test(value)) return undefined;
+  const seconds = Number(value);
+  return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
+};
+
+const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
+  const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : undefined;
+  if (usage === undefined) return undefined;
+  type MutableUsage = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
+  const result: MutableUsage = {};
+  const copy = (source: import("./wire-value.js").WireValue | undefined, target: "inputTokens" | "outputTokens" | "totalTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd"): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
+  copy(usage.input_tokens ?? usage.prompt_tokens, "inputTokens");
+  copy(usage.output_tokens ?? usage.completion_tokens, "outputTokens");
+  copy(usage.total_tokens, "totalTokens");
+  copy(usage.cache_read_input_tokens ?? (isWireObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details.cached_tokens : undefined), "cacheReadTokens");
+  copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
+  copy(usage.cost_usd, "costUsd");
+  return Object.keys(result).length === 0 ? undefined : result;
+};
+
+const usageFromEventValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
+  if (value === undefined) return undefined;
+  let usage = usageFromValue(value);
+  if (isWireObject(value.response)) usage = mergeUsage(usage, usageFromEventValue(value.response));
+  if (isWireObject(value.message)) usage = mergeUsage(usage, usageFromEventValue(value.message));
+  return usage;
+};
+
+const mergeUsage = (prior: ModelUsageV1 | undefined, next: ModelUsageV1 | undefined): ModelUsageV1 | undefined => {
+  if (prior === undefined) return next;
+  if (next === undefined) return prior;
+  const merged = { ...prior };
+  if (next.inputTokens !== undefined) merged.inputTokens = next.inputTokens;
+  if (next.outputTokens !== undefined) merged.outputTokens = next.outputTokens;
+  if (next.totalTokens !== undefined) merged.totalTokens = next.totalTokens;
+  if (next.cacheReadTokens !== undefined) merged.cacheReadTokens = next.cacheReadTokens;
+  if (next.cacheWriteTokens !== undefined) merged.cacheWriteTokens = next.cacheWriteTokens;
+  if (next.costUsd !== undefined) merged.costUsd = next.costUsd;
+  return merged;
+};
+
+const usageFromBody = (body: string): ModelUsageV1 | undefined => {
+  let latest: ModelUsageV1 | undefined;
+  const inspect = (value: WireValue | undefined): void => {
+    if (!isWireObject(value)) return;
+    latest = mergeUsage(latest, usageFromEventValue(value));
+    inspect(isWireObject(value.response) ? value.response : undefined);
+    inspect(isWireObject(value.message) ? value.message : undefined);
+  };
+  try { inspect(parseWireValue(JSON.parse(body))); } catch { /* SSE or an incomplete JSON body; inspect data records below. */ }
+  const parser = createIncrementalModelEventParser((event) => { if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) inspect(parseWireValue(event.payload)); });
+  parser.push(Buffer.from(body, "utf8"));
+  parser.finish();
+  return latest;
 };
 
 /** The one tool address. An agent's configuration names this and nothing else. */
@@ -149,6 +240,7 @@ const maximumRequestsAtOnce = 32;
 const credentialReadMs = 10_000;
 /** Claude Code validates this name locally before it ever calls a gateway. */
 const claudeLocalModelAlias = "claude-sonnet-4-6";
+const affinityPattern = /^[A-Za-z0-9._~-]{1,128}$/;
 
 /**
  * A buffered chat-completions stream is complete only at its own terminal
@@ -189,7 +281,7 @@ const failure = (message: string, type: string): { error: { message: string; typ
 
 /** A refusal this endpoint decided on, with the words the agent is given. */
 class EndpointRefusal extends Error {
-  constructor(readonly status: number, readonly plain: string, readonly kind: string) {
+  constructor(readonly status: number, readonly plain: string, readonly kind: string, readonly dispatch: OutboundDispatchState = "possibly_sent") {
     super(plain);
   }
 }
@@ -334,6 +426,10 @@ const codexResponsesUnsupportedFields = [
   "user",
 ] as const;
 
+const hasModelTools = (value: WireObject): boolean =>
+  isWireArray(value.tools) && value.tools.length > 0
+  || isWireArray(value.input) && value.input.some((item) => isWireObject(item) && item.type === "additional_tools" && isWireArray(item.tools) && item.tools.length > 0);
+
 const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
   const normalized = { ...asked };
   for (const field of codexResponsesUnsupportedFields) delete normalized[field];
@@ -346,7 +442,8 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
   }
   normalized.stream = true;
   normalized.store = false;
-  normalized.parallel_tool_calls = true;
+  if (hasModelTools(normalized)) normalized.parallel_tool_calls = true;
+  else delete normalized.parallel_tool_calls;
   normalized.include = ["reasoning.encrypted_content"];
   return normalized;
 };
@@ -382,12 +479,23 @@ interface UpstreamCallV1 {
 
 /** Where an arriving answer is written as it arrives. */
 interface Relay {
-  head(status: number, contentType: string): void;
+  head(status: number, contentType: string | undefined, providerRequestId?: string): void;
   /** False when the agent's connection cannot take more for now. */
   chunk(bytes: Buffer): boolean;
   drain(): Promise<void>;
   /** A dialect rewriter may finish before the upstream closes its socket. */
   done?(): boolean;
+}
+
+interface RelayAnswer {
+  status?: number;
+  outputStarted: boolean;
+  completed: boolean;
+  body?: Buffer;
+  contentType?: string;
+  providerRequestId?: string;
+  usage?: ModelUsageV1;
+  retryAfterMs?: number;
 }
 
 /**
@@ -496,7 +604,7 @@ const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
     server.listen(port, "127.0.0.1");
   });
 
-export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -512,41 +620,28 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
 
   /** The settled connection that serves this model, and the model's own name. */
-  const servingConnection = (model: string): ModelConnectionRow | undefined => {
-    const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
-    const legacyRoute = readDefaultModelRoute(database);
-    const offered = legacyRoute === undefined ? (offeredModels.length === 1 ? offeredModels[0] : undefined) : offeredModels.find((row) => row.connectionId === legacyRoute.connectionId && row.connectionGeneration === legacyRoute.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
-    if (offered === undefined) return undefined;
-    return listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
-  };
-
-  const selectedModel = (): string | undefined => {
-    const route = readDefaultModelRoute(database);
-    if (route !== undefined && listCatalogueModels(database).some((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey)) return route.modelKey;
-    const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
-    const selected = listCatalogueModels(database).filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
-    return selected.length === 1 ? selected[0].operationKey : undefined;
-  };
-
-  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false): Promise<{ status: number; body: string }> => {
+  const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
     const connection = call.connection;
+    if (!supportsConnectionDialect(connection, call.requestPath)) {
+      throw new EndpointRefusal(400, "This model connection does not support the requested model dialect.", "unsupported_model_dialect", "not_sent");
+    }
     // The pass is read again here, immediately before the owner's key is. A
     // pass that was live when the request arrived may have ended while the
     // request was still being sent, and the key must not be spent on an
     // authority that has already run out.
     const lease = principal.budgetMs;
-    if (!principal.isCurrent()) throw new EndpointRefusal(401, "This attachment is no longer current.", "invalid_grant");
-    if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
-    const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant");
+    if (!principal.isCurrent()) throw new EndpointRefusal(401, "This attachment is no longer current.", "invalid_grant", "not_sent");
+    if (lease <= 0) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant", "not_sent");
+    const stale = new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant", "not_sent");
     // A locally stalled credential read is not a lapsed agent grant. Keeping
     // those failures distinct means the user is not sent to reattach or sign
     // in when the macOS credential store is the thing that needs attention.
-    const credentialUnavailable = new EndpointRefusal(503, "Connect could not read this model's credential in time.", "credential_unavailable");
-    const subscriptionUnavailable = new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable");
+    const credentialUnavailable = new EndpointRefusal(503, "Connect could not read this model's credential in time.", "credential_unavailable", "not_sent");
+    const subscriptionUnavailable = new EndpointRefusal(503, "Connect could not refresh this model subscription in time.", "subscription_unavailable", "not_sent");
     if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
-      if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable");
+      if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable", "not_sent");
       const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), subscriptionUnavailable);
-      if (maintained.status === "unavailable") throw new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable");
+      if (maintained.status === "unavailable") throw new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable", "not_sent");
     }
     const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), credentialUnavailable);
     const secret = credential.secret;
@@ -559,7 +654,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // upstream's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
     if (secret !== undefined && !mayCarryCredential(connection.endpoint)) {
-      throw new EndpointRefusal(502, "This model address cannot carry your key safely, so Connect did not call it.", "insecure_endpoint");
+      throw new EndpointRefusal(502, "This model address cannot carry your key safely, so Connect did not call it.", "insecure_endpoint", "not_sent");
     }
     // Nothing the upstream says reaches the agent unread. An upstream that
     // echoes the request it received would hand the owner's key straight back
@@ -568,7 +663,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let fault: string | undefined;
     let streamed = false;
     let upstreamStatus = 0;
-    const responsesOutcome = relay !== undefined && call.path === "/responses" ? createResponsesOutcomeWatch() : undefined;
+    let outboundStarted: OutboundDispatchState = "not_sent";
     let answer;
     // A pass can be given back before it runs out, and an upstream that has
     // gone quiet gives Connect nothing to notice that on. So the pass is read
@@ -599,11 +694,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
             upstreamStatus = status;
+            const requestId = providerRequestId(upstream);
             // Error responses are reported with their status and a generic
             // Connect-owned body. Their MIME is not part of the successful
             // model contract, so it must not decide whether their body is
             // passed through or cause the honest upstream status to be lost.
-            if (status < 200 || status > 299) { relay.head(status, "application/json"); return; }
+            if (status < 200 || status > 299) { relay.head(status, "application/json", requestId); return; }
             const type = allowedContentType(upstream["content-type"])
               ?? (upstream["content-type"] === undefined && connection.subscriptionProfile === "codex_subscription" && call.path === "/responses"
                 ? "text/event-stream"
@@ -611,6 +707,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // Only these two forms are passed on, and only by name. A type the
             // upstream chooses is a type the upstream controls.
             if (type === undefined) {
+              relay.head(status, undefined, requestId);
               console.error(JSON.stringify({
                 event: "model_upstream_form_refused",
                 profile: connection.subscriptionProfile ?? "api_key",
@@ -629,7 +726,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // arrived. An agent given a broken connection here simply asks
             // again, and again, and never gets an answer at all.
             streamed = type.startsWith("text/event-stream");
-            relay.head(status, type);
+            relay.head(status, type, requestId);
           },
           chunk: (bytes) => {
             // The pass is read again with every piece that arrives. A stream
@@ -639,28 +736,26 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             // minutes later.
             if (!principal.isCurrent() || (principal.kind === "grant" && grants.remainingMs(token) <= 0)) { fault = "grant"; stop.abort(); return true; }
             if (!guard.accepts(bytes)) { fault = "key"; stop.abort(); return true; }
-            if (upstreamStatus >= 200 && upstreamStatus <= 299) responsesOutcome?.read(bytes);
-            if (responsesOutcome?.refused() === true) { fault = "responses"; stop.abort(); return true; }
             return relay === undefined ? true : relay.chunk(bytes);
           },
           drain: relay?.drain,
-          end: () => responsesOutcome?.finalize(),
           // An upstream may hold a finished stream open. The answer is whole,
           // so nothing is gained by waiting for a close that may never come.
           // Responses must still deliver its terminal event and [DONE] trailer
           // to the agent before the upstream read is closed.
-          done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (responsesOutcome?.done() ?? relay?.done?.() ?? guard.complete()),
+          done: () => upstreamStatus >= 200 && upstreamStatus <= 299 && (relay?.done?.() ?? guard.complete()),
         },
       } satisfies Omit<OutboundRequest, "complete">;
-      const outbound: OutboundRequest = bufferedSse
+    const outbound: OutboundRequest = bufferedSse
         ? { ...outboundBase, complete: call.path === "/responses" ? hasResponsesTerminal : hasChatCompletionTerminal }
         : outboundBase;
+      assertDispatchable?.();
+      outboundStarted = "possibly_sent";
       answer = await sendOutbound(outbound);
     } catch (error) {
-      if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant");
-      if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe");
-      if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe");
-      if (fault === "responses") throw new EndpointRefusal(502, "The model Responses stream reported a failure.", "upstream_rejected");
+      if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant", outboundStarted);
+      if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe", outboundStarted);
+      if (fault === "form") throw new EndpointRefusal(502, "The model answered in a form Connect does not pass on.", "upstream_unsafe", outboundStarted);
       throw error;
     } finally {
       clearInterval(watch);
@@ -672,12 +767,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // A stream that stops early and closes tidily reads as a whole answer, so
     // the end has to be said, not merely reached.
     if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
-    if (responsesOutcome !== undefined && !responsesOutcome.succeeded()) throw new EndpointRefusal(502, "The model Responses stream did not complete.", "upstream_incomplete");
     return answer;
   };
 
-  /** Relays a stream, buffering routed model calls until their result is durable. */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, watch: ReturnType<typeof createModelStreamRefusalWatch>, rewrite?: ModelStreamRewriter, buffer = false): Promise<{ readonly status?: number; readonly outputStarted: boolean; readonly body?: Buffer; readonly contentType?: string }> => {
+  /** Relays a stream progressively while Catalogue captures its durable result. */
+  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, rewrite?: ModelStreamRewriter, buffer = false, output?: ModelOutputObserverV1, assertDispatchable?: () => void): Promise<RelayAnswer> => {
     // The status the upstream gave, and nothing else, is what this reports. A
     // model that refuses in a tidy stream of events is still a model that
     // refused, and calling that an answer would let Connect tell an owner
@@ -686,57 +780,131 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let rejected = false;
     let started = false;
     let contentType: string | undefined;
+    let committed = false;
+    let malformed = false;
+    let doneMarker = false;
+    let responseCompleted = false;
+    let savedProviderRequestId: string | undefined;
+    let usage: ModelUsageV1 | undefined;
     const chunks: Buffer[] = [];
+    const bodyChunks: Buffer[] = [];
+    const framed: Buffer[] = [];
+    const converted: Buffer[] = [];
+    let eventStream = false;
+      const incoming = createIncrementalModelEventParser((event) => {
+      if (event.kind === "comment") return;
+      if (event.kind === "malformed") { malformed = true; return; }
+      if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
+      if (event.kind === "terminal" && event.event === "response.completed") responseCompleted = true;
+      if ((event.kind === "data" || event.kind === "terminal") && (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined)) malformed = true;
+      if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
+      if (!malformed) {
+        if (rewrite !== undefined) converted.push(rewrite.pushEvent(event));
+        else framed.push(event.raw);
+      }
+    });
+    const write = (bytes: Buffer): boolean => {
+      if (bytes.byteLength === 0) return true;
+      if (buffer) { chunks.push(bytes); return true; }
+      const commit = (): void => {
+        if (!committed) {
+          response.writeHead(given ?? 200, { "content-type": contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          committed = true;
+        }
+      };
+      if (output === undefined) { commit(); return response.write(bytes); }
+      return output.emit(bytes, () => { commit(); return response.write(bytes); });
+    };
     try {
-      await forward(call, token, principal, stop, {
-        head: (status, upstreamContentType) => {
+      const answer = await forward(call, token, principal, stop, {
+        head: (status, upstreamContentType, providerRequestId) => {
           given = status;
+          savedProviderRequestId = providerRequestId;
           rejected = status < 200 || status > 299;
           if (rejected) return;
+          if (upstreamContentType === undefined) return;
           contentType = upstreamContentType;
-          if (!buffer) response.writeHead(status, { "content-type": upstreamContentType, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+          eventStream = upstreamContentType.startsWith("text/event-stream");
         },
         chunk: (bytes) => {
           if (rejected) return true;
-          const outgoing = rewrite === undefined ? bytes : rewrite.push(bytes);
+          const outgoingParts: Buffer[] = [];
+          const sse = contentType?.startsWith("text/event-stream") === true;
+          if (sse) {
+            incoming.push(bytes);
+            if (malformed) { stop.abort(); return true; }
+            // The shared parser frames input; compatibility conversion owns its
+            // own conversion state and receives only complete frames.
+            outgoingParts.push(...converted.splice(0));
+            // Native relay uses the framed bytes captured by the parser. The
+            // parser callback does not retain a second output queue, so native
+            // streams continue to use the original bytes only when the chunk is
+            // already a complete frame; partial frames wait for conversion.
+            if (rewrite === undefined) outgoingParts.push(...framed.splice(0));
+          } else {
+            bodyChunks.push(bytes);
+            return true;
+          }
+          const outgoing = Buffer.concat(outgoingParts);
           // A partial SSE record is intentionally held until its delimiter
           // arrives. That consumes no downstream capacity, so it must not
           // tell the upstream to pause waiting for a drain event that cannot
           // happen before this very record is completed.
           if (outgoing.byteLength === 0) return true;
-          watch.read(outgoing);
+          const accepted = write(outgoing);
           started = true;
-          if (buffer) { chunks.push(outgoing); return true; }
-          return response.write(outgoing);
+          return accepted;
         },
         drain: () => waitForRoom(response),
-        done: rewrite?.done,
-      });
+          done: () => call.path === "/responses" || call.path === "/responses/compact" ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
+      }, buffer, assertDispatchable);
       if (rejected) {
-        send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
-        return { status: given, outputStarted: started };
+        if (output === undefined) send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
+        return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };
+      }
+      incoming.finish();
+      if (malformed) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+      if (!eventStream && bodyChunks.length > 0) {
+        const body = Buffer.concat(bodyChunks);
+        if (bodyRefuses(body.toString("utf8"))) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+        const outgoing = rewrite === undefined ? body : rewrite.push(body);
+        if (outgoing.byteLength > 0) {
+          const accepted = write(outgoing);
+          started = true;
+          if (!accepted) await waitForRoom(response);
+        }
+      }
+      if (rewrite === undefined && framed.length > 0) {
+        const accepted = write(Buffer.concat(framed.splice(0)));
+        started = true;
+        if (!accepted) await waitForRoom(response);
       }
       const final = rewrite?.finish();
       if (final !== undefined && final.byteLength > 0) {
-        watch.read(final);
-        started = true;
         if (buffer) chunks.push(final);
-        else if (!response.write(final)) await waitForRoom(response);
+        else {
+          const accepted = write(final);
+          started = true;
+          if (!accepted) await waitForRoom(response);
+        }
       }
-      if (!buffer) response.end();
-      return { status: given, outputStarted: started, ...(buffer ? { body: Buffer.concat(chunks), contentType } : {}) };
+      if (!buffer && output !== undefined) output.finishStream(contentType ?? "text/event-stream");
+      const completed: RelayAnswer = { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage, retryAfterMs: retryAfterMs(answer.headers) };
+      if (buffer) {
+        completed.body = Buffer.concat(chunks);
+        completed.contentType = contentType;
+      }
+      return completed;
     } catch (error) {
+      // Preserve failures proven before dispatch for Catalogue's bounded
+      // retry grammar. Once output has started, or once the request may have
+      // left Connect, the outer transport maps the error to effect_unknown.
+      if (!started && (error instanceof OutboundTransportError && error.dispatch === "not_sent" || error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
       if (started && !buffer) response.destroy();
-      else if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
-      else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-      return { status: given, outputStarted: started };
+      else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
+      else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+      return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
     }
-  };
-
-  const stageModelArtifact = (bytes: Buffer, mediaType: string): ReturnType<ArtifactStore["put"]> | undefined => {
-    if (artifacts === undefined) return undefined;
-    try { return artifacts.put(bytes, mediaType, "Model stream result", new Date().toISOString()); }
-    catch { throw new EndpointRefusal(502, "Connect could not durably store the model result.", "result_unavailable"); }
   };
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, async (request, response) => {
@@ -956,168 +1124,153 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (asked === undefined) { send(response, 400, failure("Connect could not read that request.", "invalid_request")); return; }
         const normalized = normalizeModelRequest(path, asked);
         if (normalized === undefined) { send(response, 400, failure("Name the model to use.", "invalid_request")); return; }
+        const counted = countsTokensOnly(path);
+        const affinityHeader = request.headers["x-enclavis-affinity-key"];
+        const affinityKey = affinityHeader === undefined ? undefined : Array.isArray(affinityHeader) ? undefined : affinityPattern.test(affinityHeader) && principal.kind === "attachment" ? affinityHeader : undefined;
+        if (affinityHeader !== undefined && affinityKey === undefined) { send(response, 400, failure("The affinity key is invalid.", "invalid_request")); return; }
         const requestedModel = normalized.model;
-        const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code"
-          ? (principal.kind === "attachment" ? attachment?.credentialModelKey ?? selectedModel() : selectedModel())
+        const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code" && principal.kind === "attachment"
+          ? attachment?.credentialModelKey ?? requestedModel
           : requestedModel;
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
-        let connection = servingConnection(model);
-        if (connection === undefined && listCurrentModelRoutes(database).every((candidate) => candidate.modelId !== model)) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        const connection = countsTokensOnly(path) ? (() => {
+          const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
+          const legacyRoute = readDefaultModelRoute(database);
+          const offered = legacyRoute === undefined
+            ? (offeredModels.length === 1 ? offeredModels[0] : undefined)
+            : offeredModels.find((row) => row.connectionId === legacyRoute.connectionId && row.connectionGeneration === legacyRoute.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
+          return offered === undefined ? undefined : listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
+        })() : undefined;
+        const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
+        if (route === undefined && connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (model !== requestedModel) asked = { ...asked, model };
-        let modelInvocationId: string | undefined;
-        let selectedUpstreamModelId: string | undefined;
-        let modelOutputStarted = false;
-        let modelTerminalClass: "success" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown" = "provider_failure";
-        const settleModel = (settlement: Parameters<Catalogue["settleModelInvocation"]>[1]): ReturnType<Catalogue["settleModelInvocation"]> | undefined => {
-          if (modelInvocationId === undefined) return undefined;
-          try { return catalogue.settleModelInvocation(modelInvocationId, settlement); }
-          catch { throw new EndpointRefusal(502, "Connect could not durably store the model result.", "result_unavailable"); }
-        };
-        const rejectUndurableResult = (): void => {
-          settleModel({ outputStarted: true, terminalClass: "local_failure" });
-          send(response, 502, failure("Connect could not represent the model result safely.", "result_unavailable"));
-        };
-        const settleBufferedStream = (relayed: { readonly status?: number; readonly outputStarted: boolean; readonly body?: Buffer; readonly contentType?: string }): boolean => {
-          if (modelInvocationId === undefined) return true;
-          if (relayed.body === undefined) { rejectUndurableResult(); return false; }
-          const artifact = stageModelArtifact(relayed.body, relayed.contentType ?? "text/event-stream");
-          const settled = settleModel({ outputStarted: relayed.outputStarted, terminalClass: "success", artifact });
-          if (settled?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return false; }
-          response.writeHead(relayed.status ?? 200, { "content-type": relayed.contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-length": relayed.body.byteLength });
-          response.end(relayed.body);
-          return true;
-        };
-        const counted = countsTokensOnly(path);
-        if (!counted) {
-          const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
-          if (route !== undefined) {
-            const idempotencyKeyHeader = request.headers["idempotency-key"];
-            const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
-            const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
-            const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
-            const clientRequestId = idempotencyKey.length > 0 ? idempotencyKey : invocationId;
-            const body = JSON.stringify(asked);
-            if (Buffer.byteLength(body) > maximumRequestBytes) { send(response, 413, failure("Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
-            const admission = catalogue.admitModelInvocation({ identity: { invocationId, request: { attachmentId, clientRequestId, catalogueRevision: route.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route.routeId, routeGeneration: route.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) }, modelId: model, routeId: route.routeId, routeGeneration: route.generation });
-            if (admission.status !== "accepted") {
-              if (admission.status === "replay" && admission.outcome.status === "completed") {
-                if (admission.outcome.output.kind === "inline_json") sendRaw(response, 200, admission.outcome.output.canonicalJson);
-                else sendArtifact(response, artifacts, admission.outcome.output.artifactId, admission.outcome.output.sha256, admission.outcome.output.size);
-                return;
-              }
-              if (admission.status === "conflict") { send(response, 409, failure("That request ID was already used for different model input.", "invocation_conflict")); return; }
-              send(response, 503, failure("Connect could not reserve a live model route target.", admission.status === "refused" ? admission.reason : "model_invocation_unavailable")); return;
-            }
-            modelInvocationId = admission.invocationId;
-            selectedUpstreamModelId = admission.target.upstreamModelId;
-            connection = listModelConnections(database).find((row) => row.connectionId === admission.target.connectionId && row.generation === admission.target.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
-            if (connection === undefined) { catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("The selected model route target is no longer connected.", "target_unavailable")); return; }
-          }
-        }
-        if (connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
-        if (!supportsConnectionDialect(connection, path)) { if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 400, failure("This model requires the Anthropic Messages dialect.", "unsupported_model_dialect")); return; }
-        if (carrying >= maximumCallsAtOnce) { if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: false, terminalClass: "local_failure" }); send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+        if (counted && connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
         // An agent that walks away must not leave a call running upstream in
         // its name, so its going stops the call it started.
         const stop = new AbortController();
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
-        // A Codex subscription's approved upstream accepts Responses, whereas
-        // several supported agents (including OpenCode and Hermes) speak Chat
-        // Completions. This is a protocol seam, not an agent-specific rule:
-        // any attached Chat-Completions client receives the same compatible
-        // Responses reply. API-key connections retain their approved bytes.
-        const codexChatCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/chat/completions";
-        const codexMessagesCompatibility = connection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && principal.agentId === "claude-code";
-        const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
-        const compatibility = codexCompatibility || needsChatCompatibility(connection.provider, path, asked);
-        const directCodexResponses = connection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
-        const outboundAsked = selectedUpstreamModelId === undefined ? asked : { ...asked, model: selectedUpstreamModelId };
-        const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : connection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
-        const call: UpstreamCallV1 = {
-          connection,
-          requestPath: path,
-          path: codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath,
-          search: askedUrl.search,
-          body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest),
-          // These are Anthropic request headers, not general connection
-          // metadata. A translated Chat Completions request must not claim an
-          // Anthropic protocol version to its OpenAI-compatible target.
-          carried: compatibility ? {} : carriedFrom(request),
-          anthropic: !compatibility && anthropicDialect(path),
-        };
-        // A price is not an answer, so asking one proves nothing about whether
-        // this agent can reach a model.
-        carrying += 1;
-        try {
-          if (codexChatCompatibility && asked.stream === true) {
-            const watch = createModelStreamRefusalWatch();
-            const rewrite = createResponsesToChatCompletionsStreamRewriter(asked);
-            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite, modelInvocationId !== undefined);
-            modelOutputStarted = relayed.outputStarted;
-            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused() && rewrite.succeeded()) { modelTerminalClass = "success"; if (!settleBufferedStream(relayed)) return; witness?.saw(token, "model", model); }
-            else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
-            return;
-          }
-          if (compatibility) {
-            const answer = await forward(call, token, principal, stop, undefined, true);
-            if (answer.status < 200 || answer.status > 299) {
-              send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected"));
-              return;
-            }
-            const codexChat = responsesToChatCompletions(answer.body, codexMessagesCompatibility ? messagesToChat(asked) : asked);
+        if (!counted) {
+          const idempotencyKeyHeader = request.headers["idempotency-key"];
+          const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+          const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
+          const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+          const body = JSON.stringify(asked);
+          if (Buffer.byteLength(body) > maximumRequestBytes) { response.off("close", halt); send(response, 413, failure("Connect accepts model requests up to 1 MiB.", "invalid_request")); return; }
+          const delivery: Parameters<ModelDeliveryOwnerV1["deliver"]>[0] = {
+            identity: { invocationId, request: { attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, catalogueRevision: route!.revision }, resourceAddress: JSON.stringify({ schema: "ModelRouteAddressV1", authorityId: "local", routeId: route!.routeId, routeGeneration: route!.generation, modelId: model }), inputDigest: createHash("sha256").update(body).digest("hex"), requestInline: body, policyContext: JSON.stringify({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "allow", sourceMinimum: "allow" }) },
+            modelId: model,
+            routeId: route!.routeId,
+            routeGeneration: route!.generation,
+            attachmentId,
+            attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
+            affinityKey,
+            transport: async (lease, output): Promise<ModelPhysicalResultV1> => {
+              const targetConnection = listModelConnections(database).find((candidate) => candidate.connectionId === lease.target.connectionId && candidate.generation === lease.target.connectionGeneration && candidate.lifecycleState === "connected" && candidate.enabled);
+              if (targetConnection === undefined) return { outcome: "proved_not_dispatched", reason: "target_stale_before_send" };
+              const assertDispatchable = (): void => { if (!principal.isCurrent() || (principal.kind === "grant" ? grants.remainingMs(token) <= 0 : principal.budgetMs <= 0)) throw new EndpointRefusal(401, "This request's Connect grant ended before the call went out.", "invalid_grant", "not_sent"); lease.assertDispatchable(); };
+              const codexChatCompatibility = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/chat/completions";
+              const codexMessagesCompatibility = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && principal.agentId === "claude-code";
+              const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
+              const compatibility = codexCompatibility || needsChatCompatibility(targetConnection.provider, path, asked);
+              const directCodexResponses = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
+              const outboundAsked = { ...asked, model: lease.target.upstreamModelId };
+              const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : targetConnection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
+              const call: UpstreamCallV1 = { connection: targetConnection, requestPath: path, path: codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: askedUrl.search, body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: compatibility ? {} : carriedFrom(request), anthropic: !compatibility && anthropicDialect(path) };
+              carrying += 1;
+              try {
+              if (compatibility) {
+                const answer = await forward(call, token, principal, stop, undefined, true, assertDispatchable);
+                const answerProviderRequestId = providerRequestId(answer.headers);
+                const answerUsage = usageFromBody(answer.body);
+                const answerRetryAfterMs = retryAfterMs(answer.headers);
+                if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
+                const conversion: ModelConversionState = { done: false, succeeded: false, failed: false };
+                const chatBody = codexCompatibility ? responsesToChatCompletions(answer.body, asked, conversion) : answer.body;
+                if (asked.stream === true) {
+                  const body = codexChatCompatibility ? chatBody : codexMessagesCompatibility ? chatToMessages(chatBody, asked) : path === "/v1/messages" ? chatToMessages(chatBody, asked) : chatToResponses(chatBody, asked, conversion);
+                  const bytes = Buffer.from(body);
+                  if ((codexCompatibility || path === "/v1/responses" || path === "/v1/responses/compact") && (conversion.failed || !conversion.done || !conversion.succeeded)) {
+                    // The converter's bounded error is a controlled response,
+                    // not a successful model output. End this buffered call
+                    // before Catalogue's output observer or canary sees it.
+                    response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+                    response.end(body);
+                    return { outcome: "provider_rejected", status: answer.status, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                  }
+                  response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+                  output.emit(bytes, () => response.write(bytes));
+                  output.finishStream("text/event-stream");
+                  witness?.saw(token, "model", model);
+                  return { outcome: "completed", completion: "stream", providerRequestId: answerProviderRequestId, usage: answerUsage };
+                }
+                const value = codexChatCompatibility ? chatToResponse(chatBody, asked) : codexMessagesCompatibility ? chatToMessage(chatBody, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
+                if (refuses(value)) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                const canonical = canonicalJson(value);
+                if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                output.completeJson(canonical);
+                witness?.saw(token, "model", model);
+                return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
+              }
               if (asked.stream === true) {
-              const body = codexChatCompatibility ? codexChat : codexMessagesCompatibility ? chatToMessages(codexChat, asked) : path === "/v1/messages" ? chatToMessages(answer.body, asked) : chatToResponses(answer.body, asked);
-              // A valid upstream status is not enough: conversion can reject
-              // a malformed stream. The attachment witness records only a
-              // complete answer the agent actually received.
-              const convertedRefusal = bodyRefuses(body) || (path !== "/v1/messages" && body.includes("event: response.failed\n"));
-              if (!counted && answer.status >= 200 && answer.status <= 299 && !convertedRefusal) { modelOutputStarted = body.length > 0; modelTerminalClass = "success"; if (modelInvocationId !== undefined && !settleBufferedStream({ status: answer.status, outputStarted: modelOutputStarted, body: Buffer.from(body), contentType: "text/event-stream" })) return; witness?.saw(token, "model", model); }
-              if (modelInvocationId === undefined || modelTerminalClass !== "success") { response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" }); response.end(body); }
-            } else {
-              const value = codexChatCompatibility ? chatToResponse(codexChat, asked) : codexMessagesCompatibility ? chatToMessage(codexChat, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
-              if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(JSON.stringify(value))) { modelOutputStarted = true; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-              if (modelTerminalClass === "success") { const canonical = canonicalJson(value); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
-              send(response, answer.status, value);
-            }
-            return;
+                  const rewrite = codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
+                  const relayed = await relayAnswer(response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+                  if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
+                  if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
+                  return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };
+                }
+                const answer = await forward(call, token, principal, stop, undefined, false, assertDispatchable);
+                const answerProviderRequestId = providerRequestId(answer.headers);
+                const answerUsage = usageFromBody(answer.body);
+                const answerRetryAfterMs = retryAfterMs(answer.headers);
+                if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
+                let value: ReturnType<typeof parseWireObject>;
+                try { value = directCodexResponses ? completedCodexResponse(answer.body) : parseWireObject(JSON.parse(answer.body)); }
+                catch { return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage }; }
+                if (value === undefined || refuses(value)) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                const canonical = canonicalJson(value);
+                if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                output.completeJson(canonical);
+                witness?.saw(token, "model", model);
+                return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
+              } catch (error) {
+                if (error instanceof OutboundTransportError) return error.dispatch === "not_sent" ? { outcome: "proved_not_dispatched", reason: "transport_not_sent" } : { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
+                if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };
+                if (error instanceof EndpointRefusal && error.dispatch === "not_sent") return { outcome: "proved_not_dispatched", reason: error.kind === "invalid_grant" ? "authority_changed_before_send" : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable" ? "credential_unavailable_before_send" : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send" };
+                return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
+              } finally { carrying -= 1; }
+            },
+          };
+          const outcome = await modelDelivery.deliver(delivery);
+          if (asked.stream === true && response.headersSent && !response.writableEnded) {
+            if (outcome.status === "completed") response.end();
+            else response.destroy();
           }
-          if (asked.stream === true) {
-            const watch = createModelStreamRefusalWatch();
-            const rewrite = connection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
-            const relayed = await relayAnswer(response, call, token, principal, stop, watch, rewrite, modelInvocationId !== undefined);
-            // Recorded on the same rule as an answer that arrives whole: the
-            // upstream said yes, in the status and in what it then sent.
-            modelOutputStarted = relayed.outputStarted;
-            if (!counted && relayed.status !== undefined && relayed.status >= 200 && relayed.status <= 299 && relayed.outputStarted && !watch.refused()) { modelTerminalClass = "success"; if (!settleBufferedStream(relayed)) return; witness?.saw(token, "model", model); }
-            else if (relayed.outputStarted) modelTerminalClass = "partial_stream";
-            return;
+          if (outcome.status === "completed" && !response.headersSent) {
+            if (outcome.output.kind === "inline_json") sendRaw(response, 200, outcome.output.canonicalJson);
+            else sendArtifact(response, artifacts, outcome.output.artifactId, outcome.output.sha256, outcome.output.size);
+          } else if (outcome.status === "failed" && !response.headersSent) {
+            const settled = currentModelAttempt(database, outcome.invocationId);
+            const status = settled?.providerStatus ?? 503;
+            const retry = settled?.providerRetryAfterMs;
+            const body = JSON.stringify(failure(outcome.message, outcome.reason));
+            if (retry === undefined) response.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body) });
+            else response.writeHead(status, { ...headers, "retry-after": String(Math.ceil(retry / 1000)), "content-length": Buffer.byteLength(body) });
+            response.end(body);
           }
-          const answer = await forward(call, token, principal, stop);
-          // Recorded only for an answer the agent actually received, because
-          // this is the evidence an attachment is judged on. An upstream that
-          // reports a failure under a 200 has not answered the agent.
-          if (!counted && answer.status >= 200 && answer.status <= 299 && !bodyRefuses(answer.body)) { modelOutputStarted = answer.body.length > 0; modelTerminalClass = "success"; witness?.saw(token, "model", model); }
-          const parsedAnswer = directCodexResponses ? completedCodexResponse(answer.body) : parseWireObject(answer.body);
-          if (modelTerminalClass === "success") { const canonical = parsedAnswer === undefined ? undefined : canonicalJson(parsedAnswer); if (canonical === undefined) { rejectUndurableResult(); return; } if (settleModel({ outputStarted: true, terminalClass: "success", result: { canonicalJson: canonical, mediaType: "application/json" } })?.status !== "completed") { send(response, 502, failure("Connect could not durably store the model result.", "result_unavailable")); return; } }
-          if (directCodexResponses && parsedAnswer !== undefined) send(response, answer.status, parsedAnswer);
-          else sendRaw(response, answer.status, answer.body);
-        } catch (error) {
-          // What the upstream said is never invented here. The agent is told the
-          // call did not complete rather than handed an answer nobody gave.
-          modelTerminalClass = error instanceof EndpointRefusal && error.kind !== "result_unavailable" ? "provider_failure" : "local_failure";
-          if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
-          else send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-        } finally {
-          carrying -= 1;
-          response.off("close", halt);
-          if (modelInvocationId !== undefined) catalogue.settleModelInvocation(modelInvocationId, { outputStarted: modelOutputStarted, terminalClass: modelTerminalClass });
+          else if (outcome.status === "effect_unknown" && !response.headersSent) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
+        } else if (connection !== undefined) {
+          const call: UpstreamCallV1 = { connection, requestPath: path, path: upstreamPath, search: askedUrl.search, body: JSON.stringify(asked), carried: carriedFrom(request), anthropic: anthropicDialect(path) };
+          try { const answer = await forward(call, token, principal, stop); if (answer.status >= 200 && answer.status <= 299) sendRaw(response, answer.status, answer.body); else send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected")); }
+          catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 502, failure("The model did not answer.", "upstream_unavailable")); }
         }
+        response.off("close", halt);
         return;
       }
 
       send(response, 404, failure("Connect does not serve that.", "not_found"));
-    })().catch(() => { if (!response.headersSent) send(response, 500, failure("Connect could not answer that.", "internal")); });
+    })().catch((error) => { if (!response.headersSent) send(response, error instanceof ModelInvocationConflictError ? 409 : 500, failure(error instanceof ModelInvocationConflictError ? "That idempotency key was already used for different model input." : "Connect could not answer that.", error instanceof ModelInvocationConflictError ? "invocation_conflict" : "internal")); else if (!response.writableEnded) response.destroy(); });
   });
   server.headersTimeout = 10_000;
   // Loopback, one owner, a handful of agents. A caller opening more sockets

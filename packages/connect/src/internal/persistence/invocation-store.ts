@@ -1,17 +1,19 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { listCurrentModelRoutes, type ModelRouteGenerationRow } from "./model-route-store.js";
-import { selectModelRouteTarget } from "../agents/model-route-selection.js";
+import { modelRouteTargetIsEligible, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
-import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireValue, type WireObject } from "../agents/wire-value.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
+import type { ModelDialectV1 } from "../agents/model-contract.js";
 
 type LifecycleState = "accepted" | "approval_pending" | "dispatching" | "succeeded" | "failed" | "effect_unknown";
 interface InvocationRow {
-  readonly invocation_id: string; readonly attachment_id: string; readonly client_request_id: string; readonly resource_address: string; readonly catalogue_revision: number; readonly input_digest: string; readonly request_inline: string | null;
+  readonly invocation_id: string; readonly attachment_id: string; readonly client_request_id: string; readonly resource_address: string; readonly catalogue_revision: number; readonly input_digest: string; readonly route_id: string | null; readonly route_generation: number | null; readonly selected_connection_id: string | null; readonly selected_connection_generation: number | null; readonly selected_upstream_model_id: string | null; readonly model_attempts_json: string; readonly model_attempt_format: "legacy" | "lease_v1";
+  readonly request_inline: string | null;
   readonly policy_context: string;
   readonly parent_invocation_id: string | null; readonly child_ordinal: number | null; readonly lifecycle_state: LifecycleState;
   readonly continuation_id: string | null; readonly continuation_kind: "approval" | "authorization" | null; readonly continuation_digest: string | null; readonly continuation_prompt: string | null; readonly approval_decision: OwnerDecisionV1 | null;
@@ -30,12 +32,43 @@ export interface ModelInvocationAdmissionInput {
   readonly modelId: string;
   readonly routeId: string;
   readonly routeGeneration: number;
+  readonly attachmentGeneration?: number;
+  readonly affinityKey?: string;
 }
+export interface ModelAttemptFactV1 {
+  readonly schema: "ModelAttemptFactV1";
+  readonly attempt: number;
+  readonly attemptId: string;
+  readonly status: "admitted" | "settled";
+  readonly connectionId: string;
+  readonly connectionGeneration: number;
+  readonly upstreamModelId: string;
+  readonly admittedAt: string;
+  readonly settledAt?: string;
+  readonly outputStarted: boolean;
+  readonly outputStartedAt?: string;
+  readonly terminalClass?: ModelAttemptSettlement["terminalClass"];
+  readonly providerRequestId?: string;
+  readonly usage?: ModelUsageV1;
+  readonly providerStatus?: number;
+  readonly providerRetryAfterMs?: number;
+  readonly providerNoEffect?: ProviderNoEffectFactV1;
+  readonly affinityDigest?: string;
+  readonly affinityExpiresAt?: string;
+}
+export interface ProviderNoEffectFactV1 {
+  readonly schema: "ProviderNoEffectEvidenceV1";
+  readonly provider: string;
+  readonly dialect: ModelDialectV1;
+  readonly code: string;
+  readonly source: "structured_error_code";
+}
+export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly costUsd?: number }
 export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
   | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
-export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1 }
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash" }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -46,7 +79,7 @@ export interface HostedProviderReconciliationInvocation {
   readonly effect: HostedProviderEffectV1;
 }
 
-const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
+const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, model_attempt_format, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
 const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
@@ -77,52 +110,226 @@ export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, 
   return { status: "accepted", invocationId: identity.invocationId };
 };
 
+const attemptId = (invocationId: string, attempt: number): string => createHash("sha256").update(`${invocationId}:${attempt}`).digest("hex");
+const affinityDigest = (key: string, input: ModelInvocationAdmissionInput, target: ModelRouteTargetV1): string => createHash("sha256").update(JSON.stringify({ key, attachmentId: input.identity.request.attachmentId, attachmentGeneration: input.attachmentGeneration ?? 0, routeId: input.routeId, routeGeneration: input.routeGeneration, target: [target.connectionId, target.connectionGeneration] })).digest("hex");
+const priorAffinityExpiry = (db: DatabaseSync, attachmentId: string, digest: string, at: string): string | undefined => {
+  const rows = db.prepare("SELECT invocation_id, model_attempts_json, model_attempt_format, lifecycle_state FROM invocations WHERE attachment_id = ? AND model_attempt_format = 'lease_v1'").all(attachmentId);
+  return rows.flatMap((raw) => {
+    const value = parseWireObject(raw);
+    if (value === undefined || !isWireText(value.invocation_id) || !isWireText(value.model_attempts_json) || !isWireText(value.model_attempt_format) || !isWireText(value.lifecycle_state) || (value.model_attempt_format !== "lease_v1" && value.model_attempt_format !== "legacy")) throw new Error("connectd found invalid stored model attempt columns");
+    if (!isLifecycleState(value.lifecycle_state)) throw new Error("connectd found invalid stored invocation lifecycle");
+    const attempts = leaseAttempts({
+      invocation_id: value.invocation_id,
+      model_attempt_format: value.model_attempt_format,
+      model_attempts_json: value.model_attempts_json,
+      lifecycle_state: value.lifecycle_state,
+    });
+    if (attempts === undefined) throw new Error("connectd found invalid stored model attempt history");
+    return attempts;
+  }).map((attempt) => attempt.affinityDigest === digest && attempt.affinityExpiresAt !== undefined && attempt.affinityExpiresAt > at ? attempt.affinityExpiresAt : undefined).filter((value): value is string => value !== undefined).sort()[0];
+};
+
+type MutableModelUsageFact = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
+type MutableModelAttemptFact = { -readonly [Key in keyof ModelAttemptFactV1]: ModelAttemptFactV1[Key] };
+
+const parseModelUsage = (value: WireObject): ModelUsageV1 | undefined => {
+  const fields = ["inputTokens", "outputTokens", "totalTokens", "cacheReadTokens", "cacheWriteTokens", "costUsd"] as const;
+  const result: MutableModelUsageFact = {};
+  for (const field of fields) {
+    const next = value[field];
+    if (next !== undefined && (!isWireNumber(next) || !Number.isFinite(next) || next < 0)) return undefined;
+    if (isWireNumber(next)) result[field] = next;
+  }
+  return result;
+};
+
+const parseProviderNoEffect = (value: WireValue): ProviderNoEffectFactV1 | undefined => {
+  if (!isWireObject(value) || value.schema !== "ProviderNoEffectEvidenceV1" || !isWireText(value.provider) || !isWireText(value.dialect) || !isWireText(value.code) || value.code.length < 1 || value.code.length > 64 || !/^[\x21-\x7e]+$/.test(value.code) || value.source !== "structured_error_code") return undefined;
+  const dialect: ModelDialectV1 | undefined = value.dialect === "openai_chat" || value.dialect === "openai_responses" || value.dialect === "anthropic_messages" ? value.dialect : undefined;
+  return dialect === undefined ? undefined : { schema: "ProviderNoEffectEvidenceV1", provider: value.provider, dialect, code: value.code, source: "structured_error_code" };
+};
+
+const parseTerminalClass = (value: WireValue | undefined): ModelAttemptFactV1["terminalClass"] | undefined => value === undefined ? undefined : value === "success" || value === "provider_refusal" || value === "provider_failure" || value === "local_failure" || value === "partial_stream" || value === "effect_unknown" ? value : undefined;
+
+const canonicalUtc = (value: WireValue | undefined): value is string => isWireText(value) && value.length === 24 && value.endsWith("Z") && new Date(value).toISOString() === value;
+const nonemptyText = (value: WireValue | undefined): value is string => isWireText(value) && value.length > 0;
+const isLifecycleState = (value: WireValue | undefined): value is LifecycleState => value === "accepted" || value === "approval_pending" || value === "dispatching" || value === "succeeded" || value === "failed" || value === "effect_unknown";
+const modelAttempts = (serialized: string, invocationId: string): readonly ModelAttemptFactV1[] | undefined => {
+  try {
+    const parsed = parseWireValue(JSON.parse(serialized));
+    if (!isWireArray(parsed) || parsed.length > 16) return undefined;
+    if (parsed.length === 0) return [];
+    const attempts = parsed.map((value, index) => {
+      if (!isWireObject(value) || value.schema !== "ModelAttemptFactV1" || value.attempt !== index || !isWireNumber(value.attempt) || !Number.isSafeInteger(value.attempt) || value.attempt < 0 || value.attempt > 15 || value.attemptId !== attemptId(invocationId, index) || !nonemptyText(value.attemptId) || !isWireText(value.status) || (value.status !== "admitted" && value.status !== "settled") || !nonemptyText(value.connectionId) || !isWireNumber(value.connectionGeneration) || !Number.isSafeInteger(value.connectionGeneration) || value.connectionGeneration <= 0 || !nonemptyText(value.upstreamModelId) || !canonicalUtc(value.admittedAt) || !isWireBoolean(value.outputStarted)) throw new Error("invalid model attempt");
+      const status = value.status === "admitted" ? "admitted" : "settled";
+      const terminalClass = parseTerminalClass(value.terminalClass);
+      if (value.terminalClass !== undefined && terminalClass === undefined) throw new Error("invalid model attempt terminal class");
+      const usage = value.usage === undefined ? undefined : isWireObject(value.usage) ? parseModelUsage(value.usage) : undefined;
+      if (value.usage !== undefined && usage === undefined) throw new Error("invalid model usage");
+      const providerNoEffect = value.providerNoEffect === undefined ? undefined : parseProviderNoEffect(value.providerNoEffect);
+      if (value.providerNoEffect !== undefined && providerNoEffect === undefined) throw new Error("invalid provider no-effect fact");
+      const providerStatus = value.providerStatus;
+      if (providerStatus !== undefined && (!isWireNumber(providerStatus) || !Number.isSafeInteger(providerStatus) || providerStatus < 100 || providerStatus > 599)) throw new Error("invalid provider status");
+      const providerRetryAfterMs = value.providerRetryAfterMs;
+      if (providerRetryAfterMs !== undefined && (!isWireNumber(providerRetryAfterMs) || !Number.isSafeInteger(providerRetryAfterMs) || providerRetryAfterMs < 0 || providerRetryAfterMs > 3_600_000)) throw new Error("invalid provider retry-after");
+      const settledAt = value.settledAt === undefined ? undefined : canonicalUtc(value.settledAt) ? value.settledAt : undefined;
+      const outputStartedAt = value.outputStartedAt === undefined ? undefined : canonicalUtc(value.outputStartedAt) ? value.outputStartedAt : undefined;
+      const providerRequestId = value.providerRequestId === undefined ? undefined : isWireText(value.providerRequestId) && value.providerRequestId.length <= 256 && /^[\x21-\x7e]+$/.test(value.providerRequestId) ? value.providerRequestId : undefined;
+      const affinityDigest = value.affinityDigest === undefined ? undefined : isWireText(value.affinityDigest) && /^[0-9a-f]{64}$/.test(value.affinityDigest) ? value.affinityDigest : undefined;
+      const affinityExpiresAt = value.affinityExpiresAt === undefined ? undefined : canonicalUtc(value.affinityExpiresAt) ? value.affinityExpiresAt : undefined;
+      if (value.settledAt !== undefined && settledAt === undefined) throw new Error("invalid model attempt settled timestamp");
+      if (value.outputStartedAt !== undefined && outputStartedAt === undefined) throw new Error("invalid model attempt output timestamp");
+      if (value.providerRequestId !== undefined && providerRequestId === undefined) throw new Error("invalid provider request id");
+      if ((value.affinityDigest !== undefined || value.affinityExpiresAt !== undefined) && (affinityDigest === undefined || affinityExpiresAt === undefined)) throw new Error("invalid model attempt affinity");
+      if (status === "admitted" && (settledAt !== undefined || terminalClass !== undefined || providerRequestId !== undefined || usage !== undefined || providerStatus !== undefined || providerRetryAfterMs !== undefined || providerNoEffect !== undefined)) throw new Error("invalid admitted model attempt");
+      if (status === "settled" && (settledAt === undefined || terminalClass === undefined)) throw new Error("invalid settled model attempt");
+      if (value.outputStarted !== (outputStartedAt !== undefined)) throw new Error("invalid model attempt output boundary");
+      if (index > 0 && (value.affinityDigest !== undefined || value.affinityExpiresAt !== undefined)) throw new Error("invalid model attempt affinity position");
+      const result: MutableModelAttemptFact = { schema: "ModelAttemptFactV1", attempt: value.attempt, attemptId: value.attemptId, status, connectionId: value.connectionId, connectionGeneration: value.connectionGeneration, upstreamModelId: value.upstreamModelId, admittedAt: value.admittedAt, outputStarted: value.outputStarted };
+      if (settledAt !== undefined) result.settledAt = settledAt;
+      if (outputStartedAt !== undefined) result.outputStartedAt = outputStartedAt;
+      if (terminalClass !== undefined) result.terminalClass = terminalClass;
+      if (providerRequestId !== undefined) result.providerRequestId = providerRequestId;
+      if (usage !== undefined) result.usage = usage;
+      if (isWireNumber(providerStatus)) result.providerStatus = providerStatus;
+      if (isWireNumber(providerRetryAfterMs)) result.providerRetryAfterMs = providerRetryAfterMs;
+      if (providerNoEffect !== undefined) result.providerNoEffect = providerNoEffect;
+      if (affinityDigest !== undefined) result.affinityDigest = affinityDigest;
+      if (affinityExpiresAt !== undefined) result.affinityExpiresAt = affinityExpiresAt;
+      return result;
+    });
+    for (const [index, attempt] of attempts.entries()) {
+      if (index < attempts.length - 1 && (attempt.status !== "settled" || attempt.outputStarted || attempt.outputStartedAt !== undefined || (attempt.terminalClass !== "provider_failure" && attempt.terminalClass !== "local_failure"))) throw new Error("invalid non-final model attempt");
+    }
+    return attempts;
+  } catch { return undefined; }
+};
+const leaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "model_attempt_format" | "model_attempts_json" | "lifecycle_state">): readonly ModelAttemptFactV1[] | undefined => {
+  if (value.model_attempt_format !== "lease_v1") return undefined;
+  const attempts = modelAttempts(value.model_attempts_json, value.invocation_id);
+  const final = attempts?.at(-1);
+  if (attempts === undefined || final === undefined) return undefined;
+  if (value.lifecycle_state === "dispatching") return final.status === "admitted" ? attempts : undefined;
+  if (value.lifecycle_state === "succeeded" || value.lifecycle_state === "failed" || value.lifecycle_state === "effect_unknown") return final.status === "settled" ? attempts : undefined;
+  return undefined;
+};
+const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "model_attempt_format" | "model_attempts_json" | "lifecycle_state">): readonly ModelAttemptFactV1[] | undefined => {
+  if (value.model_attempt_format !== "lease_v1") return undefined;
+  const attempts = leaseAttempts(value);
+  if (attempts === undefined) throw new Error("connectd found invalid lease model attempt history");
+  return attempts;
+};
+const settleAttemptFact = (attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect">): ModelAttemptFactV1 => {
+  const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
+  if (settled.outputStarted && settled.outputStartedAt === undefined) settled.outputStartedAt = at;
+  if (settlement?.providerRequestId !== undefined) settled.providerRequestId = settlement.providerRequestId;
+  if (settlement?.usage !== undefined) settled.usage = settlement.usage;
+  if (settlement?.providerStatus !== undefined) settled.providerStatus = settlement.providerStatus;
+  if (settlement?.providerRetryAfterMs !== undefined) settled.providerRetryAfterMs = settlement.providerRetryAfterMs;
+  if (settlement?.providerNoEffect !== undefined) settled.providerNoEffect = settlement.providerNoEffect;
+  return settled;
+};
+
 /** Atomically freezes the current route target before a model request leaves Connect. */
-export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdmissionInput, at: string): ModelAdmissionResult => {
+export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdmissionInput, at: string, isEligible: (target: ModelRouteTargetV1, at: string) => boolean): ModelAdmissionResult => {
   db.exec("BEGIN IMMEDIATE");
   try {
     const begun = beginInvocation(db, input.identity, at);
     if (begun.status !== "accepted") { db.exec("COMMIT"); return begun; }
     const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === input.routeId);
     if (route === undefined || input.routeGeneration !== route.generation || route.modelId !== input.modelId) { db.exec("ROLLBACK"); return { status: "refused", reason: "stale_route" }; }
-    const target = selectModelRouteTarget(db, route, input.identity.invocationId);
+    const preferred = input.affinityKey !== undefined && route.policy.affinity?.enabled === true
+      ? route.targets.find((candidate) => modelRouteTargetIsEligible(db, candidate, at, isEligible) && priorAffinityExpiry(db, input.identity.request.attachmentId, affinityDigest(input.affinityKey!, input, candidate), at) !== undefined)
+      : undefined;
+    const target = preferred ?? selectModelRouteTarget(db, route, input.identity.invocationId, at, undefined, isEligible);
     if (target === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     // SAFETY: this query selects one SQLite row; the only field consumed below is the nullable model_key value.
     const selected = db.prepare("SELECT model_key FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(target.connectionId, target.connectionGeneration) as { model_key?: string | null } | undefined;
     const modelKeyMatches = selected?.model_key === target.upstreamModelId;
     const catalogueMatches = db.prepare("SELECT 1 AS present FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
     if (selected === undefined || (!modelKeyMatches && !catalogueMatches)) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
-    const changed = db.prepare("UPDATE invocations SET route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND model_attempts_json = '[]'").run(route?.routeId ?? null, route?.generation ?? null, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([{ schema: "ModelAttemptFactV1", attempt: 0, status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false }]), at, input.identity.invocationId).changes;
+    const affinity = input.affinityKey !== undefined && route.policy.affinity?.enabled === true ? (() => { const digest = affinityDigest(input.affinityKey!, input, target); return { affinityDigest: digest, affinityExpiresAt: priorAffinityExpiry(db, input.identity.request.attachmentId, digest, at) ?? new Date(Date.parse(at) + route.policy.affinity!.ttlSeconds * 1000).toISOString() }; })() : {};
+    const initial: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: 0, attemptId: attemptId(input.identity.invocationId, 0), status: "admitted", connectionId: target.connectionId, connectionGeneration: target.connectionGeneration, upstreamModelId: target.upstreamModelId, admittedAt: at, outputStarted: false, ...affinity };
+    const changed = db.prepare("UPDATE invocations SET model_attempt_format = 'lease_v1', route_id = ?, route_generation = ?, selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, lifecycle_state = 'dispatching', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted' AND model_attempt_format = 'legacy' AND model_attempts_json = '[]'").run(route.routeId, route.generation, target.connectionId, target.connectionGeneration, target.upstreamModelId, JSON.stringify([initial]), at, input.identity.invocationId).changes;
     if (Number(changed) !== 1) throw new Error(`connectd could not atomically admit model invocation ${input.identity.invocationId}`);
     db.exec("COMMIT");
     return { status: "accepted", invocationId: input.identity.invocationId, route, target };
   } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
 };
 
+/** Marks the current attempt's output boundary before any downstream byte. */
+export const markModelOutputStarted = (db: DatabaseSync, invocationId: string, expectedAttemptId: string, at: string): boolean => {
+  // Once the boundary is durable, every later chunk is already covered by it.
+  // Avoid taking a write transaction for each progressive network read.
+  const observed = row(db, invocationId);
+  const observedAttempt = observed?.model_attempt_format === "lease_v1" ? requireLeaseAttempts(observed)?.at(-1) : undefined;
+  if (observed?.model_attempt_format === "lease_v1" && observed?.lifecycle_state === "dispatching" && observedAttempt?.status === "admitted" && observedAttempt.attemptId === expectedAttemptId && observedAttempt.outputStarted) return true;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = row(db, invocationId);
+    const attempts = existing === undefined ? undefined : requireLeaseAttempts(existing);
+    const current = attempts?.at(-1);
+    if (existing?.lifecycle_state !== "dispatching" || current?.status !== "admitted" || current.attemptId !== expectedAttemptId) { db.exec("ROLLBACK"); return false; }
+    const updated = { ...current, outputStarted: true, outputStartedAt: current.outputStartedAt ?? at };
+    const facts = attempts ?? [];
+    const changed = db.prepare("UPDATE invocations SET model_attempts_json = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'lease_v1' AND lifecycle_state = 'dispatching' AND model_attempts_json = ?").run(JSON.stringify([...facts.slice(0, -1), updated]), at, invocationId, existing.model_attempts_json).changes;
+    if (changed !== 1) { db.exec("ROLLBACK"); return false; }
+    db.exec("COMMIT"); return true;
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+};
+
+/** Reserves the next distinct target only after a proved no-effect result. */
+export const retryModelInvocation = (db: DatabaseSync, invocationId: string, expectedAttemptId: string, at: string, settlement: (Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect"> & Partial<Pick<ModelAttemptSettlement, "terminalClass">>) | undefined, isEligible: (target: ModelRouteTargetV1, at: string) => boolean): ModelAdmissionResult => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = row(db, invocationId);
+    const attempts = existing === undefined ? undefined : requireLeaseAttempts(existing);
+    const last = attempts?.at(-1);
+    if (existing === undefined || attempts === undefined || last === undefined || last.attemptId !== expectedAttemptId || existing.lifecycle_state !== "dispatching" || last.status !== "admitted" || last.outputStarted || existing.route_id === null || existing.route_generation === null) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
+    const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === existing.route_id);
+    if (route === undefined || route.generation !== existing.route_generation || attempts.length >= route.policy.maxPhysicalAttempts) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
+    const excluded = new Set(attempts.map((attempt) => `${attempt.connectionId}\u0000${attempt.connectionGeneration}\u0000${attempt.upstreamModelId}`));
+    const selected = selectModelRouteTarget(db, route, invocationId, at, excluded, isEligible);
+    if (selected === undefined) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
+    const settled = settleAttemptFact(last, at, settlement?.terminalClass ?? "provider_failure", settlement);
+    const next: ModelAttemptFactV1 = { schema: "ModelAttemptFactV1", attempt: attempts.length, attemptId: attemptId(invocationId, attempts.length), status: "admitted", connectionId: selected.connectionId, connectionGeneration: selected.connectionGeneration, upstreamModelId: selected.upstreamModelId, admittedAt: at, outputStarted: false };
+    const updated = [...attempts.slice(0, -1), settled, next];
+    const changed = db.prepare("UPDATE invocations SET selected_connection_id = ?, selected_connection_generation = ?, selected_upstream_model_id = ?, model_attempts_json = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'lease_v1' AND lifecycle_state = 'dispatching' AND model_attempts_json = ?").run(selected.connectionId, selected.connectionGeneration, selected.upstreamModelId, JSON.stringify(updated), at, invocationId, existing.model_attempts_json).changes;
+    if (changed !== 1) throw new Error(`connectd could not atomically reserve retry for invocation ${invocationId}`);
+    db.exec("COMMIT"); return { status: "accepted", invocationId, route, target: selected };
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+};
+
+export const currentModelAttempt = (db: DatabaseSync, invocationId: string): ModelAttemptFactV1 | undefined => {
+  const existing = row(db, invocationId);
+  const attempts = existing === undefined ? undefined : requireLeaseAttempts(existing);
+  return attempts?.at(-1);
+};
+
 /** Records the terminal state of the frozen physical attempt without changing its target. */
-export const settleModelInvocation = (db: DatabaseSync, invocationId: string, settlement: ModelAttemptSettlement, at: string, artifacts?: ArtifactStore): InvocationOutcomeV1 => {
+export const settleModelInvocation = (db: DatabaseSync, invocationId: string, expectedAttemptId: string, settlement: ModelAttemptSettlement, at: string, artifacts?: ArtifactStore): InvocationOutcomeV1 => {
   // SAFETY: the query projects only the nullable model_attempts_json column from one invocation row.
-  const row = db.prepare("SELECT model_attempts_json FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").get(invocationId) as { model_attempts_json?: string } | undefined;
-  if (row?.model_attempts_json === undefined) return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
-  let parsed: ReturnType<typeof parseWireValue>;
-  try { parsed = parseWireValue(JSON.parse(row.model_attempts_json)); } catch { throw new Error("connectd found invalid model attempt facts"); }
-  if (!isWireArray(parsed) || parsed.length !== 1 || !isWireObject(parsed[0])) throw new Error("connectd found invalid model attempt facts");
-  const attempt: WireObject = parsed[0];
-  if (attempt.schema !== "ModelAttemptFactV1" || !isWireNumber(attempt.attempt) || attempt.status !== "admitted" || !isWireText(attempt.connectionId) || !isWireNumber(attempt.connectionGeneration) || !isWireText(attempt.upstreamModelId) || !isWireText(attempt.admittedAt) || !isWireBoolean(attempt.outputStarted)) throw new Error("connectd found invalid model attempt facts");
+  const stored = db.prepare("SELECT model_attempts_json, model_attempt_format, lifecycle_state, invocation_id FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").get(invocationId) as Pick<InvocationRow, "model_attempts_json" | "model_attempt_format" | "lifecycle_state" | "invocation_id"> | undefined;
+  if (stored?.model_attempts_json === undefined || stored.model_attempt_format !== "lease_v1") return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
+  const attempts = leaseAttempts(stored);
+  const attempt = attempts?.at(-1);
+  if (attempts === undefined || attempt === undefined || attempt.status !== "admitted" || attempt.attemptId !== expectedAttemptId) throw new Error("connectd found invalid model attempt facts");
   let result: ModelAttemptSettlement["result"];
   try { result = settlement.terminalClass === "success" && settlement.result !== undefined && canonicalJson(JSON.parse(settlement.result.canonicalJson)) === settlement.result.canonicalJson ? settlement.result : undefined; } catch { result = undefined; }
   const resultSize = result === undefined ? undefined : Buffer.byteLength(result.canonicalJson);
   const inline = result !== undefined && resultSize !== undefined && resultSize <= maximumInlineResultBytes ? result : undefined;
   const artifact = settlement.artifact ?? (result !== undefined && inline === undefined ? artifacts?.putJson(result.canonicalJson, at) : undefined);
   const replayable = inline !== undefined || artifact !== undefined;
-  const uncertain = settlement.outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
+  const outputStarted = attempt.outputStarted || settlement.outputStarted;
+  const uncertain = outputStarted || settlement.terminalClass === "partial_stream" || settlement.terminalClass === "effect_unknown" || result !== undefined;
   const lifecycle = settlement.terminalClass === "success" && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
   const outputDigest = inline === undefined ? artifact?.sha256 ?? null : createHash("sha256").update(inline.canonicalJson).digest("hex");
   const failureReason = lifecycle === "failed" ? "dispatch_failed" : null;
   const failureMessage = lifecycle === "failed" ? "The model did not answer." : null;
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
-  const effectReason = lifecycle === "effect_unknown" ? "connection_lost" : null;
-  db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(lifecycle, JSON.stringify([{ ...attempt, status: "settled", outputStarted: settlement.outputStarted, terminalClass: settlement.terminalClass }]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId);
+  const effectReason = lifecycle === "effect_unknown" ? settlement.effectReason ?? "connection_lost" : null;
+  const settledAttempt = settleAttemptFact(attempt, at, settlement.terminalClass, { ...settlement, outputStarted });
+  db.prepare("UPDATE invocations SET lifecycle_state = ?, model_attempts_json = ?, result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, failure_reason = ?, failure_message = ?, reconciliation_id = ?, effect_reason = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'lease_v1' AND lifecycle_state = 'dispatching' AND model_attempts_json = ?").run(lifecycle, JSON.stringify([...attempts.slice(0, -1), settledAttempt]), inline?.canonicalJson ?? null, artifact?.artifactId ?? null, outputDigest, inline?.mediaType ?? artifact?.mediaType ?? null, inline === undefined ? artifact?.size ?? null : Buffer.byteLength(inline.canonicalJson), failureReason, failureMessage, reconciliationId, effectReason, at, invocationId, stored.model_attempts_json);
   return replayInvocation(db, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
 };
 
@@ -193,9 +400,9 @@ const effectJson = (effect: HostedProviderEffectV1 | undefined): string | undefi
 const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): void => {
   const context = effectJson(effect);
   if (effect !== undefined && context === undefined) throw new Error("connectd refused an invalid trusted provider receipt");
-  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
-  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
-  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);
+  if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
+  if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
+  db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);
 };
 export const settleInvocation = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): InvocationOutcomeV1 => { settle(db, outcome, at, effect); return replayInvocation(db, outcome.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: outcome.invocationId, reconciliationId: outcome.invocationId, reason: "process_crash" }; };
 
@@ -205,15 +412,15 @@ const sameHostedEffect = (left: HostedProviderEffectV1, right: HostedProviderEff
 export const hostedProviderReconciliationInvocation = (db: DatabaseSync, invocationId: string): HostedProviderReconciliationInvocation | undefined => {
   const value = row(db, invocationId);
   const effect = value === undefined ? undefined : parseStoredHostedProviderEffect(value.provider_effect_context);
-  return value?.lifecycle_state === "effect_unknown" && effect !== undefined ? { invocationId, attachmentId: value.attachment_id, resourceAddress: value.resource_address, effect } : undefined;
+  return value?.model_attempt_format === "legacy" && value.lifecycle_state === "effect_unknown" && effect !== undefined ? { invocationId, attachmentId: value.attachment_id, resourceAddress: value.resource_address, effect } : undefined;
 };
 
 /** Settles an effect-unknown row only after its own trusted adapter reconciles it. */
 export const settleHostedProviderReconciliation = (db: DatabaseSync, invocation: HostedProviderReconciliationInvocation, outcome: "completed" | "failed" | "uncertain", at: string, effect: HostedProviderEffectV1, output?: InvocationOutputV1, message?: string): InvocationOutcomeV1 => {
   const context = effectJson(effect);
   if (context === undefined || !sameHostedEffect(invocation.effect, effect)) return replayInvocation(db, invocation.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: invocation.invocationId, reconciliationId: invocation.invocationId, reason: "process_crash" };
-  if (outcome === "completed" && output !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'effect_unknown'").run(output.kind === "inline_json" ? output.canonicalJson : null, output.kind === "artifact" ? output.artifactId : null, output.sha256, output.mediaType, output.size, context, at, invocation.invocationId);
-  else if (outcome === "failed" && message !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = 'dispatch_failed', failure_message = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'effect_unknown'").run(message, context, at, invocation.invocationId);
-  else db.prepare("UPDATE invocations SET provider_effect_context = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'effect_unknown'").run(context, at, invocation.invocationId);
+  if (outcome === "completed" && output !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(output.kind === "inline_json" ? output.canonicalJson : null, output.kind === "artifact" ? output.artifactId : null, output.sha256, output.mediaType, output.size, context, at, invocation.invocationId);
+  else if (outcome === "failed" && message !== undefined) db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = 'dispatch_failed', failure_message = ?, provider_effect_context = ?, reconciliation_id = NULL, effect_reason = NULL, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(message, context, at, invocation.invocationId);
+  else db.prepare("UPDATE invocations SET provider_effect_context = ?, updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'effect_unknown'").run(context, at, invocation.invocationId);
   return replayInvocation(db, invocation.invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: invocation.invocationId, reconciliationId: invocation.invocationId, reason: "process_crash" };
 };

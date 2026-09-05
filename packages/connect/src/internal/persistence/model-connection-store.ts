@@ -27,8 +27,21 @@ export interface ModelConnectionRow {
   readonly wireProfile: ModelWireProfile;
   readonly planId: string;
   readonly planDigest: string;
+  readonly eligibilityReason?: "quota_exhausted" | "cooldown" | "provider_unavailable";
+  readonly eligibilityUntil?: string;
   /** The authority revision this row was written at. Unique and always increasing. */
   readonly revision: number;
+}
+
+export type ModelTargetEligibilityV1 =
+  | { readonly status: "eligible" }
+  | { readonly status: "active_fence"; readonly reason: NonNullable<ModelConnectionRow["eligibilityReason"]>; readonly until: string }
+  | { readonly status: "expired_fence"; readonly reason: NonNullable<ModelConnectionRow["eligibilityReason"]>; readonly until: string }
+  | { readonly status: "malformed_fence" };
+
+export interface ModelTargetEligibilityOwnerV1 {
+  readonly read: (connectionId: string, generation: number, at: string) => ModelTargetEligibilityV1;
+  readonly fence: (connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string) => void;
 }
 
 interface RawRow {
@@ -47,6 +60,8 @@ interface RawRow {
   readonly wire_profile: string;
   readonly plan_id: string;
   readonly plan_digest: string;
+  readonly eligibility_reason: string | null;
+  readonly eligibility_until: string | null;
   readonly revision: number;
 }
 
@@ -66,10 +81,37 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   wireProfile: parseModelWireProfile(raw.wire_profile) ?? "openai_compatible",
   planId: raw.plan_id,
   planDigest: raw.plan_digest,
+  eligibilityReason: raw.eligibility_reason === "quota_exhausted" || raw.eligibility_reason === "cooldown" || raw.eligibility_reason === "provider_unavailable" ? raw.eligibility_reason : undefined,
+  eligibilityUntil: raw.eligibility_until ?? undefined,
   revision: Number(raw.revision),
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, revision";
+const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision";
+
+const eligibilityReason = (value: string | null): NonNullable<ModelConnectionRow["eligibilityReason"]> | undefined => value === "quota_exhausted" || value === "cooldown" || value === "provider_unavailable" ? value : undefined;
+const canonicalFuture = (value: string, at: string): boolean => {
+  try { return new Date(value).toISOString() === value && value > at; } catch { return false; }
+};
+
+export const readModelTargetEligibility = (db: DatabaseSync, connectionId: string, generation: number, at: string): ModelTargetEligibilityV1 => {
+  // SAFETY: this projection contains only the two nullable columns selected below; SQLite returns one row or undefined.
+  const raw = db.prepare("SELECT eligibility_reason, eligibility_until FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(connectionId, generation) as { eligibility_reason?: string | null; eligibility_until?: string | null } | undefined;
+  if (raw === undefined) return { status: "malformed_fence" };
+  if (raw.eligibility_reason === null && raw.eligibility_until === null) return { status: "eligible" };
+  const reason = eligibilityReason(raw.eligibility_reason ?? null);
+  const until = raw.eligibility_until;
+  if (reason === undefined || until === undefined || until === null) return { status: "malformed_fence" };
+  try {
+    if (new Date(until).toISOString() !== until) return { status: "malformed_fence" };
+  } catch { return { status: "malformed_fence" }; }
+  return until > at ? { status: "active_fence", reason, until } : { status: "expired_fence", reason, until };
+};
+
+export const fenceModelTarget = (db: DatabaseSync, connectionId: string, generation: number, reason: NonNullable<ModelConnectionRow["eligibilityReason"]>, until: string, at: string): void => {
+  if (!canonicalFuture(until, at)) throw new Error("connectd refused a model eligibility fence that is not a canonical future instant");
+  const changed = db.prepare("UPDATE model_connections SET eligibility_reason = ?, eligibility_until = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").run(reason, until, at, connectionId, generation).changes;
+  if (Number(changed) !== 1) throw new Error("connectd could not fence the model target");
+};
 
 /**
  * The rows that are connections.

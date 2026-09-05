@@ -1,6 +1,16 @@
 import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
+import type { ClientRequest } from "node:http";
+
+export type OutboundDispatchState = "not_sent" | "possibly_sent";
+
+/** A transport failure carries the point at which the request could have left Connect. */
+export class OutboundTransportError extends Error {
+  constructor(message: string, readonly dispatch: OutboundDispatchState, readonly cause?: Error) {
+    super(message, { cause });
+  }
+}
 
 /**
  * The one outbound HTTP client.
@@ -82,14 +92,15 @@ export interface OutboundRequest {
 export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
-    try { target = new URL(url); } catch { reject(new Error("the address is not a URL")); return; }
-    if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new Error("only HTTP addresses can be called")); return; }
-    if (stop?.aborted === true) { reject(new Error("the call was stopped before it was sent")); return; }
+    try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
+    if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new OutboundTransportError("only HTTP addresses can be called", "not_sent")); return; }
+    if (stop?.aborted === true) { reject(new OutboundTransportError("the call was stopped before it was sent", "not_sent")); return; }
 
     // One answer only. Ending a stream early destroys the request, and a
     // destroyed request raises afterwards; that raise must not overturn an
     // answer this call already gave.
     let settled = false;
+    let dispatch: OutboundDispatchState = "not_sent";
     const send = target.protocol === "https:" ? secureRequest : insecureRequest;
     // Several standards-compliant public APIs (notably GitHub's published
     // OpenAPI 3.1 server) reject an otherwise valid request with no
@@ -101,7 +112,12 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
       : { "user-agent": "Enclavis-Connect/0.1", ...headers };
     const outboundHeaders = { ...requestHeaders };
     if (body !== undefined) outboundHeaders["content-length"] = String(Buffer.byteLength(body));
-    const request = send(
+    let request: ClientRequest;
+    try {
+      // A synchronous constructor failure happens before request.end() and
+      // before this request can write a byte. Keep it retryable as not-sent;
+      // dispatch becomes possibly-sent immediately before request.end().
+      request = send(
       {
         protocol: target.protocol,
         // An address written in IPv6 form arrives with its brackets. The core
@@ -114,6 +130,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         headers: outboundHeaders,
       },
       (response) => {
+        dispatch = "possibly_sent";
         const received: Record<string, string> = {};
         for (const [name, value] of Object.entries(response.headers)) received[name.toLowerCase()] = Array.isArray(value) ? value.join(", ") : String(value ?? "");
         // The bytes are kept as they arrived and read as text once, at the end.
@@ -139,8 +156,12 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         };
         // Nothing may be delivered to the caller before the head, because the
         // caller cannot send a status after it has sent a byte.
-        if (incremental !== undefined) incremental.head(response.statusCode ?? 0, received);
+        if (incremental !== undefined) {
+          try { incremental.head(response.statusCode ?? 0, received); }
+          catch (error) { response.destroy(); request.destroy(); fail(error instanceof Error ? error : new Error("the incremental response callback failed")); return; }
+        }
         response.on("data", (chunk: Buffer) => {
+          if (settled) return;
           read += chunk.byteLength;
           // An upstream that never stops answering must not exhaust memory, so
           // the read stops at the cap and the call fails rather than truncating
@@ -152,10 +173,18 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
             // clock starts again with every piece. The whole-call clock does not.
             clearTimeout(deadline);
             deadline = setTimeout(expire, timeoutMs);
-            const room = incremental.chunk(chunk);
-            // The answer is whole. Nothing more is waited for, and the read is
-            // ended here rather than by a clock.
-            if (incremental.done?.() === true) { response.destroy(); request.destroy(); answer(); return; }
+            let room: boolean;
+            try {
+              room = incremental.chunk(chunk);
+              // The answer is whole. Nothing more is waited for, and the read is
+              // ended here rather than by a clock.
+              if (incremental.done?.() === true) { response.destroy(); request.destroy(); answer(); return; }
+            } catch (error) {
+              response.destroy();
+              request.destroy();
+              fail(error instanceof Error ? error : new Error("the incremental response callback failed"));
+              return;
+            }
             // A receiver that cannot keep up must not have bytes piled up for
             // it. The upstream waits instead.
             if (room === false && incremental.drain !== undefined) {
@@ -167,20 +196,32 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
           chunks.push(chunk);
           if (decoder !== undefined) {
             text += decoder.write(chunk);
-            if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); }
+            try { if (complete?.(text) === true) { response.destroy(); request.destroy(); answer(); } }
+            catch (error) { response.destroy(); request.destroy(); fail(error instanceof Error ? error : new Error("the response completion callback failed")); }
           }
         });
-        response.on("end", () => { incremental?.end?.(); answer(); });
+        response.on("end", () => {
+          try { incremental?.end?.(); answer(); }
+          catch (error) { fail(error instanceof Error ? error : new Error("the incremental response callback failed")); }
+        });
         response.on("error", fail);
       },
-    );
+      );
+    } catch (error) {
+      rejectTransport(error instanceof Error ? error : new Error("the outbound call failed"));
+      return;
+    }
+
+    function rejectTransport(error: Error): void {
+      reject(new OutboundTransportError(error.message, dispatch, error));
+    }
 
     function fail(error: Error): void {
       if (settled) return;
       settled = true;
       clearTimeout(deadline);
       clearTimeout(ceiling);
-      reject(error);
+      rejectTransport(error);
     }
 
     // Three clocks: one for a socket that goes quiet, one for the whole call,
@@ -193,7 +234,10 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     request.on("error", fail);
     stop?.addEventListener("abort", () => { request.destroy(new Error("the call was stopped")); }, { once: true });
 
-    request.end(body ?? undefined);
+    // Calling end hands the request to Node's socket machinery. From here on,
+    // even a synchronous throw cannot prove that no provider effect occurred.
+    dispatch = "possibly_sent";
+    try { request.end(body ?? undefined); } catch (error) { fail(error instanceof Error ? error : new Error("the outbound call failed")); }
   });
 
 /**
