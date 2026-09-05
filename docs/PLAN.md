@@ -1557,11 +1557,12 @@ admission; it does not supersede section 14's existing-leaf rule, grant historic
 acceptance, waive a milestone assertion, or replace the architecture and C5
 inherited-regression rules.
 
-The prospective C3H leaf is OpenCode. P6.2 certifies the clean pinned Herdr
-revision's existing OpenCode start/session/resume behavior inside a fully isolated
-launch environment. The earlier Codex-only bound-runtime source patch is abandoned
-and cannot enter this lineage; no repaired Herdr source binding is required or
-claimed for the OpenCode leaf.
+The prospective C3H leaf is OpenCode. Accepted P6.2 provenance for the clean
+pinned Herdr revision's existing OpenCode start/session/resume behavior is already
+present in the Delivery baseline at `18b02d4b`; it is an inherited baseline fact,
+not a successor writer. The earlier Codex-only bound-runtime source patch is
+abandoned and cannot enter this lineage; no repaired Herdr source binding is
+required or claimed for the OpenCode leaf.
 
 Preserve existing C1 bundles, the recorded C2 testing, P0.2 integration evidence,
 and the focused C3 Kilo diagnostics and source-label repair. The prior Kilo run did
@@ -1576,17 +1577,18 @@ acceptance gate, without claiming C3H or C5 completion.
 
 | ID | Dependency | Work |
 | --- | --- | --- |
-| P6.0a | None | Owner-local configured-guard/tooling repair only: clear residual findings from the tracked `pnpm run guard` aggregate that are not already owned by P6.4b, P6.4c, P6.5a or P6.5b, and add only modern current SDK-boundary checks in `scripts/architecture-guard.mjs`; no model-endpoint/agent-endpoint, migration, AgentAccess local-owner or Desktop `app.js` ownership |
+| P6.0a | None | Owner-local configured-guard/tooling repair only: clear residual findings from the tracked `pnpm run guard` aggregate that are not already owned by P6.4b, P6.4c, P6.5s, P6.5a or P6.5b, and add only modern current SDK-boundary checks in `scripts/architecture-guard.mjs`; no model-endpoint/agent-endpoint, migration, AgentAccess local-owner or Desktop `app.js` ownership |
 | P6.1 | None | Inherited baseline fact only: accepted Desktop browser-session recovery is present in `7fd4a984`; open no successor writer, and rerun missing/expired plus valid-session behavior under P6.6 on the final package |
-| P6.2 | None | Certify one clean pinned Herdr revision and artifact for its existing native OpenCode start/session/resume behavior; exact protocol/build provenance, no Herdr source patch, installed-binary replacement, credential custody or persisted Connect profile |
-| P6.3 | P6.2, P6.5b | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
+| P6.2 | None | Inherited baseline fact only: accepted clean pinned Herdr/OpenCode compatibility provenance is present in `18b02d4b`; open no successor writer, and prove its native start/session/resume intersection under P6.6 on the final package |
+| P6.3 | P6.5b | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
 | P6.4a | P6.0a | Connections-owned model-route generation and target eligibility/cooldown truth; freeze the route consumed by Catalogue and add no dispatch, invocation or agent-endpoint owner |
 | P6.4b | P6.4a | Catalogue and canonical invocation-persistence delivery, bounded pre-output retry, affinity, migration and truthful effect settlement over the frozen route |
 | P6.4c | P6.4b | Agent inference and provider-wire boundary: strict fragmented streaming, terminal/failure truth and native response compatibility without route, credential or invocation ownership |
-| P6.5a | P6.0a | Atomic AgentAccess-to-Packages projection cutover: sealed prepare/apply target resolution, removal of the extra target-query method, Packages lifecycle/contracts/persistence/SDK recovery and exact receipts; no Desktop writes |
+| P6.5s | P6.0a | Behavior-preserving AgentAccess structural cut: extract the existing host attachment-transition state machine into one deep owner so `local-owner.ts` satisfies the configured architecture guard without compression, helper scattering or projection behavior changes |
+| P6.5a | P6.0a, P6.5s | Atomic AgentAccess-to-Packages projection cutover: sealed prepare/apply target resolution, removal of the extra target-query method, Packages lifecycle/contracts/persistence/SDK recovery and exact receipts; no Desktop writes |
 | P6.5b | P6.5a | Shared Desktop panel/navigation and Package presentation recovery over the inherited browser-session baseline; consume canonical owner state without creating UI-owned lifecycle truth |
 | P6.6a | P6.4c | Upstream MCP client transport reliability only: exact JSON-RPC identity, complete-record parsing and bounded non-throwing session cleanup in the existing MCP client owner |
-| P6.6 | P6.0a, P6.2, P6.3, P6.4c, P6.5b, P6.6a | Integration and acceptance only: preserve accepted P0.2/C1/C2 evidence, rerun current applicable non-agent human/UAL/browser-session/MCP regressions, and prove C3/C3H only through isolated Kilo, OpenCode or Pi journeys—never Codex or Claude Code; grant no product writer authority and never mark an unavailable provider, agent or path proven |
+| P6.6 | P6.0a, P6.3, P6.4c, P6.5b, P6.6a | Integration and acceptance only: preserve accepted P0.2/C1/C2 evidence, rerun current applicable non-agent human/UAL/browser-session/MCP regressions, and prove C3/C3H only through isolated Kilo, OpenCode or Pi journeys—never Codex or Claude Code; grant no product writer authority and never mark an unavailable provider, agent or path proven |
 | P6.7 | P6.6 | C5 exact signed/notarized public artifacts, inherited regression manifest, install/update/rollback/recovery and compatibility/provenance/security release gates |
 
 These are cohesive owner packages, not new product modules. Split an affected
@@ -1638,10 +1640,16 @@ reader and focused endpoint/contract tests; it cannot write Connections route or
 invocation persistence. P6.4b specifically owns
 `packages/connect/src/internal/persistence/migrations.ts`; P6.4c specifically
 owns `packages/connect/src/internal/agents/model-endpoint.ts` and
-`tests/conformance/agent-endpoint.test.ts`. P6.5a specifically owns
-`packages/connect/src/agent-access/local-owner.ts` and
-`tests/conformance/agent-attachment.test.ts`; P6.5b specifically owns Desktop
-`apps/desktop/src/app.js`. P6.6a owns only
+`tests/conformance/agent-endpoint.test.ts`. P6.5s owns the behavior-preserving
+split of `packages/connect/src/agent-access/local-owner.ts` into the new deep
+`packages/connect/src/agent-access/attachment-transition-owner.ts`; it owns no
+Package projection semantics. After that accepted structural predecessor,
+P6.5a owns only its required integration edits in
+`packages/connect/src/agent-access/local-owner.ts`, the new deep
+`packages/connect/src/agent-access/package-projection-owner.ts`, the existing
+projection contract/effect owner, Package lifecycle/contracts/persistence and
+their focused tests, including `tests/conformance/agent-attachment.test.ts`.
+P6.5b specifically owns Desktop `apps/desktop/src/app.js`. P6.6a owns only
 `packages/connect/src/internal/upstream/mcp-client.ts` and
 `tests/conformance/mcp-client.test.ts`.
 P6.0a owns only the remaining tooling/SDK-facing scripts and tests plus scanner
@@ -1663,13 +1671,22 @@ fixtures without rewriting production or traces, while still rejecting actual
 access-token/refresh-token material and private absolute-path leakage across
 every currently tracked scope.
 
+P6.5s first moves the existing host attachment-transition state machine—prepared
+and pending plans, expiry, serialization, recovery/reconciliation and host
+prepare/apply settlement—behind one deep owner without changing observable
+behavior. It may not compress control flow, scatter helpers, change Package
+projection contracts or retain shared mutable transition maps in
+`local-owner.ts`. The package exists because the configured guard cannot be
+truthfully cleared by the smaller projection extraction alone.
+
 P6.5a is one deliberately atomic cross-owner interface cutover because the
 baseline Packages caller still invokes `packageProjectionTargets?`: deleting the
 AgentAccess method before changing that caller breaks the product, while retaining
 it after the caller moves leaves the forbidden second interface. One writer owns
 only the exact AgentAccess projection seam, public Package plan/target contracts,
 Packages command/store/lifecycle, projection receipts and their focused SDK/tests;
-it changes both sides together and deletes the losing method in the same patch.
+it changes both sides together, introduces the deep AgentAccess
+`package-projection-owner.ts`, and deletes the losing method in the same patch.
 It may not add a host-callable projection action, second store, credential path or
 Desktop write. P6.5b alone owns shared Desktop navigation/presentation. P6.3
 follows both and may then update the closed OpenCode attachment leaf, restrictive
@@ -1693,6 +1710,12 @@ P6.1 is intentionally excluded from the successor run's selected work packages:
 its accepted bytes are already part of the Delivery baseline and it has no active
 writer. This is not inherited product acceptance. P6.6 reruns the complete
 browser-session journey against the final current artifact.
+
+P6.2 is likewise excluded from the successor run's selected work packages: its
+accepted content-bound Herdr/OpenCode provenance is already part of the Delivery
+baseline at `18b02d4b` and it has no active writer. This is not inherited C3H
+product acceptance. P6.6 proves the certified native intersection through the
+final packaged OpenCode journey.
 
 P6.1's frozen live assertions are: missing and expired browser sessions render
 an actionable fresh-session instruction, unavailable owner/approval projections
