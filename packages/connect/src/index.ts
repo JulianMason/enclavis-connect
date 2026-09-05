@@ -62,6 +62,7 @@ export type {
   PackageManifestV1,
   PackageSummaryV1,
   PackageSnapshotV1,
+  PackageProjectionTargetV1,
   PackageCommandV1,
   PackagePlanV1,
   ReadyPackagePlanV1,

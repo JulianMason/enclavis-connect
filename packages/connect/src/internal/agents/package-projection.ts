@@ -317,10 +317,10 @@ const digestFiles = (files: readonly { readonly path: string; readonly bytes: Ui
   digest(canonicalJson([...files]
     .sort(comparePaths)
     .map((file) => ({ path: file.path, sha256: digest(file.bytes), executable: file.executable }))) ?? "");
-const contributionForLeaf = (manifest: PackageManifestV1, leaf: NativeSkillsLeafV1): PackageSkillContributionV1 | PackageEngineExtensionContributionV1 => {
-  const contribution = manifest.contributions.find((entry) => entry.kind === leaf.contributionKind);
-  if (contribution === undefined || contribution.kind !== leaf.contributionKind) throw new Error("Package contribution does not match native projection leaf");
-  return contribution;
+const contributionForLeaf = (manifest: PackageManifestV1, leaf: NativeSkillsLeafV1, requestedContributionId?: string): PackageSkillContributionV1 | PackageEngineExtensionContributionV1 => {
+  const matching = manifest.contributions.filter((entry): entry is PackageSkillContributionV1 | PackageEngineExtensionContributionV1 => entry.kind === leaf.contributionKind && (requestedContributionId === undefined || entry.contributionId === requestedContributionId));
+  if (matching.length !== 1) throw new Error(requestedContributionId === undefined ? "Package native projection requires one unambiguous contribution" : "Package contribution identity does not match native projection leaf");
+  return matching[0];
 };
 const rollbackArtifactFromFiles = (files: readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[], state: "absent" | "present"): ProjectionRollbackArtifactV1 => {
   const encoded = files.map((file) => ({ path: file.path, bytesBase64: file.bytes.toString("base64"), sha256: digest(file.bytes), size: file.bytes.byteLength, executable: file.executable }));
@@ -370,6 +370,8 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   readonly installation: AgentInstallationV1;
   readonly home: string;
   readonly attachmentGeneration: number;
+  /** Exact contribution identity selected by AgentAccess for this effect. */
+  readonly contributionId?: string;
   /** Compatible native consumers can share this one physical projection. */
   readonly consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[];
   readonly leaf: NativeSkillsLeafV1;
@@ -378,7 +380,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
-      const contribution = contributionForLeaf(manifest, leaf);
+      const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
         const bytes = readFileSync(join(manifest.source.rootPath, file.path));
@@ -412,7 +414,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
     prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact) => {
-      const contribution = contributionForLeaf(manifest, leaf);
+      const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const beforeFiles = readTree(targetRoot);
@@ -477,7 +479,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       }
     },
     inspect: async (manifest, receipt, persistedCanonicalTarget) => {
-      const contribution = contributionForLeaf(manifest, leaf);
+      const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const observed = readTree(targetRoot);
       const observedDigest = digestFiles(observed);
@@ -485,7 +487,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
-      const settledExactly = marker !== undefined
+      const settledExactly = receipt.status === "removed"
+        ? observed.length === 0 && observedDigest === receipt.afterDigest
+        : marker !== undefined
         && marker.effectIdentity === expectedEffectIdentity
         && marker.canonicalTarget.canonicalTargetId === canonicalTarget.canonicalTargetId
         && marker.preimageDigest === receipt.beforeDigest

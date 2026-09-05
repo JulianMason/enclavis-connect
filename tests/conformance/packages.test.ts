@@ -7,10 +7,13 @@ import { openOwnerDatabase } from "../../packages/connect/src/internal/persisten
 import { createLocalPackages } from "../../packages/connect/src/packages/local-owner.js";
 import { normalizeSkillDirectory } from "../../packages/connect/src/packages/skill-normalizer.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
-import { isSealedPackageProjectionCommand, packageReceiptDigest, type SealedPackageProjectionCommandV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
+import { canonicalProjectionTarget, isSealedPackageProjectionCommand, packageReceiptDigest, type SealedPackageProjectionCommandV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
+import { canonicalJson } from "../../packages/connect/src/internal/canonical-json.js";
+import type { PackageManifestV1 } from "../../packages/connect/src/contracts/types.js";
 import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, isSealedPackageAuthorization, type PackageProjectionEffectV1, type SealedPackageAuthorizationV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
+import { nativeProjectionHome } from "../../packages/connect/src/agent-access/local-owner.js";
 import { findPackageInstallation, findPackageRevision, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageInstallation, stagePackageProjectionReceipt, upsertPackageProjectionIntent } from "../../packages/connect/src/internal/persistence/package-store.js";
 import { createProjectionOnlyAgentAccess, createUnavailableAgentAccess } from "./support/package-agent-access.js";
 
@@ -20,6 +23,13 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
 const skillDocument = (name: string, body: string): string => `---\nname: ${name}\ndescription: ${body}\n---\n# ${body}\n`;
 
 describe("C2 Package and native projection foundation", () => {
+  it("keeps native Pi and OpenCode projections inside their selected profile", () => {
+    expect(nativeProjectionHome("pi", "/Users/test/.pi/agent/models.json")).toBe("/Users/test");
+    expect(nativeProjectionHome("pi", "/tmp/connect-data/agent-homes/pi/models.json")).toBe("/tmp/connect-data/agent-homes");
+    expect(nativeProjectionHome("opencode", "/Users/test/.config/opencode/opencode.jsonc")).toBe("/Users/test");
+    expect(nativeProjectionHome("opencode", "/tmp/connect-data/agent-homes/opencode.json")).toBe("/tmp/connect-data/agent-homes");
+  });
+
   it("normalizes one Skill directory into canonical content-addressed files", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-skill-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable-skill"); mkdirSync(skillRoot);
@@ -178,6 +188,175 @@ describe("C2 Package and native projection foundation", () => {
     expect(listPackageProjectionReceipts(owner.database, result.installationId)).toEqual([]);
   });
 
+  it("rejects an enabled install when no eligible projection target exists", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-no-target-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "No target"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    let targetQueries = 0;
+    const unavailable = createUnavailableAgentAccess();
+    const access: AgentAccess = { ...unavailable, packageProjectionTargets: async () => { targetQueries += 1; return []; } };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
+    const strictPackages = createLocalPackages({ database: owner.database, agentAccess: unavailable, now: () => "2026-08-22T12:00:00.000Z" });
+    await expect(strictPackages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///no-provider" }, label: "No provider", license: "MIT", desiredState: "enabled" })).resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+    await expect(packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///no-target" }, label: "No target", license: "MIT", desiredState: "enabled" })).resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+    const disabledPlan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///no-target" }, label: "No target", license: "MIT", desiredState: "disabled" });
+    if (disabledPlan.status !== "ready") throw new Error("expected disabled no-target plan");
+    const disabled = await packages.apply(disabledPlan.planId, createOwnerConfirmation({ planId: disabledPlan.planId, planDigest: disabledPlan.planDigest, decision: "approve", confirmationContext: "no-target", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    if (disabled.status !== "applied") throw new Error("expected disabled no-target install");
+    await expect(packages.prepare({ kind: "enable", packageId: disabled.packageId, revision: disabled.revision })).resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+    expect(targetQueries).toBe(2);
+    expect(listPackageInstallations(owner.database)).toHaveLength(1);
+    expect(listPackageProjectionReceipts(owner.database, disabled.installationId)).toEqual([]);
+  });
+
+  it("keeps a disabled install valid without projection targets", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-disabled-no-target-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Disabled no target"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    let targetQueries = 0;
+    const unavailable = createUnavailableAgentAccess();
+    const access: AgentAccess = { ...unavailable, packageProjectionTargets: async () => { targetQueries += 1; return []; } };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///disabled-no-target" }, label: "Disabled no target", license: "MIT", desiredState: "disabled" });
+    if (plan.status !== "ready") throw new Error("expected disabled install plan");
+    const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "disabled-no-target", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    expect(result).toMatchObject({ status: "applied", lifecycleState: "disabled" });
+    expect(targetQueries).toBe(0);
+    expect(listPackageProjectionReceipts(owner.database, result.status === "applied" ? result.installationId : "missing")).toEqual([]);
+  });
+
+  it("rejects a frozen projection target generation before durable staging", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-target-drift-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Target drift"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const effect = createCodexPackageProjectionEffect({ installation: { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, home: join(root, "codex"), attachmentGeneration: 1 });
+    const baseAccess = createProjectionOnlyAgentAccess(effect);
+    let attachmentGeneration = 1;
+    const access: AgentAccess = { ...baseAccess, packageProjectionTargets: async () => [{ attachmentId: "codex", attachmentGeneration, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: attachmentGeneration }] }] };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///target-drift" }, label: "Target drift", license: "MIT", desiredState: "enabled" });
+    if (plan.status !== "ready") throw new Error("expected target-drift install plan");
+    expect(plan.projectionTargets).toMatchObject([{ contributionId: "skill-portable", attachmentId: "codex", attachmentGeneration: 1 }]);
+    attachmentGeneration = 2;
+    const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "target-drift", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    expect(result).toMatchObject({ status: "rejected", reason: "generation_conflict" });
+    expect(listPackageInstallations(owner.database)).toEqual([]);
+    expect(listPackageProjectionReceipts(owner.database, "missing")).toEqual([]);
+  });
+
+  it("projects every Skill contribution from a Codex plugin", async () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-package-multi-skill-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const pluginRoot = join(root, "plugin"); mkdirSync(join(pluginRoot, ".codex-plugin"), { recursive: true });
+    mkdirSync(join(pluginRoot, "skills", "first"), { recursive: true }); mkdirSync(join(pluginRoot, "skills", "second"), { recursive: true });
+    writeFileSync(join(pluginRoot, ".codex-plugin", "plugin.json"), JSON.stringify({ name: "multi", license: "MIT" }));
+    writeFileSync(join(pluginRoot, "skills", "first", "SKILL.md"), skillDocument("first", "First plugin skill"));
+    writeFileSync(join(pluginRoot, "skills", "second", "SKILL.md"), skillDocument("second", "Second plugin skill"));
+    const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
+    const preparedCommands: SealedPackageProjectionCommandV1[] = [];
+    const appliedContributions = new Set<string>();
+    const effectFor = (contributionId: string): PackageProjectionEffectV1 => {
+      const prepare = async (manifest: PackageManifestV1, installationId: string, installationGeneration: number) => {
+        const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: "codex", attachmentGeneration: 1, contributionId, beforeDigest: digest(`before:${contributionId}`), afterDigest: digest(`after:${contributionId}`), rollbackDigest: digest(`rollback:${contributionId}`) };
+        const targetRoot = join(root, "native", contributionId);
+        const rollbackArtifact = { schema: "ProjectionRollbackArtifactV1" as const, reference: digest(canonicalJson({ state: "present", files: [] }) ?? ""), state: "present" as const, files: [] };
+        return { receipt, files: [], beforeFiles: [], targetRoot, operation: "install" as const, intent: { schema: "ProjectionIntentV1" as const, effectIdentity: digest(JSON.stringify(receipt)), canonicalTarget: canonicalProjectionTarget(targetRoot), preimageDigest: receipt.beforeDigest, preimageState: "present" as const, desiredDigest: receipt.afterDigest, rollbackReference: receipt.rollbackDigest, rollbackArtifact, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: 1 }] } };
+      };
+      return {
+        prepare,
+        prepareRemoval: async (manifest, installationId, installationGeneration) => {
+          const prepared = await prepare(manifest, installationId, installationGeneration);
+          const previousReceipt = { ...prepared.receipt, installationGeneration: Math.max(1, installationGeneration - 1) };
+          return { ...prepared, operation: "remove" as const, intent: { ...prepared.intent, effectIdentity: digest(JSON.stringify(previousReceipt)) } };
+        },
+        apply: async (prepared) => {
+          const key = `${prepared.receipt.packageRevision}\u0000${contributionId}`;
+          if (prepared.operation === "remove") appliedContributions.delete(key); else appliedContributions.add(key);
+          const status = prepared.operation === "remove" ? "removed" as const : "applied" as const;
+          return { ...prepared.receipt, status, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status }) };
+        },
+        inspect: async (_manifest, receipt) => ({ observedDigest: receipt.afterDigest, state: receipt.status === "removed" ? appliedContributions.has(`${receipt.packageRevision}\u0000${contributionId}`) ? "conflict" : "settled_exact" : receipt.status === "applied" ? appliedContributions.has(`${receipt.packageRevision}\u0000${contributionId}`) ? "settled_exact" : "not_applied" : "not_applied" }),
+        rollback: async () => "rolled_back",
+      };
+    };
+    const effects = new Map<string, PackageProjectionEffectV1>();
+    const baseAccess = createProjectionOnlyAgentAccess(effectFor("unused"), (command) => effects.get(command.contributionId) ?? effectFor(command.contributionId));
+    const access: AgentAccess = {
+      ...baseAccess,
+      packageProjectionTargets: async () => [{ attachmentId: "codex", attachmentGeneration: 1, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: 1 }] }],
+      // SAFETY: this fixture records only branded Package commands and forwards the same private-brand overload.
+      prepare: (async (command) => {
+        if (isSealedPackageProjectionCommand(command)) preparedCommands.push(command);
+        // SAFETY: the sealed-command guard above proves this is the private overload accepted by the fixture.
+        return baseAccess.prepare(command as never);
+      }) as AgentAccess["prepare"],
+    };
+    let projectionApplyCount = 0;
+    let failAtApply: number | undefined;
+    // SAFETY: the sealed authorization guard below proves this fixture only narrows the private apply overload.
+    access.apply = (async (planId: string, authorization: SealedPackageAuthorizationV1) => {
+      if (isSealedPackageAuthorization(authorization)) {
+        projectionApplyCount += 1;
+        if (failAtApply === projectionApplyCount) throw new Error("bounded projection fault");
+      }
+      return baseAccess.apply(planId, authorization);
+    }) as AgentAccess["apply"];
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
+    const plan = await packages.prepare({ kind: "install", source: { kind: "codex_plugin_directory", rootPath: pluginRoot, locator: "file:///multi" }, label: "Multi", license: "MIT", desiredState: "enabled" });
+    if (plan.status !== "ready") throw new Error("expected multi-Skill plugin plan");
+    const contributions = plan.manifest.contributions.filter((entry): entry is Extract<typeof entry, { readonly kind: "skill" }> => entry.kind === "skill");
+    expect(contributions).toHaveLength(2);
+    for (const contribution of contributions) effects.set(contribution.contributionId, effectFor(contribution.contributionId));
+    const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "multi-skill", confirmedAt: "2026-08-22T12:00:01.000Z" }));
+    expect(result).toMatchObject({ status: "applied", lifecycleState: "enabled" });
+    expect(preparedCommands.filter((command) => command.kind === "install_package_fragment").map((command) => command.contributionId).sort()).toEqual(contributions.map((contribution) => contribution.contributionId).sort());
+    const initialPreparedCommandCount = preparedCommands.length;
+    if (result.status === "applied") {
+      expect(listPackageProjectionReceipts(owner.database, result.installationId).map((receipt) => receipt.contributionId).sort()).toEqual(contributions.map((contribution) => contribution.contributionId).sort());
+      expect(listPackageProjectionIntents(owner.database, result.installationId).map((intent) => intent.contributionId).sort()).toEqual(contributions.map((contribution) => contribution.contributionId).sort());
+      writeFileSync(join(pluginRoot, "skills", "first", "SKILL.md"), skillDocument("first", "First plugin skill updated"));
+      rmSync(join(pluginRoot, "skills", "second"), { recursive: true, force: true });
+      mkdirSync(join(pluginRoot, "skills", "third"), { recursive: true });
+      writeFileSync(join(pluginRoot, "skills", "third", "SKILL.md"), skillDocument("third", "Third plugin skill"));
+      const update = await packages.prepare({ kind: "update", packageId: result.packageId, revision: result.revision, source: { kind: "codex_plugin_directory", rootPath: pluginRoot, locator: "file:///multi" }, label: "Multi updated", license: "MIT" });
+      if (update.status !== "ready") throw new Error("expected multi-Skill update plan");
+      const updatedContributions = update.manifest.contributions.filter((entry): entry is Extract<typeof entry, { readonly kind: "skill" }> => entry.kind === "skill");
+      expect(updatedContributions.map((contribution) => contribution.name).sort()).toEqual(["first", "third"]);
+      effects.set("skill-third", effectFor("skill-third"));
+      const updated = await packages.apply(update.planId, createOwnerConfirmation({ planId: update.planId, planDigest: update.planDigest, decision: "approve", confirmationContext: "multi-skill-update", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+      expect(updated).toMatchObject({ status: "applied", lifecycleState: "enabled", revision: 2 });
+      expect(preparedCommands.slice(initialPreparedCommandCount).map((command) => `${command.kind}:${command.contributionId}`).sort()).toEqual(["install_package_fragment:skill-first", "install_package_fragment:skill-third", "remove_package_fragment:skill-second"].sort());
+      if (updated.status !== "applied") throw new Error("expected updated multi-Skill Package");
+      expect(listPackageProjectionReceipts(owner.database, updated.installationId).map((receipt) => [receipt.contributionId, receipt.status]).sort()).toEqual([["skill-first", "applied"], ["skill-second", "removed"], ["skill-third", "applied"]]);
+      expect(listPackageProjectionIntents(owner.database, updated.installationId).map((intent) => [intent.contributionId, intent.desiredState]).sort()).toEqual([["skill-first", "present"], ["skill-second", "absent"], ["skill-third", "present"]]);
+      const disable = await packages.prepare({ kind: "disable", packageId: updated.packageId, revision: updated.revision });
+      if (disable.status !== "ready") throw new Error("expected multi-Skill disable plan");
+      failAtApply = projectionApplyCount + 2;
+      const failedDisable = await packages.apply(disable.planId, createOwnerConfirmation({ planId: disable.planId, planDigest: disable.planDigest, decision: "approve", confirmationContext: "multi-skill-disable", confirmedAt: "2026-08-22T12:00:02.000Z" }));
+      expect(failedDisable).toMatchObject({ status: "rejected", reason: "apply_failed" });
+      expect(listPackageProjectionReceipts(owner.database, updated.installationId).filter((receipt) => receipt.status === "removed")).toHaveLength(2);
+      expect(listPackageProjectionIntents(owner.database, updated.installationId).every((intent) => intent.desiredState === "absent")).toBe(true);
+      failAtApply = undefined;
+      const disableRecovery = await packages.prepare({ kind: "recover", packageId: updated.packageId, revision: updated.revision });
+      if (disableRecovery.status !== "ready") throw new Error("expected multi-Skill disable recovery plan");
+      expect(await packages.apply(disableRecovery.planId, createOwnerConfirmation({ planId: disableRecovery.planId, planDigest: disableRecovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "multi-skill-disable-recovery", confirmedAt: "2026-08-22T12:00:03.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "disabled" });
+      const enable = await packages.prepare({ kind: "enable", packageId: updated.packageId, revision: updated.revision });
+      if (enable.status !== "ready") throw new Error("expected multi-Skill enable plan");
+      const enabled = await packages.apply(enable.planId, createOwnerConfirmation({ planId: enable.planId, planDigest: enable.planDigest, decision: "approve", confirmationContext: "multi-skill-enable", confirmedAt: "2026-08-22T12:00:03.000Z" }));
+      expect(enabled).toMatchObject({ status: "applied", lifecycleState: "enabled" });
+      const uninstall = await packages.prepare({ kind: "uninstall", packageId: updated.packageId, revision: updated.revision });
+      if (uninstall.status !== "ready") throw new Error("expected multi-Skill uninstall plan");
+      failAtApply = projectionApplyCount + 2;
+      const failedUninstall = await packages.apply(uninstall.planId, createOwnerConfirmation({ planId: uninstall.planId, planDigest: uninstall.planDigest, decision: "approve", confirmationContext: "multi-skill-uninstall", confirmedAt: "2026-08-22T12:00:04.000Z" }));
+      expect(failedUninstall).toMatchObject({ status: "rejected", reason: "apply_failed" });
+      failAtApply = undefined;
+      const uninstallRecovery = await packages.prepare({ kind: "recover", packageId: updated.packageId, revision: updated.revision });
+      if (uninstallRecovery.status !== "ready") throw new Error("expected multi-Skill uninstall recovery plan");
+      const recoveredUninstall = await packages.apply(uninstallRecovery.planId, createOwnerConfirmation({ planId: uninstallRecovery.planId, planDigest: uninstallRecovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "multi-skill-uninstall-recovery", confirmedAt: "2026-08-22T12:00:05.000Z" }));
+      expect(recoveredUninstall).toMatchObject({ status: "applied", lifecycleState: "uninstalled" });
+      expect(listPackageProjectionReceipts(owner.database, updated.installationId).every((receipt) => receipt.status === "removed")).toBe(true);
+    }
+  });
+
   it("retargets an enabled Package through a certified attachment and retains the old receipt", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-package-retarget-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Retarget"));
@@ -188,7 +367,7 @@ describe("C2 Package and native projection foundation", () => {
     const claudeLeaf = createClaudeNativeSkillsLeaf(claudeInstallation, join(root, "claude"));
     if (claudeLeaf === undefined) throw new Error("expected grounded Claude leaf");
     const claude = createNativeSkillsPackageProjectionEffect({ installation: claudeInstallation, home: join(root, "claude"), leaf: claudeLeaf, attachmentGeneration: 3 });
-    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex), now: () => "2026-08-22T12:00:00.000Z" });
+    const packages = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex, [{ attachmentId: "codex", attachmentGeneration: 1, consumerAttachmentGenerations: [{ attachmentId: "claude-code", generation: 3 }, { attachmentId: "codex", generation: 1 }] }]), now: () => "2026-08-22T12:00:00.000Z" });
     const install = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///retarget" }, label: "Retarget", license: "MIT", desiredState: "enabled" });
     if (install.status !== "ready") throw new Error("expected install plan");
     const first = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "retarget", confirmedAt: "2026-08-22T12:00:01.000Z" }));
@@ -213,7 +392,7 @@ describe("C2 Package and native projection foundation", () => {
     if (claudeLeaf === undefined) throw new Error("expected grounded Claude leaf");
     const codex = createCodexPackageProjectionEffect({ installation: codexInstallation, home: join(root, "codex"), attachmentGeneration: 1 });
     const claude = createNativeSkillsPackageProjectionEffect({ installation: claudeInstallation, home: join(root, "claude"), leaf: claudeLeaf, attachmentGeneration: 3 });
-    const base = createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex);
+    const base = createProjectionOnlyAgentAccess(codex, (command) => command.attachmentId === "claude-code" ? claude : codex, [{ attachmentId: "codex", attachmentGeneration: 1, consumerAttachmentGenerations: [{ attachmentId: "claude-code", generation: 3 }, { attachmentId: "codex", generation: 1 }] }]);
     let retargetApplyCount = 0;
     // SAFETY: this fixture only narrows the private sealed authorization overload;
     // the public owner confirmation path remains unavailable by construction.
@@ -495,7 +674,9 @@ describe("C2 Package and native projection foundation", () => {
     const skillRoot = join(root, "skill"); mkdirSync(skillRoot);
     const owner = openOwnerDatabase(join(root, "connect.sqlite")); cleanup.push(() => owner.close());
     writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("skill", "Original"));
-    const packages = createLocalPackages({ database: owner.database, agentAccess: createUnavailableAgentAccess(), now: () => "2026-08-22T12:00:00.000Z" });
+    const unavailable = createUnavailableAgentAccess();
+    const access: AgentAccess = { ...unavailable, packageProjectionTargets: async () => [{ attachmentId: "codex", attachmentGeneration: 1, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: 1 }] }] };
+    const packages = createLocalPackages({ database: owner.database, agentAccess: access, now: () => "2026-08-22T12:00:00.000Z" });
     const plan = await packages.prepare({ kind: "install", source: { kind: "local_directory", rootPath: skillRoot, locator: "file:///drift" }, label: "Drift", license: "MIT", desiredState: "enabled" });
     if (plan.status !== "ready") throw new Error("expected a ready Package plan");
     writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("skill", "Changed"));

@@ -92,6 +92,12 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  */
 const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
 const binaryIdentity = (path: string): string => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return "missing"; } };
+export const nativeProjectionHome = (agentId: string, configPath: string): string => {
+  const directory = dirname(configPath);
+  if (agentId === "pi") return directory.endsWith(join(".pi", "agent")) ? dirname(dirname(directory)) : dirname(directory);
+  if (agentId === "opencode") return directory.endsWith(join(".config", "opencode")) ? dirname(dirname(directory)) : directory;
+  return directory;
+};
 const canonicalExecutablePath = (path: string): string | undefined => {
   try {
     const canonical = realpathSync(path);
@@ -619,10 +625,10 @@ export const createLocalAgentAccess = ({
     const requestedContribution = manifest.contributions.find((entry) => entry.contributionId === requestedContributionId);
     const extensionRequested = requestedContribution?.kind === "engine_extension";
     for (const candidate of [
-      { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
-      { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
-      { agentId: "pi", home: homedir(), leaf: createPiNativeSkillsLeaf },
-      { agentId: "opencode", home: homedir(), leaf: createOpenCodeNativeSkillsLeaf },
+      { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
+      { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
+      { agentId: "pi", leaf: createPiNativeSkillsLeaf },
+      { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
     ] as const) {
       if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
       const adapter = byId.get(candidate.agentId);
@@ -634,11 +640,12 @@ export const createLocalAgentAccess = ({
       if (live === undefined || live.lifecycleState !== "attached") continue;
       if (requestedAttachmentGeneration !== undefined && live.generation !== requestedAttachmentGeneration) continue;
       if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
+      const home = nativeProjectionHome(candidate.agentId, installation.configPath);
       const leaf = extensionRequested
-        ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, candidate.home) : undefined
-        : candidate.leaf(installation, candidate.home);
+        ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined
+        : candidate.leaf(installation, home);
       if (leaf === undefined) continue;
-      try { return createNativeSkillsPackageProjectionEffect({ installation, home: candidate.home, attachmentGeneration: live.generation, consumerAttachmentGenerations, leaf }); } catch { continue; }
+      try { return createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId: requestedContributionId, consumerAttachmentGenerations, leaf }); } catch { continue; }
     }
     return undefined;
   };
@@ -655,10 +662,10 @@ export const createLocalAgentAccess = ({
     const extensionRequested = contribution?.kind === "engine_extension";
     const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[] }>();
     for (const candidate of [
-      { agentId: "codex", home: process.env.CODEX_HOME?.startsWith("/") === true ? process.env.CODEX_HOME : join(homedir(), ".codex"), leaf: createCodexNativeSkillsLeaf },
-      { agentId: "claude-code", home: process.env.CLAUDE_CONFIG_DIR?.startsWith("/") === true ? process.env.CLAUDE_CONFIG_DIR : join(homedir(), ".claude"), leaf: createClaudeNativeSkillsLeaf },
-      { agentId: "pi", home: homedir(), leaf: createPiNativeSkillsLeaf },
-      { agentId: "opencode", home: homedir(), leaf: createOpenCodeNativeSkillsLeaf },
+      { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
+      { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
+      { agentId: "pi", leaf: createPiNativeSkillsLeaf },
+      { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
     ] as const) {
       const adapter = byId.get(candidate.agentId);
       if (adapter === undefined) continue;
@@ -667,10 +674,11 @@ export const createLocalAgentAccess = ({
       if (installation === undefined || !installation.supported) continue;
       const live = findLiveAttachment(database, candidate.agentId);
       if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
-      const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, candidate.home) : undefined : candidate.leaf(installation, candidate.home);
+      const home = nativeProjectionHome(candidate.agentId, installation.configPath);
+      const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : candidate.leaf(installation, home);
       if (leaf === undefined) continue;
       try {
-        createNativeSkillsPackageProjectionEffect({ installation, home: candidate.home, attachmentGeneration: live.generation, leaf });
+        createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId, leaf });
         const targetRoot = leaf.targetRoot?.(manifest.packageId, contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contributionId));
         const canonicalTargetId = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory").canonicalTargetId;
         const existing = targets.get(canonicalTargetId);
