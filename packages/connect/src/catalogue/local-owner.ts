@@ -23,7 +23,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { admitModelInvocation, beginInvocation, claimInvocation, frozenInvocation, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation, settleModelInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -276,8 +276,6 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const conductorInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
 
   const owner: Catalogue = {
-    admitModelInvocation: (input) => admitModelInvocation(database, input, new Date().toISOString()),
-    settleModelInvocation: (invocationId, settlement) => settleModelInvocation(database, invocationId, settlement, new Date().toISOString(), artifacts),
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
       const empty: SearchPageV1 = { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const supplied = query.cursor === undefined ? undefined : parseCursor(query.cursor, cursorKey);

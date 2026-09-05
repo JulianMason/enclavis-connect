@@ -4,6 +4,7 @@ import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
+import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -150,7 +151,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     packageHost = createdPackageHost;
     const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
-    const connections: Connections = createLocalConnections({
+    const connections = createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -169,6 +170,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       sourceRefreshMs: 5 * 60 * 1000,
     });
     const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
+    const modelDelivery = createModelDelivery({ database: database.database, artifacts, eligibility: connections.modelTargetEligibility });
     // Grants live in this process only, so every one of them dies with it. That
     // is the restart rule the plan asks for, and it costs nothing to keep.
     const grants = createGrantRegister();
@@ -197,7 +199,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState });
     const projection = createProductProjection(productControlQuery);
-    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly

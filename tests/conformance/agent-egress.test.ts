@@ -8,9 +8,13 @@ import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelC
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
+import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createModelDelivery } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { mayCarryCredential } from "../../packages/connect/src/internal/upstream/http-request.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/upstream/model-probe.js";
+import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 
 /**
  * What Connect will not pass on to an attached agent.
@@ -66,6 +70,7 @@ const daemon = async (endpoint: string, clock: () => number = () => performance.
   }, at);
   replaceCatalogueModels(owner.database, connectionId, [{ connectionId, connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
   settleStagedModelConnection(owner.database, connectionId, at);
+  writeDefaultModelRoute(owner.database, { connectionId, connectionGeneration: 1, modelKey: "small", revision: 1, planId: "route-plan-1", planDigest: "r".repeat(64) }, at);
   const credentials: CredentialStore = {
     put: async () => undefined,
     read: async (asked) => (asked.account === locator.account ? secret : undefined),
@@ -73,7 +78,10 @@ const daemon = async (endpoint: string, clock: () => number = () => performance.
     remove: async () => undefined,
   };
   const grants = createGrantRegister(clock);
-    const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, isAgentCurrent: async () => true });
+  const connections = createLocalConnections({ database: owner.database, credentials });
+  const catalogue = createLocalCatalogue({ database: owner.database, credentials });
+  const modelDelivery = createModelDelivery({ database: owner.database, eligibility: connections.modelTargetEligibility });
+  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, isAgentCurrent: async () => true });
   cleanup.push(() => endpointServer.close());
   return { origin: endpointServer.origin, grants };
 };

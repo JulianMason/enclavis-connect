@@ -1,5 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import { restoreOllamaAdditionalToolNamespaces, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import type { IncrementalModelEventV1 } from "./model-contract.js";
 import { parseWireObject, type WireInput } from "./wire-value.js";
 
 /**
@@ -15,6 +16,15 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
   const decoder = new StringDecoder("utf8");
   let pending = "";
   let finished = false;
+  let succeeded = false;
+  let failed = false;
+
+  const observe = (name: string | undefined, terminal: boolean): void => {
+    if (!terminal) return;
+    if (name === "response.completed") { finished = true; succeeded = !failed; }
+    else if (name === "response.incomplete" || name === "response.failed" || name === "response.error" || name === "error") { finished = true; failed = true; succeeded = false; }
+    else if (name === undefined) finished = true;
+  };
 
   const rewrite = (record: string): string => {
     const lines = record.split("\n");
@@ -40,12 +50,14 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
       const boundary = pending.indexOf("\n\n");
       if (boundary < 0) break;
       const record = pending.slice(0, boundary);
-      if (/^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(record) || /^data:\s*\[DONE\]\s*$/m.test(record)) finished = true;
+      const name = record.match(/^event:\s*([^\n]+)\s*$/m)?.[1]?.trim();
+      observe(name, /^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(record) || /^data:\s*\[DONE\]\s*$/m.test(record));
       records.push(`${rewrite(record)}\n\n`);
       pending = pending.slice(boundary + 2);
     }
     if (final && pending.length > 0) {
-      if (/^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(pending) || /^data:\s*\[DONE\]\s*$/m.test(pending)) finished = true;
+      const name = pending.match(/^event:\s*([^\n]+)\s*$/m)?.[1]?.trim();
+      observe(name, /^event:\s*response\.(?:completed|incomplete|failed)\s*$/m.test(pending) || /^data:\s*\[DONE\]\s*$/m.test(pending));
       records.push(rewrite(pending));
       pending = "";
     }
@@ -57,11 +69,22 @@ export const createOllamaAdditionalToolsStreamRewriter = (asked: WireInput) => {
       pending += decoder.write(bytes);
       return drain(false);
     },
+    pushEvent: (event: IncrementalModelEventV1): Buffer => {
+      if (event.kind === "comment" || event.kind === "malformed" || event.payload === undefined) {
+        if (event.kind === "malformed") { failed = true; finished = true; succeeded = false; }
+        if (event.kind === "terminal") observe(event.event, true);
+        return event.raw;
+      }
+      observe(event.event, event.kind === "terminal");
+      const mapped = JSON.stringify(restoreOllamaAdditionalToolNamespaces(event.payload, wireAsked));
+      const prefix = event.event === undefined ? "" : `event: ${event.event}\n`;
+      return Buffer.from(`${prefix}data: ${mapped}\n\n`, "utf8");
+    },
     finish: (): Buffer => {
       pending += decoder.end();
       return drain(true);
     },
     done: (): boolean => finished,
-    succeeded: (): boolean => finished,
+    succeeded: (): boolean => succeeded,
   } satisfies ModelStreamRewriter;
 };

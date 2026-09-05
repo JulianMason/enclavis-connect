@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
+import { createIncrementalModelEventParser, normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
 import { chatRequestToResponses, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, needsChatCompatibility, responsesToChatCompletions } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
@@ -111,6 +111,17 @@ describe("the internal model compatibility contract", () => {
       { schema: "NormalizedModelEventV1", kind: "terminal", event: "response.completed" },
       { schema: "NormalizedModelEventV1", kind: "terminal" },
     ]);
+  });
+
+  it("bounds one fragmented SSE record without rejecting a large batch of small records", () => {
+    const parser = createIncrementalModelEventParser(() => undefined);
+    const oversized = Buffer.from(`data: {"text":"${"x".repeat(1024 * 1024)}"}\n`);
+    expect(() => {
+      for (let offset = 0; offset < oversized.byteLength; offset += 4096) parser.push(oversized.subarray(offset, offset + 4096));
+    }).toThrow("larger than this call accepts");
+    const batched = createIncrementalModelEventParser(() => undefined);
+    const small = Buffer.from(`${"data: {}\n\n".repeat(150_000)}`);
+    expect(() => batched.push(small)).not.toThrow();
   });
 
   it("keeps simultaneous tool calls from separate chat choices distinct", () => {

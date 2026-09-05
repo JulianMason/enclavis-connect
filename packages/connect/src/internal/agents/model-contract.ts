@@ -1,3 +1,6 @@
+import { StringDecoder } from "node:string_decoder";
+import { isWireText, parseWireObject, type WireObject } from "./wire-value.js";
+
 /**
  * The small internal contract that separates model wire formats from Connect's
  * grants, daemon and credential owners.  It is deliberately not exported: an
@@ -13,9 +16,67 @@ export interface NormalizedModelRequestV1 {
   readonly wire: Readonly<Record<string, unknown>>;
 }
 export type NormalizedModelEventV1 =
-  | { readonly schema: "NormalizedModelEventV1"; readonly kind: "data"; readonly event?: string; readonly payload: Readonly<Record<string, unknown>> }
+  | { readonly schema: "NormalizedModelEventV1"; readonly kind: "data"; readonly event?: string; readonly payload: WireObject }
   | { readonly schema: "NormalizedModelEventV1"; readonly kind: "terminal"; readonly event?: string }
   | { readonly schema: "NormalizedModelEventV1"; readonly kind: "malformed"; readonly event?: string };
+
+export type IncrementalModelEventV1 =
+  | { readonly kind: "data"; readonly event?: string; readonly payload: WireObject; readonly raw: Buffer }
+  | { readonly kind: "terminal"; readonly event?: string; readonly payload?: WireObject; readonly raw: Buffer }
+  | { readonly kind: "malformed"; readonly event?: string; readonly raw: Buffer }
+  | { readonly kind: "comment"; readonly raw: Buffer };
+
+const terminalEvents = new Set(["response.completed", "message_stop"]);
+const maximumPendingBytes = 1024 * 1024;
+
+/** One incremental SSE framer shared by relay, conversion, refusal and usage. */
+export const createIncrementalModelEventParser = (onEvent: (event: IncrementalModelEventV1) => void) => {
+  let pending = "";
+  let ended = false;
+  const decoder = new StringDecoder("utf8");
+  const checkPendingLimit = (): void => {
+    if (Buffer.byteLength(pending, "utf8") > maximumPendingBytes) throw new Error("the SSE event was larger than this call accepts");
+  };
+  const emit = (block: string): void => {
+    if (block.length === 0) return;
+    if (Buffer.byteLength(block, "utf8") > maximumPendingBytes) throw new Error("the SSE event was larger than this call accepts");
+    let event: string | undefined;
+    const dataFields: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim() || undefined;
+      else if (line.startsWith("data:")) dataFields.push(line.slice(5).replace(/^ /, ""));
+    }
+    const raw = Buffer.from(`${block}\n\n`, "utf8");
+    const payload = dataFields.join("\n");
+    if (payload.length === 0) { onEvent({ kind: "comment", raw }); return; }
+    if (payload === "[DONE]") { onEvent({ kind: "terminal", event, raw }); return; }
+    let record: WireObject | undefined;
+    try { record = parseWireObject(JSON.parse(payload)); } catch { onEvent({ kind: "malformed", event, raw }); return; }
+    if (record === undefined) { onEvent({ kind: "malformed", event, raw }); return; }
+    const named = isWireText(record.type) && terminalEvents.has(record.type) ? record.type : event;
+    if (terminalEvents.has(named ?? "")) {
+      const terminal: IncrementalModelEventV1 = { kind: "terminal", payload: record, raw };
+      onEvent(named === undefined ? terminal : { ...terminal, event: named });
+      return;
+    }
+    const data: IncrementalModelEventV1 = { kind: "data", payload: record, raw };
+    onEvent(named === undefined ? data : { ...data, event: named });
+  };
+  const drain = (): void => {
+    for (;;) {
+      const delimiter = /\r?\n\r?\n/.exec(pending);
+      if (delimiter === null || delimiter.index === undefined) return;
+      const block = pending.slice(0, delimiter.index).replace(/\r\n/g, "\n");
+      pending = pending.slice(delimiter.index + delimiter[0].length);
+      emit(block);
+    }
+  };
+  return {
+    push: (bytes: Buffer): void => { if (!ended) { pending += decoder.write(bytes); drain(); checkPendingLimit(); } },
+    finish: (): void => { if (!ended) { ended = true; pending += decoder.end(); if (pending.length > 0) emit(pending.replace(/\r\n/g, "\n")); pending = ""; } },
+    pending: (): boolean => pending.length > 0,
+  };
+};
 
 const dialectFor = (path: string): ModelDialectV1 | undefined =>
   path === "/v1/chat/completions" ? "openai_chat"
@@ -39,22 +100,22 @@ export const normalizeModelRequest = (path: string, wire: unknown): NormalizedMo
  */
 export const normalizeSseEvents = (body: string): readonly NormalizedModelEventV1[] => {
   const events: NormalizedModelEventV1[] = [];
-  for (const block of body.replace(/\r\n/g, "\n").split("\n\n")) {
-    if (block.length === 0) continue;
-    let name: string | undefined;
-    const data: string[] = [];
-    for (const line of block.split("\n")) {
-      if (line.startsWith("event:")) name = line.slice(6).trim() || undefined;
-      else if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+  const parser = createIncrementalModelEventParser((event) => {
+    if (event.kind === "comment") return;
+    if (event.kind === "malformed") {
+      const malformed = { schema: "NormalizedModelEventV1" as const, kind: "malformed" as const };
+      events.push(event.event === undefined ? malformed : { ...malformed, event: event.event });
+      return;
     }
-    const payload = data.join("\n");
-    if (payload === "[DONE]" || name === "response.completed" || name === "message_stop") { events.push({ schema: "NormalizedModelEventV1", kind: "terminal", ...(name ? { event: name } : {}) }); continue; }
-    if (payload.length === 0) continue; // SSE comment/heartbeat.
-    try {
-      const decoded = JSON.parse(payload) as unknown;
-      if (typeof decoded !== "object" || decoded === null || Array.isArray(decoded)) { events.push({ schema: "NormalizedModelEventV1", kind: "malformed", ...(name ? { event: name } : {}) }); continue; }
-      events.push({ schema: "NormalizedModelEventV1", kind: "data", ...(name ? { event: name } : {}), payload: decoded as Readonly<Record<string, unknown>> });
-    } catch { events.push({ schema: "NormalizedModelEventV1", kind: "malformed", ...(name ? { event: name } : {}) }); }
-  }
+    if (event.kind === "data") {
+      const data = { schema: "NormalizedModelEventV1" as const, kind: "data" as const, payload: event.payload };
+      events.push(event.event === undefined ? data : { ...data, event: event.event });
+      return;
+    }
+    const terminal = { schema: "NormalizedModelEventV1" as const, kind: "terminal" as const };
+    events.push(event.event === undefined ? terminal : { ...terminal, event: event.event });
+  });
+  parser.push(Buffer.from(body, "utf8"));
+  parser.finish();
   return events;
 };

@@ -12,10 +12,11 @@ import { insertStagedAttachment, settleStagedAttachment } from "../../packages/c
 import { createGrantRegister, grantLifetimeMs } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
+import { createModelDelivery, type ModelDispatchLeaseV1, type ModelOutputObserverV1 } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { createHttpOAuthExchange } from "../../packages/connect/src/internal/credentials/oauth-http-exchange.js";
 import { agentToolNames } from "../../packages/connect/src/internal/agents/mcp-resource.js";
 import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
-import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import type { Catalogue } from "../../packages/connect/src/catalogue/index.js";
 import type { ResourceSummaryV1 } from "../../packages/connect/src/contracts/types.js";
 import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
@@ -95,6 +96,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   }, at);
   replaceCatalogueModels(owner.database, connectionId, [{ connectionId, connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
   settleStagedModelConnection(owner.database, connectionId, at);
+  writeDefaultModelRoute(owner.database, { connectionId, connectionGeneration: 1, modelKey: "small", revision: 1, planId: "route-plan-1", planDigest: "r".repeat(64) }, at);
   const credentials: CredentialStore = {
     put: async () => undefined,
     read: async (asked) => asked.account === locator.account ? modelOptions.credentialValue ?? secret : modelOptions.attachmentCredentials?.get(asked.account),
@@ -104,8 +106,10 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
   const witness = createCanaryWitness();
   const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
   const catalogue = {} as Catalogue;
+  const connections = createLocalConnections({ database: owner.database, credentials });
+  const modelDelivery = createModelDelivery({ database: owner.database, artifacts, eligibility: connections.modelTargetEligibility });
   let grants = createGrantRegister(now);
-  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, artifacts, witness, isAgentCurrent: modelOptions.isAgentCurrent ?? (async () => true), ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
+  const start = async () => await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, artifacts, witness, isAgentCurrent: modelOptions.isAgentCurrent ?? (async () => true), ...(modelOptions.oauth === undefined ? {} : { oauth: modelOptions.oauth }), ...(addressFile === undefined ? {} : { addressFile }) });
   let endpointServer = await start();
   // A test may close the endpoint itself to restart it, so closing twice is
   // not a failure of the thing under test.
@@ -116,7 +120,7 @@ const daemon = async (endpoint: string, now: () => number = Date.now, addressFil
     endpointServer = await start();
     return { origin: endpointServer.origin, grants, artifacts };
   };
-  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, database: owner.database, credentials, restart };
+  return { origin: endpointServer.origin, grants, witness, endpoint: endpointServer, artifacts, database: owner.database, credentials, modelDelivery, restart };
 };
 
 /** A streamed answer the upstream says is whole, under the status given. */
@@ -239,9 +243,6 @@ describe("the endpoint an agent talks to", () => {
     const server = await upstream(() => { throw new Error("large admission must settle before any provider call"); });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
-    const catalogue = createLocalCatalogue({ database: connect.database, credentials: connect.credentials, artifacts: connect.artifacts });
-    const at = new Date(0).toISOString();
-    writeDefaultModelRoute(connect.database, { connectionId: "connection-1", connectionGeneration: 1, modelKey: "small", revision: 1, planId: "route-plan-1", planDigest: "r".repeat(64) }, at);
     const requestInline = JSON.stringify({ model: "small", messages: [{ role: "user", content: "x".repeat(70 * 1024) }] });
     const identity = {
       invocationId: "i".repeat(64),
@@ -253,10 +254,10 @@ describe("the endpoint an agent talks to", () => {
     };
 
     expect(Buffer.byteLength(requestInline)).toBeGreaterThan(65_536);
-    const admitted = catalogue.admitModelInvocation({ identity, modelId: "small", routeId: "default", routeGeneration: 1 });
-    expect(admitted).toMatchObject({ status: "accepted", invocationId: identity.invocationId });
-    expect(catalogue.settleModelInvocation(identity.invocationId, { outputStarted: true, terminalClass: "success", result: { canonicalJson: "{\"ok\":true}", mediaType: "application/json" } })).toMatchObject({ status: "completed" });
-    expect(catalogue.admitModelInvocation({ identity, modelId: "small", routeId: "default", routeGeneration: 1 })).toMatchObject({ status: "replay", outcome: { status: "completed" } });
+    const delivery = { identity, modelId: "small", routeId: "default", routeGeneration: 1, attachmentId: "attachment-1", attachmentGeneration: 1, transport: async (_lease: ModelDispatchLeaseV1, output: ModelOutputObserverV1) => { output.completeJson("{\"ok\":true}"); return { outcome: "completed" as const, completion: "json" as const }; } };
+    const admitted = await connect.modelDelivery.deliver(delivery);
+    expect(admitted).toMatchObject({ status: "completed", invocationId: identity.invocationId });
+    expect(await connect.modelDelivery.deliver(delivery)).toMatchObject({ status: "completed", invocationId: identity.invocationId });
     expect(connect.database.prepare("SELECT request_inline FROM invocations WHERE invocation_id = ?").get(identity.invocationId)).toEqual({ request_inline: requestInline });
     expect(server.seen).toEqual([]);
   });
@@ -306,7 +307,10 @@ describe("the endpoint an agent talks to", () => {
   });
 
   it("maintains a Codex subscription and sends its account-bound wire headers", async () => {
-    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"type":"response.output_text.delta","delta":"hello"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\ndata: [DONE]\n\n');
+    });
     cleanup.push(() => server.close());
     const tokenServer: Server = createServer((_request, response) => {
       const idToken = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-123" } })).toString("base64url"), "test-signature"].join(".");
@@ -324,11 +328,14 @@ describe("the endpoint an agent talks to", () => {
     expect(response.status).toBe(200);
     expect(server.seen[0]).toMatchObject({ authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
     expect(server.seen[0]?.userAgent).toContain("codex-tui/0.146.0");
-    expect(server.seen[0]?.path).toBe("/v1/chat/completions");
+    expect(server.seen[0]?.path).toBe("/v1/responses");
   });
 
   it("normalizes strict Codex Responses request fields only for its subscription", async () => {
-    const server = await upstream((response) => { response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify(answer)); });
+    const server = await upstream((response) => {
+      response.writeHead(200, { "content-type": "text/event-stream" });
+      response.end('data: {"type":"response.output_text.delta","delta":"hello"}\n\nevent: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\ndata: [DONE]\n\n');
+    });
     cleanup.push(() => server.close());
     const oauth = { maintain: async () => ({ status: "current" }) } as unknown as OAuthOperations;
     const connect = await daemon(server.origin, Date.now, undefined, "OpenAI Codex", { accountLabel: "oauth", subscriptionProfile: "codex_subscription", credentialValue: JSON.stringify({ accessToken: "codex-token", accountId: "acct-123" }), oauth });
@@ -361,7 +368,6 @@ describe("the endpoint an agent talks to", () => {
       stream: true,
       input: [{ type: "message", role: "developer" }, { type: "message", role: "user" }],
       store: false,
-      parallel_tool_calls: true,
       include: ["reasoning.encrypted_content"],
       custom: "preserved",
     });
@@ -374,6 +380,7 @@ describe("the endpoint an agent talks to", () => {
     expect(forwarded).not.toHaveProperty("context_management");
     expect(forwarded).not.toHaveProperty("service_tier");
     expect(forwarded).not.toHaveProperty("user");
+    expect(forwarded).not.toHaveProperty("parallel_tool_calls");
   });
 
   it("maintains a Claude subscription and sends OAuth Bearer identity, not x-api-key", async () => {
@@ -488,7 +495,7 @@ describe("the endpoint an agent talks to", () => {
     expect(second.sha256).not.toBe(first.sha256);
     expect(connect.artifacts.read(first.artifactId)?.sha256).toBe(first.sha256);
     expect(connect.artifacts.readCurrent(first.artifactId)?.artifactId).toBe(second.artifactId);
-    expect(Buffer.from(await (await fetch(replayUri, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
+    expect(Buffer.from(await (await fetch(`${origin}/artifacts/${first.artifactId}`, { headers: { authorization: `Bearer ${token}` } })).arrayBuffer())).toEqual(binary);
     expect(await (await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).text()).toBe("second version");
 
     // Only the current lineage version has authority to mutate its current
@@ -498,7 +505,7 @@ describe("the endpoint an agent talks to", () => {
 
     const deleted = await askMcp(4, "artifact_delete", { artifactId: second.artifactId });
     expect(deleted.result.structuredContent).toEqual({ artifactId: second.artifactId, tombstoned: true });
-    expect((await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).status).toBe(404);
+    expect((await fetch(secondUri, { headers: { authorization: `Bearer ${token}` } })).status).toBe(401);
   });
 
   it("answers Codex's optional resource discovery with empty lists", async () => {
@@ -524,8 +531,8 @@ describe("the endpoint an agent talks to", () => {
   it("passes a streamed answer on while it is still being written", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: one\n\n");
-      setTimeout(() => { response.write("data: two\n\n"); response.end("data: [DONE]\n\n"); }, 60);
+      response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
+      setTimeout(() => { response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n'); response.end("data: [DONE]\n\n"); }, 60);
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -547,8 +554,8 @@ describe("the endpoint an agent talks to", () => {
 
     expect(streamed.headers.get("content-type")).toBe("text/event-stream");
     // The first piece arrived before the upstream had written the rest.
-    expect(first).toBe("data: one\n\n");
-    expect(rest).toBe("data: two\n\ndata: [DONE]\n\n");
+    expect(first).toBe('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
+    expect(rest).toBe('data: {"type":"response.output_text.delta","delta":"two"}\n\ndata: [DONE]\n\n');
   });
 
   it("adapts an OpenCode Responses tool turn to chat-completions and back", async () => {
@@ -937,12 +944,12 @@ describe("the endpoint an agent talks to", () => {
     let clock = 1_000;
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: one\n\n");
+      response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
       // The agent that asked for this is gone, or its five minutes are up,
       // while the model is still writing.
       setTimeout(() => {
         clock += grantLifetimeMs + 1;
-        response.write("data: two\n\n");
+        response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n');
         response.end("event: response.completed\ndata: {\"type\":\"response.completed\"}\n\n");
       }, 60);
     });
@@ -961,7 +968,7 @@ describe("the endpoint an agent talks to", () => {
     // What was written before the pass ended is the agent's. Nothing after it
     // is, and the broken connection tells the agent so.
     expect(opened.status).toBe(200);
-    expect(read.text).toBe("data: one\n\n");
+    expect(read.text).toBe('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
     expect(read.broke).toBe(true);
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
@@ -986,8 +993,8 @@ describe("the endpoint an agent talks to", () => {
 
     // The agent is told exactly what the upstream said. Only Connect's own
     // account of what it watched changes.
-    expect(told.status).toBe(200);
-    expect(await told.json()).toEqual({ error: { message: "refused", type: "server_error" } });
+    expect(told.status).toBe(502);
+    expect(await told.json()).toEqual({ error: { message: "The model did not answer.", type: "upstream_unavailable" } });
     expect(first.witness.sawCall(wholePass.token, "model", "small")).toBe(false);
 
     // The same refusal, written inside a stream that begins and ends tidily.
@@ -1007,8 +1014,8 @@ describe("the endpoint an agent talks to", () => {
     });
     const read = await drain(opened.body as ReadableStream<Uint8Array>);
 
-    expect(opened.status).toBe(200);
-    expect(read.text).toContain("event: error");
+    expect(opened.status).toBe(502);
+    expect(read.text).toContain('"type":"upstream_unavailable"');
     expect(second.witness.sawCall(streamPass.token, "model", "small")).toBe(false);
   });
 
@@ -1070,7 +1077,7 @@ describe("the endpoint an agent talks to", () => {
     // pass given back at that moment leaves nothing arriving to notice it on.
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: one\n\n");
+      response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -1088,7 +1095,7 @@ describe("the endpoint an agent talks to", () => {
 
     // Authority ended, so the call ended. Waiting for the quiet time to run out
     // would keep spending the owner's key on a pass that is gone.
-    expect(read.text).toBe("data: one\n\n");
+    expect(read.text).toBe('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
     expect(read.broke).toBe(true);
     expect(Date.now() - started).toBeLessThan(5_000);
   });

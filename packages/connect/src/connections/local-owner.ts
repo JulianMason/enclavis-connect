@@ -28,6 +28,9 @@ import {
   listUnpurgedModelConnections,
   modelSummary,
   selectModelConnection,
+  readModelTargetEligibility,
+  fenceModelTarget,
+  type ModelTargetEligibilityOwnerV1,
 } from "../internal/persistence/model-connection-store.js";
 import {
   clearToolConnectionCredential,
@@ -190,7 +193,7 @@ export const createLocalConnections = ({
   artifacts,
   now = () => new Date(),
   newId = randomUUID,
-}: LocalConnectionsOptions): Connections => {
+}: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
   const pending = new Map<string, PendingPlan>();
   const reauthorizationStarted = new Set<string>();
   if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
@@ -667,6 +670,7 @@ export const createLocalConnections = ({
   };
 
   return {
+    modelTargetEligibility: { read: (connectionId, generation, at) => readModelTargetEligibility(database, connectionId, generation, at), fence: (connectionId, generation, reason, until, at) => fenceModelTarget(database, connectionId, generation, reason, until, at) },
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();
       dropExpired(elapsedMs(), now().getTime());

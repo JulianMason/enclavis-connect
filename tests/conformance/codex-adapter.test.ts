@@ -10,6 +10,8 @@ import { credentialLocator, type CredentialStore } from "../../packages/connect/
 import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
 import { createCanaryWitness } from "../../packages/connect/src/internal/agents/canary-witness.js";
 import { startModelEndpoint } from "../../packages/connect/src/internal/agents/model-endpoint.js";
+import { createLocalConnections } from "../../packages/connect/src/connections/local-owner.js";
+import { createModelDelivery } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
@@ -539,7 +541,9 @@ describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
     const grants = createGrantRegister();
     const witness = createCanaryWitness();
     const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
-    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, witness, isAgentCurrent: async () => true });
+    const connections = createLocalConnections({ database: owner.database, credentials });
+    const modelDelivery = createModelDelivery({ database: owner.database, eligibility: connections.modelTargetEligibility });
+    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, witness, isAgentCurrent: async () => true });
     cleanup.push(() => endpoint.close());
 
     const home = temporary("connect-codex-home-");
