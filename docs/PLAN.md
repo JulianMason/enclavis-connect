@@ -1453,7 +1453,7 @@ The current Herdr 0.8.2 reference leaf already exposes structured workspace/tab/
 
 Production-live acceptance (`C3H-LIVE`):
 
-- From the packaged Desktop and a native folder picker, select a real repository whose path contains spaces and shell metacharacters. Open a certified Codex pane without using a terminal, Herdr command, token or native session identifier. Prove the exact canonical folder and real binary are used and no shell expansion occurs.
+- From the packaged Desktop and a native folder picker, select a real repository whose path contains spaces and shell metacharacters. Open a certified OpenCode pane without using a terminal, Herdr command, token or native session identifier. Prove the exact canonical folder and real binary are used and no shell expansion occurs.
 - From the shared browser UI, attempt the same action and prove the host returns `unsupported_host`, accepts no raw filesystem path and launches no local process. Reload Desktop and restart the daemon to prove no folder handle or fabricated pane-alive state survives.
 - Click **Open agent pane** again while the process is live and prove Connect focuses the same Herdr-owned pane rather than creating a duplicate. Create an intentionally ambiguous duplicate in Herdr and prove Connect reports the choice instead of guessing or persisting a preferred twin.
 - Through the pane, complete a real model exchange and harmless MCP invocation over the existing Connect attachment. Inspect process environments, Herdr state/config, Connect SQLite, logs and UI evidence to prove that no upstream credential, downstream attachment credential or endpoint secret reached Herdr, argv, shell history or Herdr persistence. The only durable downstream secret is in the agent leaf's already certified native credential target.
@@ -1546,22 +1546,26 @@ against frozen contracts and cannot support a product claim before its named liv
 
 #### Approved prospective release-hardening recovery, 2026-09-04
 
-The user approved a fresh release-hardening baseline and a narrowly scoped Herdr
-launch/resume repair on 2026-09-04. The exact pre-plan bootstrap is `b75dddc5`,
-whose product implementation bytes derive unchanged from
-`d521b625a7f020080041bd72b78f4098c6259ffc`. It also carries the existing
-`1930cf22` historical-proof validator fix with its original Git provenance; that
-fix grants no product acceptance. The trace records the full baseline SHA after
-this approved plan amendment is committed. This section supersedes the historical
-work-package dependencies for prospective repair admission and explicitly
-supersedes section 14's C3H statement that released Herdr 0.8.2 native resume
-suffices without an exact binding prerequisite. Released 0.8.2 cannot certify
-Connect-managed isolated-profile resume; the repaired binding is required for
-any prospective C3H resume claim. It does not grant historical acceptance, waive a
-milestone assertion, or replace the architecture and C5 inherited-regression rules.
+The user approved a fresh release-hardening baseline and public-release outcome
+on 2026-09-04. The accepted product/code anchor is
+`7fd4a9847a5039f6985f90c841c721b0be8a2f37`, which descends from the admitted
+`77ec65fe` recovery baseline and contains the accepted browser-session,
+human-panel and Codex Package-import predecessors. The trace records the full
+Delivery-baseline SHA after this approved plan amendment is committed. This
+section supersedes only the historical work-package dependencies for prospective
+admission; it does not supersede section 14's existing-leaf rule, grant historical
+acceptance, waive a milestone assertion, or replace the architecture and C5
+inherited-regression rules.
+
+The prospective C3H leaf is OpenCode. P6.2 certifies the clean pinned Herdr
+revision's existing OpenCode start/session/resume behavior inside a fully isolated
+launch environment. The earlier Codex-only bound-runtime source patch is abandoned
+and cannot enter this lineage; no repaired Herdr source binding is required or
+claimed for the OpenCode leaf.
 
 Preserve existing C1 bundles, the recorded C2 testing, P0.2 integration evidence,
-and the accepted focused C3 Kilo regression. Missing historical delivery graphs
+and the focused C3 Kilo diagnostics and source-label repair. The prior Kilo run did
+not execute Code Mode and is not C3 acceptance. Missing historical delivery graphs
 must not be fabricated or interpreted as missing implementation. The nodes below
 start from the existing code as an unaccepted current release baseline; their
 acceptance is new, exact-artifact proof. Original milestone tables remain the
@@ -1573,11 +1577,16 @@ acceptance gate, without claiming C3H or C5 completion.
 | ID | Dependency | Work |
 | --- | --- | --- |
 | P6.1 | None | Desktop browser session recovery: re-admit the preserved three-file patch, independently review exact bytes, prove missing/expired and valid-session behavior through packaged UI and equivalent Product Control authentication |
-| P6.2 | None | Herdr upstream native executable/profile binding: isolated owner patch and exact build provenance; no installed binary replacement, arbitrary persisted environment or secret custody |
-| P6.3 | P6.2 | Connect AgentAccess/HerdrHost integration of the certified native start/resume contract, current attachment/profile identity and truthful unsupported state |
-| P6.4 | None | Existing inference owner reliability: recover only missing route eligibility, bounded pre-output retry, cooldown and affinity semantics; preserve durable effect uncertainty and newer OAuth/UAL paths |
-| P6.5 | None | Existing Desktop/Packages owner human controls and reproduced admission/rendering failures; preserve approval and canonical Packages authority |
-| P6.6 | P6.1, P6.3, P6.4, P6.5 | Current-artifact capability coverage and complete C1/C2/C3/C3H integrated human/UAL regression; resolve discovered gaps in their existing owners, never mark an unavailable provider/agent/path proven |
+| P6.2 | None | Certify one clean pinned Herdr revision and artifact for its existing native OpenCode start/session/resume behavior; exact protocol/build provenance, no Herdr source patch, installed-binary replacement, credential custody or persisted Connect profile |
+| P6.3 | P6.2, P6.5c | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
+| P6.4a | None | Connections-owned model-route generation and target eligibility/cooldown truth; freeze the route consumed by Catalogue and add no dispatch, invocation or agent-endpoint owner |
+| P6.4b | P6.4a | Catalogue and canonical invocation-persistence delivery, bounded pre-output retry, affinity, migration and truthful effect settlement over the frozen route |
+| P6.4c | P6.4b | Agent inference and provider-wire boundary: strict fragmented streaming, terminal/failure truth and native response compatibility without route, credential or invocation ownership |
+| P6.5a | None | Internal sealed AgentAccess Package projection seam and removal of the extra target-query method; use the existing prepare/apply interface and add no public Package contract, Package lifecycle or Desktop writes |
+| P6.5b | P6.5a | Packages lifecycle, contracts, persistence and SDK-fixture recovery; preserve approval, canonical Packages authority and exact projection receipts |
+| P6.5c | P6.1, P6.5b | Shared Desktop panel/navigation and Package presentation recovery after browser-session recovery; consume canonical owner state without creating UI-owned lifecycle truth |
+| P6.6a | P6.4c | Upstream MCP client transport reliability only: exact JSON-RPC identity, complete-record parsing and bounded non-throwing session cleanup in the existing MCP client owner |
+| P6.6 | P6.1, P6.2, P6.3, P6.4c, P6.5c, P6.6a | Integration and acceptance only: assemble the exact current candidate and run complete C1/C2/C3/C3H human, UAL and MCP regression; grant no product writer authority and never mark an unavailable provider, agent or path proven |
 | P6.7 | P6.6 | C5 exact signed/notarized public artifacts, inherited regression manifest, install/update/rollback/recovery and compatibility/provenance/security release gates |
 
 These are cohesive owner packages, not new product modules. Split an affected
@@ -1588,26 +1597,48 @@ real routing/review timestamps and exact bytes; existing uncommitted work is
 re-admitted without rewriting its original evidence or attributing a historical
 WriterPacket that did not exist.
 
-Herdr's existing native agent/session authority must carry a typed absolute
-executable plus agent-specific non-secret profile-home binding across start,
-official-session capture, persistence and native cold resume. Only a closed
-agent-kind mapping may produce profile environment values such as `CODEX_HOME`.
-Never persist a general environment map, token, credential or configuration
-contents. An explicitly bound session fails visibly when its binding cannot be
-honored; it cannot resume through PATH or the user's default profile. Herdr's
-ordinary unbound sessions retain upstream behavior. Connect still verifies the
-exact supported binary and active attachment generation and never owns copied
-pane/session state. This corrects the earlier assumption that the released 0.8.2
-native resume path sufficed for an isolated Connect-managed profile; no resume
-claim is made until the repaired exact build is proven.
+P6.2 certifies Herdr's existing closed OpenCode leaf rather than carrying the
+earlier Codex-only bound-runtime patch forward. The pinned clean source revision,
+protocol, built executable, `herdr:opencode` session identity, initial
+`["opencode"]` argv and resume `["opencode", "--session", id]` argv are one
+content-bound compatibility claim. The packaged journey launches Herdr itself
+inside fresh isolated `HOME`, `XDG_*`, temporary, socket and session roots and
+places only the Connect-owned OpenCode installation plus system directories on
+that environment's `PATH`; it never mutates or launches through a user's active
+Codex or Claude Code installation.
 
-The upstream patch is built in its own Git worktree and returns an immutable
-source patch, source revision, license/provenance and artifact digest to the
-Connect owner. Do not claim an upstream release number or publish an upstream PR.
-Installed Herdr and active user profiles/processes remain untouched. No hidden
-second Herdr, wrapper, global PATH mutation or dispatcher is a product solution.
-A safe live environment must be established before patched-server journeys;
-absence of one blocks only that live slice, not independent implementation.
+Connect still verifies the exact supported OpenCode binary and active attachment
+generation and never owns copied pane/session state. OpenCode resolves the same
+restrictive managed credential file used by direct launch; neither Connect nor
+Herdr persists a second profile, general environment map, token, credential or
+configuration contents. Installed Herdr and active user profiles/processes remain
+untouched. No hidden second Herdr, source patch, wrapper, global PATH mutation or
+dispatcher is a product solution. Absence of a safe isolated live environment
+blocks only C3H live proof, not unrelated owner implementation.
+
+The release-hardening owner boundaries are exact. P6.4a owns only Connections
+route-generation and target-eligibility code, stores and their focused tests.
+P6.4b owns Catalogue model delivery plus the canonical invocation store/migration,
+their composition wiring, Decision Note and focused delivery/replay tests. P6.4c
+owns the agent model contract/endpoint, provider response adapters, HTTP wire
+reader and focused endpoint/contract tests; it cannot write Connections route or
+invocation persistence. P6.6a owns only
+`packages/connect/src/internal/upstream/mcp-client.ts` and
+`tests/conformance/mcp-client.test.ts`.
+
+P6.5a owns the internal sealed projection command/authorization and AgentAccess
+implementation/tests, including deletion of `packageProjectionTargets?`; it may
+not export a second projection interface or public Package lifecycle type. P6.5b
+alone owns public Package plan/target contracts, Packages command/store/lifecycle,
+projection receipts and SDK fixtures/tests. P6.5c alone owns shared Desktop
+navigation/presentation after P6.1. P6.3 follows all three and may then update the
+closed OpenCode attachment leaf, restrictive credential-file effect, Herdr host
+and Desktop/Tauri Workbench action without concurrent writers on those paths.
+
+P6.6 has no product writer. It assembles accepted PackageCandidates and drives
+fresh packaged Computer Use plus Product Control/UAL. Any reproduced defect opens
+a newly numbered owner-local repair node and makes the next P6.6 attempt depend
+on that accepted repair; integration never patches around an owner.
 
 P6.1's frozen live assertions are: missing and expired browser sessions render
 an actionable fresh-session instruction, unavailable owner/approval projections
