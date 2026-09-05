@@ -1578,15 +1578,14 @@ acceptance gate, without claiming C3H or C5 completion.
 | --- | --- | --- |
 | P6.1 | None | Inherited baseline fact only: accepted Desktop browser-session recovery is present in `7fd4a984`; open no successor writer, and rerun missing/expired plus valid-session behavior under P6.6 on the final package |
 | P6.2 | None | Certify one clean pinned Herdr revision and artifact for its existing native OpenCode start/session/resume behavior; exact protocol/build provenance, no Herdr source patch, installed-binary replacement, credential custody or persisted Connect profile |
-| P6.3 | P6.2, P6.5c | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
+| P6.3 | P6.2, P6.5b | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
 | P6.4a | None | Connections-owned model-route generation and target eligibility/cooldown truth; freeze the route consumed by Catalogue and add no dispatch, invocation or agent-endpoint owner |
 | P6.4b | P6.4a | Catalogue and canonical invocation-persistence delivery, bounded pre-output retry, affinity, migration and truthful effect settlement over the frozen route |
 | P6.4c | P6.4b | Agent inference and provider-wire boundary: strict fragmented streaming, terminal/failure truth and native response compatibility without route, credential or invocation ownership |
-| P6.5a | None | Internal sealed AgentAccess Package projection seam and removal of the extra target-query method; use the existing prepare/apply interface and add no public Package contract, Package lifecycle or Desktop writes |
-| P6.5b | P6.5a | Packages lifecycle, contracts, persistence and SDK-fixture recovery; preserve approval, canonical Packages authority and exact projection receipts |
-| P6.5c | P6.5b | Shared Desktop panel/navigation and Package presentation recovery over the inherited browser-session baseline; consume canonical owner state without creating UI-owned lifecycle truth |
+| P6.5a | None | Atomic AgentAccess-to-Packages projection cutover: sealed prepare/apply target resolution, removal of the extra target-query method, Packages lifecycle/contracts/persistence/SDK recovery and exact receipts; no Desktop writes |
+| P6.5b | P6.5a | Shared Desktop panel/navigation and Package presentation recovery over the inherited browser-session baseline; consume canonical owner state without creating UI-owned lifecycle truth |
 | P6.6a | P6.4c | Upstream MCP client transport reliability only: exact JSON-RPC identity, complete-record parsing and bounded non-throwing session cleanup in the existing MCP client owner |
-| P6.6 | P6.2, P6.3, P6.4c, P6.5c, P6.6a | Integration and acceptance only: assemble the exact current candidate and run complete C1/C2/C3/C3H human, UAL, browser-session and MCP regression; grant no product writer authority and never mark an unavailable provider, agent or path proven |
+| P6.6 | P6.2, P6.3, P6.4c, P6.5b, P6.6a | Integration and acceptance only: assemble the exact current candidate and run complete C1/C2/C3/C3H human, UAL, browser-session and MCP regression; grant no product writer authority and never mark an unavailable provider, agent or path proven |
 | P6.7 | P6.6 | C5 exact signed/notarized public artifacts, inherited regression manifest, install/update/rollback/recovery and compatibility/provenance/security release gates |
 
 These are cohesive owner packages, not new product modules. Split an affected
@@ -1626,14 +1625,18 @@ invocation persistence. P6.6a owns only
 `packages/connect/src/internal/upstream/mcp-client.ts` and
 `tests/conformance/mcp-client.test.ts`.
 
-P6.5a owns the internal sealed projection command/authorization and AgentAccess
-implementation/tests, including deletion of `packageProjectionTargets?`; it may
-not export a second projection interface or public Package lifecycle type. P6.5b
-alone owns public Package plan/target contracts, Packages command/store/lifecycle,
-projection receipts and SDK fixtures/tests. P6.5c alone owns shared Desktop
-navigation/presentation after P6.1. P6.3 follows all three and may then update the
-closed OpenCode attachment leaf, restrictive credential-file effect, Herdr host
-and Desktop/Tauri Workbench action without concurrent writers on those paths.
+P6.5a is one deliberately atomic cross-owner interface cutover because the
+baseline Packages caller still invokes `packageProjectionTargets?`: deleting the
+AgentAccess method before changing that caller breaks the product, while retaining
+it after the caller moves leaves the forbidden second interface. One writer owns
+only the exact AgentAccess projection seam, public Package plan/target contracts,
+Packages command/store/lifecycle, projection receipts and their focused SDK/tests;
+it changes both sides together and deletes the losing method in the same patch.
+It may not add a host-callable projection action, second store, credential path or
+Desktop write. P6.5b alone owns shared Desktop navigation/presentation. P6.3
+follows both and may then update the closed OpenCode attachment leaf, restrictive
+credential-file effect, Herdr host and Desktop/Tauri Workbench action without
+concurrent writers on those paths.
 
 P6.6 has no product writer. It assembles accepted PackageCandidates and drives
 fresh packaged Computer Use plus Product Control/UAL. Any reproduced defect opens
