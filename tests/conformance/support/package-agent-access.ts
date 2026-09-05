@@ -5,7 +5,7 @@ import type { AgentSnapshotV1, AgentQueryV1, OwnerConfirmationV1 } from "../../.
 import type { SealedPackageAuthorizationV1 } from "../../../packages/connect/src/internal/agents/package-projection.js";
 
 /** Test-only adapter proving Packages can exercise the same sealed seam. */
-export const createProjectionOnlyAgentAccess = (effect: PackageProjectionEffectV1, selectEffect?: (command: SealedPackageProjectionCommandV1) => PackageProjectionEffectV1): AgentAccess => {
+export const createProjectionOnlyAgentAccess = (effect: PackageProjectionEffectV1, selectEffect?: (command: SealedPackageProjectionCommandV1) => PackageProjectionEffectV1, projectionTargets: readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[] = [{ attachmentId: "codex", attachmentGeneration: 1, consumerAttachmentGenerations: [{ attachmentId: "codex", generation: 1 }] }]): AgentAccess => {
   const plans = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly prepared: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly digest: string; readonly effect: PackageProjectionEffectV1 }>();
   const rejectHost = async (): Promise<never> => { throw new Error("host AgentAccess is not configured in this fixture"); };
   const prepare = async (command: SealedPackageProjectionCommandV1): Promise<ReturnType<typeof sealPackageProjectionPlan>> => {
@@ -40,6 +40,7 @@ export const createProjectionOnlyAgentAccess = (effect: PackageProjectionEffectV
     prepare: prepareAccess as AgentAccess["prepare"],
     // SAFETY: this fixture has the same private-brand runtime dispatch as the owner.
     apply: applyAccess as AgentAccess["apply"],
+    packageProjectionTargets: async (_manifest, _contributionId) => projectionTargets,
   };
 };
 

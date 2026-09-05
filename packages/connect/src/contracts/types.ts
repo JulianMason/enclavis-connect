@@ -236,6 +236,12 @@ export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
   readonly packages: readonly PackageSummaryV1[];
 }
+export interface PackageProjectionTargetV1 {
+  readonly contributionId: string;
+  readonly attachmentId: string;
+  readonly attachmentGeneration: number;
+  readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
+}
 export type PackageCommandV1 =
   | { readonly kind: "install"; readonly source: PackageSourceInputV1; readonly label: string; readonly license: string; readonly desiredState: PackageDesiredStateV1 }
   | { readonly kind: "update"; readonly packageId: string; readonly revision: number; readonly source: PackageSourceInputV1; readonly label: string; readonly license: string }
@@ -254,6 +260,8 @@ export interface ReadyPackagePlanV1 {
   readonly planDigest: string;
   readonly expiresAt: string;
   readonly recoveryChoices?: readonly PackageRecoveryChoiceV1[];
+  /** Eligible native consumers frozen by Packages before an enabled projection is approved. */
+  readonly projectionTargets?: readonly PackageProjectionTargetV1[];
 }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict" }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
