@@ -1576,16 +1576,17 @@ acceptance gate, without claiming C3H or C5 completion.
 
 | ID | Dependency | Work |
 | --- | --- | --- |
+| P6.0a | None | Owner-local configured-guard/tooling repair only: clear residual findings from the tracked `pnpm run guard` aggregate that are not already owned by P6.4b, P6.4c, P6.5a or P6.5b, and add only modern current SDK-boundary checks in `scripts/architecture-guard.mjs`; no model-endpoint/agent-endpoint, migration, AgentAccess local-owner or Desktop `app.js` ownership |
 | P6.1 | None | Inherited baseline fact only: accepted Desktop browser-session recovery is present in `7fd4a984`; open no successor writer, and rerun missing/expired plus valid-session behavior under P6.6 on the final package |
 | P6.2 | None | Certify one clean pinned Herdr revision and artifact for its existing native OpenCode start/session/resume behavior; exact protocol/build provenance, no Herdr source patch, installed-binary replacement, credential custody or persisted Connect profile |
 | P6.3 | P6.2, P6.5b | Connect AgentAccess/HerdrHost integration of the certified OpenCode native start/resume contract, current attachment/profile identity and truthful unsupported state |
-| P6.4a | None | Connections-owned model-route generation and target eligibility/cooldown truth; freeze the route consumed by Catalogue and add no dispatch, invocation or agent-endpoint owner |
+| P6.4a | P6.0a | Connections-owned model-route generation and target eligibility/cooldown truth; freeze the route consumed by Catalogue and add no dispatch, invocation or agent-endpoint owner |
 | P6.4b | P6.4a | Catalogue and canonical invocation-persistence delivery, bounded pre-output retry, affinity, migration and truthful effect settlement over the frozen route |
 | P6.4c | P6.4b | Agent inference and provider-wire boundary: strict fragmented streaming, terminal/failure truth and native response compatibility without route, credential or invocation ownership |
-| P6.5a | None | Atomic AgentAccess-to-Packages projection cutover: sealed prepare/apply target resolution, removal of the extra target-query method, Packages lifecycle/contracts/persistence/SDK recovery and exact receipts; no Desktop writes |
+| P6.5a | P6.0a | Atomic AgentAccess-to-Packages projection cutover: sealed prepare/apply target resolution, removal of the extra target-query method, Packages lifecycle/contracts/persistence/SDK recovery and exact receipts; no Desktop writes |
 | P6.5b | P6.5a | Shared Desktop panel/navigation and Package presentation recovery over the inherited browser-session baseline; consume canonical owner state without creating UI-owned lifecycle truth |
 | P6.6a | P6.4c | Upstream MCP client transport reliability only: exact JSON-RPC identity, complete-record parsing and bounded non-throwing session cleanup in the existing MCP client owner |
-| P6.6 | P6.2, P6.3, P6.4c, P6.5b, P6.6a | Integration and acceptance only: assemble the exact current candidate and run complete C1/C2/C3/C3H human, UAL, browser-session and MCP regression; grant no product writer authority and never mark an unavailable provider, agent or path proven |
+| P6.6 | P6.0a, P6.2, P6.3, P6.4c, P6.5b, P6.6a | Integration and acceptance only: preserve accepted P0.2/C1/C2 evidence, rerun current applicable non-agent human/UAL/browser-session/MCP regressions, and prove C3/C3H only through isolated Kilo, OpenCode or Pi journeys—never Codex or Claude Code; grant no product writer authority and never mark an unavailable provider, agent or path proven |
 | P6.7 | P6.6 | C5 exact signed/notarized public artifacts, inherited regression manifest, install/update/rollback/recovery and compatibility/provenance/security release gates |
 
 These are cohesive owner packages, not new product modules. Split an affected
@@ -1595,6 +1596,19 @@ this plan and its derived graph. Every repair retains the failed observation,
 real routing/review timestamps and exact bytes; existing uncommitted work is
 re-admitted without rewriting its original evidence or attributing a historical
 WriterPacket that did not exist.
+
+The canonical configured architecture guard aggregate is exactly `pnpm run guard` from the tracked
+`package.json`: `node scripts/architecture-guard.mjs && node
+scripts/lightweight-guard.mjs && node scripts/source-scan.mjs`. Each owner records
+that exact aggregate command, tracked repository scope, exit status and output.
+Because its tracked `&&` expansion short-circuits, each configured constituent
+skipped by the aggregate is run separately with its tracked scope as diagnostic
+evidence so all findings remain visible; separate constituent success is never
+aggregate success.
+Package review adjudicates only findings attributable to the exact OwnerPatch;
+unrelated global findings remain open for their owning P6 package and the final
+integration/release gate, so a non-zero aggregate scan is never labelled green.
+P6.6 and P6.7 require the aggregate command to exit zero.
 
 P6.2 certifies Herdr's existing closed OpenCode leaf rather than carrying the
 earlier Codex-only bound-runtime patch forward. The pinned clean source revision,
@@ -1621,9 +1635,33 @@ P6.4b owns Catalogue model delivery plus the canonical invocation store/migratio
 their composition wiring, Decision Note and focused delivery/replay tests. P6.4c
 owns the agent model contract/endpoint, provider response adapters, HTTP wire
 reader and focused endpoint/contract tests; it cannot write Connections route or
-invocation persistence. P6.6a owns only
+invocation persistence. P6.4b specifically owns
+`packages/connect/src/internal/persistence/migrations.ts`; P6.4c specifically
+owns `packages/connect/src/internal/agents/model-endpoint.ts` and
+`tests/conformance/agent-endpoint.test.ts`. P6.5a specifically owns
+`packages/connect/src/agent-access/local-owner.ts` and
+`tests/conformance/agent-attachment.test.ts`; P6.5b specifically owns Desktop
+`apps/desktop/src/app.js`. P6.6a owns only
 `packages/connect/src/internal/upstream/mcp-client.ts` and
 `tests/conformance/mcp-client.test.ts`.
+P6.0a owns only the remaining tooling/SDK-facing scripts and tests plus scanner
+semantics, including current SDK-boundary checks in
+`scripts/architecture-guard.mjs`, after those explicit product-owner paths are
+reserved. It must not rewrite production OAuth wire keys or immutable historical
+traces merely to appease source-scan; Tauri missing-build-prerequisite findings
+route to environment bootstrap, never a product or scanner workaround. Every
+other P6 owner clears its own modified-path guard findings in its package, while
+unrelated global findings remain visible until their owner or the aggregate final
+gate resolves them. The existing rule still applies: split an affected owner
+before dispatch when inspection finds independently mutable authorities.
+P6.0a scanner semantics are fail-closed: preserve or strengthen every existing
+blocked class and the current tracked scope. Broad path/pattern exclusions,
+allowlists, suppressions, and removal or relaxation of token/path detection to
+green the scan are forbidden. Paired adversarial guard tests must allow
+legitimate OAuth wire-key/schema literals and immutable historical-trace locator
+fixtures without rewriting production or traces, while still rejecting actual
+access-token/refresh-token material and private absolute-path leakage across
+every currently tracked scope.
 
 P6.5a is one deliberately atomic cross-owner interface cutover because the
 baseline Packages caller still invokes `packageProjectionTargets?`: deleting the
@@ -1642,6 +1680,14 @@ P6.6 has no product writer. It assembles accepted PackageCandidates and drives
 fresh packaged Computer Use plus Product Control/UAL. Any reproduced defect opens
 a newly numbered owner-local repair node and makes the next P6.6 attempt depend
 on that accepted repair; integration never patches around an owner.
+
+P6.6 preserves accepted P0.2/C1/C2 evidence and runs the current applicable
+non-agent regressions. Current C3/C3H proof is limited to isolated Kilo, OpenCode
+or Pi journeys. P6.6 never tests through Codex or Claude Code. Historical
+Codex/Claude and ten-agent assertions remain explicitly `unproven`/`not_claimed`
+for this current release lineage unless prior exact accepted evidence applies;
+they are not silently substituted or deleted. C5 and outcome-ledger claims may
+include only applicable accepted/current evidence and must retain those statuses.
 
 P6.1 is intentionally excluded from the successor run's selected work packages:
 its accepted bytes are already part of the Delivery baseline and it has no active
