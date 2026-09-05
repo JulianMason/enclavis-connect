@@ -185,11 +185,19 @@ const focusPanel = () => {
   heading.focus({ preventScroll: true });
   heading.scrollIntoView({ block: "start", inline: "nearest", behavior: "auto" });
 };
-void host.productState().then((snapshot) => { if (snapshot?.state?.view) selectedPanel = snapshot.state.view; productStateGeneration = snapshot?.generation ?? 0; productStateValue = snapshot?.state ?? {}; mountPanel(); }).catch(() => { if (dynamicPanels) dynamicPanels.innerHTML = "<p role=\"alert\" class=\"hint\">Connect could not load the selected panel.</p>"; });
+try {
+  const snapshot = await host.productState();
+  if (snapshot?.state?.view) selectedPanel = snapshot.state.view;
+  productStateGeneration = snapshot?.generation ?? 0;
+  productStateValue = snapshot?.state ?? {};
+  mountPanel();
+} catch {
+  if (dynamicPanels) dynamicPanels.innerHTML = "<p role=\"alert\" class=\"hint\">Connect could not load the selected panel.</p>";
+}
 window.addEventListener("load", () => {
   if (panelRoute() !== undefined) requestAnimationFrame(focusPanel);
 }, { once: true });
-document.addEventListener("click", (event) => { const link = event.target.closest?.("a.home-action"); if (!link) return; const view = canonicalPanel(link.hash.slice(1)); if (!view) return; event.preventDefault(); const save = (snapshot) => { selectedPanel = view; productStateGeneration = snapshot.generation; productStateValue = snapshot.state; history.replaceState(null, document.title, window.location.pathname); mountPanel(); }; const run = async () => { try { return save(await host.selectPanel(view, productStateGeneration, productStateValue)); } catch (error) { if (controlErrorCode(error) !== "product_state_conflict") throw error; const current = await host.productState(); return save(await host.selectPanel(view, current.generation, current.state)); } }; void run().catch(() => { const node = document.querySelector("#dynamic-panels"); if (node) node.insertAdjacentHTML("afterbegin", "<p role=\"alert\" class=\"hint\">The selected panel could not be saved. Please try again.</p>"); }); });
+document.addEventListener("click", (event) => { const link = event.target.closest?.("a.home-action"); if (!link) return; const view = canonicalPanel(link.hash.slice(1)); if (!view) return; event.preventDefault(); const save = (snapshot) => { selectedPanel = view; productStateGeneration = snapshot.generation; productStateValue = snapshot.state; history.replaceState(null, document.title, window.location.pathname); window.location.reload(); }; const run = async () => { try { return save(await host.selectPanel(view, productStateGeneration, productStateValue)); } catch (error) { if (controlErrorCode(error) !== "product_state_conflict") throw error; const current = await host.productState(); return save(await host.selectPanel(view, current.generation, current.state)); } }; void run().catch(() => { const node = document.querySelector("#dynamic-panels"); if (node) node.insertAdjacentHTML("afterbegin", "<p role=\"alert\" class=\"hint\">The selected panel could not be saved. Please try again.</p>"); }); });
 const workbenchPanel = (() => {
   const form = document.querySelector("#workbench-open");
   const select = document.querySelector("#workbench-agent");
@@ -247,7 +255,7 @@ const refresh = async () => {
     const value = await host.status();
     projection = render(value);
     const presentation = await host.receivePresentation();
-    if (presentation?.status === "applied" && canonicalPanel(presentation.viewId) === selectedPanel) mountPanel();
+    if (presentation?.status === "applied" && canonicalPanel(presentation.viewId) === selectedPanel) focusPanel();
     workbenchPanel(value);
     renderApprovals(value.pendingApprovals);
     policyExplanationPanel.setAgents(value.product?.agentAccess?.agents ?? []);
