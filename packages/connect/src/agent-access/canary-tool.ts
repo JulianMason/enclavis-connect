@@ -46,7 +46,7 @@ const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined 
     // Countries is the pinned public GraphQL source used by the C2 journey.
     // Validate the complete adapter-owned recipe, including the generated
     // operation and argument declaration, before selecting it as a canary.
-    if (recipe.schema !== "GraphqlDeliveryRecipeV1" || recipe.operationKey !== "query.continents" || recipe.kind !== "query" || (recipe.endpoint !== "https://countries.trevorblades.com/" && recipe.endpoint !== "https://countries.trevorblades.com/graphql") || recipe.query !== "query Continents($filter: ContinentFilterInput) { continents(filter: $filter) { __typename } }" || !Array.isArray(recipe.argumentNames) || recipe.argumentNames.length !== 1 || recipe.argumentNames[0] !== "filter" || !Array.isArray(recipe.requiredArgumentNames) || recipe.requiredArgumentNames.length !== 0) return undefined;
+    if (recipe.schema !== "GraphqlDeliveryRecipeV1" || recipe.operationKey !== "query.continents" || recipe.kind !== "query" || (recipe.endpoint !== "https://countries.trevorblades.com" && recipe.endpoint !== "https://countries.trevorblades.com/" && recipe.endpoint !== "https://countries.trevorblades.com/graphql") || recipe.query !== "query Continents($filter: ContinentFilterInput) { continents(filter: $filter) { __typename } }" || !Array.isArray(recipe.argumentNames) || recipe.argumentNames.length !== 1 || recipe.argumentNames[0] !== "filter" || !Array.isArray(recipe.requiredArgumentNames) || recipe.requiredArgumentNames.length !== 0) return undefined;
     return {};
   } catch { return undefined; }
 };
