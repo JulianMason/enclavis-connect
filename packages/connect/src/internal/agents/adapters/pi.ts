@@ -144,5 +144,5 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
 };
