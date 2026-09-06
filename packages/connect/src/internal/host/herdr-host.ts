@@ -38,11 +38,18 @@ class HerdrCommandError extends Error {
   constructor(readonly stdout: string, readonly stderr: string, readonly exitCode: number | undefined, message: string) { super(message); }
 }
 
-const commandEnvironment = (): NodeJS.ProcessEnv => ({
-  HOME: homedir(),
-  PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
-  LANG: "en_US.UTF-8",
-});
+const commandEnvironment = (): NodeJS.ProcessEnv => {
+  const environment: NodeJS.ProcessEnv = {
+    HOME: homedir(),
+    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    LANG: "en_US.UTF-8",
+  };
+  for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) {
+    const value = process.env[key];
+    if (value) environment[key] = value;
+  }
+  return environment;
+};
 const runHerdr = async (binaryPath: string, args: readonly string[], environment?: Readonly<Record<string, string>>): Promise<unknown> => {
   try {
     const { stdout } = await execFileAsync(binaryPath, [...args], { cwd: homedir(), env: { ...commandEnvironment(), ...(environment ?? {}) }, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
@@ -94,7 +101,7 @@ const ensureServer = async (binaryPath: string): Promise<ServerReadiness> => {
 const launchVisibleHerdr = async (binaryPath: string): Promise<boolean> => {
   try {
     const environment = commandEnvironment();
-    const args = ["-n", "-b", "com.apple.Terminal", "--env", `HOME=${environment.HOME}`, "--env", `PATH=${environment.PATH}`, "--env", `LANG=${environment.LANG}`, binaryPath];
+    const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath];
     await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
     return true;
   } catch {
