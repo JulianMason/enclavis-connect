@@ -201,17 +201,27 @@ document.addEventListener("click", (event) => { const link = event.target.closes
 const workbenchPanel = (() => {
   const form = document.querySelector("#workbench-open");
   const select = document.querySelector("#workbench-agent");
+  const status = document.querySelector("#workbench-status");
   const message = document.querySelector("#workbench-message");
-  if (!form || !select || !message) return () => undefined;
+  if (!form || !select || !message || !status) return () => undefined;
   let busy = false;
   return (value) => {
     const wb = value?.product?.workbench;
     const agents = value?.product?.agentAccess?.agents ?? [];
-    const ids = wb?.status === "ready" ? wb.compatibleAgentIds.filter((id) => agents.some((a) => a.agentId === id && a.attached && a.installed)) : [];
+    const ids = wb?.status === "ready"
+      ? wb.compatibleAgentIds.filter((id) => agents.some((a) => a.agentId === id && a.attached && a.installed))
+      : wb?.status === "unchecked"
+        ? agents.filter((agent) => agent.agentId === "opencode" && agent.attached && agent.installed).map((agent) => agent.agentId)
+        : [];
+    status.textContent = wb?.status === "unchecked"
+      ? "Workbench checks the pinned Herdr build when you open a pane."
+      : wb?.status === "unavailable"
+        ? `Workbench unavailable: ${wb.reason}`
+        : ids.length > 0 ? "Choose a folder to open the certified OpenCode pane." : "Attach the certified OpenCode agent to use Workbench.";
     form.hidden = ids.length === 0;
     select.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose an attached agent" }));
     for (const agent of agents.filter((a) => ids.includes(a.agentId))) select.append(Object.assign(document.createElement("option"), { value: agent.agentId, textContent: agent.displayName }));
-    if (!form.dataset.bound) { form.dataset.bound = "true"; form.addEventListener("submit", (event) => { event.preventDefault(); if (busy || !select.value) return; busy = true; form.querySelector("button").disabled = true; message.textContent = "Choose a project folder…"; void host.openWorkbench({ agentKind: select.value }).then((result) => { message.textContent = result.status === "focused" ? "Agent pane focused." : result.status === "started" ? "Agent started in Workbench." : `Workbench could not open the agent: ${result.reason}`; }).catch((error) => { message.textContent = `Workbench unavailable: ${failureText(error)}`; }).finally(() => { busy = false; form.querySelector("button").disabled = false; }); }); }
+    if (!form.dataset.bound) { form.dataset.bound = "true"; form.addEventListener("submit", (event) => { event.preventDefault(); if (busy || !select.value) return; busy = true; form.querySelector("button").disabled = true; message.textContent = "Choose a project folder…"; void host.openWorkbench({ agentKind: select.value }).then((result) => { message.textContent = result.status === "focused" ? "Agent pane focused." : result.status === "started" ? "Agent started in Workbench." : result.status === "fresh_start" ? "Fresh OpenCode pane started in Workbench." : result.status === "resumed" ? "OpenCode session resumed in Workbench." : `Workbench could not open the agent: ${result.reason}`; }).catch((error) => { message.textContent = `Workbench unavailable: ${failureText(error)}`; }).finally(() => { busy = false; form.querySelector("button").disabled = false; }); }); }
   };
 })();
 const status = document.querySelector("#daemon-status");

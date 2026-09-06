@@ -671,13 +671,19 @@ export interface WorkbenchUnavailableSnapshotV1 {
   readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported";
   readonly desktopOnly: true;
 }
+export interface WorkbenchUncheckedSnapshotV1 {
+  readonly schema: "WorkbenchSnapshotV1";
+  readonly status: "unchecked";
+  readonly reason: "open_to_check";
+  readonly desktopOnly: true;
+}
 export interface WorkbenchReadySnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "ready";
   readonly desktopOnly: true;
   readonly compatibleAgentIds: readonly string[];
 }
-export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchReadySnapshotV1;
+export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 /** Provider-safe Channel binding and delivery state. Message bodies and transport credentials never enter this contract. */
 export interface ChannelDeliverySummaryV1 {
   readonly deliveryId: string;
