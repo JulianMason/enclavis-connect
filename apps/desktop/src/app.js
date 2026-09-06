@@ -213,6 +213,7 @@ const workbenchPanel = (() => {
       : wb?.status === "unchecked"
         ? agents.filter((agent) => agent.agentId === "opencode" && agent.attached && agent.installed).map((agent) => agent.agentId)
         : [];
+    const selectedAgent = ids.includes(select.value) ? select.value : "";
     status.textContent = wb?.status === "unchecked"
       ? "Workbench checks the pinned Herdr build when you open a pane."
       : wb?.status === "unavailable"
@@ -221,6 +222,7 @@ const workbenchPanel = (() => {
     form.hidden = ids.length === 0;
     select.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose an attached agent" }));
     for (const agent of agents.filter((a) => ids.includes(a.agentId))) select.append(Object.assign(document.createElement("option"), { value: agent.agentId, textContent: agent.displayName }));
+    select.value = selectedAgent;
     if (!form.dataset.bound) { form.dataset.bound = "true"; form.addEventListener("submit", (event) => { event.preventDefault(); if (busy || !select.value) return; busy = true; form.querySelector("button").disabled = true; message.textContent = "Choose a project folder…"; void host.openWorkbench({ agentKind: select.value }).then((result) => { message.textContent = result.status === "focused" ? "Agent pane focused." : result.status === "started" ? "Agent started in Workbench." : result.status === "fresh_start" ? "Fresh OpenCode pane started in Workbench." : result.status === "resumed" ? "OpenCode session resumed in Workbench." : `Workbench could not open the agent: ${result.reason}`; }).catch((error) => { message.textContent = `Workbench unavailable: ${failureText(error)}`; }).finally(() => { busy = false; form.querySelector("button").disabled = false; }); }); }
   };
 })();
