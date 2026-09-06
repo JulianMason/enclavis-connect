@@ -31,6 +31,13 @@ const isJsonValue = (value: KiloJsonValue | undefined): value is KiloJsonValue =
   if (Array.isArray(value)) return value.every((entry) => isJsonValue(entry));
   return isJsonRecord(value) && Object.values(value).every((entry) => isJsonValue(entry));
 };
+const canaryDiagnostic = (value: string, grantToken: string): string => (grantToken.length === 0 ? value : value.replaceAll(grantToken, "[redacted]")).trim().slice(-4_096)
+  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
+  .replace(/((?:\b(?:api[_-]?key|token|authorization)\b)\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
+const failureDetail = (message: string, stderr: string, grantToken: string): string => {
+  const diagnostic = canaryDiagnostic(stderr, grantToken);
+  return diagnostic.length === 0 ? message : `${message}; stderr: ${diagnostic}`;
+};
 const isKiloConfig = (value: KiloJsonValue): value is KiloConfig => isJsonRecord(value)
   && (value.model === undefined || isString(value.model))
   && (value.provider === undefined || isJsonRecord(value.provider))
@@ -133,7 +140,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     mkdirSync(agentHome, { mode: 0o700 });
     try {
       const held = await new Promise<CanaryReportV1>((resolve) => {
-        let done = false; let stdout = "";
+        let done = false; let stdout = ""; let stderr = "";
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`
@@ -143,11 +150,12 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         // KILO_CONFIG_CONTENT must be the exact managed config, not a newly
         // invented object. The canary source is recovered after the transition
         // has staged it, and the grant remains process-scoped.
-        const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
+        const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--log-level", "ERROR", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+        child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length); });
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
+        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: failureDetail(`the agent exited without a model reply (code ${String(code ?? -1)})`, stderr, request.grantToken) }));
       });
       return held;
     } finally { rmSync(directory, { recursive: true, force: true }); }
