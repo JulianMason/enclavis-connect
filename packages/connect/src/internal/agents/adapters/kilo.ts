@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
@@ -129,6 +129,8 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-kilo-"));
+    const agentHome = join(directory, "home");
+    mkdirSync(agentHome, { mode: 0o700 });
     try {
       const held = await new Promise<CanaryReportV1>((resolve) => {
         let done = false; let stdout = "";
@@ -141,7 +143,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         // KILO_CONFIG_CONTENT must be the exact managed config, not a newly
         // invented object. The canary source is recovered after the transition
         // has staged it, and the grant remains process-scoped.
-        const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
+        const child = spawn(request.installation.binaryPath, ["run", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
         child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
