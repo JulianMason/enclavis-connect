@@ -454,9 +454,15 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   observer.cdp.on("Network.loadingFailed", (event) => {
     try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
   });
+  const selectHomePanel = async (hash, selector, message) => {
+    const beforeReload = await observer.cdp.evaluate("performance.timeOrigin");
+    await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(`a.home-action[href="${hash}"]`)})?.click()`);
+    await eventually(async () => await observer.cdp.evaluate(`performance.timeOrigin !== ${JSON.stringify(beforeReload)}`) === true, `${message} reload`);
+    await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null`) === true, message);
+  };
   liveStage = "public_ui_ready";
-  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"], scope);
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
+  await selectHomePanel("#add-model", "#add-model", "Desktop did not open the model panel");
   if (exerciseModelAgents) {
     liveStage = "model_prepare";
     await observer.cdp.evaluate(`(() => {
@@ -477,6 +483,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
       return false;
     }, "local model did not settle through Desktop", 90_000);
   }
+  await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not open the tool panel");
+  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   liveStage = "oauth_prepare";
   await observer.cdp.evaluate(directSource !== undefined ? `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
@@ -584,8 +592,10 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   liveStage = "public_ui_ready";
-  await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"], scope);
+  await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["One local connection point."], scope);
+  await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not reopen the tool panel");
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
+  await selectHomePanel("#agents-panel", "#agent-list", "Desktop did not open the agent panel");
   if (exerciseCodex) await attach("codex", "Codex");
   if (exerciseClaude) await attach("claude-code", "Claude Code");
   if (exerciseOpenCode) {
@@ -691,8 +701,10 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     await restartDaemon("Pi repair source did not revalidate after recovery");
     const recoveredTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
-    await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["Connect a tool source"], scope);
+    await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["One local connection point."], scope);
+    await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not reopen the tool panel after Pi repair");
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
+    await selectHomePanel("#agents-panel", "#agent-list", "Desktop did not reopen the agent panel after Pi repair");
     await repairPi("pass");
     await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
     await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]')?.click()");
