@@ -455,6 +455,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
   });
   const selectHomePanel = async (hash, selector, message) => {
+    await eventually(async () => await observer.cdp.evaluate("document.querySelector('#daemon-status')?.textContent === 'connectd is healthy'") === true, "connectd did not become healthy before selecting a Home panel");
     const beforeReload = await observer.cdp.evaluate("performance.timeOrigin");
     await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(`a.home-action[href="${hash}"]`)})?.click()`);
     await eventually(async () => await observer.cdp.evaluate(`performance.timeOrigin !== ${JSON.stringify(beforeReload)}`) === true, `${message} reload`);
