@@ -91,7 +91,7 @@ const digest = (value: string): string => createHash("sha256").update(value).dig
  * adapter treats them differently, so they cannot share a digest.
  */
 const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
-const binaryIdentity = (path: string): string => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return "missing"; } };
+const binaryIdentity = (path: string): string | undefined => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return undefined; } };
 export const nativeProjectionHome = (agentId: string, configPath: string): string => {
   const directory = dirname(configPath);
   if (agentId === "pi") return directory.endsWith(join(".pi", "agent")) ? dirname(dirname(directory)) : dirname(directory);
@@ -275,7 +275,7 @@ export const createLocalAgentAccess = ({
   const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
   type Discovery =
     | { readonly status: "pending"; readonly work: Promise<void> }
-    | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined }
+    | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined; readonly binaryIdentity: string | undefined }
     | { readonly status: "failed" };
   const discoveries = new Map<string, Discovery>();
 
@@ -287,7 +287,7 @@ export const createLocalAgentAccess = ({
     const work = new Promise<void>((resolve) => { finish = resolve; });
     discoveries.set(adapter.agentId, { status: "pending", work });
     void adapter.detect().then(
-      (installation) => discoveries.set(adapter.agentId, { status: "ready", installation }),
+      (installation) => discoveries.set(adapter.agentId, { status: "ready", installation, binaryIdentity: installation === undefined ? undefined : binaryIdentity(installation.binaryPath) }),
       () => discoveries.set(adapter.agentId, { status: "failed" }),
     ).finally(finish);
     return work;
@@ -300,12 +300,14 @@ export const createLocalAgentAccess = ({
   const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
 
   const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
-    const adapter = byId.get(row.agentId);
-    const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
-    const installation = discovery?.status === "ready" ? discovery.installation : undefined;
-    if (adapter === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
-    const source = await adapter.readSource(installation);
-    return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+    try {
+      const adapter = byId.get(row.agentId);
+      const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
+      const installation = discovery?.status === "ready" ? discovery.installation : undefined;
+      if (adapter === undefined || installation === undefined || discovery?.status !== "ready" || discovery.binaryIdentity === undefined || discovery.binaryIdentity !== binaryIdentity(installation.binaryPath) || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
+      const source = await adapter.readSource(installation);
+      return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+    } catch { return undefined; }
   };
 
   const cachedAttachmentCredential = async (agentId: string, generation: number): Promise<string | undefined> => {
@@ -367,7 +369,7 @@ export const createLocalAgentAccess = ({
       current = await settled();
     }
     if (retryFailed && current?.status === "failed") current = await settled();
-    if (current?.status !== "ready" || current.installation === undefined) {
+    if (current?.status !== "ready" || current.installation === undefined || current.binaryIdentity === undefined) {
       console.error(JSON.stringify({ event: "agent_discovery_unavailable", agentId: adapter.agentId, status: current?.status ?? "missing" }));
       return { reason: "conflict" };
     }
@@ -901,7 +903,9 @@ export const createLocalAgentAccess = ({
       baseline = removal.bytes;
       restoreAfterApply = baseline;
     }
-    const shared = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: binaryIdentity(installation.binaryPath), expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
+    const installationIdentity = binaryIdentity(installation.binaryPath);
+    if (installationIdentity === undefined) return { reason: "conflict" };
+    const shared = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: installationIdentity, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -1025,15 +1029,11 @@ export const createLocalAgentAccess = ({
 
     isAttached: async (agentId: string): Promise<boolean> => {
       const row = findLiveAttachment(database, agentId);
-      if (row?.lifecycleState !== "attached") return false;
+      if (row?.lifecycleState !== "attached" || (row.modelCanary !== "pass" && row.toolCanary !== "pass") || (row.modelCanary !== "pass" && row.modelCanary !== "skipped") || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return false;
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
-      if (adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(agentId, row.generation) === undefined) return false;
-      try {
-        const installation = await adapter.detect();
-        if (installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
-        return adapter.holdsConnect(await adapter.readSource(installation), modelOrigin());
-      } catch { return false; }
+      if (adapter.attachmentCredentialLeaf !== undefined) return await cachedAttachmentCredential(agentId, row.generation) !== undefined;
+      return await attestedAttachment(row) !== undefined;
     },
 
     snapshot: async (query: AgentQueryV1): Promise<AgentSnapshotV1> => {

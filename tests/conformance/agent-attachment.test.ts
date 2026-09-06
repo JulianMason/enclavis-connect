@@ -22,6 +22,7 @@ import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/
 import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 import { startControlServer } from "../../packages/connect/src/internal/control/control-server.js";
+import { requestGrant } from "../../packages/connect/src/internal/control/control-client.js";
 import type { AgentAdapter, CanaryKindV1, CanaryReportV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/contracts/types.js";
 
@@ -54,7 +55,6 @@ const helper = (socketPath: string, agentId: string, generation: number): Promis
   request.on("error", reject);
   request.end();
 });
-
 /** An upstream model that answers, and an MCP source that has one tool. */
 const upstreams = async (): Promise<{ readonly models: string; readonly tools: string }> => {
   const modelServer: Server = createServer((request, response: ServerResponse) => {
@@ -117,7 +117,7 @@ const managedMarker = "# enclavis connect";
  * An adapter that behaves like a real one: it writes a real file, and its
  * canary reads that file back and calls whatever address it finds there.
  */
-const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent => {
+const fakeAgent = (configPath: string, style: CanaryStyle = "call", binaryPath: string): FakeAgent => {
   let announce: () => void = () => undefined;
   const written = new Promise<void>((resolve) => { announce = resolve; });
   const agent: FakeAgent = {
@@ -131,7 +131,7 @@ const fakeAgent = (configPath: string, style: CanaryStyle = "call"): FakeAgent =
     landsHalf: false,
     lastPass: undefined,
     written,
-    detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath: "/usr/local/bin/test-agent", binaryVersion: agent.version, configPath, supported: agent.supported }),
+    detect: async () => ({ agentId: "test-agent", displayName: "Test agent", binaryPath, binaryVersion: agent.version, configPath, supported: agent.supported }),
     readSource: async () => (existsSync(configPath) ? readFileSync(configPath, "utf8") : undefined),
     compileManagedFragment: (_installation, source, surface: ConnectSurfaceV1) => ({
       bytes: `${source ?? ""}${managedMarker}\nprojection = "${agent.projection}"\nmodel_url = "${surface.modelOrigin}"\nmodel = "${surface.modelKey}"\n${surface.toolUrl === undefined ? "" : `tool_url = "${surface.toolUrl}"\ntool = "${surface.toolKey}"\ntool_invocation = '${JSON.stringify(surface.toolInvocation)}'\n`}token_env = "${surface.tokenEnvName}"\n`,
@@ -262,14 +262,16 @@ const world = async (options: { readonly twinSource?: boolean; readonly selected
   cleanup.push(() => endpoint.close());
 
   const configPath = join(directory, "agent.toml");
+  const binaryPath = join(directory, "test-agent");
+  writeFileSync(binaryPath, "#!/bin/sh\n", { mode: 0o755 });
   const ownSettings = "# the owner's own settings\ntheme = \"quiet\"\n";
   writeFileSync(configPath, ownSettings, { mode: 0o600 });
   const toolkits = createLocalToolkits({ database: owner.database });
-  const adapter = fakeAgent(configPath);
-  const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style);
+  const adapter = fakeAgent(configPath, "call", binaryPath);
+  const agent = (style: CanaryStyle): FakeAgent => fakeAgent(configPath, style, binaryPath);
   const access = (chosen: FakeAgent = adapter, budgetMs = 60_000, startWaitBudgetMs?: number, attachmentCredentials?: CredentialStore) =>
     createLocalAgentAccess({ database: owner.database, adapters: [chosen], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: budgetMs, startWaitBudgetMs, toolkits, ...(options.now === undefined ? {} : { now: options.now }), ...(attachmentCredentials === undefined ? {} : { credentials: attachmentCredentials }) });
-  return { directory, owner, adapter, agent, access, configPath, ownSettings, grants, witness, toolkits, credentials };
+  return { directory, owner, adapter, agent, access, configPath, binaryPath, ownSettings, grants, witness, toolkits, credentials };
 };
 
 const ready = (plan: AgentPlanV1): ReadyAgentPlanV1 => {
@@ -393,6 +395,60 @@ describe("the one attachment transition", () => {
     await expect(movedAfterRestart.readAttachmentCredential?.("test-agent", 1)).resolves.toBeUndefined();
   });
 
+  it("uses settled attachment attestation for repeated grants after a later detect hangs", async () => {
+    const stage = await world();
+    const access = stage.access();
+    await access.recover();
+    const plan = ready(await access.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(access.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    const socketPath = join(stage.directory, "control.sock");
+    // SAFETY: inert projection/browser/connection stubs are test-only; grant and attachment decisions remain real owner paths.
+    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: access, agent: { origin: "http://127.0.0.1:1" } as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
+    cleanup.push(() => control.close());
+    const managedSource = readFileSync(stage.configPath, "utf8");
+    rmSync(stage.configPath);
+    const detach = ready(await access.prepare({ kind: "detach", agentId: "test-agent" }));
+    writeFileSync(stage.configPath, managedSource, { mode: 0o600 });
+    const never = new Promise<never>(() => undefined);
+    stage.adapter.detect = async () => never;
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(Promise.race([
+        access.isAttached("test-agent"),
+        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("isAttached waited on a later native detect")), 500)),
+      ])).resolves.toBe(true);
+      await expect(Promise.race([
+        requestGrant("test-agent", socketPath),
+        new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("grant waited on a later native detect")), 500)),
+      ])).resolves.toMatchObject({ schema: "AgentGrantV1" });
+    }
+
+    rmSync(stage.configPath);
+    await expect(access.isAttached("test-agent")).resolves.toBe(false);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+
+    await expect(access.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
+    await expect(access.isAttached("test-agent")).resolves.toBe(false);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+  });
+
+  it("rejects a public grant after the attached executable disappears", async () => {
+    const stage = await world();
+    const access = stage.access();
+    await access.recover();
+    const plan = ready(await access.prepare({ kind: "attach", agentId: "test-agent" }));
+    await expect(access.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+    const socketPath = join(stage.directory, "control.sock");
+    // SAFETY: inert projection/browser/connection stubs are test-only; grant and attachment decisions remain real owner paths.
+    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: access, agent: { origin: "http://127.0.0.1:1" } as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
+    cleanup.push(() => control.close());
+    await expect(requestGrant("test-agent", socketPath)).resolves.toMatchObject({ schema: "AgentGrantV1" });
+
+    rmSync(stage.binaryPath);
+    await expect(access.isAttached("test-agent")).resolves.toBe(false);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+  });
+
   it("serves a staged credential only in its watched canary window", async () => {
     const at = new Date();
     const stage = await world({ now: () => at });
@@ -487,6 +543,12 @@ describe("the one attachment transition", () => {
     const result = await connect.apply(plan.planId, approval(plan));
     expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "not_configured", mcpToolCanary: "pass", attachmentMode: "mcp_only" } });
     await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ attached: true, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only" }] });
+    await expect(connect.isAttached("test-agent")).resolves.toBe(true);
+    const socketPath = join(stage.directory, "control.sock");
+    // SAFETY: inert projection/browser/connection stubs are test-only; grant and attachment decisions remain real owner paths.
+    const control = await startControlServer({ projection: {} as never, database: stage.owner, browser: {} as never, connections: {} as never, agents: connect, agent: { origin: "http://127.0.0.1:1" } as never, grants: stage.grants, agentIds: ["test-agent"], credentials: stage.credentials, socketPath });
+    cleanup.push(() => control.close());
+    await expect(requestGrant("test-agent", socketPath)).resolves.toMatchObject({ schema: "AgentGrantV1" });
   });
 
   it("upgrades one model-only attachment to tools with a new proved generation", async () => {
