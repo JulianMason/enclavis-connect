@@ -160,6 +160,7 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
       // An endpoint that serves nothing is not a connection the owner can use,
       // and Connect would tell them their agents can use it.
       if (listed.length === 0) return false;
+      if (draft.modelKey !== undefined && !listed.includes(draft.modelKey)) return false;
       if (echoesCredential(JSON.stringify(listed), secret)) return false;
       served = listed;
       return true;

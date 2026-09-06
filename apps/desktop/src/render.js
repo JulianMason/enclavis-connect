@@ -23,12 +23,18 @@ const rows = (selector, signature, build) => {
  */
 const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
   const entries = [
-    ...models.map((model) => ({ connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}`, modelKey: model.modelKey, reauthorizable: model.reauthorizable, choices: catalogueModels.filter((candidate) => candidate.address?.connectionId === model.connectionId) })),
+    ...models.map((model) => {
+      const choices = catalogueModels
+        .filter((candidate) => candidate.address?.connectionId === model.connectionId)
+        .map((candidate) => ({ modelKey: candidate.address?.operationKey, label: candidate.label }));
+      if (model.modelKey !== undefined && !choices.some((choice) => choice.modelKey === model.modelKey)) choices.push({ modelKey: model.modelKey, label: model.modelKey });
+      return { connectionId: model.connectionId, label: model.label, kind: `Model · ${model.provider}`, modelKey: model.modelKey, reauthorizable: model.reauthorizable, choices };
+    }),
     ...toolSources.map((source) => ({ connectionId: source.connectionId, label: source.label, kind: `Tool source · ${source.protocol}` })),
   ];
   // The signature is written as data, not as one joined string: a label the
   // owner typed cannot then run two rows together into the words of a third.
-  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind, entry.modelKey, entry.reauthorizable, entry.choices?.map((choice) => [choice.address.operationKey, choice.label])]));
+  const signature = unavailable ? "unavailable" : JSON.stringify(entries.map((entry) => [entry.connectionId, entry.label, entry.kind, entry.modelKey, entry.reauthorizable, entry.choices?.map((choice) => [choice.modelKey, choice.label])]));
   rows("#connection-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (entries.length === 0) return [line("Nothing is connected yet.")];
@@ -45,8 +51,8 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
         picker.dataset.modelConnectionId = entry.connectionId;
         picker.append(Object.assign(document.createElement("option"), { value: "", textContent: "Choose a model" }));
         for (const choice of entry.choices) {
-          const option = Object.assign(document.createElement("option"), { value: choice.address.operationKey, textContent: choice.label });
-          option.selected = choice.address.operationKey === entry.modelKey;
+          const option = Object.assign(document.createElement("option"), { value: choice.modelKey, textContent: choice.label });
+          option.selected = choice.modelKey === entry.modelKey;
           picker.append(option);
         }
         const choose = document.createElement("button");

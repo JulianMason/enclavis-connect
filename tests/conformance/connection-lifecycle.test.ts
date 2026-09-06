@@ -60,6 +60,23 @@ const storedCatalogueRows = (database: DatabaseSync): number =>
 
 const endpoint = "https://models.example/v1";
 
+describe("a model connection", () => {
+  it("refuses a requested model that the upstream did not advertise", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: { listModels: async () => ["other-model"] } });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, label: "requested-model", modelKey: "requested-model", credential: { kind: "none" } }));
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "rejected", reason: "verification_failed" });
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "empty", models: [] });
+      expect(listCatalogueModels(database.database)).toHaveLength(0);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});
+
 /**
  * Ending a connection.
  *
