@@ -1,27 +1,45 @@
 import { createServer } from "node:http";
-import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { requestText } from "./bounded-io.mjs";
+import { z } from "zod";
+import { layeredDeadline, createLifecycleScope, requestText, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild, settlementHealthy } from "./bounded-io.mjs";
 import { productStatus } from "./control-status.mjs";
 import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 
-const valueTag = (value) => Object.prototype.toString.call(value);
-const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
+const textSchema = z.string();
+const recordSchema = z.record(z.string(), z.unknown());
+const optionalText = (value) => textSchema.safeParse(value).data;
 const requiredLoopbackOrigin = (server, label) => {
-  const address = server.address();
-  if (valueTag(address) !== "[object Object]" || !Number.isInteger(address.port)) throw new Error(`${label} did not bind`);
+  const address = recordSchema.safeParse(server.address()).data;
+  if (address === undefined || !Number.isInteger(address.port)) throw new Error(`${label} did not bind`);
   return `http://127.0.0.1:${address.port}`;
 };
 
+let evidence;
+let evidenceFinalized = false;
+let staging;
+let custom;
+let daemon;
+let observer;
+let result;
+let primaryFailure;
+const teardownFailures = [];
+const scope = createLifecycleScope({
+  label: "C2 protocol integration lifecycle",
+  deadlineMs: layeredDeadline(process.env.C2_LIVE_DEADLINE_MS, 45 * 60 * 1_000, Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000), "C2 protocol integration lifecycle"),
+  cleanupMs: Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000),
+});
+const finalizeEvidence = (value) => { const finished = evidence?.finish(value); evidenceFinalized = true; return finished; };
+try {
 const release = resolveC2AdmittedRelease();
 const releaseRoot = release.artifactRoot;
-const staging = mkdtempSync(join(tmpdir(), "ec-c2-protocol-integration-"));
+staging = mkdtempSync(join(tmpdir(), "ec-c2-protocol-integration-"));
+scope.register("C2 protocol staging directory", () => { if (staging !== undefined) rmSync(staging, { recursive: true, force: true }); });
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
@@ -46,9 +64,7 @@ const requestedAgents = (process.env.C2_LIVE_AGENT_IDS ?? "pi,opencode").split("
 if (requestedAgents.length === 0 || requestedAgents.some((agent) => agent !== "pi" && agent !== "opencode")) throw new Error("C2_LIVE_AGENT_IDS must name Pi and/or OpenCode");
 const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
 if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "protocol-integration"; }
-const evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
-let evidenceFinalized = false;
-const finalizeEvidence = (value) => { evidenceFinalized = true; return evidence?.finish(value); };
+evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const observeSourceIdentity = async (source) => {
   source.identity = source.source;
@@ -70,25 +86,22 @@ const progress = (journey, tool, phase, extra = {}) => {
 };
 const withBound = async (work, journey, tool, phase, timeoutMs) => {
   progress(journey, tool, phase, { state: "started" });
-  let timer;
+  const deadline = Math.min(Date.now() + timeoutMs, scope.deadlineMs);
   try {
-    const result = await Promise.race([
-      work,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`C2 protocol journey timed out: protocol=${journey.protocol}; source=${journey.source.label}; tool=${tool}; phase=${phase}; timeout_ms=${timeoutMs}`)), timeoutMs); timer.unref(); }),
-    ]);
+    scope.throwIfCancelled();
+    const result = await work(deadline);
     progress(journey, tool, phase, { state: "completed" });
     return result;
   } catch (error) {
     progress(journey, tool, phase, { state: "failed", failure: error instanceof Error ? error.message.slice(0, 512) : "phase failed" });
     throw error;
-  } finally {
-    clearTimeout(timer);
   }
 };
 const eventually = async (operation, message, timeoutMs = 30_000) => {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = Math.min(Date.now() + timeoutMs, scope.deadlineMs);
   let latest;
   while (Date.now() < deadline) {
+    scope.throwIfCancelled();
     try { latest = await operation(); if (latest !== undefined && latest !== false) return latest; } catch (error) { latest = error; }
     await wait(100);
   }
@@ -96,7 +109,7 @@ const eventually = async (operation, message, timeoutMs = 30_000) => {
 };
 
 let customOrigin = "";
-const custom = createServer((request, response) => {
+custom = createServer((request, response) => {
   if (request.url === "/manifest.json") {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
     response.end(JSON.stringify({ schema: "EnclavisCustomManifestV1", title: "C2 portable custom manifest", version: "1", origin: customOrigin, operations: [{ key: "c2.readiness", label: "Read C2 readiness", description: "Harmless local portable-manifest probe", method: "GET", path: "/readiness" }] })); return;
@@ -104,7 +117,17 @@ const custom = createServer((request, response) => {
   if (request.url === "/readiness") { response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" }); response.end(JSON.stringify({ ready: true })); return; }
   response.writeHead(404); response.end();
 });
-await new Promise((resolve, reject) => { custom.once("error", reject); custom.listen({ host: "127.0.0.1", port: 0 }, resolve); });
+const closeCustom = () => runBounded("portable source server close", Math.min(3_000, scope.cleanupMs), async () => { custom.closeAllConnections(); await new Promise((resolve, reject) => custom.close((error) => error === undefined ? resolve() : reject(error))); });
+await scope.acquire(() => {
+  scope.throwIfCancelled();
+  return new Promise((resolve, reject) => {
+    custom.once("error", reject);
+    custom.listen({ host: "127.0.0.1", port: 0 }, () => {
+      try { scope.throwIfCancelled(); resolve(custom); }
+      catch (error) { void closeCustom().finally(() => reject(error)); }
+    });
+  });
+}, "C2 portable source server", () => closeCustom());
 customOrigin = requiredLoopbackOrigin(custom, "portable custom-manifest source");
 
 const sources = [
@@ -123,18 +146,24 @@ const sources = [
 ];
 const expectedToolCount = sources.reduce((total, source) => total + source.count, 0);
 let daemonError = "";
-const startDaemon = () => {
-  const child = spawn(release.daemonBinary, [], {
+const startDaemon = async () => {
+  scope.throwIfCancelled();
+  const child = spawnOwnedChild(release.daemonBinary, [], {
     cwd: staging,
     env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") },
     stdio: ["ignore", "pipe", "pipe"],
+    label: "C2 protocol daemon",
   });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError += chunk; });
+  const registration = scope.register("C2 protocol daemon", () => terminateOwnedChild(child, { label: "C2 protocol daemon", gracefulMs: 1_000, hardMs: 2_000 }));
+  if (registration.cancelled) await registration.settled;
+  scope.throwIfCancelled();
   return child;
 };
-let daemon = startDaemon();
-const control = (path, method = "GET") => requestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
-const status = () => productStatus({ requestText, socketPath: socket, label: "C2 protocol integration product status", timeoutMs: 2_000 });
+daemon = await startDaemon();
+const scopedRequestText = (options) => requestText({ ...options, signal: scope.signal });
+const control = (path, method = "GET") => scopedRequestText({ label: `C2 protocol integration ${method} ${path}`, timeoutMs: Math.min(2_000, scope.remainingMs()), requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText: scopedRequestText, socketPath: socket, label: "C2 protocol integration product status", timeoutMs: Math.min(2_000, scope.remainingMs()) });
 const controlJson = async (path, method = "GET") => { const response = await control(path, method); if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`); return JSON.parse(response.body); };
 const catalogueTargetFor = (label, operationKey, input = {}) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
@@ -156,38 +185,33 @@ const catalogueCountFor = (label) => {
     return row.count;
   } finally { database.close(); }
 };
-const piCatalogueCommand = async (tool, prompt) => {
+const piCatalogueCommand = async (tool, prompt, deadline = scope.deadlineMs) => {
   const grant = await controlJson("/v1/control/grants?agent=pi", "POST");
-  return await new Promise((resolve, reject) => {
-    let output = ""; let errors = ""; let settled = false;
-    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${modelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
-      cwd: staging,
-      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timer); action(value); } };
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} session within ${protocolPhaseTimeoutMs}ms`)); }, protocolPhaseTimeoutMs);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
-    child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} session exited with code ${String(code)}: ${errors.slice(-500)}`)));
+  const timeoutMs = Math.min(deadline - Date.now(), scope.remainingMs());
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error(`Pi ${tool} session deadline expired`);
+  return runOwnedCommand("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${modelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
+    cwd: staging,
+    env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
+    stdio: ["ignore", "pipe", "pipe"],
+    label: `Pi ${tool} session`,
+    timeoutMs,
+    gracefulMs: 1_000,
+    hardMs: 2_000,
+    maxBuffer: 72 * 1024,
+    scope,
   });
 };
 const restartDaemon = async (message) => {
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
-  daemon = startDaemon();
+  scope.throwIfCancelled();
+  await terminateOwnedChild(daemon, { label: "C2 protocol daemon", gracefulMs: 1_000, hardMs: 2_000 });
+  daemon = await startDaemon();
   return eventually(async () => { const response = await status(); return response.status === 200 ? JSON.parse(response.body) : undefined; }, message);
 };
 
-let observer;
-try {
   await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
-  observer = await launchChromeObserver();
-  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
+  observer = await launchChromeObserver({ scope });
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"], scope);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading source presets");
   await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`} document.getElementById("model-review").click(); })()`);
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");
@@ -241,7 +265,7 @@ try {
         try {
           const remaining = journeyDeadline - Date.now();
           if (remaining <= 0) throw new Error(`C2 protocol journey timed out: protocol=${journey.protocol}; source=${journey.source.label}; tool=${tool}; phase=before-agent-turn; timeout_ms=${protocolJourneyTimeoutMs}`);
-          transcript = await withBound(piCatalogueCommand(tool, prompt), journey, tool, "agent-turn", Math.min(protocolPhaseTimeoutMs, remaining));
+          transcript = await withBound((deadline) => piCatalogueCommand(tool, prompt, deadline), journey, tool, "agent-turn", Math.min(protocolPhaseTimeoutMs, remaining));
         } catch (error) {
           // The failed process has no sealed raw transcript. Record the
           // bounded, non-sensitive context needed to distinguish a provider
@@ -297,26 +321,32 @@ try {
   const restarted = await restartDaemon("packaged daemon did not restart after eight-source setup");
   if (restarted.product?.connections?.toolSources?.length !== sources.length || restarted.product?.catalogue?.toolCount !== expectedToolCount || restarted.product?.agentAccess?.agents?.filter((agent) => agent.attached === true).length !== requestedAgents.length) throw new Error(`the C2 protocol inventory changed across restart: ${JSON.stringify(inventory(restarted))}`);
   const restartTicket = await controlJson("/v1/control/browser-ticket", "POST");
-  await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"]);
+  await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"], scope);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  const result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
-  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
-  const output = { ...result };
-  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
-  console.log(JSON.stringify(output));
+  result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
 } catch (error) {
   // Preserve only the bounded failure classification. Successful transcripts
   // are already recorded above; this never copies a model prompt, credential,
   // or an upstream response into a failed raw-evidence summary.
-  if (!evidenceFinalized) finalizeEvidence({ runnerStatus: "fail", summary: { outcome: error instanceof Error ? error.message.slice(0, 512) : "runner failed" } });
-  throw error;
+  primaryFailure = error;
 } finally {
-  await observer?.close().catch(() => undefined);
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
-  custom.closeAllConnections();
-  await Promise.race([new Promise((resolve) => custom.close(resolve)), wait(1_000)]);
-  rmSync(staging, { recursive: true, force: true });
+  const settlement = await scope.dispose();
+  for (const failure of settlement.failures) teardownFailures.push(failure);
+  if (primaryFailure === undefined && !settlementHealthy(settlement)) primaryFailure = settlement.reason ?? new Error("C2 protocol integration did not settle cleanly");
+}
+
+if (primaryFailure === undefined && scope.reason !== undefined) primaryFailure = scope.reason;
+const failures = primaryFailure === undefined ? teardownFailures : [primaryFailure, ...teardownFailures];
+if (failures.length === 0) {
+  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
+  const output = { ...result };
+  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
+  console.log(JSON.stringify(output));
+} else {
+  if (!evidenceFinalized) {
+    try { finalizeEvidence({ runnerStatus: "fail", summary: { outcome: failures.map((error) => error instanceof Error ? error.message.slice(0, 512) : "runner failed").join("; ") } }); } catch (error) { failures.push(error); }
+  }
+  if (failures.length === 1) throw failures[0];
+  throw new AggregateError(failures, "C2 protocol integration runner failed");
 }

@@ -15,8 +15,17 @@ Consume the resolved WriterPacket and OwnerPatch plus content-addressed QA, Audi
 configured anti-slop reports, and the minimum contract-safety diagnostics frozen for the touched
 risk. For non-trivial runtime, chat,
 mission, tool, provider, artifact or sandbox work, also require the frozen slice contract and the
-content-addressed scanner report from `python scripts/architecture-boundary-guards.py`; a proved inability
-to run it is a package block, never a silent omission. Review only:
+content-addressed report from the canonical aggregate `pnpm run guard` (the repository-configured
+architecture guard command from `package.json`: `node scripts/architecture-guard.mjs &&
+node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs`), using each command's tracked
+repository scope. Preserve the exact
+command, scope, exit status and output. Because the tracked `&&` expansion short-circuits, run each
+configured constituent skipped by the aggregate separately with its tracked scope as diagnostic
+evidence so all findings remain visible. Separate constituent success is diagnostic only and never
+aggregate success. A proved inability to run the configured command is a package block, never a silent
+omission. Adjudicate only findings attributable to the exact OwnerPatch; retain unrelated global
+findings for their existing owners and final integration gates, and never label a non-zero global scan
+as green. Review only:
 
 1. authority and changed/deleted path containment
 2. root cause and adjacent cases

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
-import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
+import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand, parseOAuthTerminalResult } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
 
 const digest = "a".repeat(64);
@@ -54,6 +57,44 @@ describe("C2-LIVE runner adapters", () => {
     expect(JSON.parse(output)).toEqual({ status: "pass", fact: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "b".repeat(64), artifact_set_sha256: "c".repeat(64) } });
   });
 
+  it("emits a failed JSON result and exit code when the raw leg exits nonzero", () => {
+    let failure: { status?: number; stdout?: string } | undefined;
+    try {
+      execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", "process.exitCode = 7"], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    } catch (error) {
+      // SAFETY: execFileSync errors expose status/stdout/stderr on the child-process error contract.
+      failure = error as { status?: number; stdout?: string };
+    }
+    expect(failure?.status).toBe(1);
+    expect(JSON.parse(failure?.stdout ?? "")).toEqual({ status: "failed", reason: "C2_LEG_EXECUTION_FAILED" });
+  });
+
+  it("fails a successful raw child that emits malformed output", () => {
+    let failure: { status?: number; stdout?: string } | undefined;
+    try {
+      execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "upgrade", "--", process.execPath, "-e", "process.stdout.write('not-json')"], { cwd: new URL("../..", import.meta.url).pathname, encoding: "utf8" });
+    } catch (error) {
+      // SAFETY: execFileSync errors expose status/stdout/stderr on the child-process error contract.
+      failure = error as { status?: number; stdout?: string };
+    }
+    expect(failure?.status).toBe(1);
+    expect(JSON.parse(failure?.stdout ?? "")).toEqual({ status: "failed", reason: "C2_LEG_OUTPUT_INVALID" });
+  });
+
+  it("propagates a nested wrapper deadline before its enclosing boundary", () => {
+    const root = mkdtempSync(join(tmpdir(), "c2-deadline-"));
+    const marker = join(root, "deadline.txt");
+    const parentDeadline = Date.now() + 5_000;
+    const raw = { status: "pass", changed_revision: 2, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true };
+    try {
+      const output = execFileSync(process.execPath, ["scripts/c2-live-leg.mjs", "revision_outage", "--", process.execPath, "-e", `require('node:fs').writeFileSync(process.argv[1], process.env.C2_LIVE_DEADLINE_MS); console.log(${JSON.stringify(JSON.stringify(raw))})`, marker], { cwd: new URL("../..", import.meta.url).pathname, env: { ...process.env, C2_LIVE_DEADLINE_MS: String(parentDeadline), C2_LIVE_CLEANUP_MS: "1000" }, encoding: "utf8" });
+      expect(JSON.parse(output)).toMatchObject({ status: "pass" });
+      expect(Number(readFileSync(marker, "utf8"))).toBeLessThan(parentDeadline);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("wires the artifact leg to the real Pi browser smoke with isolated-run flags", () => {
     expect(artifactLifecycleRunnerCommand[0]).toBe(process.execPath);
     expect(artifactLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
@@ -65,11 +106,40 @@ describe("C2-LIVE runner adapters", () => {
     expect(protocolAgentRunnerCommand("agent_protocols")).toEqual([process.execPath, expect.stringMatching(/c2-protocol-agent-leg\.mjs$/), "agent_protocols"]);
   });
 
+  it("emits one bounded failed JSON object from a protocol-agent CLI failure", () => {
+    let failure: { status?: number; stdout?: string } | undefined;
+    try {
+      execFileSync(process.execPath, ["scripts/c2-protocol-agent-leg.mjs", "pi_opencode"], { cwd: new URL("../..", import.meta.url).pathname, env: { ...process.env, C2_LIVE_DEADLINE_MS: String(Date.now() - 1) }, encoding: "utf8" });
+    } catch (error) {
+      // SAFETY: execFileSync errors expose status/stdout on the child-process error contract.
+      failure = error as { status?: number; stdout?: string };
+    }
+    expect(failure?.status).toBe(1);
+    expect(JSON.parse(failure?.stdout ?? "")).toEqual({ status: "failed", reason: "C2_PROTOCOL_AGENT_EXECUTION_FAILED" });
+  });
+
+  it("emits one bounded failed JSON object from an artifact-lifecycle CLI failure", () => {
+    let failure: { status?: number; stdout?: string } | undefined;
+    try {
+      execFileSync(process.execPath, ["scripts/c2-artifact-lifecycle-leg.mjs"], { cwd: new URL("../..", import.meta.url).pathname, env: { ...process.env, C2_LIVE_DEADLINE_MS: String(Date.now() - 1) }, encoding: "utf8" });
+    } catch (error) {
+      // SAFETY: execFileSync errors expose status/stdout on the child-process error contract.
+      failure = error as { status?: number; stdout?: string };
+    }
+    expect(failure?.status).toBe(1);
+    expect(JSON.parse(failure?.stdout ?? "")).toEqual({ status: "failed", reason: "C2_ARTIFACT_LIFECYCLE_EXECUTION_FAILED" });
+  });
+
   it("requires explicit external OAuth inputs and routes the OAuth leg through the real browser smoke", () => {
     expect(oauthLifecycleRunnerCommand[0]).toBe(process.execPath);
     expect(oauthLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
     expect(oauthLifecycleEnvironment({ C2_LIVE_OAUTH_CLIENT_ID: "public-client" })).toMatchObject({ C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_OAUTH_CLIENT_ID: "public-client" });
     expect(adaptOAuthLifecycleResult({ status: "pass", system_browser: true }, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
+  });
+
+  it("parses the OAuth wrapper terminal result structurally", () => {
+    expect(parseOAuthTerminalResult(`${JSON.stringify({ status: "pass", note: 'literal "status":"failed" text' })}\n`)).toMatchObject({ status: "pass" });
+    expect(parseOAuthTerminalResult("not-json\n")).toBeUndefined();
   });
 
   it("rejects an OAuth result whose endpoints are not the declared profile origins", () => {
@@ -98,6 +168,7 @@ describe("C2-LIVE runner adapters", () => {
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "evidence", "oauth"), { recursive: true }); await mkdir(join(run, "raw", "oauth"), { recursive: true });
     const values = [{ agent: "Pi", action: "create", sha256: digest }, { agent: "Pi", action: "update", sha256: "b".repeat(64) }, { agent: "Pi", action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned" }];
     const evidenceFiles: Array<{ path: string; sha256: string }> = [];
+    const witnessPaths: string[] = [];
     for (const [index, value] of values.entries()) {
       const raw = `raw/oauth/${String(index).padStart(3, "0")}-artifact.json`; const witnessPath = `evidence/oauth/${String(index).padStart(3, "0")}-artifact-witness.json`;
       const transcriptPath = join(run, raw); const witnessAbsolute = join(run, witnessPath);
@@ -105,9 +176,10 @@ describe("C2-LIVE runner adapters", () => {
       const transcriptText = JSON.stringify(transcript); const witness = { schema: "C2RawWitnessV1", leg: "artifact_lifecycle", run_id: "adapter-test", source: "agent", observed_at: "2026-01-01T00:00:00.000Z", transcript_path: raw, transcript_sha256: fileSha(transcriptText) };
       const witnessText = JSON.stringify(witness);
       evidenceFiles.push({ path: raw, sha256: fileSha(transcriptText) }, { path: witnessPath, sha256: fileSha(witnessText) });
+      witnessPaths.push(witnessPath);
       await writeFile(transcriptPath, transcriptText); await writeFile(witnessAbsolute, witnessText);
     }
-    await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
+    await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "adapter-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
     expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: root, runId: "adapter-test" })).toMatchObject({ status: "pass", fact: { first_sha256: digest, second_sha256: "b".repeat(64), daemon_restarted_before_replay: true } });
   });
 
@@ -117,6 +189,7 @@ describe("C2-LIVE runner adapters", () => {
     const root = await mkdtemp("/tmp/c2-agent-adapter-"); const run = join(root, "agent-test");
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "raw", "protocol-integration"), { recursive: true }); await mkdir(join(run, "evidence", "protocol-integration"), { recursive: true });
     const evidenceFiles: Array<{ path: string; sha256: string }> = [];
+    const witnessPaths: string[] = [];
     const records: Array<{ leg: string; source: string; command: string; value: unknown }> = [];
     for (const agent of ["Pi", "OpenCode"]) {
       records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready" } });
@@ -128,8 +201,9 @@ describe("C2-LIVE runner adapters", () => {
       const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: "agent-test", recorded_at: "2026-01-01T00:00:00.000Z", command: `record-${record.leg}`, exit_code: 0, stdout: JSON.stringify(record.value), stderr: "" };
       const transcriptText = JSON.stringify(transcript); const witness = { schema: "C2RawWitnessV1", leg: record.leg, run_id: "agent-test", source: record.source, observed_at: "2026-01-01T00:00:00.000Z", transcript_path: raw, transcript_sha256: fileSha(transcriptText) };
       const witnessText = JSON.stringify(witness); await writeFile(join(run, raw), transcriptText); await writeFile(join(run, witnessPath), witnessText); evidenceFiles.push({ path: raw, sha256: fileSha(transcriptText) }, { path: witnessPath, sha256: fileSha(witnessText) });
+      witnessPaths.push(witnessPath);
     }
-    await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ evidence_files: evidenceFiles }));
+    await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "agent-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
     expect(adaptPiOpenCodeEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi" }, { name: "opencode" }] } });
     const protocolResult = adaptAgentProtocolsEvidence({ rawEvidenceRoot: root, runId: "agent-test" });
     expect(protocolResult).toMatchObject({ status: "pass" });

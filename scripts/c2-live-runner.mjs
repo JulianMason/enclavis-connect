@@ -7,13 +7,11 @@
  * passes the admitted artifact bindings and raw-evidence location to that
  * process, then records only the fact it actually returned.
  */
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { rootSettlementBudget, childSettlementBudget, createLifecycleScope, runOwnedCommand, settlementHealthy } from "./bounded-io.mjs";
 import { admitC2LiveRun } from "./c2-live.mjs";
 import { c2Legs } from "./validate-live-proof-c2.mjs";
 import { recordC2Leg } from "./c2-live-state.mjs";
 
-const execFileAsync = promisify(execFile);
 const commandLegs = c2Legs.slice(1);
 const integrationRoot = new URL("..", import.meta.url).pathname;
 const tag = (value) => Object.prototype.toString.call(value);
@@ -49,11 +47,12 @@ const parseResult = (stdout, leg) => {
   catch (error) { throw new RunnerOutputError(error instanceof Error ? error.message : `${leg} runner returned an invalid result`); }
 };
 
-export const defaultExecute = async ({ command, env, leg, timeoutMs }) => {
+export const defaultExecute = async ({ command, env, leg, timeoutMs, scope, settlementBudget }) => {
   const [file, ...args] = command;
   try {
-    const result = await execFileAsync(file, args, { cwd: integrationRoot, env: { ...env, C2_LIVE_REPOSITORY_ROOT: integrationRoot }, timeout: timeoutMs, maxBuffer: 512 * 1024 });
-    return parseResult(result.stdout, leg);
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error(`${leg} runner deadline expired before spawn`);
+    const stdout = await runOwnedCommand(file, args, { cwd: integrationRoot, env: { ...env, C2_LIVE_REPOSITORY_ROOT: integrationRoot }, timeoutMs, maxBuffer: 512 * 1024, label: `C2 ${leg} runner`, scope, settlementBudget });
+    return parseResult(stdout, leg);
   } catch (error) {
     if (error instanceof RunnerOutputError) throw error;
     if (error?.code === "ETIMEDOUT") throw new Error(`${leg} runner exceeded ${timeoutMs}ms`);
@@ -77,12 +76,16 @@ export const runC2Live = async ({
   record = recordC2Leg,
   execute = defaultExecute,
 }) => {
+  const cleanupAllowanceMs = 15_000;
+  let scope;
   try {
+    const rootBudget = rootSettlementBudget({ label: "C2-LIVE wrapper", timeoutMs, cleanupMs: cleanupAllowanceMs });
+    scope = createLifecycleScope({ label: "C2-LIVE wrapper", settlementBudget: rootBudget, handleSignals: true });
     assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
     const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
     assert(isCommit(state.commit_sha) && isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256) && isDigest(state.daemon_sidecar_sha256) && state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "admission did not return exact release bindings");
     record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
-    const deadline = Date.now() + timeoutMs;
+    const workDeadline = scope.deadlineMs;
     for (const leg of commandLegs) {
       const command = commands[leg];
       if (!Array.isArray(command) || command.length === 0) {
@@ -90,17 +93,20 @@ export const runC2Live = async ({
           ? "external Google/Microsoft system-browser OAuth runner is not configured"
           : `real ${leg} runner is not configured`;
         record({ stateRoot, runId, name: leg, status: "blocked", fact: { reason } });
-        return { status: "blocked", runId, blocked_leg: leg, reason };
+        const blockedResult = { status: "blocked", runId, blocked_leg: leg, reason };
+        const settled = await scope.dispose();
+        return settlementHealthy(settled) ? blockedResult : { status: "failed", runId, reason: "RUNNER_CLEANUP_FAILED" };
       }
-      const remaining = deadline - Date.now();
+      const remaining = workDeadline - Date.now();
       if (remaining <= 0) throw new Error(`C2-LIVE runner overall timeout before ${leg}`);
+      const childBudget = childSettlementBudget(scope, { label: `C2 ${leg} runner`, workMs: remaining, cleanupMs: Math.max(1, Math.floor(scope.cleanupMs * 0.75)) });
+      scope.throwIfCancelled();
       const env = {
         ...process.env,
         C2_LIVE_REPOSITORY_ROOT: integrationRoot,
         C2_LIVE_ADMITTED_COMMIT_SHA: state.commit_sha,
         C2_LIVE_ADMITTED_C1_ARTIFACT_SET_SHA256: state.predecessor_artifact_set_sha256,
         C2_LIVE_ADMITTED_C2_ARTIFACT_SET_SHA256: state.artifact_set_sha256,
-        C2_LIVE_ADMITTED_C2_DAEMON_SHA256: state.daemon_sidecar_sha256,
         C2_LIVE_STATE_ROOT: stateRoot,
         C2_LIVE_RUN_ID: runId,
         C2_LIVE_EVIDENCE_DIR: rawEvidenceRoot,
@@ -109,19 +115,38 @@ export const runC2Live = async ({
         C2_LIVE_C1_INVENTORY_PATH: `${c1ProofRoot}/artifact_inventory.json`,
         C2_LIVE_C2_INVENTORY_PATH: c2InventoryPath,
         C2_LIVE_C2_ARTIFACT_ROOT: c2ArtifactRoot,
+        C2_LIVE_ADMITTED_C2_DAEMON_SHA256: state.daemon_sidecar_sha256,
+        C2_LIVE_DEADLINE_MS: String(childBudget.workDeadlineMs),
+        C2_LIVE_SETTLEMENT_DEADLINE_MS: String(childBudget.settlementDeadlineMs),
+        C2_LIVE_HARD_ESCALATION_DEADLINE_MS: String(childBudget.hardEscalationDeadlineMs),
+        C2_LIVE_TERMINAL_DEADLINE_MS: String(childBudget.terminalDeadlineMs),
+        C2_LIVE_CLEANUP_MS: String(childBudget.cleanupMs),
       };
       let result;
-      try { result = await execute({ command, env, leg, timeoutMs: remaining }); }
-      catch {
+      let executionFailure;
+      const childTimeoutMs = childBudget.workDeadlineMs - Date.now();
+      if (!Number.isSafeInteger(childTimeoutMs) || childTimeoutMs <= 0) throw new Error(`C2 ${leg} runner deadline expired before spawn`);
+      try { result = await execute({ command, env, leg, timeoutMs: childTimeoutMs, scope, settlementBudget: childBudget }); }
+      catch (error) { executionFailure = error; }
+      if (executionFailure !== undefined) {
         record({ stateRoot, runId, name: leg, status: "failed", fact: { reason: "RUNNER_EXECUTION_FAILED" } });
-        return { status: "failed", runId, settled_leg: leg, reason: "RUNNER_EXECUTION_FAILED" };
+        const failedResult = { status: "failed", runId, settled_leg: leg, reason: "RUNNER_EXECUTION_FAILED" };
+        const settled = await scope.dispose();
+        return settlementHealthy(settled) ? failedResult : { status: "failed", runId, settled_leg: leg, reason: "RUNNER_CLEANUP_FAILED" };
       }
       if (result.status === "pass") record({ stateRoot, runId, name: leg, status: "passed", fact: result.fact });
-      else { record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" } }); return { status: result.status, runId, settled_leg: leg, reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" }; }
+      else {
+        record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" } });
+        const terminalResult = { status: result.status, runId, settled_leg: leg, reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" };
+        const settled = await scope.dispose();
+        return settlementHealthy(settled) ? terminalResult : { status: "failed", runId, settled_leg: leg, reason: "RUNNER_CLEANUP_FAILED" };
+      }
     }
-    return { status: "pass", runId };
+    const settled = await scope.dispose();
+    return settlementHealthy(settled) ? { status: "pass", runId } : { status: "failed", runId, reason: "RUNNER_CLEANUP_FAILED" };
   } catch {
-    return { status: "failed", runId, reason: "RUNNER_BOUNDARY_FAILURE" };
+    const settled = await scope?.dispose();
+    return { status: "failed", runId, reason: settled === undefined || settlementHealthy(settled) ? "RUNNER_BOUNDARY_FAILURE" : "RUNNER_CLEANUP_FAILED" };
   }
 };
 

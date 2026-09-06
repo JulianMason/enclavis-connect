@@ -14,8 +14,11 @@ Use this before merging any worktree.
 - Targeted tests passed in the lane.
 - `$qa` passed in the lane.
 - `$audit` implementation mode passed in the lane.
-- `scripts/arch-lint.py` passed in the lane.
-- `scripts/phase-gate.sh` passed in the lane for the target phase.
+- the canonical aggregate `pnpm run guard` ran with its exact package-script expansion, tracked
+  repository scope, exit status and output preserved. Because the tracked `&&` expansion
+  short-circuits, run each configured constituent skipped by the aggregate separately as diagnostic
+  evidence so all findings remain visible; constituent success is never aggregate success. The
+  aggregate itself must exit zero for merge readiness.
 - Generated docs and inventories are stable.
 
 ## Root Guard
@@ -29,7 +32,7 @@ Use this before merging any worktree.
 After merge:
 
 - rerun targeted tests on `main`
-- rerun `scripts/arch-lint.py`
-- rerun `scripts/phase-gate.sh`
+- rerun the canonical aggregate `pnpm run guard`, preserve its exact exit/output, and require exit
+  status zero; run any constituents skipped by short-circuit separately only as diagnostic evidence
 - verify worktree list for stale sibling lanes
 - remove only clean, merged worktrees

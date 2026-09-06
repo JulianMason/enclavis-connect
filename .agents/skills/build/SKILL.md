@@ -122,7 +122,14 @@ Required before package review:
 - targeted contract-safety diagnostics with an explicit fault model required by the touched risk
 - a real-entrypoint smoke invocation when it helps localise integration risk; it is not product
   acceptance
-- `scripts/arch-lint.py`
+- the canonical aggregate `pnpm run guard` from `package.json`, exactly
+  `node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs &&
+  node scripts/source-scan.mjs`, with its tracked repository scope, exit status and output preserved;
+  because this tracked `&&` expansion short-circuits, run each configured constituent skipped by the
+  aggregate separately with its tracked scope as diagnostic evidence so all findings remain visible.
+  Separate constituent success is diagnostic only and never aggregate success. Package review
+  adjudicates only findings attributable to this exact OwnerPatch and keeps unrelated global findings
+  open for their owners and the final integration gate
 - the relevant diagnostic gate, or an exact non-applicability/blocker record
 
 If a command is not applicable, state the exact reason.
