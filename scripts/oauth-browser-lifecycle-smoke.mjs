@@ -1,27 +1,35 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
-import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { requestText } from "./bounded-io.mjs";
+import { z } from "zod";
+import { childSettlementBudget, settlementBudgetFromEnvironment, createLifecycleScope, requestText, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild, settlementHealthy } from "./bounded-io.mjs";
 import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
-
+import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
 const main = async () => {
-let observer;
+const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
+const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: 45 * 60 * 1_000, cleanupMs });
+const scope = createLifecycleScope({ label: "OAuth browser lifecycle", settlementBudget: scopeBudget }); let observer;
 let daemon;
 let provider;
 let providerRunning = false;
+let providerListening = false;
 let evidence;
 let evidenceFinalized = false;
 let releaseBinding = { error: "daemon release binding unavailable" };
 let liveStage = "initialization";
 let staging;
 let latestPrepareEvidence;
+let result;
+let primaryFailure;
+const teardownFailures = [];
+const finalizeEvidence = (value) => { const finished = evidence?.finish(value); evidenceFinalized = true; return finished; };
 try {
 const root = new URL("..", import.meta.url).pathname;
 const orchestrated = process.env.C2_LIVE_C2_ARTIFACT_ROOT !== undefined || process.env.C2_LIVE_C2_INVENTORY_PATH !== undefined;
@@ -34,9 +42,9 @@ const releaseRoot = release.artifactRoot;
 const daemonBinary = orchestrated ? release.daemonBinary : process.env.C3_LIVE_DAEMON_PATH ?? release.daemonBinary;
 const releaseInventoryPath = orchestrated ? release.inventoryPath : process.env.C3_LIVE_RELEASE_INVENTORY ?? release.inventoryPath;
 const attachBudgetMs = 420_000;
-const textValue = (value) => Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined;
-const objectValue = (value) => Object.prototype.toString.call(value) === "[object Object]" ? value : undefined;
-const numberValue = (value) => Object.prototype.toString.call(value) === "[object Number]" ? Number(value) : undefined;
+const objectSchema = z.record(z.string(), z.unknown());
+const objectValue = (value) => objectSchema.safeParse(value).data;
+const numberValue = (value) => Number.isFinite(value) ? value : undefined;
 const requireJsonObject = (raw, label) => {
   const parsed = objectValue(JSON.parse(raw));
   if (parsed === undefined) throw new Error(`${label} must be a JSON object`);
@@ -54,26 +62,18 @@ const opencodeTextParts = (transcript) => transcript.split("\n").flatMap((line) 
   }
 });
 staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
+scope.register("OAuth staging directory", () => { if (staging !== undefined) rmSync(staging, { recursive: true, force: true }); });
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
 const exercisePi = process.env.C2_LIVE_PI === "1";
-// C3 expands the C1 pair into the same disposable, packaged real-binary
-// journey as the later four agents.  These flags are deliberately opt-in so
-// existing C2 evidence remains the exact scope it originally recorded.
 const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
 const exerciseClaude = process.env.C3_LIVE_CLAUDE === "1";
 const exercisePiArtifacts = process.env.C2_LIVE_PI_ARTIFACTS === "1";
 const exercisePiCatalogue = process.env.C2_LIVE_PI_CATALOGUE === "1";
-// C3 foundation probe: a real Pi session must enter bounded code mode through
-// its shipped extension, then compose three ordinary catalogue reads.
 const exercisePiConductor = process.env.C3_LIVE_PI_CONDUCTOR === "1";
-// C3 foundation probe: Pi starts a real write, then the visible Desktop
-// approval resumes that exact durable invocation once.
 const exercisePiApproval = process.env.C3_LIVE_PI_APPROVAL === "1";
-// C3 foundation probe: a real agent creates an immutable MCP App bundle, then
-// the packaged Desktop renders its declared-data interaction in the sandbox.
 const exerciseMcpApp = process.env.C3_LIVE_MCP_APP === "1";
 // A packaged proof isolates every agent configuration it knows about.  Its
 // daemon otherwise keeps the logged-in macOS session: changing `HOME` would
@@ -199,7 +199,6 @@ if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("
 const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
 if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "oauth-browser"; }
 evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
-const finalizeEvidence = (value) => { const result = evidence?.finish(value); evidenceFinalized = true; return result; };
 const digestFile = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inventoryDigest = (value) => createHash("sha256").update(JSON.stringify({ schema: value.schema, platform: value.platform, source_commit: value.source_commit, release_status: value.release_status, signing: value.signing, notarization: value.notarization, resource_profile_sha256: value.resource_profile_sha256, artifacts: value.artifacts, app_executable_sha256: value.app_executable_sha256, daemon_sidecar_sha256: value.daemon_sidecar_sha256, conductor_runtime_sha256: value.conductor_runtime_sha256, conductor_manifest_sha256: value.conductor_manifest_sha256, ui_build_sha256: value.ui_build_sha256, sizes: value.sizes })).digest("hex");
 const redactedDaemonPath = daemonBinary.startsWith(root) ? relative(root, daemonBinary) : `[external]/${daemonBinary.split("/").at(-1)}`;
@@ -220,7 +219,7 @@ releaseBinding = (() => {
     if (sourceCommit !== currentCommit) throw new Error("daemon release source identity is not current");
     if (daemonDigest !== expectedDigest) throw new Error("daemon executable digest differs from current release inventory");
     return binding;
-  } catch (error) {
+  } catch {
     return { ...(observedBinding ?? { daemon_path: redactedDaemonPath }), error: "daemon release binding failed" };
   }
 })();
@@ -240,13 +239,13 @@ const boundedCollector = (limit) => {
   };
 };
 const daemonDiagnostic = () => stableDiagnostic();
+const terminateOwnedCleanly = async (child, label, budget) => {
+  const terminated = await terminateOwnedChild(child, { label, settlementDeadlineMs: budget.settlementDeadlineMs, hardEscalationDeadlineMs: budget.hardEscalationDeadlineMs, terminalDeadlineMs: budget.terminalDeadlineMs });
+  if (terminated.escalated) throw new Error(`${label} cleanup required SIGKILL`, { cause: terminated });
+  return terminated;
+};
 const openExternalAuthorization = (authorizationUrl) => new Promise((resolve, reject) => {
-  const child = spawn("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"] });
-  const stderr = boundedCollector(1_000);
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => { stderr.append(chunk); });
-  child.once("error", () => reject(new Error("external authorization browser failed to launch")));
-  child.once("close", (code) => code === 0 ? resolve() : reject(new Error("external authorization browser exited unsuccessfully")));
+  runOwnedCommand("/usr/bin/open", [authorizationUrl], { stdio: ["ignore", "ignore", "pipe"], label: "external authorization browser", timeoutMs: Math.min(30_000, scope.remainingMs()), gracefulMs: 500, hardMs: 1_000, scope }).then(() => resolve(), () => reject(new Error("external authorization browser failed to launch")));
 });
 let accessToken = `access-${randomBytes(144).toString("hex")}`;
 const refreshToken = `refresh-${randomBytes(96).toString("hex")}`;
@@ -257,6 +256,15 @@ let tokenSeen = false;
 let refreshSeen = false;
 let protectedSourceCalls = 0;
 let approvedWriteCalls = 0;
+let providerClosePromise;
+const closeProvider = () => {
+  if (provider === undefined || (!providerListening && provider.listening !== true)) return Promise.resolve();
+  return providerClosePromise ??= runBounded("OAuth smoke provider close", Math.min(3_000, scope.cleanupMs), () => new Promise((resolve, reject) => provider.close((error) => {
+    providerListening = false;
+    providerRunning = false;
+    if (error === undefined) resolve(); else reject(new Error("OAuth smoke provider did not close", { cause: error }));
+  })), { onTimeout: () => { try { provider.closeAllConnections(); } catch {} }, cleanupMs: 1_000 });
+};
 provider = createServer((request, response) => {
   try {
     let url;
@@ -306,37 +314,39 @@ provider = createServer((request, response) => {
     response.writeHead(404); response.end();
   } catch { if (!response.writableEnded) { response.writeHead(500); response.end(); } }
 });
-await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: 0 }, resolve); });
+await acquireOAuthListeningServer({ scope, server: provider, port: 0, label: "OAuth smoke provider", beforeReady: () => { providerListening = true; }, close: closeProvider });
 const providerAddress = provider.address();
 const providerPort = numberValue(providerAddress?.port);
 if (providerPort === undefined || !Number.isSafeInteger(providerPort)) throw new Error("OAuth smoke provider did not bind");
 const origin = `http://127.0.0.1:${providerPort}`;
+providerListening = true;
 providerRunning = true;
 const stopProvider = async () => {
-  if (!providerRunning) return;
-  await new Promise((resolve, reject) => provider.close((error) => {
-    if (error === undefined) resolve();
-    else reject(new Error("OAuth smoke provider did not close"));
-  }));
-  providerRunning = false;
+  await closeProvider();
 };
 const resumeProvider = async () => {
-  if (providerRunning) return;
-  await new Promise((resolve, reject) => { provider.once("error", reject); provider.listen({ host: "127.0.0.1", port: providerPort }, resolve); });
-  providerRunning = true;
+  if (providerListening || provider?.listening === true) return;
+  providerClosePromise = undefined;
+  await acquireOAuthListeningServer({ scope, server: provider, port: providerPort, label: "OAuth smoke provider resume", beforeReady: () => { providerListening = true; }, close: closeProvider });
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 const daemonError = boundedCollector(16 * 1024);
-const startDaemon = () => {
-  const child = spawn(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"] });
+const startDaemon = async () => {
+  scope.throwIfCancelled();
+  const daemonBudget = childSettlementBudget(scope, { label: "OAuth browser daemon", workMs: scope.remainingMs(), cleanupMs: Math.max(1, Math.floor(scope.cleanupMs * 0.75)) });
+  const child = spawnOwnedChild(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"], label: "OAuth browser daemon" });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError.append(chunk); });
+  const registration = scope.register("OAuth browser daemon", async () => { await terminateOwnedCleanly(child, "OAuth browser daemon", daemonBudget); });
+  if (registration.cancelled) await registration.settled;
+  scope.throwIfCancelled();
   return child;
 };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 class TerminalOutcomeError extends Error {}
 const eventually = async (operation, message, timeoutMs = 20_000) => {
-  const deadline = Date.now() + timeoutMs; let latest;
+  const deadline = Math.min(Date.now() + timeoutMs, scope.deadlineMs); let latest;
   while (Date.now() < deadline) {
+    scope.throwIfCancelled();
     try { latest = await operation(); if (latest) return latest; }
     catch (error) { if (error instanceof TerminalOutcomeError) throw error; latest = error; }
     await wait(100);
@@ -344,8 +354,9 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
 const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_${phase}`;
-const control = (path, method = "GET") => requestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
-const status = () => productStatus({ requestText, socketPath: socket, label: "OAuth browser product status", timeoutMs: 2_000 });
+const scopedRequestText = (options) => requestText({ ...options, signal: scope.signal });
+const control = (path, method = "GET") => scopedRequestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: Math.min(2_000, scope.remainingMs()), requestOptions: { socketPath: socket, path, method } });
+const status = () => productStatus({ requestText: scopedRequestText, socketPath: socket, label: "OAuth browser product status", timeoutMs: Math.min(2_000, scope.remainingMs()) });
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
@@ -364,158 +375,38 @@ const catalogueTargetFor = (label, operationKey) => {
     return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration, resourceKind: "tool", operationKey: operation }, catalogueRevision: revision };
   } finally { database.close(); }
 };
-const initializeOpenCodeProject = async () => await new Promise((resolve, reject) => {
-  const child = spawn("git", ["init", "--quiet", staging], { stdio: "ignore" });
-  const timeout = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("OpenCode proof project was not initialized within ten seconds")); }, 10_000);
-  child.once("error", () => { clearTimeout(timeout); reject(new Error("git would not start for the OpenCode proof project")); });
-  child.once("close", (code) => {
-    clearTimeout(timeout);
-    if (code === 0) resolve();
-    else reject(new Error(`git could not initialize the OpenCode proof project: ${String(code)}`));
-  });
-});
-const piArtifactCommand = async (tool, prompt) => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
-  return new Promise((resolve, reject) => {
-    let output = "";
-    let errors = "";
-    let settled = false;
-    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
-      cwd: staging,
-      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} artifact session within three minutes`)); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} artifact session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} artifact session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
-  });
-};
-const piCatalogueCommand = async (tool, prompt) => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
-  return new Promise((resolve, reject) => {
-    let output = ""; let errors = ""; let settled = false;
-    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt], {
-      cwd: staging,
-      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error(`Pi did not finish its ${tool} catalogue session within three minutes`)); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8"); child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error(`Pi would not start its ${tool} catalogue session`)));
-    child.once("close", (code) => code === 0 ? finish(resolve, output) : finish(reject, new Error(`Pi ${tool} catalogue session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
-  });
-};
-const killPiDuringModelWork = async () => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=pi", "POST")).body);
-  return new Promise((resolve, reject) => {
-    const child = spawn("pi", ["--extension", join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs"), "--model", `enclavis-connect/${localModelName}`, "--no-session", "--no-tools", "--print", "Explain the history of compilers in exhaustive detail."], {
-      cwd: staging,
-      env: { ...process.env, ENCLAVIS_CONNECT_MODEL_ORIGIN: grant.model_origin, ENCLAVIS_CONNECT_TOKEN: grant.token, PI_CODING_AGENT_DIR: join(staging, "pi") },
-      stdio: "ignore",
-    });
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); reject(new Error("Pi isolation session did not finish after termination")); }, 30_000);
-    child.once("error", () => { clearTimeout(timeout); reject(new Error("Pi would not start its isolation session")); });
-    child.once("exit", (code, signal) => {
-      clearTimeout(timeout);
-      if (signal === "SIGKILL") resolve({ signal, code });
-      else reject(new Error(`Pi isolation session ended before it was terminated: code=${String(code)} signal=${String(signal)}`));
-    });
-    setTimeout(() => { if (child.exitCode === null) child.kill("SIGKILL"); }, 750).unref();
-  });
-};
-const openCodeHumanCommand = async () => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=opencode", "POST")).body);
-  const agentHome = join(staging, "opencode-human-home");
-  // This helper may be called more than once in a failure-isolation journey.
-  // Reusing its disposable home is safe; a second human-style OpenCode turn
-  // must never turn a passed attachment into a runner crash.
-  mkdirSync(agentHome, { recursive: true, mode: 0o700 });
-  return new Promise((resolve, reject) => {
-    let output = ""; let errors = ""; let settled = false;
-    const child = spawn("opencode", ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], {
-      cwd: staging,
-      // Match the attachment canary's minimal environment. In particular,
-      // unrelated desktop/plugin variables must not be able to turn a normal
-      // `opencode run` into a no-op before it reads Connect's configuration.
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), XDG_CONFIG_HOME: join(agentHome, ".config"), XDG_DATA_HOME: join(agentHome, ".local", "share"), OPENCODE_TEST_HOME: agentHome, OPENCODE_DISABLE_PROJECT_CONFIG: "true", ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("OpenCode did not finish its human-style model session within three minutes")); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
-    child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error("OpenCode would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenCode human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
-  });
-};
-const hermesHumanCommand = async () => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=hermes", "POST")).body);
-  return new Promise((resolve, reject) => {
-    let output = ""; let errors = ""; let settled = false;
-    const child = spawn("hermes", ["-z", "A user asks: what is 17 plus 25? Reply with only the number.", "--provider", "enclavis-connect", "--model", localModelName, "--toolsets", "hermes-cli"], {
-      cwd: staging,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), HERMES_HOME: join(staging, "hermes"), ENCLAVIS_CONNECT_TOKEN: grant.token },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("Hermes did not finish its human-style model session within three minutes")); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); });
-    child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error("Hermes would not start its human-style model session")));
-    child.once("close", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`Hermes human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
-  });
-};
-const openClawHumanCommand = async () => {
-  const grant = JSON.parse((await control("/v1/control/grants?agent=openclaw", "POST")).body);
-  return new Promise((resolve, reject) => {
-    let output = ""; let errors = ""; let settled = false;
-    const child = spawn("openclaw", ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-human-proof", "--message", "A user asks: what is 17 plus 25? Reply with only the number.", "--model", `enclavis-connect/${localModelName}`], {
-      cwd: staging,
-      env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_TOKEN: grant.token },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const finish = (action, value) => { if (!settled) { settled = true; clearTimeout(timeout); action(value); } };
-    const timeout = setTimeout(() => { child.kill("SIGKILL"); finish(reject, new Error("OpenClaw did not finish its human-style model session within three minutes")); }, 180_000);
-    child.stdout.setEncoding("utf8"); child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => { if (output.length < 64 * 1024) output += chunk.slice(0, 64 * 1024 - output.length); }); child.stderr.on("data", (chunk) => { if (errors.length < 8 * 1024) errors += chunk.slice(0, 8 * 1024 - errors.length); });
-    child.once("error", () => finish(reject, new Error("OpenClaw would not start its human-style model session")));
-    // `openclaw agent --local` can leave a short-lived helper holding its
-    // inherited output descriptors after the CLI process has exited.  Waiting
-    // for Node's `close` event makes an otherwise terminal agent turn hold the
-    // packaged proof runner open until its outer timeout.  The CLI's `exit`
-    // status is the public contract here; stdout/stderr have already been
-    // captured up to that point, and the runner owns no OpenClaw child to reap.
-    child.once("exit", (code) => code === 0 ? finish(resolve, { output, errors }) : finish(reject, new Error(`OpenClaw human-style model session exited with code ${String(code)}: ${stableDiagnostic(errors.slice(-500))}`)));
-  });
+const initializeOpenCodeProject = async (deadline = Date.now() + 10_000) => {
+  const timeoutMs = Math.min(deadline - Date.now(), scope.remainingMs());
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("OpenCode proof project deadline expired");
+  await runOwnedCommand("git", ["init", "--quiet", staging], { cwd: staging, stdio: "ignore", label: "OpenCode proof project", timeoutMs, gracefulMs: 500, hardMs: 1_000, scope });
 };
 const restartDaemon = async (message) => {
   liveStage = "daemon_restart";
-  daemon.kill("SIGTERM");
-  if (daemon.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-  if (daemon.exitCode === null) daemon.kill("SIGKILL");
-  daemon = startDaemon();
-  return eventually(async () => {
-    const response = await status();
-    return response.status === 200 ? JSON.parse(response.body) : undefined;
-  }, message);
+  scope.throwIfCancelled();
+  const daemonBudget = childSettlementBudget(scope, { label: "OAuth browser daemon restart", workMs: scope.remainingMs(), cleanupMs: Math.max(1, Math.floor(scope.cleanupMs * 0.75)) });
+  await terminateOwnedCleanly(daemon, "OAuth browser daemon restart", daemonBudget);
+  daemon = await startDaemon();
+  return eventually(async () => { const response = await status(); return response.status === 200 ? JSON.parse(response.body) : undefined; }, message);
 };
+const support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
+const supportDeadline = () => scope.deadlineMs;
+const piArtifactCommand = (tool, prompt) => support.piArtifactCommand(tool, prompt, supportDeadline());
+const piCatalogueCommand = (tool, prompt) => support.piCatalogueCommand(tool, prompt, supportDeadline());
+const killPiDuringModelWork = () => support.killPiDuringModelWork(supportDeadline());
+const openCodeHumanCommand = () => support.openCodeHumanCommand(supportDeadline());
+const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
+  const openClawHumanCommand = () => support.openClawHumanCommand(supportDeadline());
   if (releaseBinding.error !== undefined) {
     liveStage = "runtime_binding";
     throw new Error("daemon release binding failed");
   }
   liveStage = "provider_ready";
-  daemon = startDaemon();
+  daemon = await startDaemon();
   liveStage = "daemon_startup";
   await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   liveStage = "daemon_started";
   const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
-  observer = await launchChromeObserver();
+  observer = await launchChromeObserver({ scope });
   const agentPrepareResponses = [];
   const prepareText = (value) => {
     const text = textValue(value);
@@ -537,7 +428,9 @@ const restartDaemon = async (message) => {
   const agentPrepareRequests = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
     try {
-      if (typeof event.request?.url === "string" && typeof event.requestId === "string" && event.request.url.endsWith("/v1/ui/action") && agentPrepareRequests.size < 128) agentPrepareRequests.set(event.requestId, {});
+      const url = textValue(event.request?.url);
+      const requestId = textValue(event.requestId);
+      if (url?.endsWith("/v1/ui/action") && requestId !== undefined && agentPrepareRequests.size < 128) agentPrepareRequests.set(requestId, {});
     } catch {}
   });
   observer.cdp.on("Network.responseReceived", (event) => {
@@ -552,8 +445,9 @@ const restartDaemon = async (message) => {
       if (!request) return;
       agentPrepareRequests.delete(event.requestId);
       const rawBody = (await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body;
-      if (typeof rawBody !== "string" || rawBody.length > 128 * 1024) throw new Error("prepare response exceeded the observation bound");
-      const body = JSON.parse(rawBody);
+      const bodyText = textValue(rawBody);
+      if (bodyText === undefined || bodyText.length > 128 * 1024) throw new Error("prepare response exceeded the observation bound");
+      const body = JSON.parse(bodyText);
       rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), commandKind: prepareText(body.command?.kind), agentId: prepareText(body.command?.agentId), plan_observed: true });
     } catch { rememberPrepareResponse({ plan_observed: false }); }
   });
@@ -561,7 +455,7 @@ const restartDaemon = async (message) => {
     try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
   });
   liveStage = "public_ui_ready";
-  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"], scope);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   if (exerciseModelAgents) {
     liveStage = "model_prepare";
@@ -690,7 +584,7 @@ const restartDaemon = async (message) => {
   }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   liveStage = "public_ui_ready";
-  await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"]);
+  await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["Connect a tool source"], scope);
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
   if (exerciseCodex) await attach("codex", "Codex");
   if (exerciseClaude) await attach("claude-code", "Claude Code");
@@ -704,7 +598,7 @@ const restartDaemon = async (message) => {
       const humanSession = await openCodeHumanCommand();
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
-      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(answers))}; transcript=${stableDiagnostic(transcript.slice(0, 4_096))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+      if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(answers))}; transcript=${stableDiagnostic(transcript.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
     }
   }
   if (exercisePi) {
@@ -716,13 +610,13 @@ const restartDaemon = async (message) => {
     await attach("hermes", "Hermes");
     liveStage = "hermes_human";
     const humanSession = await hermesHumanCommand();
-    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+    if (humanSession.output.trim() !== "42") throw new Error(`Hermes did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseOpenClaw) {
     await attach("openclaw", "OpenClaw");
     liveStage = "openclaw_human";
     const humanSession = await openClawHumanCommand();
-    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; stderr=${stableDiagnostic(humanSession.errors.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+    if (!/\b42\b/.test(humanSession.output)) throw new Error(`OpenClaw did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(humanSession.output))}; daemon=${daemonDiagnostic(4_096)}`);
   }
   if (exerciseGrok) await attach("grok-build", "Grok Build");
   if (exerciseKimi) await attach("kimi-code", "Kimi Code");
@@ -760,7 +654,6 @@ const restartDaemon = async (message) => {
     const ownerDrift = `c3-live-owner-drift-${randomBytes(12).toString("hex")}`;
     const driftedBytes = `${JSON.stringify({ ...owned, c3LiveOwnerDrift: ownerDrift }, null, 2)}\n`;
     writeFileSync(piConfigPath, driftedBytes, { mode: 0o600 });
-
     const repairPi = async (expectation) => {
       liveStage = agentStage("pi", "prepare");
       await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=repair]') !== null") === true, "Desktop did not offer Pi repair");
@@ -789,7 +682,6 @@ const restartDaemon = async (message) => {
         return false;
       }, "Pi's owner-approved repair did not complete", 420_000);
     };
-
     await repairPi("fail");
     await resumeProvider();
     // The intentional outage may have left the persisted source honestly
@@ -799,7 +691,7 @@ const restartDaemon = async (message) => {
     await restartDaemon("Pi repair source did not revalidate after recovery");
     const recoveredTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
-    await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["Connect a tool source"]);
+    await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["Connect a tool source"], scope);
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
     await repairPi("pass");
     await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
@@ -893,7 +785,7 @@ const restartDaemon = async (message) => {
     // the same before it goes on to exercise the visible disconnect.
     const artifactRestartTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
-    await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"]);
+    await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"], scope);
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing after Pi artifact replay");
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     assertPiArtifactTool(showTranscript, "enclavis_connect_artifact_show");
@@ -977,7 +869,7 @@ const restartDaemon = async (message) => {
     return snapshot.product?.connections?.toolSources?.length === 0 && snapshot.product?.catalogue?.toolCount === 0 ? snapshot : undefined;
   }, "OAuth source remained available after the visible disconnect");
   if (externalOAuth) evidence?.record({ leg: "oauth_lifecycle", source: "desktop", command: "Owner visibly disconnected the authorized OAuth source", stdout: { provider: externalOAuthProfile.provider, disconnected: true, agents_reauthorized: false } });
-  const result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP" };
+  result = { schema: directSource?.schema ?? "OAuthBrowserLifecycleSmokeV1", status: "pass", browser: "Chrome CDP" };
   if (externalOAuth) {
     result.system_browser = true;
     result.provider_profile = externalOAuthProfile.profile;
@@ -1030,44 +922,25 @@ const restartDaemon = async (message) => {
   if (exerciseMcpApp) result.mcp_app = "Pi-created immutable document completed an interaction in Desktop sandbox";
   if (c3RepairRollback !== undefined) result.c3_repair_rollback = c3RepairRollback;
   if (c3FailureIsolation !== undefined) result.c3_failure_isolation = c3FailureIsolation;
-  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
-  const output = { ...result };
-  if (evidenceResult !== undefined) output.partial_raw_evidence = evidenceResult;
-  return output;
-} catch {
-  const diagnostics = observer === undefined ? undefined : {
-    browser_exit_code: Number.isSafeInteger(observer.child.exitCode) ? observer.child.exitCode : null,
-    browser_signal: typeof observer.child.signalCode === "string" ? observer.child.signalCode : null,
-    detached_target_count: Array.isArray(observer.targetDetachments) ? observer.targetDetachments.length : 0,
-    status_request_count: Array.isArray(observer.requestTrace) ? observer.requestTrace.length : 0,
-  };
-  const failure = { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", daemon_binding_verified: releaseBinding.error === undefined, ...(latestPrepareEvidence === undefined ? {} : { prepare: latestPrepareEvidence }), diagnostics };
-  if (!evidenceFinalized) {
-    try { evidence?.record({ leg: "runner_failure", source: "system", command: "record bounded runner failure", stdout: failure }); } catch {}
-    try { finalizeEvidence({ runnerStatus: "fail", summary: failure }); } catch {}
-  }
-  return { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" };
+} catch (error) {
+  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence }));
 } finally {
-  try {
-    if (evidence !== undefined && !evidenceFinalized) {
-      evidence.finish({ runnerStatus: "fail", summary: { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" } });
-      evidenceFinalized = true;
-    }
-  } catch {}
-  try { await observer?.close().catch(() => undefined); } catch {}
-  try {
-    daemon?.kill("SIGTERM");
-    if (daemon?.exitCode === null) await Promise.race([new Promise((resolve) => daemon.once("exit", resolve)), wait(1_000)]);
-    if (daemon?.exitCode === null) daemon.kill("SIGKILL");
-  } catch {}
-  try { provider.closeAllConnections(); } catch {}
-  try { if (providerRunning) await Promise.race([new Promise((resolve) => provider.close(resolve)), wait(1_000)]); } catch {}
-  try { if (staging !== undefined) rmSync(staging, { recursive: true, force: true }); } catch {}
+  const settlement = await scope.dispose();
+  for (const failure of settlement.failures) teardownFailures.push(failure);
+  if (primaryFailure === undefined && !settlementHealthy(settlement)) primaryFailure = settlement.reason ?? new Error("OAuth browser lifecycle did not settle cleanly");
 }
-};
-
-if (process.argv[1] === new URL(import.meta.url).pathname) {
+if (primaryFailure === undefined && scope.reason !== undefined) {
+  primaryFailure = scope.reason;
+  result = { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", failure: { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" } };
+}
+if (primaryFailure === undefined && teardownFailures.length === 0) {
+  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
+  if (evidenceResult !== undefined) result.partial_raw_evidence = evidenceResult;
+  return result;
+}
+const terminal = settleOAuthFailure({ result, liveStage, primaryFailure, teardownFailures, evidence, evidenceFinalized, finalizeEvidence });
+return terminal.result;
+}; if (process.argv[1] === new URL(import.meta.url).pathname) {
   const result = await main().catch(() => ({ schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: "terminal", reason: "SMOKE_TERMINAL_FAILURE" }));
-  process.stdout.write(`${JSON.stringify(result)}\n`);
-  if (result.status === "failed") process.exitCode = 1;
+  process.stdout.write(`${JSON.stringify(result)}\n`); process.exitCode = oauthLifecycleExitCode(result);
 }

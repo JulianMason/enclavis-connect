@@ -1,8 +1,8 @@
 import { existsSync, mkdtempSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
-import { assertOwnedDirectory, BoundedOperationError, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
-import { redactHostPaths } from "./host-path.mjs";
+import { assertOwnedDirectory, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
+import { z } from "zod";
 
 const chromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -13,40 +13,9 @@ const boundedText = (limit) => {
   return { append: (chunk) => { value += String(chunk); if (value.length > limit) value = value.slice(-limit); }, text: () => value };
 };
 
-const getJson = (port, path) => requestJson({ port, path, timeoutMs: 2_000 });
-const diagnostic = (error) => redactHostPaths(error instanceof Error ? error.stack ?? error.message : String(error)).slice(0, 2_000);
-const activeObservers = new Set();
-let cleanupHooksInstalled = false;
-const installCleanupHooks = () => {
-  if (cleanupHooksInstalled) return;
-  cleanupHooksInstalled = true;
-  let cleaning = false;
-  const cleanup = async () => {
-    if (cleaning) return;
-    cleaning = true;
-    const failures = [];
-    await Promise.all([...activeObservers].map(async (observer) => {
-      try { await observer.close(); } catch (error) { failures.push(error); }
-    }));
-    if (failures.length) throw failures.length === 1 ? failures[0] : new AggregateError(failures, "Chrome observer cleanup failed");
-  };
-  const signal = (name) => process.once(name, () => {
-    void cleanup().catch((error) => process.stderr.write(`${error.stack ?? error}\n`)).finally(() => process.kill(process.pid, name));
-  });
-  signal("SIGINT");
-  signal("SIGTERM");
-  const failure = (error) => {
-    void cleanup().then(() => {
-      process.stderr.write(`${diagnostic(error)}\n`);
-      process.exit(1);
-    }, (cleanupError) => {
-      process.stderr.write(`fatal: ${diagnostic(error)}; cleanup: ${diagnostic(cleanupError)}\n`);
-      process.exit(1);
-    });
-  };
-  process.once("uncaughtException", failure);
-  process.once("unhandledRejection", failure);
-};
+const getJson = (port, path, signal) => requestJson({ port, path, timeoutMs: 2_000, signal });
+const textSchema = z.string();
+const textValue = (value) => textSchema.safeParse(value).data;
 
 export class CdpConnection {
   #socket;
@@ -57,11 +26,12 @@ export class CdpConnection {
   #requestTimeoutMs;
   #WebSocket;
 
-  constructor(url, { requestTimeoutMs = 5_000, connectTimeoutMs = 5_000, WebSocketClass = globalThis.WebSocket } = {}) {
+  constructor(url, { requestTimeoutMs = 5_000, connectTimeoutMs = 5_000, WebSocketClass = globalThis.WebSocket, signal } = {}) {
     this.url = url;
     this.#requestTimeoutMs = requestTimeoutMs;
     this.#WebSocket = WebSocketClass;
     this.connectTimeoutMs = connectTimeoutMs;
+    this.signal = signal;
   }
 
   async connect() {
@@ -74,7 +44,7 @@ export class CdpConnection {
       socket.addEventListener("open", resolve, { once: true });
       socket.addEventListener("error", () => reject(new Error("Chrome DevTools Protocol WebSocket failed")), { once: true });
       socket.addEventListener("close", () => reject(new Error("Chrome DevTools Protocol WebSocket closed")), { once: true });
-    }), { onTimeout: (timeout) => this.#fail(timeout) });
+    }), { signal: this.signal, onTimeout: (timeout) => this.#fail(timeout) });
     socket.addEventListener("message", (event) => {
       try {
         const message = JSON.parse(String(event.data));
@@ -115,7 +85,7 @@ export class CdpConnection {
       this.#pending.set(id, { method, resolve, reject });
       try { this.#socket.send(JSON.stringify({ id, method, params })); } catch (error) { this.#pending.delete(id); reject(new Error(`CDP ${method} could not send`, { cause: error })); }
     });
-    return runBounded(`CDP method ${method}`, timeoutMs, () => operation, { onTimeout: (timeout) => this.#fail(timeout) });
+    return runBounded(`CDP method ${method}`, timeoutMs, () => operation, { signal: this.signal, onTimeout: (timeout) => this.#fail(timeout) });
   }
 
   async evaluate(expression, awaitPromise = true) {
@@ -127,13 +97,25 @@ export class CdpConnection {
   close() { this.#fail(new Error("Chrome DevTools Protocol observer closed")); }
 }
 
-const waitFor = async (predicate, timeoutMs, intervalMs = 100) => {
+const waitWithSignal = (milliseconds, signal) => {
+  if (signal === undefined) return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  return new Promise((resolve, reject) => {
+    let timer;
+    const finish = (settle, value) => { clearTimeout(timer); signal.removeEventListener("abort", onAbort); settle(value); };
+    const onAbort = () => finish(reject, new Error("Chrome observer startup cancelled", { cause: signal.reason }));
+    timer = setTimeout(() => finish(resolve), milliseconds);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+};
+const waitFor = async (predicate, timeoutMs, intervalMs = 100, signal) => {
   const deadline = Date.now() + timeoutMs;
   let last;
   let lastError;
   while (Date.now() < deadline) {
+    if (signal?.aborted) throw new Error("Chrome observer startup cancelled", { cause: signal.reason });
     try { last = await predicate(); if (last) return last; } catch (error) { lastError = error; }
-    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+    await waitWithSignal(intervalMs, signal);
   }
   throw new Error("Chrome observer timed out", { cause: lastError });
 };
@@ -151,17 +133,18 @@ const ownedChildStartIdentity = async (pid) => {
   return identity || undefined;
 };
 
-export const launchChromeObserver = async ({ headless = true } = {}) => {
+export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   const executable = chromeCandidates.find((candidate) => existsSync(candidate));
   if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
   const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
   let startupIdentity;
   let startupClosed = false;
+  let startupClosePromise;
   const startupLease = {
     child,
     profile,
-    close: async () => {
+    close: () => startupClosePromise ??= (async () => {
       if (startupClosed) return;
       const identity = startupIdentity ?? await ownedChildStartIdentity(child.pid);
       if (startupIdentity !== undefined && identity !== startupIdentity) {
@@ -171,19 +154,19 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
       if (await ownedChildStartIdentity(child.pid) !== undefined) throw new Error("Chrome observer process remained after cleanup");
       removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
       startupClosed = true;
-    },
+    })(),
   };
-  installCleanupHooks();
-  activeObservers.add(startupLease);
+  const startupRegistration = scope?.register("Chrome observer startup", () => startupLease.close());
+  if (startupRegistration?.cancelled) { await startupRegistration.settled; throw new Error("Chrome observer startup cancelled", { cause: scope.signal.reason }); }
   const stderr = boundedText(64 * 1024);
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (chunk) => { stderr.append(chunk); });
   let cdp;
   let startIdentity;
   try {
-    const port = await waitFor(() => Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000);
-    const targets = await waitFor(() => getJson(port, "/json/list").then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000);
-    cdp = await new CdpConnection(targets.webSocketDebuggerUrl).connect();
+    const port = await waitFor(() => Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000, 100, scope?.signal);
+    const targets = await waitFor(() => getJson(port, "/json/list", scope?.signal).then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000, 100, scope?.signal);
+    cdp = await new CdpConnection(targets.webSocketDebuggerUrl, { signal: scope?.signal }).connect();
     startIdentity = await ownedChildStartIdentity(child.pid);
     if (!startIdentity) throw new Error("Chrome observer start identity was empty");
     startupIdentity = startIdentity;
@@ -195,7 +178,6 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   } catch (error) {
     cdp?.close();
     await startupLease.close();
-    activeObservers.delete(startupLease);
     throw new Error("Chrome observer startup failed", { cause: error });
   }
   const lifecycleEvents = [];
@@ -215,10 +197,12 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
   cdp.on("Target.detachedFromTarget", (event) => { try { rememberDetachment({ sessionId: event.sessionId, targetId: event.targetId }); } catch {} });
   cdp.on("Network.requestWillBeSent", (event) => {
     try {
-      if (typeof event.request?.url !== "string" || !event.request.url.endsWith("/v1/ui/status") || typeof event.requestId !== "string") return;
-      const response = { requestId: event.requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
+      const url = textValue(event.request?.url);
+      const requestId = textValue(event.requestId);
+      if (url === undefined || !url.endsWith("/v1/ui/status") || requestId === undefined) return;
+      const response = { requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
       if (statusRequestIds.size >= 256) return;
-      statusRequestIds.set(event.requestId, response);
+      statusRequestIds.set(requestId, response);
       rememberStatusResponse(response);
       requestTrace.status += 1;
       requestTrace.inFlight += 1;
@@ -238,8 +222,9 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
       response.outcome = "finished";
       if (response.httpStatus !== 200) throw new Error(`HTTP status ${response.httpStatus ?? "missing"}`);
       const body = await cdp.send("Network.getResponseBody", { requestId: event.requestId });
-      if (typeof body?.body !== "string" || body.body.length > 128 * 1024) throw new Error("CDP status body exceeded its limit");
-      response.body = JSON.parse(body.body);
+      const rawBody = textValue(body?.body);
+      if (rawBody === undefined || rawBody.length > 128 * 1024) throw new Error("CDP status body exceeded its limit");
+      response.body = JSON.parse(rawBody);
     } catch {
       if (!response) return;
       response.probeError = "CDP_STATUS_PROBE_FAILED";
@@ -261,25 +246,24 @@ export const launchChromeObserver = async ({ headless = true } = {}) => {
     } catch {}
   });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
-  const close = async () => {
-    if (!activeObservers.has(observer)) return;
+  let closePromise;
+  const close = () => closePromise ??= (async () => {
     const identity = await ownedChildStartIdentity(child.pid);
     if (identity !== startIdentity) throw new Error("Chrome observer process identity changed before cleanup");
     cdp.close();
     await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 2_000, hardMs: 2_000 });
     if (await ownedChildStartIdentity(child.pid) !== undefined) throw new Error("Chrome observer process remained after cleanup");
     removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
-    activeObservers.delete(observer);
-  };
+  })();
+  if (startupRegistration?.active) startupRegistration.replace(() => close());
+  else if (scope?.signal.aborted) throw new Error("Chrome observer startup cancelled", { cause: scope.signal.reason });
   const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
-  activeObservers.delete(startupLease);
-  activeObservers.add(observer);
   return observer;
 };
 
-export const navigateAndObserve = async (observer, url, expectedText = []) => {
+export const navigateAndObserve = async (observer, url, expectedText = [], scope) => {
   await observer.cdp.send("Page.navigate", { url });
-  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => { const parsed = JSON.parse(value); return expectedText.every((text) => parsed.text.includes(text)) ? parsed : undefined; }), 20_000);
+  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => { const parsed = JSON.parse(value); return expectedText.every((text) => parsed.text.includes(text)) ? parsed : undefined; }), 20_000, 100, scope?.signal);
   return observation;
 };
 

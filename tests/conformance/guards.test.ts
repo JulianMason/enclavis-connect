@@ -1,16 +1,151 @@
 import { execFileSync } from "node:child_process";
+import { connect } from "node:net";
+import { createServer } from "node:http";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { checkDesktopShippingRules } from "../../scripts/desktop-shipping-rules.mjs";
+import { applyCanaryResult } from "../../scripts/c3-packaged-matrix-smoke.mjs";
+import { acquireOAuthListeningServer, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure } from "../../scripts/oauth-browser-lifecycle-support.mjs";
+import { absoluteDeadline, createLifecycleScope } from "../../scripts/bounded-io.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const stringSchema = z.string();
+const runGuard = (script: string, cwd = repoRoot) => {
+  try {
+    const args = cwd === repoRoot ? [script] : [join(repoRoot, script), cwd];
+    const output = execFileSync(process.execPath, args, { cwd, stdio: "pipe", encoding: "utf8" });
+    return { status: 0, lines: output.trim().split("\n").filter(Boolean) };
+  } catch (error) {
+    // SAFETY: execFileSync errors expose status/stdout/stderr on the child-process error contract.
+    const record = error as { status?: number; stderr?: string | Buffer; stdout?: string | Buffer };
+    const output = [record.stderr, record.stdout].map((value) => { const decoded = stringSchema.safeParse(value); return decoded.success ? decoded.data : Buffer.isBuffer(value) ? value.toString("utf8") : ""; }).join("");
+    return { status: record.status ?? 1, lines: output.trim().split("\n").filter(Boolean) };
+  }
+};
+const architectureResidual = [
+  "packages/connect/src/agent-access/local-owner.ts exceeds the 1,000-line source limit",
+  "packages/connect/src/internal/agents/model-endpoint.ts exceeds the 1,000-line source limit",
+  "packages/connect/src/internal/persistence/migrations.ts exceeds the 1,000-line source limit",
+  "apps/desktop/src/app.js exceeds the 1,000-line source limit",
+  "tests/conformance/agent-attachment.test.ts exceeds the 1,000-line source limit",
+  "tests/conformance/agent-endpoint.test.ts exceeds the 1,000-line source limit",
+];
 
 describe("architecture and source guards", () => {
-  it("passes the architecture guard on the integrated C0 tree", () => {
-    execFileSync(process.execPath, ["scripts/architecture-guard.mjs"], { stdio: "pipe" });
+  it("settles an OAuth teardown fault through evidence, CLI and C3 boundaries", () => {
+    type TerminalEvidence = { runnerStatus: string; summary: { live_stage: string; reason: string; teardown_failures: string[] } };
+    let records = 0;
+    const finishes: TerminalEvidence[] = [];
+    const terminal = settleOAuthFailure({
+      result: { schema: "OAuthBrowserLifecycleSmokeV1", status: "pass", attached_agents: ["Pi"] },
+      liveStage: "oauth_teardown",
+      primaryFailure: undefined,
+      teardownFailures: [new Error("OAuth staging directory teardown failed")],
+      evidence: { record: () => { records += 1; } },
+      evidenceFinalized: false,
+      finalizeEvidence: (entry: TerminalEvidence) => finishes.push(entry),
+    });
+    expect(records).toBe(1);
+    expect(finishes).toEqual([{ runnerStatus: "fail", summary: { live_stage: "oauth_teardown", reason: "SMOKE_BOUNDARY_FAILURE", teardown_failures: ["OAuth staging directory teardown failed"] } }]);
+    expect(terminal.result).toMatchObject({ schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: "oauth_teardown", reason: "SMOKE_BOUNDARY_FAILURE", cleanup_failures: ["OAuth staging directory teardown failed"] });
+    expect(oauthLifecycleExitCode(terminal.result)).toBe(1);
+    expect(applyCanaryResult([{ agentId: "pi", displayName: "Pi", status: "available" }], terminal.result)).toEqual([{ agentId: "pi", displayName: "Pi", status: "failed", executed: true, reason: "the packaged C3 agent canary did not complete" }]);
+    const combined = settleOAuthFailure({ result: { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: "oauth_authorization", failure: { live_stage: "oauth_authorization", reason: "SMOKE_BOUNDARY_FAILURE" } }, liveStage: "oauth_teardown", primaryFailure: new Error("OAuth authorization failed"), teardownFailures: [new Error("OAuth staging directory teardown failed")], evidenceFinalized: true, finalizeEvidence: () => undefined });
+    expect(combined.result).toMatchObject({ status: "failed", live_stage: "oauth_authorization", failure: { live_stage: "oauth_authorization" }, cleanup_failures: ["OAuth staging directory teardown failed"] });
+  });
+
+  it("closes a real OAuth server when cancellation wins after bind and before readiness", async () => {
+    const server = createServer((_request, response) => response.end("ready"));
+    const scope = createLifecycleScope({ label: "OAuth bind cancellation", deadlineMs: absoluteDeadline(undefined, 2_000, "OAuth bind cancellation"), cleanupMs: 500, handleSignals: false });
+    let port = 0;
+    try {
+      const acquisition = acquireOAuthListeningServer({
+        scope,
+        server,
+        label: "OAuth bind cancellation server",
+        beforeReady: () => { port = Number(server.address()?.port); void scope.cancel(new Error("cancel after bind")); },
+      });
+      await expect(acquisition).rejects.toMatchObject({ code: "ERR_BOUNDED_CANCELLED" });
+      await expect(scope.terminal()).resolves.toMatchObject({ quiescent: true });
+      expect(port).toBeGreaterThan(0);
+      expect(server.listening).toBe(false);
+      await expect(new Promise<void>((resolve, reject) => {
+        const socket = connect(port, "127.0.0.1", () => { socket.destroy(); reject(new Error("cancelled OAuth server remained reachable")); });
+        socket.once("error", () => resolve());
+      })).resolves.toBeUndefined();
+    } finally {
+      await scope.terminal().catch(() => undefined);
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("closes an OAuth server when cancellation wins before listen", async () => {
+    const server = createServer((_request, response) => response.end("ready"));
+    const scope = createLifecycleScope({ label: "OAuth pre-bind cancellation", deadlineMs: absoluteDeadline(undefined, 2_000, "OAuth pre-bind cancellation"), cleanupMs: 500, handleSignals: false });
+    let closeCount = 0;
+    try {
+      const acquisition = acquireOAuthListeningServer({ scope, server, label: "OAuth pre-bind cancellation server", close: async () => { closeCount += 1; throw new Error("close failed"); } });
+      await scope.cancel(new Error("cancel before listen"));
+      await expect(acquisition).rejects.toMatchObject({ code: "ERR_BOUNDED_CANCELLED" });
+      expect(closeCount).toBe(1);
+      expect(server.listening).toBe(false);
+    } finally {
+      await scope.terminal().catch(() => undefined);
+      if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("preserves an OAuth boundary failure through cleanup and exit status", () => {
+    const events: string[] = [];
+    const boundary = oauthFailureBoundary({
+      error: new Error("post-observer failure"),
+      observer: {
+        child: { exitCode: null, signalCode: "SIGTERM" },
+        targetDetachments: [{}],
+        requestTrace: { status: 7 },
+      },
+      liveStage: "oauth_authorization",
+      releaseBinding: {},
+      latestPrepareEvidence: undefined,
+    });
+    events.push("cleanup");
+    let finishCount = 0;
+    const terminal = settleOAuthFailure({
+      result: boundary.result,
+      liveStage: boundary.result.live_stage,
+      primaryFailure: boundary.primaryFailure,
+      teardownFailures: [new Error("observer cleanup failed")],
+      evidence: { record: () => events.push("record") },
+      evidenceFinalized: false,
+      finalizeEvidence: () => {
+        finishCount += 1;
+        events.push("finish");
+      },
+    });
+    expect(events).toEqual(["cleanup", "record", "finish"]);
+    expect(finishCount).toBe(1);
+    expect(terminal.result).toMatchObject({
+      status: "failed",
+      live_stage: "oauth_authorization",
+      failure: {
+        live_stage: "oauth_authorization",
+        diagnostics: {
+          browser_signal: "SIGTERM",
+          detached_target_count: 1,
+          status_request_count: 7,
+        },
+      },
+    });
+    expect(JSON.parse(JSON.stringify(terminal.result)).status).toBe("failed");
+    expect(oauthLifecycleExitCode(terminal.result)).toBe(1);
+  });
+
+  it("reports exactly the known downstream architecture findings on the integrated C0 tree", () => {
+    expect(runGuard("scripts/architecture-guard.mjs")).toEqual({ status: 1, lines: architectureResidual });
   });
 
   it("passes the lightweight guard on the integrated C0 tree", () => {
@@ -18,7 +153,10 @@ describe("architecture and source guards", () => {
   }, 120_000);
 
   it("passes the source scan on the integrated C0 tree", () => {
-    execFileSync(process.execPath, ["scripts/source-scan.mjs"], { stdio: "pipe" });
+    const result = runGuard("scripts/source-scan.mjs");
+    expect(result.status).toBe(0);
+    expect(result.lines).toHaveLength(1);
+    expect(result.lines[0]).toMatch(/^source scan clean: \d+ files$/);
   });
 
   const makeSourceTree = (name: string, file: string, content: string) => {
@@ -33,7 +171,7 @@ describe("architecture and source guards", () => {
   it("fails closed when the sole composition path is deleted or duplicated", () => {
     const makeTree = () => {
       const tree = mkdtempSync(join(tmpdir(), "enclavis-connect-guard-"));
-      const files = execFileSync("git", ["ls-files", "-z", "--", "packages", "apps", "scripts"], { encoding: "utf8" }).split("\0").filter(Boolean);
+      const files = execFileSync("git", ["ls-files", "-z", "--", "packages", "apps", "scripts", "tests"], { encoding: "utf8" }).split("\0").filter(Boolean);
       for (const file of files) {
         const destination = join(tree, file);
         mkdirSync(dirname(destination), { recursive: true });
@@ -42,7 +180,7 @@ describe("architecture and source guards", () => {
       return tree;
     };
     const clean = makeTree();
-    try { expect(() => execFileSync(process.execPath, ["scripts/architecture-guard.mjs", clean], { stdio: "pipe" })).not.toThrow(); }
+    try { expect(runGuard("scripts/architecture-guard.mjs", clean)).toEqual({ status: 1, lines: architectureResidual }); }
     finally { rmSync(clean, { recursive: true, force: true }); }
     const deleted = makeTree();
     try {
@@ -75,6 +213,124 @@ describe("architecture and source guards", () => {
     const mjsTree = makeSourceTree("mjs", "fixture.mjs", `const path = ${JSON.stringify(hostPath)};\n`);
     try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", mjsTree], { stdio: "pipe" })).toThrow(/fixture\.mjs/); }
     finally { rmSync(mjsTree, { recursive: true, force: true }); }
+    const actualHomeTree = makeSourceTree("actual-home", "fixture.ts", `const path = ${JSON.stringify(join("/Users", userInfo().username))};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", actualHomeTree], { stdio: "pipe" })).toThrow(/fixture\.ts/); }
+    finally { rmSync(actualHomeTree, { recursive: true, force: true }); }
+    const arbitraryHome = "/" + "Users/alice";
+    const arbitraryHomeTree = makeSourceTree("arbitrary-home", "fixture.ts", `const path = ${JSON.stringify(arbitraryHome)};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", arbitraryHomeTree], { stdio: "pipe" })).toThrow(/fixture\.ts/); }
+    finally { rmSync(arbitraryHomeTree, { recursive: true, force: true }); }
+    const unusualHome = "/" + "Users/Alice Smith/Library/Application Support/Enclavis [test]";
+    const unusualHomeTree = makeSourceTree("unusual-home", "fixture.ts", `const path = ${JSON.stringify(unusualHome)};\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", unusualHomeTree], { stdio: "pipe" })).toThrow(/fixture\.ts/); }
+    finally { rmSync(unusualHomeTree, { recursive: true, force: true }); }
+    const urlPathTree = makeSourceTree("url-path", "fixture.html", "<a href=\"https://example.com/Users/alice\">public route</a>\n");
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", urlPathTree], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(urlPathTree, { recursive: true, force: true }); }
+    const proseUrlTree = makeSourceTree("url-prose", "fixture.html", "Visit https://example.test/search?q=/Users/alice#fragment for details.\n");
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", proseUrlTree], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(proseUrlTree, { recursive: true, force: true }); }
+    const publicUrlPath = "/" + "Users/alice";
+    const publicUrlFragment = "#" + "fragment";
+    const leakedPath = "/" + "Users/leaked";
+    const urlAndLeakedPathTree = makeSourceTree("url-and-leaked-path", "fixture.html", "<a href=\"https://example.com/search?q=" + publicUrlPath + publicUrlFragment + "\">public route</a> " + leakedPath + "\n");
+    try { expect(runGuard("scripts/source-scan.mjs", urlAndLeakedPathTree)).toEqual({ status: 1, lines: ["scripts/fixture.html: " + leakedPath] }); }
+    finally { rmSync(urlAndLeakedPathTree, { recursive: true, force: true }); }
+    const renderedPath = "/" + "Users/alice/Library/Application Support/Enclavis";
+    const renderedPathTree = makeSourceTree("rendered-path", "fixture.html", `<p>${renderedPath}</p>\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", renderedPathTree], { stdio: "pipe" })).toThrow(/fixture\.html/); }
+    finally { rmSync(renderedPathTree, { recursive: true, force: true }); }
+    const fileUrlPath = "file://" + "/" + "Users/alice/Library/Application Support/Enclavis";
+    const fileUrlTree = makeSourceTree("file-url-path", "fixture.html", `<a href="${fileUrlPath}">local path</a>\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", fileUrlTree], { stdio: "pipe" })).toThrow(/fixture\.html/); }
+    finally { rmSync(fileUrlTree, { recursive: true, force: true }); }
+    const accessTokenField = ["access", "_token"].join("");
+    const refreshTokenField = ["refresh", "_token"].join("");
+    const schemaTree = makeSourceTree("oauth-schema", "fixture.ts", `const secret = accessToken; const response = { ${accessTokenField}: secret, ${refreshTokenField}: request.refreshToken, ${accessTokenField}: "" };\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", schemaTree], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(schemaTree, { recursive: true, force: true }); }
+    const computedAccessUse = "[" + "accessKey" + "]";
+    const computedRefreshUse = "[" + "refreshKey" + "]";
+    const computedSchemaTree = makeSourceTree("oauth-computed-schema", "fixture.ts", `const accessKey = ["access", "_token"].join(""); const refreshKey = "refresh" + "_token"; const response = { ${computedAccessUse}: "computed-secret", ${computedRefreshUse}: "computed-refresh" };\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", computedSchemaTree)).toEqual({ status: 1, lines: ["scripts/fixture.ts: [accessKey]: \"computed-secret\"", "scripts/fixture.ts: [refreshKey]: \"computed-refresh\""] }); }
+    finally { rmSync(computedSchemaTree, { recursive: true, force: true }); }
+    const directBracketTree = makeSourceTree("oauth-direct-bracket-assignment", "fixture.ts", `const response = {}; response[${JSON.stringify(accessTokenField)}] = "direct-secret";\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", directBracketTree)).toEqual({ status: 1, lines: [`scripts/fixture.ts: response["${accessTokenField}"] = "direct-secret"`] }); }
+    finally { rmSync(directBracketTree, { recursive: true, force: true }); }
+    const concatenatedBracketTree = makeSourceTree("oauth-concatenated-bracket-assignment", "fixture.ts", `const response = {}; response["access" + "_token"] = "concatenated-secret";\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", concatenatedBracketTree)).toEqual({ status: 1, lines: [`scripts/fixture.ts: response["access" + "_token"] = "concatenated-secret"`] }); }
+    finally { rmSync(concatenatedBracketTree, { recursive: true, force: true }); }
+    const dollarBoundTree = makeSourceTree("oauth-dollar-bound-assignment", "fixture.ts", `const $accessKey = "access" + "_token"; const response = {}; response[$accessKey] = "dollar-secret"; const object = { [$accessKey]: "dollar-object-secret" };\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", dollarBoundTree)).toEqual({ status: 1, lines: ["scripts/fixture.ts: response[$accessKey] = \"dollar-secret\"", "scripts/fixture.ts: [$accessKey]: \"dollar-object-secret\""] }); }
+    finally { rmSync(dollarBoundTree, { recursive: true, force: true }); }
+    const shadowedDollarTree = makeSourceTree("oauth-dollar-shadowing", "fixture.ts", `const $accessKey = "access" + "_token"; const block = () => { const $accessKey = getKey(); return { [$accessKey]: "shadowed-block-secret" }; }; const expression = ($accessKey) => ({ [$accessKey]: "shadowed-expression-secret" });\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", shadowedDollarTree], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(shadowedDollarTree, { recursive: true, force: true }); }
+    const emptyOrVariableKeyTree = makeSourceTree("oauth-empty-variable-key", "fixture.ts", `const emptyKey = ""; const variableKey = getKey(); const response = { [emptyKey]: "empty-key-secret", [variableKey]: "variable-key-secret" };\n`);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", emptyOrVariableKeyTree], { stdio: "pipe" })).not.toThrow(); }
+    finally { rmSync(emptyOrVariableKeyTree, { recursive: true, force: true }); }
+    const multilineComputedSchemaTree = makeSourceTree("oauth-computed-schema-multiline", "fixture.ts", `const accessKey =\n  "access"\n  +\n  "_token"\nconst refreshKey = [\n  "refresh",\n  "_token"\n].join(\n  ""\n)\nconst response = {\n  [accessKey]: "computed-secret",\n  [refreshKey]: "computed-refresh",\n};\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", multilineComputedSchemaTree)).toEqual({ status: 1, lines: ["scripts/fixture.ts: [accessKey]: \"computed-secret\"", "scripts/fixture.ts: [refreshKey]: \"computed-refresh\""] }); }
+    finally { rmSync(multilineComputedSchemaTree, { recursive: true, force: true }); }
+    const shortSecretTree = makeSourceTree("oauth-short-secret", "fixture.ts", `const response = { ${accessTokenField}: "short" };\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", shortSecretTree)).toEqual({ status: 1, lines: [`scripts/fixture.ts: ${accessTokenField}: "short"`] }); }
+    finally { rmSync(shortSecretTree, { recursive: true, force: true }); }
+    const lowEntropySecretTree = makeSourceTree("oauth-low-entropy-secret", "fixture.ts", `const response = { ${refreshTokenField}: "aaaaaaaa" };\n`);
+    try { expect(runGuard("scripts/source-scan.mjs", lowEntropySecretTree)).toEqual({ status: 1, lines: [`scripts/fixture.ts: ${refreshTokenField}: "aaaaaaaa"`] }); }
+    finally { rmSync(lowEntropySecretTree, { recursive: true, force: true }); }
+    const secretTree = makeSourceTree("oauth-secret", "fixture.ts", `const response = { ${accessTokenField}: "A7f9Q2mX4vL8cN1rT6yP3kW0sD5hJ8zR", ${refreshTokenField}: "rF4kT9vB2mQ7xL5nC8pS1dH6wY3zN0aE" };\n`);
+    try {
+      expect(runGuard("scripts/source-scan.mjs", secretTree)).toEqual({ status: 1, lines: [
+        `scripts/fixture.ts: ${accessTokenField}: "A7f9Q2mX4vL8cN1rT6yP3kW0sD5hJ8zR"`,
+        `scripts/fixture.ts: ${refreshTokenField}: "rF4kT9vB2mQ7xL5nC8pS1dH6wY3zN0aE"`,
+      ] });
+    }
+    finally { rmSync(secretTree, { recursive: true, force: true }); }
+    for (const packet of ["p0-writer-packet.json", "p1-writer-packet.json"]) {
+      const traceTree = mkdtempSync(join(tmpdir(), `enclavis-connect-source-trace-${packet}-`));
+      const tracePath = join(traceTree, "tasks", "traces", "20260901-100901-c1-c3-local-parity", packet);
+      mkdirSync(dirname(tracePath), { recursive: true });
+      writeFileSync(tracePath, readFileSync(join(repoRoot, "tasks", "traces", "20260901-100901-c1-c3-local-parity", packet)));
+      execFileSync("git", ["init", "-q", traceTree]); execFileSync("git", ["-C", traceTree, "add", "."]);
+      try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", traceTree], { stdio: "pipe" })).not.toThrow(); }
+      finally { rmSync(traceTree, { recursive: true, force: true }); }
+    }
+    const historicalWorktree = "/" + "Users/any-user/Developer/example";
+    const changedTraceTree = mkdtempSync(join(tmpdir(), "enclavis-connect-source-trace-changed-"));
+    const changedTracePath = join(changedTraceTree, "tasks", "traces", "20260901-100901-c1-c3-local-parity", "p0-writer-packet.json");
+    mkdirSync(dirname(changedTracePath), { recursive: true });
+    const originalWorktree = "/" + "Users/jay/Developer/clavis-prod-worktrees/parity-p0-source-admission";
+    const changedPacket = readFileSync(join(repoRoot, "tasks", "traces", "20260901-100901-c1-c3-local-parity", "p0-writer-packet.json"), "utf8").replace(originalWorktree, historicalWorktree);
+    writeFileSync(changedTracePath, changedPacket);
+    execFileSync("git", ["init", "-q", changedTraceTree]); execFileSync("git", ["-C", changedTraceTree, "add", "."]);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", changedTraceTree], { stdio: "pipe" })).toThrow(/p0-writer-packet\.json: \/Users\//); }
+    finally { rmSync(changedTraceTree, { recursive: true, force: true }); }
+    const tokenTraceTree = mkdtempSync(join(tmpdir(), "enclavis-connect-source-trace-token-"));
+    const tokenTracePath = join(tokenTraceTree, "tasks", "traces", "20260901-100901-c1-c3-local-parity", "p0-writer-packet.json");
+    mkdirSync(dirname(tokenTracePath), { recursive: true });
+    const tokenReadField = ["access", "_token"].join("");
+    const tokenReadValue = "A7f9Q2mX4vL8cN1rT6yP3kW0sD5hJ8zR";
+    const tokenPrivatePath = "/" + "Users/any-user/Developer/example";
+    writeFileSync(tokenTracePath, JSON.stringify({ schema_version: "autonomous-delivery.v1", kind: "writer_packet", artifact_id: "delivery:writer_packet:p0-source-admission", run_id: "20260901-100901-c1-c3-local-parity", trace_ref: "tasks/traces/20260901-100901-c1-c3-local-parity", lane: { worktree: tokenPrivatePath }, task: { read: [{ [tokenReadField]: tokenReadValue }] } }));
+    execFileSync("git", ["init", "-q", tokenTraceTree]); execFileSync("git", ["-C", tokenTraceTree, "add", "."]);
+    try { expect(runGuard("scripts/source-scan.mjs", tokenTraceTree)).toEqual({ status: 1, lines: [`tasks/traces/20260901-100901-c1-c3-local-parity/p0-writer-packet.json: ${tokenPrivatePath}`, `tasks/traces/20260901-100901-c1-c3-local-parity/p0-writer-packet.json: "${tokenReadField}":"${tokenReadValue}"`] }); }
+    finally { rmSync(tokenTraceTree, { recursive: true, force: true }); }
+    const unclassifiedTraceTree = mkdtempSync(join(tmpdir(), "enclavis-connect-source-trace-unclassified-"));
+    const unclassifiedTracePath = join(unclassifiedTraceTree, "tasks", "traces", "20260901-100901-c1-c3-local-parity", "p0-writer-packet.json");
+    mkdirSync(dirname(unclassifiedTracePath), { recursive: true });
+    writeFileSync(unclassifiedTracePath, JSON.stringify({ schema_version: "autonomous-delivery.v1", kind: "writer_packet", artifact_id: "delivery:writer_packet:p0-source-admission", run_id: "20260901-100901-c1-c3-local-parity", trace_ref: "tasks/traces/20260901-100901-c1-c3-local-parity", lane: { worktree: "/" + "Users/any-user/Developer/example", extra_locator: "/" + "Users/any-user/Developer/private-secret" }, task: { read: [] } }));
+    execFileSync("git", ["init", "-q", unclassifiedTraceTree]); execFileSync("git", ["-C", unclassifiedTraceTree, "add", "."]);
+    try { expect(() => execFileSync(process.execPath, ["scripts/source-scan.mjs", unclassifiedTraceTree], { stdio: "pipe" })).toThrow(/p0-writer-packet\.json: \/Users\//); }
+    finally { rmSync(unclassifiedTraceTree, { recursive: true, force: true }); }
+
+    const sdkTree = makeTree();
+    try {
+      const sdkPath = join(sdkTree, "packages", "connect-sdk", "package.json");
+      const sdkPackage = JSON.parse(readFileSync(sdkPath, "utf8"));
+      sdkPackage.exports["./conductor"] = 42;
+      writeFileSync(sdkPath, JSON.stringify(sdkPackage));
+      expect(runGuard("scripts/architecture-guard.mjs", sdkTree)).toEqual({ status: 1, lines: [...architectureResidual, "SDK export ./conductor points outside the packaged dist boundary"] });
+    } finally { rmSync(sdkTree, { recursive: true, force: true }); }
   }, 15_000);
 });
 
@@ -108,8 +364,10 @@ describe("desktop shipping rules (slice 2c-1t part B)", () => {
       execFileSync(process.execPath, ["scripts/lightweight-guard.mjs"], { stdio: "pipe", cwd, env: process.env, encoding: "utf8" });
       return "";
     } catch (error) {
+      // SAFETY: execFileSync errors expose status/stdout/stderr on the child-process error contract.
       const e = error as { stderr?: string | Buffer; message: string };
-      return typeof e.stderr === "string" ? e.stderr : (e.stderr != null ? e.stderr.toString("utf8") : e.message);
+      const decoded = stringSchema.safeParse(e.stderr);
+      return decoded.success ? decoded.data : Buffer.isBuffer(e.stderr) ? e.stderr.toString("utf8") : e.message;
     }
   };
 

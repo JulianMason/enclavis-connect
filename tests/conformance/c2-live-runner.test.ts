@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { spawnOwnedChild } from "../../scripts/bounded-io.mjs";
 import { defaultExecute, runC2Live } from "../../scripts/c2-live-runner.mjs";
 
-const state = { run_id: "runner-test", commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "a".repeat(64), artifact_set_sha256: "b".repeat(64) };
+const state = { run_id: "runner-test", commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "a".repeat(64), artifact_set_sha256: "b".repeat(64), daemon_sidecar_sha256: "c".repeat(64) };
 
 describe("C2-LIVE journey orchestrator", () => {
   it("records real preflight and blocks clearly when external OAuth is not configured", async () => {
@@ -67,5 +68,68 @@ describe("C2-LIVE journey orchestrator", () => {
     });
     expect(result).toEqual({ status: "failed", runId: "runner-test", settled_leg: "upgrade", reason: "RUNNER_EXECUTION_FAILED" });
     expect(legs.at(-1)?.fact).toEqual({ reason: "RUNNER_EXECUTION_FAILED" });
+  });
+
+  it("propagates a child deadline before the parent boundary and cleans up failed execution", async () => {
+    const cleanup: string[] = [];
+    let childDeadline = 0;
+    let parentDeadline = 0;
+    let parentHardDeadline = 0;
+    let commandBudget: { workDeadlineMs: number; terminalDeadlineMs: number } | undefined;
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw",
+      timeoutMs: 30_000,
+      commands: { upgrade: ["upgrade"] }, admit: () => state, record: () => state,
+      execute: async ({ env, scope, settlementBudget }) => {
+        childDeadline = Number(env.C2_LIVE_DEADLINE_MS);
+        parentDeadline = scope.deadlineMs;
+        parentHardDeadline = scope.hardEscalationDeadlineMs;
+        commandBudget = settlementBudget;
+        scope.register("failed execution resource", () => { cleanup.push("released"); });
+        throw new Error("synthetic runner failure");
+      },
+    });
+    expect(result).toEqual({ status: "failed", runId: "runner-test", settled_leg: "upgrade", reason: "RUNNER_EXECUTION_FAILED" });
+    expect(childDeadline).toBeGreaterThan(Date.now());
+    expect(childDeadline).toBeLessThan(parentDeadline);
+    expect(commandBudget?.workDeadlineMs).toBe(childDeadline);
+    expect(commandBudget?.terminalDeadlineMs).toBeLessThan(parentHardDeadline);
+    expect(cleanup).toEqual(["released"]);
+  });
+
+  it("prevents a pass after cleanup failure while still releasing later descendants", async () => {
+    const cleanup: string[] = [];
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw",
+      timeoutMs: 30_000,
+      commands: { upgrade: ["upgrade"] }, admit: () => state, record: () => state,
+      execute: async ({ scope }) => {
+        scope.register("later descendant", () => { cleanup.push("later"); });
+        scope.register("failing descendant", () => { cleanup.push("failing"); throw new Error("descendant cleanup failed"); });
+        return { status: "pass", fact: { observed: true } };
+      },
+    });
+    expect(result).toEqual({ status: "failed", runId: "runner-test", reason: "RUNNER_CLEANUP_FAILED" });
+    expect(cleanup).toEqual(["failing", "later"]);
+  });
+
+  it.each(["SIGTERM", "SIGINT"] as const)("fails the wrapper when a real %s arrives during cleanup", async (signal) => {
+    const commands = Object.fromEntries(["upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((leg) => [leg, [leg]]));
+    let registered = false;
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands,
+      admit: () => state, record: () => state,
+      execute: async ({ scope }) => {
+        if (!registered) {
+          registered = true;
+          scope.register("real cleanup signal", () => new Promise<void>((resolve) => {
+            const child = spawnOwnedChild(process.execPath, ["-e", `setTimeout(() => { process.kill(process.ppid, ${JSON.stringify(signal)}); process.exit(0); }, 10);`], { stdio: "ignore", label: `real ${signal} cleanup signal` });
+            child.once("close", () => resolve());
+          }));
+        }
+        return { status: "pass", fact: { observed: true } };
+      },
+    });
+    expect(result).toMatchObject({ status: "failed" });
   });
 });

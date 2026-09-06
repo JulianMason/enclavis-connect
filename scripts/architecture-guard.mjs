@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
+import { z } from "zod";
 
 const root = resolve(process.argv[2] ?? new URL("..", import.meta.url).pathname);
 const failures = [];
@@ -42,7 +43,10 @@ const compositionFiles = sourceFiles.filter(({ rel: path, content }) => path !==
 // surface: composition, host lifecycle ownership, and the outbound check that
 // decides whether a model connection is real.
 const seamTests = ["tests/conformance/composition.test.ts", "tests/conformance/lifecycle-ownership.test.ts", "tests/conformance/upstream-probe.test.ts", "tests/conformance/mcp-client.test.ts", "tests/conformance/agent-endpoint.test.ts", "tests/conformance/mcp-catalogue-surface.test.ts", "tests/conformance/catalogue-pagination.test.ts", "tests/conformance/tool-invocation.test.ts",
-  "tests/conformance/agent-egress.test.ts", "tests/conformance/agent-attachment.test.ts", "tests/conformance/canary-tool.test.ts", "tests/conformance/codex-adapter.test.ts", "tests/conformance/claude-adapter.test.ts", "tests/conformance/pi-adapter.test.ts", "tests/conformance/opencode-adapter.test.ts", "tests/conformance/hermes-adapter.test.ts", "tests/conformance/openclaw-adapter.test.ts", "tests/conformance/code-mode.test.ts", "tests/conformance/tool-policy.test.ts", "tests/conformance/agent-commands.test.ts", "tests/conformance/invocation-commands.test.ts", "tests/conformance/mcp-app.test.ts", "tests/conformance/connection-lifecycle.test.ts", "tests/conformance/openapi-adapter.test.ts", "tests/conformance/graphql-adapter.test.ts", "tests/conformance/google-discovery-adapter.test.ts", "tests/conformance/custom-manifest-adapter.test.ts", "tests/conformance/website-adapter.test.ts", "tests/conformance/oauth-operations.test.ts", "tests/conformance/oauth-callback-server.test.ts", "tests/conformance/model-contract.test.ts", "tests/conformance/agent-launch-environment.test.ts", "tests/conformance/droid-adapter.test.ts", "tests/conformance/executor-package-normalizer.test.ts", "tests/conformance/external-package-descriptor.test.ts", "tests/conformance/grok-adapter.test.ts", "tests/conformance/kilo-adapter.test.ts", "tests/conformance/kimi-adapter.test.ts", "tests/conformance/package-commands.test.ts", "tests/conformance/package-mcp-journey.test.ts", "tests/conformance/package-projection-seam.test.ts", "tests/conformance/package-recipe-commands.test.ts", "tests/conformance/packages.test.ts", "tests/conformance/support/package-agent-access.ts", "tests/conformance/claude-plugin-normalizer.test.ts"];
+  "tests/conformance/agent-egress.test.ts", "tests/conformance/agent-attachment.test.ts", "tests/conformance/canary-tool.test.ts", "tests/conformance/codex-adapter.test.ts", "tests/conformance/claude-adapter.test.ts", "tests/conformance/pi-adapter.test.ts", "tests/conformance/opencode-adapter.test.ts", "tests/conformance/hermes-adapter.test.ts", "tests/conformance/openclaw-adapter.test.ts", "tests/conformance/code-mode.test.ts", "tests/conformance/tool-policy.test.ts", "tests/conformance/agent-commands.test.ts", "tests/conformance/invocation-commands.test.ts", "tests/conformance/mcp-app.test.ts", "tests/conformance/connection-lifecycle.test.ts", "tests/conformance/openapi-adapter.test.ts", "tests/conformance/graphql-adapter.test.ts", "tests/conformance/google-discovery-adapter.test.ts", "tests/conformance/custom-manifest-adapter.test.ts", "tests/conformance/website-adapter.test.ts", "tests/conformance/oauth-operations.test.ts", "tests/conformance/oauth-callback-server.test.ts", "tests/conformance/model-contract.test.ts", "tests/conformance/agent-launch-environment.test.ts", "tests/conformance/droid-adapter.test.ts", "tests/conformance/executor-package-normalizer.test.ts", "tests/conformance/external-package-descriptor.test.ts", "tests/conformance/grok-adapter.test.ts", "tests/conformance/kilo-adapter.test.ts", "tests/conformance/kimi-adapter.test.ts", "tests/conformance/package-commands.test.ts", "tests/conformance/package-mcp-journey.test.ts", "tests/conformance/package-projection-seam.test.ts", "tests/conformance/package-recipe-commands.test.ts", "tests/conformance/packages.test.ts", "tests/conformance/support/package-agent-access.ts", "tests/conformance/claude-plugin-normalizer.test.ts",
+  // These conformance tests intentionally prove private decoder, adapter,
+  // OAuth recovery/exchange, and UI packaging seams that have no public API.
+  "tests/conformance/connection-commands.test.ts", "tests/conformance/cursor-adapter.test.ts", "tests/conformance/deepseek-harness-adapter.test.ts", "tests/conformance/model-oauth-recovery.test.ts", "tests/conformance/oauth-http-exchange.test.ts", "tests/conformance/ui-assets.test.ts"];
 const c2SeamTests = new Set(["tests/conformance/composition-executable-candidates.test.ts", "tests/conformance/executable-integration-credential-bridge.test.ts", "tests/conformance/package-execution-host.test.ts", "tests/conformance/package-migrations.test.ts"]);
 if (compositionFiles.length !== 1 || compositionFiles[0].rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`expected exactly one composition definition at packages/connect/src/internal/composition/compose.ts; found ${compositionFiles.map((file) => file.rel).join(", ") || "none"}`);
 for (const file of sourceFiles) {
@@ -73,6 +77,20 @@ const allowedExports = new Set([".", "./client", "./connections", "./catalogue",
 for (const key of Object.keys(packageJson.exports)) if (!allowedExports.has(key)) failures.push(`public export ${key} is outside the C2 package surface`);
 for (const key of allowedExports) if (!(key in packageJson.exports)) failures.push(`required public export ${key} is missing`);
 if (Object.keys(packageJson.exports).some((key) => key.includes("internal") || key === "./daemon")) failures.push("public export map exposes a forbidden internal/daemon path");
+const sdkPackageJson = JSON.parse(readFileSync(join(root, "packages/connect-sdk/package.json"), "utf8"));
+const sdkAllowedExports = new Set(["./admission", "./contracts", "./testing", "./conductor", "./package.json"]);
+const sdkExportTarget = z.union([
+  z.string().transform((target) => [target]),
+  z.object({ import: z.string(), types: z.string() }).strict().transform(({ import: importTarget, types }) => [types, importTarget]),
+]);
+for (const key of Object.keys(sdkPackageJson.exports ?? {})) if (!sdkAllowedExports.has(key)) failures.push(`SDK public export ${key} is outside the current SDK package surface`);
+for (const key of sdkAllowedExports) if (!(key in (sdkPackageJson.exports ?? {}))) failures.push(`required SDK public export ${key} is missing`);
+for (const [key, value] of Object.entries(sdkPackageJson.exports ?? {})) {
+  const decoded = sdkExportTarget.safeParse(value);
+  const targets = decoded.success ? decoded.data : [];
+  if (!decoded.success) failures.push(`SDK export ${key} points outside the packaged dist boundary`);
+  for (const target of targets) if (key === "./package.json" ? target !== "./package.json" : !target.startsWith("./dist/") || target.includes("..") || target.includes("internal") || target.startsWith("/") || target.includes("\\")) failures.push(`SDK export ${key} points outside the packaged dist boundary`);
+}
 const packagesDirectory = join(root, "packages");
 const packages = readdirSync(packagesDirectory, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name).toSorted();
 if (packages.length !== 2 || packages[0] !== "connect" || packages[1] !== "connect-sdk") failures.push(`packages must contain exactly connect and connect-sdk, found ${packages.join(", ")}`);
