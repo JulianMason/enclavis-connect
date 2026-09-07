@@ -18,6 +18,8 @@ import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
+import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
+import { controlSocketPath } from "./control-client.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -66,6 +68,7 @@ const answering = async (request: IncomingMessage, work: () => Promise<CommandRe
 
 export interface BrowserServer {
   readonly origin: string;
+  readonly runtimeIdentity: () => ReturnType<RuntimeIdentitySource["status"]>;
   readonly presentation: SurfaceSessionAuthority;
   issueTicket(): IssuedBrowserTicket;
   receiptStatus(ticketSha256: string): BrowserReceiptStatus;
@@ -106,14 +109,15 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
   const presentation = createSurfaceSessionAuthority(async () => productState === undefined ? undefined : (await productState.get()).state.view);
   const appTickets = new Map<string, AppCapability>();
+  const runtimeIdentity = suppliedRuntimeIdentity ?? createRuntimeIdentity(controlSocketPath());
   let origin = "";
-  const status = () => createControlStatus(projection, database, { origin }, agent);
+  const status = () => createControlStatus(projection, database, { origin, runtimeIdentity: runtimeIdentity.status }, agent);
   const lifecycle = async (raw: string): Promise<CommandResponse> => {
     let action: unknown;
     try { action = JSON.parse(raw).action; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) }; }
@@ -149,6 +153,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
       if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
       const path = new URL(request.url ?? "/", origin).pathname;
       if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets.index, "text/html; charset=utf-8"); return; }
+      if (path === "/v1/runtime-identity") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const binding = runtimeIdentity.status(); if (binding.status === "verified") send(response, 200, JSON.stringify(binding.identity)); else send(response, 503, JSON.stringify(binding)); return; }
       if (["/app.js", "/render.js", "/styles.css", "/refresh-controller.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/app.js" ? uiAssets.app : path === "/render.js" ? uiAssets.render : path === "/styles.css" ? uiAssets.styles : uiAssets.refreshController; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
       const app = /^\/v1\/apps\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (app !== null) {
@@ -204,10 +209,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
   server.keepAliveTimeout = 1_000;
   server.maxHeadersCount = 32;
   server.setTimeout(quietMs, (socket) => socket.destroy());
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
+  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: runtimeIdentity.port }, resolve); });
   const address = server.address();
   if (!address || isText(address)) throw new Error("browser server did not expose a loopback port");
   origin = `http://127.0.0.1:${address.port}`;
+  try { runtimeIdentity.setBrowserOrigin(origin); } catch (error) { await new Promise<void>((resolve) => server.close(() => resolve())); throw error; }
   const mintMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
     const artifact = readMcpAppArtifact(artifacts, artifactId);
     if (!artifact) return undefined;
@@ -229,6 +235,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   expiry.unref();
   return {
     origin,
+    runtimeIdentity: runtimeIdentity.status,
     presentation,
     issueTicket: () => {
       const ticket = randomBytes(32).toString("base64url");

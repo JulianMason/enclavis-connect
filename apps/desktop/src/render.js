@@ -171,6 +171,12 @@ const agentRows = (agents, toolkits, unavailable) => {
   });
 };
 
+const runtimeIdentityText = (binding) => {
+  if (binding?.status !== "verified") return binding?.reason === "binding_changed" ? "Build identity unavailable · binding changed" : "Build identity unavailable · unconfigured";
+  const identity = binding.identity;
+  return `Build ${identity.commit.slice(0, 12)} · exe ${identity.executable_digest.slice(0, 12)} · PID ${identity.process_identity.value}`;
+};
+
 export const render = (value) => {
   const healthy = value?.product.daemon.status === "healthy";
   const projection = {
@@ -207,11 +213,13 @@ export const render = (value) => {
   const attached = agents.filter((agent) => agent.attached).length;
   const details = value ? {
     "#transport": `${value.product.daemon.socketTransport} · database owner ${value.database.owner}`,
+    "#runtime-identity": runtimeIdentityText(value.runtimeIdentity),
     "#connections": `${count(value.product.connections.models.length, "model", "models")} · ${count(value.product.connections.toolSources.length, "tool source", "tool sources")}`,
     "#catalogue": `${count(value.product.catalogue.modelCount, "model", "models")} · ${count(value.product.catalogue.toolCount, "tool", "tools")}`,
     "#agents": `${count(attached, "attached agent", "attached agents")}`,
   } : {
     "#transport": "Waiting for the one local owner",
+    "#runtime-identity": "Build identity unavailable",
     "#connections": "Unavailable while connectd is stopped",
     "#catalogue": "Unavailable while connectd is stopped",
     "#agents": "Unavailable while connectd is stopped",

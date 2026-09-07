@@ -23,6 +23,8 @@ export type {
   ConnectionModelSummaryV1,
   ToolSourceSummaryV1,
   ControlStatusV1,
+  RuntimeIdentityV1,
+  RuntimeIdentityBindingV1,
   PendingInvocationApprovalV1,
   BrowserOpenReceiptV1,
   ExecutorCapabilityEntryV1,

@@ -1,4 +1,4 @@
-import type { ControlStatusV1 } from "../../contracts/types.js";
+import type { ControlStatusV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
@@ -9,7 +9,7 @@ import type { ProductProjection } from "../projection/product-projection.js";
 export interface AgentOrigin { readonly origin: string }
 
 /** The one browser fact a status projection needs; server ownership stays outside this module. */
-export interface BrowserOrigin { readonly origin: string }
+export interface BrowserOrigin { readonly origin: string; readonly runtimeIdentity: () => RuntimeIdentityBindingV1 }
 
 export const createControlStatus = async (
   projection: ProductProjection,
@@ -25,6 +25,7 @@ export const createControlStatus = async (
     database: { owner: "connectd", schemaVersion: database.schemaVersion },
     credentialStore: inspectCredentialStore(),
     browser: { origin: browser.origin, transport: "authenticated-same-origin" },
+    runtimeIdentity: browser.runtimeIdentity(),
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },
     pendingApprovals: listPendingInvocationApprovals(database.database),
   };

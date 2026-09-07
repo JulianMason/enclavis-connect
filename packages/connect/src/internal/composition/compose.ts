@@ -48,6 +48,7 @@ import { createProductState, type ProductState } from "../control/product-state.
 import { createProductControlQuery } from "../control/product-control.js";
 import { createLocalChannelDelivery } from "../../channels/local-owner.js";
 import type { ChannelDelivery } from "../../channels/index.js";
+import { createRuntimeIdentity } from "../host/runtime-identity.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -111,6 +112,7 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
 };
 
 export const composeProductionHost = async (): Promise<ProductionHost> => {
+  const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
@@ -212,7 +214,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity);
     browser = startedBrowser;
     const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId) });
     control = startedControl;
