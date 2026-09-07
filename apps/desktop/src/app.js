@@ -197,7 +197,15 @@ try {
 window.addEventListener("load", () => {
   if (panelRoute() !== undefined) requestAnimationFrame(focusPanel);
 }, { once: true });
-document.addEventListener("click", (event) => { const link = event.target.closest?.("a.home-action"); if (!link) return; const view = canonicalPanel(link.hash.slice(1)); if (!view) return; event.preventDefault(); const save = (snapshot) => { selectedPanel = view; productStateGeneration = snapshot.generation; productStateValue = snapshot.state; history.replaceState(null, document.title, window.location.pathname); window.location.reload(); }; const run = async () => { try { return save(await host.selectPanel(view, productStateGeneration, productStateValue)); } catch (error) { if (controlErrorCode(error) !== "product_state_conflict") throw error; const current = await host.productState(); return save(await host.selectPanel(view, current.generation, current.state)); } }; void run().catch(() => { const node = document.querySelector("#dynamic-panels"); if (node) node.insertAdjacentHTML("afterbegin", "<p role=\"alert\" class=\"hint\">The selected panel could not be saved. Please try again.</p>"); }); });
+const persistPanelSelection = async (view) => {
+  try { return await host.selectPanel(view, productStateGeneration, productStateValue); }
+  catch (error) {
+    if (controlErrorCode(error) !== "product_state_conflict") throw error;
+    const current = await host.productState();
+    return host.selectPanel(view, current.generation, current.state);
+  }
+};
+document.addEventListener("click", (event) => { const link = event.target.closest?.("a.home-action"); if (!link) return; const view = canonicalPanel(link.hash.slice(1)); if (!view) return; event.preventDefault(); const save = (snapshot) => { selectedPanel = view; productStateGeneration = snapshot.generation; productStateValue = snapshot.state; history.replaceState(null, document.title, window.location.pathname); window.location.reload(); }; void persistPanelSelection(view).then(save).catch(() => { const node = document.querySelector("#dynamic-panels"); if (node) node.insertAdjacentHTML("afterbegin", "<p role=\"alert\" class=\"hint\">The selected panel could not be saved. Please try again.</p>"); }); });
 const workbenchPanel = (() => {
   const form = document.querySelector("#workbench-open");
   const select = document.querySelector("#workbench-agent");
@@ -492,6 +500,29 @@ const packageRecipePanel = () => {
       pending = { planId: saved.planId, planDigest: saved.planDigest }; authorizationLink.href = saved.authorizationUrl; authorization.hidden = false; message.textContent = "Authorization is still waiting. Finish it in your system browser, then continue here.";
     }).catch(() => undefined);
   } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
+};
+
+const handoffGeneratedPackage = async (command, trigger) => {
+  if (trigger) trigger.disabled = true;
+  const showFailure = (error) => {
+    const message = document.querySelector("#tool-message") ?? document.querySelector("#package-message") ?? document.querySelector("#dynamic-panels");
+    if (message) message.textContent = `The Packages view could not be opened: ${failureText(error)}`;
+    if (trigger) trigger.disabled = false;
+  };
+  try {
+    const snapshot = await persistPanelSelection("packages");
+    selectedPanel = "packages";
+    productStateGeneration = snapshot.generation;
+    productStateValue = snapshot.state;
+    mountPanel("packages");
+    reflectPackageWork = packagePanel();
+    packageRecipePanel();
+    await refresh();
+    reflectPackageWork.prepare(command);
+    focusPanel();
+  } catch (error) {
+    showFailure(error);
+  }
 };
 
 packageRecipePanel();
@@ -800,7 +831,7 @@ const presetPicker = () => {
       return;
     }
     const packageInstall = document.createElement("button"); packageInstall.type = "button"; packageInstall.textContent = "Review as Package";
-    packageInstall.addEventListener("click", () => window.dispatchEvent(new CustomEvent("enclavis-generated-package", { detail: { kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" } })));
+    packageInstall.addEventListener("click", () => void handoffGeneratedPackage({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" }, packageInstall));
     summary.replaceChildren(document.createTextNode(`${record.summary} Source-pinned Executor record.`), sourceDetails(record), document.createTextNode(" "), packageInstall);
   });
 };
@@ -1021,7 +1052,7 @@ const connectionPanel = () => {
 
 const reflectConnectionWork = connectionPanel();
 const reflectAgentWork = agentPanel.reflect;
-const reflectPackageWork = packagePanel();
+let reflectPackageWork = packagePanel();
 // Every refresh rebuilds the rows, so both panels put back what they were
 // showing about work that is still going on.
 const reflectPanels = () => { reflectConnectionWork(); reflectAgentWork(); reflectPackageWork(); };

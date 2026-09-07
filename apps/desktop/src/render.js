@@ -681,10 +681,11 @@ export const createPackagePanel = ({ host, value, failureText }) => {
     if (target === undefined) { message.textContent = "Choose the Package recovery that needs attention."; return; }
     prepare({ kind: "recover", packageId: target.packageId, revision: target.revision });
   });
-  window.addEventListener("enclavis-generated-package", (event) => prepare(event.detail));
   approve.addEventListener("click", () => void decide("approve"));
   cancel.addEventListener("click", () => void decide("deny"));
-  return () => undefined;
+  const controller = () => undefined;
+  controller.prepare = prepare;
+  return controller;
 };
 
 // Shared panel contract formerly split into toolkit-panel.js.
