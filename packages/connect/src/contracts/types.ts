@@ -201,12 +201,27 @@ export interface GeneratedPackageDescriptorSourceV1 {
   readonly rootPath: string;
   readonly locator: string;
   readonly descriptorDigest: string;
-  readonly descriptor: ExecutorPackageDescriptorV1;
+  readonly descriptor: PackageSourceCandidateDescriptorV1;
 }
 export type PackageSourceInputV1 = LocalPackageSourceV1 | ClaudePluginDirectorySourceV1 | CodexPluginDirectorySourceV1 | GeneratedPackageDescriptorRequestV1 | ExternalPackageDescriptorRequestV1;
 export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1 | ExternalPackageDescriptorSourceV1;
-export interface ExecutorPresetRecordV1 { readonly capability_id: string; readonly category: string; readonly preset_id: string; readonly protocol: string; readonly name: string; readonly summary: string; readonly source?: string; readonly disposition: "ported_with_attribution" | "already_equivalent" | "unsupported_with_gap"; readonly source_locator: string; readonly attribution: { readonly repository: string; readonly commit: string; readonly license_path: string; readonly evidence_ref: string } }
-export interface ExecutorPackageDescriptorV1 { readonly schema: "ExecutorPackageDescriptorV1"; readonly source_repository: string; readonly source_commit: string; readonly source_license_digest: string; readonly license: string; readonly record: ExecutorPresetRecordV1 }
+export interface PackageSourceCandidateRecordV1 {
+  readonly capability_id: string;
+  readonly category: string;
+  readonly preset_id: string;
+  readonly protocol: string;
+  readonly name: string;
+  readonly summary: string;
+  readonly source?: string;
+  readonly oauth_audience?: string;
+  readonly icon?: string;
+  readonly status: "ready" | "unsupported";
+  readonly reason?: string;
+  readonly source_locator: string;
+  readonly source_digest: string;
+  readonly attribution: { readonly repository: string; readonly commit: string; readonly license_path: string; readonly evidence_ref: string };
+}
+export interface PackageSourceCandidateDescriptorV1 { readonly schema: "PackageSourceCandidateDescriptorV1"; readonly source_repository: string; readonly source_commit: string; readonly source_license_digest: string; readonly license: string; readonly record: PackageSourceCandidateRecordV1 }
 export interface PackageManifestV1 {
   readonly schema: "PackageManifestV1";
   readonly packageId: string;
@@ -732,6 +747,24 @@ export interface LiveProofObservedV1 extends LiveProofBaseV1 { readonly verdict:
 export interface LiveProofBlockedV1 extends LiveProofBaseV1 { readonly verdict: "blocked"; readonly blockers: readonly LiveProofBlockerV1[]; readonly executed_attempts: readonly string[]; readonly unexecuted_requirements: readonly string[] }
 export type LiveProofV1 = LiveProofObservedV1 | LiveProofBlockedV1;
 
-export type ExecutorDispositionV1 = "equivalent" | "ported_with_attribution" | "blocking_gap";
-export interface ExecutorCapabilityEntryV1 { readonly capability_id: string; readonly category: string; readonly source_locators: readonly string[]; readonly shipped_reachable: boolean; readonly disposition: ExecutorDispositionV1; readonly connect_owner: ConnectOwnerV1; readonly delivery_task: DeliveryTaskV1; readonly live_proof?: LiveProofGateV1; readonly license_status: "clear" | "review_required" | "not_shipped"; readonly evidence_refs: readonly string[] }
-export interface ExecutorCapabilityManifestV1 { readonly schema: "ExecutorCapabilityManifestV1"; readonly source_repository: string; readonly source_commit: string; readonly source_license_digest: string; readonly entries: readonly ExecutorCapabilityEntryV1[]; readonly manifest_digest: string }
+export type ParityOutcomeStatusV1 = "equivalent_proven" | "equivalent_unproven" | "partial" | "genuine_gap" | "deliberate_non_goal";
+export interface ParityOutcomeSourceLeafV1 { readonly source: string; readonly locators: readonly string[]; readonly source_digest: string }
+export interface ParityOutcomeV1 {
+  readonly outcome_id: string;
+  readonly user_outcome: string;
+  readonly source_leaves: readonly ParityOutcomeSourceLeafV1[];
+  readonly status: ParityOutcomeStatusV1;
+  readonly connect_owner: ConnectOwnerV1;
+  readonly implementation_package: string;
+  readonly delivery_phase: DeliveryTaskV1 | "post-beta-unsupported";
+  readonly same_cutover_deletions: readonly string[];
+  readonly live_assertion: string;
+  readonly evidence_refs: readonly string[];
+}
+export interface ParityOutcomeLedgerV1 {
+  readonly schema: "ParityOutcomeLedgerV1";
+  readonly connect_commit: string;
+  readonly sources: readonly { readonly repository: string; readonly commit: string; readonly license_digest: string }[];
+  readonly outcomes: readonly ParityOutcomeV1[];
+  readonly ledger_digest: string;
+}

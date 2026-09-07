@@ -10,11 +10,11 @@ import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisa
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
-import { normalizeExecutorPackageDescriptor } from "./executor-descriptor-normalizer.js";
+import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
 import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
 import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
-import { resolveExecutorDescriptor } from "./executor-directory.js";
+import { resolvePackageSourceCandidate } from "./source-candidate-directory.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
@@ -46,7 +46,7 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
   return trust !== undefined && hasBoundExecutableToolConnection(database, { packageId: installation.packageId, packageRevision: installation.revision, trustGrantDigest: trust.grant.grantDigest });
 };
 const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
-  if (source.kind === "generated_descriptor") return { manifest: normalizeExecutorPackageDescriptor(resolveExecutorDescriptor(source.capabilityId)) };
+  if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };
   if (source.kind === "claude_plugin_directory") {
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };

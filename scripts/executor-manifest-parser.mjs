@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -67,10 +68,8 @@ const expectedCommandNames = [
 ].sort();
 
 const lineOf = (content, offset) => content.slice(0, offset).split("\n").length;
-const publicEvidence = (commit, path, line) =>
-  `https://github.com/UsefulSoftwareCo/executor/blob/${commit}/${path}#L${line}`;
-
 const sourceRead = (checkout, path) => readFileSync(join(checkout, path), "utf8");
+const sourceDigest = (checkout, path) => createHash("sha256").update(readFileSync(join(checkout, path))).digest("hex");
 
 export const EXECUTOR_PRESET_FILES = [
   ["openapi", "packages/plugins/openapi/src/sdk/presets.ts"],
@@ -281,11 +280,6 @@ const literal = (object, field) => {
   return match?.[1];
 };
 
-const literals = (object, field) => {
-  const fieldMatch = new RegExp(`\\b${field}:\\s*\\[([\\s\\S]*?)\\]`).exec(object);
-  return fieldMatch === null ? [] : [...fieldMatch[1].matchAll(/["']([^"']+)["']/g)].map((match) => match[1]);
-};
-
 const googleDiscoveryUrl = (object) => {
   const direct = literal(object, "url");
   if (direct !== undefined) return direct;
@@ -334,7 +328,7 @@ export const parsePresetDirectoryRecords = (checkout) => {
         : category === "google_discovery" ? googleDiscoveryUrl(object)
           : category === "microsoft_graph" ? "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/openapi/v1.0/openapi.yaml"
             : literal(object, "url");
-      const unsupportedReason = category === "microsoft_graph" || category === "google_discovery"
+      const reason = category === "microsoft_graph" || category === "google_discovery"
         ? "provider_oauth_preset_not_yet_owned"
         : literal(object, "transport") === "stdio"
           ? "local_stdio_transport_not_supported"
@@ -343,6 +337,7 @@ export const parsePresetDirectoryRecords = (checkout) => {
             : !addressWithoutCredentials(endpoint)
               ? "preset_address_requires_query_or_fragment"
               : undefined;
+      const status = reason === undefined ? "ready" : "unsupported";
       records.push({
         capability_id: capabilityId,
         category,
@@ -350,13 +345,13 @@ export const parsePresetDirectoryRecords = (checkout) => {
         protocol,
         name,
         summary,
-        ...(endpoint !== undefined && unsupportedReason === undefined ? { source: endpoint } : {}),
+        ...(endpoint !== undefined && status === "ready" ? { source: endpoint } : {}),
         ...(literal(object, "icon") === undefined ? {} : { icon: literal(object, "icon") }),
         ...(category === "google_discovery" ? { oauth_audience: literal(object, "oauthAudience") ?? "unknown" } : {}),
-        ...(category === "microsoft_graph" ? { scope_hints: literals(object, "scopes") } : {}),
-        disposition: unsupportedReason === undefined ? "ported_with_attribution" : "unsupported_with_gap",
-        ...(unsupportedReason === undefined ? {} : { gap: unsupportedReason }),
+        status,
+        ...(reason === undefined ? {} : { reason }),
         source_locator: `${locator.path}#L${locator.line}`,
+        source_digest: sourceDigest(checkout, path),
       });
     }
   }

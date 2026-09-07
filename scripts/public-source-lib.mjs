@@ -27,6 +27,9 @@ const ensureCheckout = (source) => {
   if (normalizeRepository(origin) !== normalizeRepository(source.repository)) {
     throw new Error(`${source.name}: refusing checkout with origin ${origin}; expected ${source.repository}`);
   }
+  if (runGit(["status", "--porcelain"], checkout) !== "") {
+    throw new Error(`${source.name}: refusing dirty pinned checkout: ${checkout}`);
+  }
   const actual = runGit(["rev-parse", "HEAD"], checkout);
   if (actual !== source.commit) {
     execFileSync("git", ["fetch", "--depth=1", "origin", source.commit], { cwd: checkout, stdio: "inherit" });
