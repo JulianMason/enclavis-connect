@@ -635,6 +635,43 @@ describe("the connections panel", () => {
     expect(nodes.get("#tool-plan")!.hidden).toBe(false);
     expect(nodes.get("#tool-authorization")!.hidden).toBe(true);
   });
+
+  it("serializes two rapid replacement reviews behind one owner denial", async () => {
+    const { nodes, document } = page();
+    const firstPlan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-rapid-first", planDigest: "h".repeat(64), changeSummary: { redactedChanges: ["authorize the first source"] } };
+    const replacementPlan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-rapid-replacement", planDigest: "i".repeat(64), changeSummary: { redactedChanges: ["authorize the replacement source"] } };
+    let prepareCount = 0;
+    let resolveApproval: (value: unknown) => void = () => undefined;
+    const invoke = vi.fn((name: string, args?: { envelope?: { operation?: string; input?: { planId?: string; decision?: string } } }) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_open_authorization") return Promise.resolve();
+      const envelope = args?.envelope;
+      if (envelope?.operation === "prepare") return Promise.resolve(prepareCount++ === 0 ? firstPlan : replacementPlan);
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "approve") return new Promise((resolve) => { resolveApproval = resolve; });
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, planDigest: firstPlan.planDigest, reason: "owner_denied" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#tool-protocol")!.value = "discovery";
+    nodes.get("#tool-credential-kind")!.value = "oauth";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#tool-approve")!.listeners.get("click")?.({});
+    nodes.get("#tool-source")!.value = "https://replacement.example/openapi.json";
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    resolveApproval({ schema: "ConnectionResultV1", status: "authorization_pending", planId: firstPlan.planId, planDigest: firstPlan.planDigest, operationId: "oauth-rapid", authorizationUrl: "https://accounts.example/rapid", expiresAt: "2030-01-01T00:00:00.000Z" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const commits = invoke.mock.calls.filter(([calledName, calledArgs]) => calledName === "connect_control" && calledArgs?.envelope?.operation === "commit");
+    const prepares = invoke.mock.calls.filter(([calledName, calledArgs]) => calledName === "connect_control" && calledArgs?.envelope?.operation === "prepare");
+    expect(commits.map(([, calledArgs]) => calledArgs?.envelope?.input?.decision)).toEqual(["approve", "deny"]);
+    expect(prepares).toHaveLength(2);
+    expect(invoke.mock.calls.filter(([calledName]) => calledName === "connect_open_authorization")).toHaveLength(0);
+  });
 });
 
 describe("the attached-agent policy explanation panel", () => {

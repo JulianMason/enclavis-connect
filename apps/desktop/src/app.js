@@ -587,6 +587,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
   let activeAnswer;
   let cleanupPending = false;
   let lifecycleGeneration = 0;
+  let activeReview;
 
   const clearPlan = () => {
     pending = undefined;
@@ -614,7 +615,13 @@ const connectPanel = ({ name, draft, success, credential = () => {
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    // Claim the replacement review before yielding. A second submit in the
+    // same turn must not join the first one's settlement or prepare another
+    // change from the same form state.
+    if (activeReview !== undefined) return;
     const requestId = ++lifecycleGeneration;
+    const replacement = { requestId };
+    activeReview = replacement;
     void (async () => {
       const inFlight = activeAnswer;
       if (inFlight) {
@@ -645,6 +652,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
         message.textContent = `Connect could not prepare that change: ${failureText(error)}`;
       } finally {
         review.disabled = false;
+        if (activeReview === replacement) activeReview = undefined;
       }
     })();
   });
@@ -712,7 +720,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
       if (result.status === "authorization_pending") {
         ownAuthorization(current, result);
         message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
-        if (openAuthorization) void (async () => {
+        if (openAuthorization && requestId === lifecycleGeneration && activeAnswer === tracked) void (async () => {
           try { await host.openAuthorization(result.authorizationUrl); }
           catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
         })();
