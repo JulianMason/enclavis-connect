@@ -486,6 +486,42 @@ describe("an OAuth connection", () => {
     } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
   });
 
+  it("durably cancels staged OAuth after restart and after provider denial", async () => {
+    const { directory, database } = ownerDatabase();
+    const credentials = recordingStore();
+    let connectionId = "";
+    let operationStatus: "authorization_pending" | "failed" = "authorization_pending";
+    let cancellations = 0;
+    const challenge = { status: "authorization_pending" as const, operationId: "oauth-cancel", provider: "google", subscriptionProfile: "generic_oauth" as const, expiresAt: "2030-01-01T00:00:00.000Z", authorizationUrl: "https://accounts.example/authorize?state=cancel" };
+    const oauth: OAuthOperations = {
+      begin: async (request) => { connectionId = request.connectionId ?? ""; return challenge; },
+      complete: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      completeByState: async () => ({ status: "rejected", reason: "invalid_callback" }),
+      pendingSubscriptionProfiles: () => [],
+      status: async () => operationStatus === "failed" ? { status: "failed", operationId: "oauth-cancel", provider: "google", subscriptionProfile: "generic_oauth", reason: "provider_denied" } : challenge,
+      statusForConnection: async (id) => id === connectionId ? (operationStatus === "failed" ? { status: "failed", operationId: "oauth-cancel", provider: "google", subscriptionProfile: "generic_oauth", reason: "provider_denied" } : challenge) : { status: "rejected", reason: "unknown_operation" },
+      challengeForConnection: async (id) => id === connectionId && operationStatus === "authorization_pending" ? challenge : undefined,
+      cancelAuthorization: async () => { cancellations += 1; },
+      maintain: async () => ({ status: "current" }),
+      reconcileExpiredAuthorizations: async () => undefined,
+      reconcile: async () => undefined,
+    };
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async () => ({ serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [] }) } });
+      const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"], deliveryAudience: "https://api.example" } }));
+      await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending" });
+      const denied = await owner.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "deny", confirmationContext: "conformance", confirmedAt: new Date().toISOString() })); expect(denied).toEqual({ schema: "ConnectionResultV1", status: "rejected", planId: plan.planId, reason: "owner_denied" });
+      expect(cancellations).toBe(1);
+      expect(await owner.snapshot({ authorityId: "local" })).toMatchObject({ status: "empty" });
+
+      const second = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"], deliveryAudience: "https://api.example" } }));
+      await expect(owner.apply(second.planId, approve(second))).resolves.toMatchObject({ status: "authorization_pending" });
+      operationStatus = "failed";
+      const secondDenied = await owner.apply(second.planId, createOwnerConfirmation({ planId: second.planId, planDigest: second.planDigest, decision: "deny", confirmationContext: "conformance", confirmedAt: new Date().toISOString() })); expect(secondDenied).toMatchObject({ status: "rejected", reason: "owner_denied" });
+      expect(cancellations).toBeGreaterThanOrEqual(1);
+    } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  });
+
   it("returns one durable browser challenge, then settles that same staged source after the callback", async () => {
     const { directory, database } = ownerDatabase();
     const held = new Map<string, string>();

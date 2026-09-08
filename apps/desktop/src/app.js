@@ -488,6 +488,8 @@ const packageRecipePanel = () => {
           if (result?.status === "authorization_pending") {
             if (!adoptAuthorization(activeAnswer.current, result)) throw new Error("previous authorization did not match its reviewed recipe");
             await cancelAuthorization(activeAnswer.current);
+          } else if (!validTerminalResultIdentity(result, activeAnswer.current.planId, activeAnswer.current.planDigest)) {
+            throw new Error("previous answer did not match its reviewed recipe");
           }
         }
         if (pendingAuthorization && pending) {

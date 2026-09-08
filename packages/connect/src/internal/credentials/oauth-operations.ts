@@ -77,6 +77,8 @@ export interface OAuthOperations {
   status(operationId: string): Promise<OAuthOperationStatus>;
   statusForConnection(connectionId: string): Promise<OAuthOperationStatus>;
   challengeForConnection(connectionId: string): Promise<OAuthChallenge | undefined>;
+  /** Cancels a staged connection authorization after cleaning its durable OAuth material. */
+  readonly cancelAuthorization?: (connectionId: string) => Promise<void>;
   /** Profiles whose browser callback must be restored before the UI resumes. */
   readonly pendingSubscriptionProfiles: () => readonly OAuthSubscriptionProfile[];
   /** Refreshes an expiring grant once through the durable operation fence. */
@@ -271,6 +273,27 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
     }
     if (cleanupPending.length > 0) throw new OAuthCleanupPendingError(cleanupPending);
   };
+  const cancelAuthorization = async (connectionId: string): Promise<void> => {
+    const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
+    if (typeof raw?.operation_id !== "string") return;
+    await withOperationLease(raw.operation_id, async () => {
+      const row = rowFor(database, raw.operation_id as string);
+      if (row === undefined) return;
+      // A callback may win the lease while cancellation is waiting. Succeeded
+      // and provider-denied are still safe to cancel: the staged connection has
+      // no serving authority, and both operation and grant material belong to
+      // this connection's durable OAuth identity.
+      if (row.lifecycleState === "dispatching" || row.lifecycleState === "effect_unknown") throw new Error("OAuth authorization effect is still settling");
+      if (row.operationLocator) {
+        try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); }
+        catch { throw new OAuthCleanupPendingError([row.operationId]); }
+      }
+      if (row.lifecycleState === "succeeded" && row.grantLocator) {
+        try { await credentials.remove({ kind: "oauth_grant", account: row.grantLocator }); }
+        catch { throw new OAuthCleanupPendingError([row.operationId]); }
+      }
+    });
+  };
   const completeOperation = async (callback: { readonly operationId: string; readonly state: string; readonly code?: string; readonly error?: string }): Promise<OAuthOperationStatus> => {
     const row = rowFor(database, callback.operationId);
     if (!row) return { status: "rejected", reason: "unknown_operation" };
@@ -373,6 +396,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
       return typeof raw?.operation_id === "string" ? await status(raw.operation_id) : { status: "rejected", reason: "unknown_operation" };
     },
+
+    cancelAuthorization,
 
     challengeForConnection: async (connectionId) => {
       const raw = database.prepare("SELECT operation_id, provider, subscription_profile, expires_at, operation_locator FROM oauth_operations WHERE connection_id = ? AND lifecycle_state IN ('pending_callback', 'dispatching') ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown; provider?: unknown; subscription_profile?: unknown; expires_at?: unknown; operation_locator?: unknown } | undefined;

@@ -438,6 +438,25 @@ export const createLocalConnections = ({
     return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.revision, currentStateDigest: authorityDigest(currentState()) };
   };
 
+  const cancelStagedOAuth = async (planId: string, planDigest: string): Promise<ConnectionResultV1 | undefined> => {
+    if (oauth === undefined || oauth.cancelAuthorization === undefined) return undefined;
+    const model = findModelConnectionByPlan(database, planId);
+    const tool = model === undefined ? findToolConnectionByPlan(database, planId) : undefined;
+    const row = model ?? tool;
+    if (row === undefined || row.lifecycleState !== "staging" || row.planDigest !== planDigest || !isOAuthAccountLabel(row.accountLabel)) return undefined;
+    try {
+      await oauth.cancelAuthorization(row.connectionId);
+      if (model !== undefined) deleteStagedModelConnection(database, row.connectionId);
+      else deleteStagedToolConnection(database, row.connectionId);
+      const denied = rejectedResult(planId, "owner_denied");
+      refused.set(planId, denied);
+      return denied;
+    } catch (error) {
+      if (error instanceof Error && error.message === "OAuth authorization effect is still settling") return rejectedResult(planId, "apply_failed");
+      return rejectedResult(planId, "apply_failed");
+    }
+  };
+
   /**
    * The change the owner asked for, as Connect will record it.
    *
@@ -747,6 +766,15 @@ export const createLocalConnections = ({
         // ambiguous effect.
         const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId);
         if (already !== undefined) return already;
+
+        // Denial is also the durable recovery action for a staged OAuth plan.
+        // It must work after restart and after the provider has already returned
+        // a terminal result, while preserving the row until all owned material
+        // has been removed.
+        if (confirmation.decision === "deny") {
+          const cancelled = await cancelStagedOAuth(planId, confirmation.planDigest);
+          if (cancelled !== undefined) return cancelled;
+        }
 
         const at = now();
         let plan = pending.get(planId);
