@@ -496,6 +496,27 @@ describe("the connections panel", () => {
     expect(nodes.get("#connection-message")!.textContent).toContain("Ollama is ended");
   });
 
+  it("does not store or open a reauthorization result for another reviewed change", async () => {
+    const { nodes, document } = page();
+    const reauthorizable = { ...model, reauthorizable: true };
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
+      if (name === "connect_status") return Promise.resolve(status([], [reauthorizable]));
+      if (name === "connect_control" && args?.envelope?.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: "other-plan", planDigest: "c".repeat(64), authorizationUrl: "https://accounts.example/wrong", operationId: "oauth-wrong", expiresAt: "2030-01-01T00:00:00.000Z" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const list = nodes.get("#connection-list")!;
+    list.listeners.get("click")?.({ target: { closest: () => buttons(list)[0]! } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#connection-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#connection-plan")!.hidden).toBe(false);
+  });
+
   it("sends the protocol the owner selected instead of silently treating every source as MCP", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-tool", planDigest: "d".repeat(64), changeSummary: { redactedChanges: ["add tool source Pet API"] } };
@@ -610,7 +631,7 @@ describe("the connections panel", () => {
       const envelope = args?.envelope;
       if (envelope?.operation === "prepare") return Promise.resolve(prepareCount++ === 0 ? firstPlan : secondPlan);
       if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "approve") return new Promise((resolve) => { resolveApproval = resolve; });
-      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, planDigest: firstPlan.planDigest, reason: "owner_denied" });
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, reason: "owner_denied" });
       return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: secondPlan.planId, planDigest: secondPlan.planDigest, operationId: "oauth-new", authorizationUrl: "https://accounts.example/new", expiresAt: "2030-01-01T00:00:00.000Z" });
     });
     (globalThis as { document?: unknown }).document = document;
@@ -648,7 +669,7 @@ describe("the connections panel", () => {
       const envelope = args?.envelope;
       if (envelope?.operation === "prepare") return Promise.resolve(prepareCount++ === 0 ? firstPlan : replacementPlan);
       if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "approve") return new Promise((resolve) => { resolveApproval = resolve; });
-      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, planDigest: firstPlan.planDigest, reason: "owner_denied" });
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, reason: "owner_denied" });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;
@@ -955,13 +976,13 @@ describe("the Package panel", () => {
     expect(nodes.get("#package-recipe-message")!.textContent).toContain("Recovery is still available");
   });
 
-  it("does not accept a terminal Package Recipe rejection for a different digest", async () => {
+  it("does not accept a terminal Package Recipe rejection for a different plan", async () => {
     const { nodes, document } = page();
     const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-owned", planDigest: "3".repeat(64), changeSummary: { redactedChanges: ["connect the recipe"] } };
     const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
       if (name === "connect_status") return Promise.resolve(status([]));
       if (name === "connect_control" && args?.envelope?.actionId === "packages.recipe" && args.envelope.operation === "prepare") return Promise.resolve(plan);
-      if (name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: plan.planId, planDigest: "4".repeat(64), reason: "owner_denied" });
+      if (name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: "different-plan", reason: "owner_denied" });
       return Promise.resolve();
     });
     (globalThis as { document?: unknown }).document = document;

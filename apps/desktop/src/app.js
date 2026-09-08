@@ -351,6 +351,7 @@ const validAuthorizationUrl = (value) => {
   if (Object.prototype.toString.call(value) !== "[object String]" || value.length === 0) return false;
   try { const parsed = new URL(value); return parsed.protocol === "https:" || parsed.protocol === "http:"; } catch { return false; }
 };
+const validTerminalResultIdentity = (result, planId, planDigest) => result?.planId === planId && (result.status !== "applied" || result.planDigest === planDigest);
 const mcpAppForm = document.querySelector("#open-mcp-app");
 const mcpAppArtifactId = document.querySelector("#mcp-app-artifact-id");
 const mcpAppMessage = document.querySelector("#mcp-app-message");
@@ -520,7 +521,7 @@ const packageRecipePanel = () => {
     let result;
     try { result = await host.applyConnection(current.planId, current.planDigest, "deny", "connections.add_tool_source"); }
     catch (error) { pending = current; pendingAuthorization = true; cleanupPending = true; authorization.hidden = false; throw error; }
-    if (result?.status !== "rejected" || result.planId !== current.planId || result.planDigest !== current.planDigest || result.reason !== "owner_denied") {
+    if (result?.status !== "rejected" || result.planId !== current.planId || result.reason !== "owner_denied") {
       pending = current; pendingAuthorization = true; cleanupPending = true; authorization.hidden = false; throw new Error("owner did not confirm authorization cleanup");
     }
     clear();
@@ -543,7 +544,7 @@ const packageRecipePanel = () => {
         if (openAuthorization && requestId === lifecycleGeneration) try { await host.openAuthorization(activeAuthorizationUrl); } catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
         return;
       }
-      if (requestId !== lifecycleGeneration || result.planId !== current.planId || ((result.status === "applied" || result.status === "rejected") && result.planDigest !== current.planDigest)) throw new Error("that answer was about a different recipe");
+      if (requestId !== lifecycleGeneration || !validTerminalResultIdentity(result, current.planId, current.planDigest)) throw new Error("that answer was about a different recipe");
       if (result.status === "rejected" && result.reason !== "owner_denied") { pending = current; planBox.hidden = false; message.textContent = "Connections refused that Package recipe."; return; }
       clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Nothing was changed.";
     } catch (error) { pending = current; if (!pendingAuthorization) planBox.hidden = false; if (requestId === lifecycleGeneration) message.textContent = `Connections could not settle that recipe: ${failureText(error)} Recovery is still available.`; }
@@ -737,7 +738,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     let result;
     try { result = await host.applyConnection(current.planId, current.planDigest, "deny"); }
     catch (error) { pending = current; cleanupPending = true; if (authorization) authorization.hidden = false; throw error; }
-    if (result?.status !== "rejected" || result.planId !== current.planId || result.planDigest !== current.planDigest || result.reason !== "owner_denied") {
+    if (result?.status !== "rejected" || result.planId !== current.planId || result.reason !== "owner_denied") {
       pending = current; cleanupPending = true; if (authorization) authorization.hidden = false;
       throw new Error("owner did not confirm authorization cleanup");
     }
@@ -753,6 +754,9 @@ const connectPanel = ({ name, draft, success, credential = () => {
     const result = await inFlight.promise;
     if (result?.status === "authorization_pending" && !ownAuthorization(inFlight.current, result)) {
       throw new Error("previous authorization did not match its reviewed change");
+    }
+    if (result?.status !== "authorization_pending" && !validTerminalResultIdentity(result, inFlight.current.planId, inFlight.current.planDigest)) {
+      throw new Error("previous answer did not match its reviewed change");
     }
     const samePending = pending?.planId === inFlight.current.planId && pending?.planDigest === inFlight.current.planDigest;
     if (samePending && (result?.status === "authorization_pending" || pendingAuthorization)) {
@@ -790,7 +794,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
       if (requestId !== lifecycleGeneration) return;
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
-      if (result.planId !== planId || ((result.status === "applied" || result.status === "rejected") && result.planDigest !== planDigest)) {
+      if (!validTerminalResultIdentity(result, planId, planDigest)) {
         clearPlan();
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
@@ -1114,6 +1118,9 @@ const connectionPanel = () => {
     try {
       const result = await host.applyConnection(planId, planDigest, decision, actionId);
       if (result.status === "authorization_pending") {
+        if (result.planId !== planId || result.planDigest !== planDigest || !validAuthorizationUrl(result.authorizationUrl)) {
+          throw new Error("authorization result did not match the reviewed change");
+        }
         planBox.hidden = true;
         if (reauthorizing && authorization && authorizationLink) {
           authorizationLink.href = result.authorizationUrl;
@@ -1124,13 +1131,13 @@ const connectionPanel = () => {
         }
         return;
       }
-      clearPlan();
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
-      if (result.planId !== planId || (result.status === "applied" && result.planDigest !== planDigest)) {
+      if (!validTerminalResultIdentity(result, planId, planDigest)) {
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
       }
+      clearPlan();
       if (result.status === "applied") message.textContent = reauthorizing ? `${name} is authorized again.` : `${name} is ended. Your agents can no longer reach it, and any key you gave for it is gone from the macOS keychain.`;
       else message.textContent = disconnectRejectionText[result.reason] ?? "Connect refused that change.";
     } catch (error) {
