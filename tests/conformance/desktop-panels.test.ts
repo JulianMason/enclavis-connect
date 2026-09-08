@@ -489,7 +489,7 @@ describe("the connections panel", () => {
     await click(list, { target: { closest: () => buttons(list)[0]! } });
     await click(nodes.get("#connection-approve")!);
     await click(nodes.get("#connection-cancel")!);
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit")).toHaveLength(1);
 
     settle({ schema: "ConnectionResultV1", status: "applied", planId: "plan-2", planDigest: "b".repeat(64), currentGeneration: 2, currentStateDigest: "c".repeat(64) });
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -581,7 +581,8 @@ describe("the connections panel", () => {
 
     nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.find(([name]) => name === "connect_control")?.[1]).toMatchObject({ envelope: { input: { credential: { kind: "oauth", provider: "Google", scopes: ["calendar.readonly", "profile"] } } } });
+    const prepared = invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "prepare");
+    expect(prepared?.[1]).toMatchObject({ envelope: { input: { credential: { kind: "oauth", provider: "Google", scopes: ["calendar.readonly", "profile"] } } } });
     nodes.get("#tool-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -590,11 +591,11 @@ describe("the connections panel", () => {
     // canonical inert target and can never leak OAuth state through markup.
     expect(nodes.get("#tool-authorization-link")!.href).toBe("#");
     expect(nodes.get("#tool-message")!.textContent).toContain("system browser");
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit")).toHaveLength(1);
 
     nodes.get("#tool-authorization-complete")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(2);
+    expect(invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit")).toHaveLength(2);
   });
 
   it("adopts and terminates a late OAuth result before a new review can replace it", async () => {

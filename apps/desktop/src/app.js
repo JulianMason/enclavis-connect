@@ -583,6 +583,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
   const recoveryKey = `enclavis-pending-${name}-authorization`;
   let pending;
   let pendingAuthorization = false;
+  let activeAuthorizationUrl;
   let activeAnswer;
   let cleanupPending = false;
   let lifecycleGeneration = 0;
@@ -591,6 +592,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     pending = undefined;
     pendingAuthorization = false;
     cleanupPending = false;
+    activeAuthorizationUrl = undefined;
     planBox.hidden = true;
     changes.replaceChildren();
     if (authorization) authorization.hidden = true;
@@ -658,9 +660,10 @@ const connectPanel = ({ name, draft, success, credential = () => {
     pending = { planId: current.planId, planDigest: current.planDigest };
     pendingAuthorization = true;
     cleanupPending = false;
+    activeAuthorizationUrl = result.authorizationUrl;
     planBox.hidden = true;
     if (authorization && authorizationLink) {
-      authorizationLink.href = result.authorizationUrl;
+      authorizationLink.href = "#";
       authorization.hidden = false;
     }
     try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId: current.planId, planDigest: current.planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
@@ -752,21 +755,23 @@ const connectPanel = ({ name, draft, success, credential = () => {
   authorizationComplete?.addEventListener("click", () => void decide(cleanupPending ? "deny" : "approve"));
   authorizationLink?.addEventListener("click", (event) => {
     event.preventDefault();
-    void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
+    if (!activeAuthorizationUrl) return;
+    void Promise.resolve(host.openAuthorization(activeAuthorizationUrl)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
   });
 
   try {
     const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
     if (saved?.planId && saved?.planDigest && saved?.authorizationUrl && authorization && authorizationLink) {
       void host.status().then((status) => {
-        const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending"));
-        if (!pendingAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
+        const durableAuthorization = status.product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending"));
+        if (!durableAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
         pending = { planId: saved.planId, planDigest: saved.planDigest };
         pendingAuthorization = true;
-        cleanupPending = pendingAuthorization.state === "cleanup_pending";
-        authorizationLink.href = saved.authorizationUrl;
+        cleanupPending = durableAuthorization.state === "cleanup_pending";
+        activeAuthorizationUrl = saved.authorizationUrl;
+        authorizationLink.href = "#";
         authorization.hidden = false;
-        message.textContent = cleanupPending ? "Connect still needs to finish authorization cleanup; continue here to retry it." : pendingAuthorization.state === "authorized" ? "Authorization is complete. Continue here to finish this reviewed change." : "Authorization is still waiting. Finish it in your system browser, then continue here.";
+        message.textContent = cleanupPending ? "Connect still needs to finish authorization cleanup; continue here to retry it." : durableAuthorization.state === "authorized" ? "Authorization is complete. Continue here to finish this reviewed change." : "Authorization is still waiting. Finish it in your system browser, then continue here.";
       }).catch(() => undefined);
     }
   } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
