@@ -582,10 +582,15 @@ const connectPanel = ({ name, draft, success, credential = () => {
   const authorizationComplete = document.querySelector(`#${name}-authorization-complete`);
   const recoveryKey = `enclavis-pending-${name}-authorization`;
   let pending;
-  let answering = false;
+  let pendingAuthorization = false;
+  let activeAnswer;
+  let cleanupPending = false;
+  let lifecycleGeneration = 0;
 
   const clearPlan = () => {
     pending = undefined;
+    pendingAuthorization = false;
+    cleanupPending = false;
     planBox.hidden = true;
     changes.replaceChildren();
     if (authorization) authorization.hidden = true;
@@ -595,6 +600,8 @@ const connectPanel = ({ name, draft, success, credential = () => {
 
   const showPlan = (plan) => {
     pending = plan;
+    approve.disabled = false;
+    cancel.disabled = false;
     changes.replaceChildren(...plan.changeSummary.redactedChanges.map((line) => {
       const item = document.createElement("li");
       item.textContent = line;
@@ -605,7 +612,27 @@ const connectPanel = ({ name, draft, success, credential = () => {
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
+    const requestId = ++lifecycleGeneration;
     void (async () => {
+      const inFlight = activeAnswer;
+      if (inFlight) {
+        message.textContent = "Settling the previous change…";
+        let result;
+        try { result = await inFlight.promise; }
+        catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not settle the previous change: ${failureText(error)} Recovery is still available.`; return; }
+        if (result?.status === "authorization_pending") ownAuthorization(inFlight.current, result);
+        if (pending?.planId === inFlight.current.planId && pending?.planDigest === inFlight.current.planDigest && (result?.status === "authorization_pending" || pendingAuthorization)) {
+          try { await cancelAuthorization(inFlight.current); }
+          catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not cancel the previous authorization: ${failureText(error)} Recovery is still available.`; return; }
+        }
+      }
+      const supersededAuthorization = pendingAuthorization ? pending : undefined;
+      if (supersededAuthorization) {
+        message.textContent = "Cancelling the previous authorization…";
+        try { await cancelAuthorization(supersededAuthorization); }
+        catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not cancel the previous authorization: ${failureText(error)} Recovery is still available.`; return; }
+      }
+      if (requestId !== lifecycleGeneration) return;
       clearPlan();
       message.textContent = "Preparing this change…";
       review.disabled = true;
@@ -614,6 +641,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
         // connectd now holds the key for this one pending change, so the page drops it.
         if (secret) secret.value = "";
         if (serviceToken) serviceToken.value = "";
+        if (requestId !== lifecycleGeneration) return;
         if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
         message.textContent = "";
         showPlan(plan);
@@ -625,39 +653,79 @@ const connectPanel = ({ name, draft, success, credential = () => {
     })();
   });
 
+  const ownAuthorization = (current, result) => {
+    if (result?.status !== "authorization_pending" || result.planId !== current.planId || result.planDigest !== current.planDigest || typeof result.authorizationUrl !== "string" || result.authorizationUrl.length === 0) return false;
+    pending = { planId: current.planId, planDigest: current.planDigest };
+    pendingAuthorization = true;
+    cleanupPending = false;
+    planBox.hidden = true;
+    if (authorization && authorizationLink) {
+      authorizationLink.href = result.authorizationUrl;
+      authorization.hidden = false;
+    }
+    try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId: current.planId, planDigest: current.planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
+    return true;
+  };
+
+  const cancelAuthorization = async (current) => {
+    let result;
+    try { result = await host.applyConnection(current.planId, current.planDigest, "deny"); }
+    catch (error) { pending = current; cleanupPending = true; if (authorization) authorization.hidden = false; throw error; }
+    if (result?.status !== "rejected" || result.planId !== current.planId || result.reason !== "owner_denied") {
+      pending = current; cleanupPending = true; if (authorization) authorization.hidden = false;
+      throw new Error("owner did not confirm authorization cleanup");
+    }
+    clearPlan();
+    return result;
+  };
+
   // One answer settles one plan. Both buttons stay on screen while the first
   // answer is being carried out, so a second one is refused here rather than
   // sent.
   const decide = async (decision, { openAuthorization = false } = {}) => {
-    if (!pending || answering) return;
-    answering = true;
-    const { planId, planDigest } = pending;
+    if (!pending || (activeAnswer?.current.planId === pending.planId && activeAnswer?.current.planDigest === pending.planDigest)) return;
+    const requestId = ++lifecycleGeneration;
+    const current = { planId: pending.planId, planDigest: pending.planDigest };
+    const { planId, planDigest } = current;
+    let tracked;
+    const promise = host.applyConnection(planId, planDigest, decision);
+    tracked = { current, promise, requestId };
+    activeAnswer = tracked;
     approve.disabled = true;
     cancel.disabled = true;
     message.textContent = decision === "approve" ? "Saving this change…" : "Cancelling…";
     try {
-      const result = await host.applyConnection(planId, planDigest, decision);
+      const result = await promise;
       if (result.status === "authorization_pending") {
-        planBox.hidden = true;
-        if (authorization && authorizationLink) {
-          authorizationLink.href = result.authorizationUrl;
-          authorization.hidden = false;
-        }
-        try { sessionStorage.setItem(recoveryKey, JSON.stringify({ planId, planDigest, authorizationUrl: result.authorizationUrl })); } catch {}
+        ownAuthorization(current, result);
         message.textContent = `Authorize ${result.operationId ? "this source" : "the provider"} in your system browser, then return here.`;
         if (openAuthorization) void (async () => {
           try { await host.openAuthorization(result.authorizationUrl); }
-          catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
+          catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
         })();
         return;
       }
-      clearPlan();
+      if (requestId !== lifecycleGeneration) return;
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
       if (result.planId !== planId || (result.status === "applied" && result.planDigest !== planDigest)) {
+        clearPlan();
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
       }
+      if (result.status === "rejected") {
+        let durable;
+        try { durable = (await host.status()).product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === planId && entry.planDigest === planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending")); } catch { durable = true; }
+        if (durable) {
+          pending = current; cleanupPending = durable !== true && durable.state === "cleanup_pending";
+          pendingAuthorization = true;
+          planBox.hidden = true;
+          if (authorization) authorization.hidden = false;
+          message.textContent = cleanupPending ? "Connect still needs to finish authorization cleanup. Continue here to retry it." : "Authorization is still active. Continue here to finish it.";
+          return;
+        }
+      }
+      clearPlan();
       if (result.status === "applied") {
         message.textContent = success;
         form.reset();
@@ -668,18 +736,20 @@ const connectPanel = ({ name, draft, success, credential = () => {
     } catch (error) {
       // The daemon may have saved this before the answer was lost, so the owner is
       // pointed at what is true now rather than told it failed.
-      message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check Connections above before trying again.`;
+      if (requestId === lifecycleGeneration) message.textContent = `Connect lost the answer to that change: ${failureText(error)}. Check Connections above before trying again.`;
       refreshController.reconcile();
     } finally {
-      answering = false;
-      approve.disabled = false;
-      cancel.disabled = false;
+      if (activeAnswer === tracked) {
+        activeAnswer = undefined;
+        approve.disabled = false;
+        cancel.disabled = false;
+      }
     }
   };
 
   approve.addEventListener("click", () => void decide("approve", { openAuthorization: true }));
   cancel.addEventListener("click", () => void decide("deny"));
-  authorizationComplete?.addEventListener("click", () => void decide("approve"));
+  authorizationComplete?.addEventListener("click", () => void decide(cleanupPending ? "deny" : "approve"));
   authorizationLink?.addEventListener("click", (event) => {
     event.preventDefault();
     void Promise.resolve(host.openAuthorization(authorizationLink.href)).catch((error) => { message.textContent = `Connect could not open provider sign-in: ${failureText(error)}`; });
@@ -689,12 +759,14 @@ const connectPanel = ({ name, draft, success, credential = () => {
     const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
     if (saved?.planId && saved?.planDigest && saved?.authorizationUrl && authorization && authorizationLink) {
       void host.status().then((status) => {
-        const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.some((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && entry.state === "authorization_pending");
+        const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending"));
         if (!pendingAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
         pending = { planId: saved.planId, planDigest: saved.planDigest };
+        pendingAuthorization = true;
+        cleanupPending = pendingAuthorization.state === "cleanup_pending";
         authorizationLink.href = saved.authorizationUrl;
         authorization.hidden = false;
-        message.textContent = "Authorization is still waiting. Finish it in your system browser, then continue here.";
+        message.textContent = cleanupPending ? "Connect still needs to finish authorization cleanup; continue here to retry it." : pendingAuthorization.state === "authorized" ? "Authorization is complete. Continue here to finish this reviewed change." : "Authorization is still waiting. Finish it in your system browser, then continue here.";
       }).catch(() => undefined);
     }
   } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }

@@ -596,6 +596,42 @@ describe("the connections panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.filter(([name]) => name === "connect_control")).toHaveLength(2);
   });
+
+  it("adopts and terminates a late OAuth result before a new review can replace it", async () => {
+    const { nodes, document } = page();
+    const firstPlan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-late", planDigest: "f".repeat(64), changeSummary: { redactedChanges: ["authorize the first source"] } };
+    const secondPlan = { schema: "ConnectionPlanV1", status: "ready", planId: "plan-new", planDigest: "g".repeat(64), changeSummary: { redactedChanges: ["authorize the replacement source"] } };
+    let prepareCount = 0;
+    let resolveApproval: (value: unknown) => void = () => undefined;
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string; input?: { planId?: string; decision?: string } } }) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name !== "connect_control") return Promise.resolve();
+      const envelope = args?.envelope;
+      if (envelope?.operation === "prepare") return Promise.resolve(prepareCount++ === 0 ? firstPlan : secondPlan);
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "approve") return new Promise((resolve) => { resolveApproval = resolve; });
+      if (envelope?.operation === "commit" && envelope.input?.planId === firstPlan.planId && envelope.input?.decision === "deny") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: firstPlan.planId, planDigest: firstPlan.planDigest, reason: "owner_denied" });
+      return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: secondPlan.planId, planDigest: secondPlan.planDigest, operationId: "oauth-new", authorizationUrl: "https://accounts.example/new", expiresAt: "2030-01-01T00:00:00.000Z" });
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#tool-protocol")!.value = "discovery";
+    nodes.get("#tool-credential-kind")!.value = "oauth";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#tool-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#tool-source")!.value = "https://replacement.example/openapi.json";
+    nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
+    resolveApproval({ schema: "ConnectionResultV1", status: "authorization_pending", planId: firstPlan.planId, planDigest: firstPlan.planDigest, operationId: "oauth-late", authorizationUrl: "https://accounts.example/late", expiresAt: "2030-01-01T00:00:00.000Z" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const commits = invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit");
+    expect(commits.map(([, args]) => args?.envelope?.input?.decision)).toEqual(["approve", "deny"]);
+    expect(commits[1]?.[1]).toMatchObject({ envelope: { input: { planId: firstPlan.planId, planDigest: firstPlan.planDigest } } });
+    expect(invoke.mock.calls.some(([name, args]) => name === "connect_control" && args?.envelope?.operation === "prepare" && prepareCount > 1)).toBe(true);
+  });
 });
 
 describe("the attached-agent policy explanation panel", () => {
