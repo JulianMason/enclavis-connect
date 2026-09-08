@@ -619,14 +619,8 @@ const connectPanel = ({ name, draft, success, credential = () => {
       const inFlight = activeAnswer;
       if (inFlight) {
         message.textContent = "Settling the previous change…";
-        let result;
-        try { result = await inFlight.promise; }
+        try { await settleActiveAnswerForReview(inFlight); }
         catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not settle the previous change: ${failureText(error)} Recovery is still available.`; return; }
-        if (result?.status === "authorization_pending") ownAuthorization(inFlight.current, result);
-        if (pending?.planId === inFlight.current.planId && pending?.planDigest === inFlight.current.planDigest && (result?.status === "authorization_pending" || pendingAuthorization)) {
-          try { await cancelAuthorization(inFlight.current); }
-          catch (error) { if (requestId === lifecycleGeneration) message.textContent = `Connect could not cancel the previous authorization: ${failureText(error)} Recovery is still available.`; return; }
-        }
       }
       const supersededAuthorization = pendingAuthorization ? pending : undefined;
       if (supersededAuthorization) {
@@ -679,6 +673,22 @@ const connectPanel = ({ name, draft, success, credential = () => {
       throw new Error("owner did not confirm authorization cleanup");
     }
     clearPlan();
+    return result;
+  };
+
+  // A review can arrive while an earlier approve is still in flight. The
+  // earlier answer remains authoritative until it settles: if it creates an
+  // OAuth challenge, adopt that exact challenge and explicitly deny it before
+  // the replacement review is prepared.
+  const settleActiveAnswerForReview = async (inFlight) => {
+    const result = await inFlight.promise;
+    if (result?.status === "authorization_pending" && !ownAuthorization(inFlight.current, result)) {
+      throw new Error("previous authorization did not match its reviewed change");
+    }
+    const samePending = pending?.planId === inFlight.current.planId && pending?.planDigest === inFlight.current.planDigest;
+    if (samePending && (result?.status === "authorization_pending" || pendingAuthorization)) {
+      await cancelAuthorization(inFlight.current);
+    }
     return result;
   };
 

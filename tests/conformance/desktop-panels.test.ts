@@ -631,7 +631,9 @@ describe("the connections panel", () => {
     const commits = invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit");
     expect(commits.map(([, args]) => args?.envelope?.input?.decision)).toEqual(["approve", "deny"]);
     expect(commits[1]?.[1]).toMatchObject({ envelope: { input: { planId: firstPlan.planId, planDigest: firstPlan.planDigest } } });
-    expect(invoke.mock.calls.some(([name, args]) => name === "connect_control" && args?.envelope?.operation === "prepare" && prepareCount > 1)).toBe(true);
+    expect(prepareCount).toBe(2);
+    expect(nodes.get("#tool-plan")!.hidden).toBe(false);
+    expect(nodes.get("#tool-authorization")!.hidden).toBe(true);
   });
 });
 
