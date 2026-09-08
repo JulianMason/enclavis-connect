@@ -445,7 +445,11 @@ export const createLocalConnections = ({
     const row = model ?? tool;
     if (row === undefined || row.lifecycleState !== "staging" || row.planDigest !== planDigest || !isOAuthAccountLabel(row.accountLabel)) return undefined;
     try {
+      const oauthState = await oauth.statusForConnection(row.connectionId);
       await oauth.cancelAuthorization(row.connectionId);
+      if (releaseOAuthCallback !== undefined) {
+        if ("subscriptionProfile" in oauthState) await releaseOAuthCallback(oauthState.subscriptionProfile);
+      }
       if (model !== undefined) deleteStagedModelConnection(database, row.connectionId);
       else deleteStagedToolConnection(database, row.connectionId);
       const denied = rejectedResult(planId, "owner_denied");

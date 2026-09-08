@@ -96,6 +96,7 @@ const browserHost = async () => {
     prepareAgent: (command) => control("agents.attach", "prepare", command),
     applyAgent: (planId, planDigest, decision) => control("agents.attach", "commit", { planId, planDigest, decision }),
     searchCatalogue: (query) => control("catalogue.search", "query", query),
+    searchPackageSources: (input) => control("packages.sources", "query", input),
     explainPolicy: (query) => control("catalogue.explain_policy", "query", query),
     prepareToolkit: (command) => control("toolkits.configure", "prepare", command),
     applyToolkit: (planId, planDigest, decision) => control("toolkits.configure", "commit", { planId, planDigest, decision }),
@@ -144,6 +145,7 @@ const host = invoke
       prepareAgent: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: command } }),
       applyAgent: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId, planDigest, decision } } }),
       searchCatalogue: (query) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input: query } }),
+      searchPackageSources: (input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input } }),
       explainPolicy: (query) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "catalogue.explain_policy", operation: "query", input: query } }),
       prepareToolkit: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "prepare", input: command } }),
       applyToolkit: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "commit", input: { planId, planDigest, decision } } }),
@@ -954,48 +956,40 @@ const presetPicker = () => {
   const select = document.querySelector("#tool-preset");
   const summary = document.querySelector("#tool-preset-summary");
   if (!select || !summary) return;
-  let records;
-  const categoryLabels = { openapi: "OpenAPI", graphql: "GraphQL", mcp: "MCP", google_discovery: "Google Discovery", microsoft_graph: "Microsoft Graph" };
-  const populate = () => {
-    if (records) return records;
-    records = loadPresetDirectory().records;
-    for (const category of Object.keys(categoryLabels)) {
-      const group = document.createElement("optgroup"); group.label = categoryLabels[category];
-      for (const record of records.filter((entry) => entry.category === category)) {
-        const option = document.createElement("option"); option.value = record.capability_id; option.textContent = record.status === "ready" ? record.name : `${record.name} — unavailable`; group.append(option);
-      }
-      select.append(group);
-    }
-    return records;
+  let records = [];
+  const searchBox = document.createElement("input"); searchBox.type = "search"; searchBox.placeholder = "Search pinned Packages sources";
+  const searchButton = document.createElement("button"); searchButton.type = "button"; searchButton.textContent = "Browse sources";
+  const previousButton = document.createElement("button"); previousButton.type = "button"; previousButton.textContent = "Previous source page"; previousButton.disabled = true;
+  const nextButton = document.createElement("button"); nextButton.type = "button"; nextButton.textContent = "Next source page"; nextButton.disabled = true;
+  summary.parentElement?.insertBefore(searchBox, summary); summary.parentElement?.insertBefore(searchButton, summary); summary.parentElement?.insertBefore(previousButton, summary); summary.parentElement?.insertBefore(nextButton, summary);
+  let sourceQuery = ""; let sourceOffset = 0;
+  const populate = async () => {
+    records = []; select.replaceChildren(new Option("Search Packages sources", "")); select.value = ""; summary.textContent = "Searching pinned Packages sources…";
+    const result = await host.searchPackageSources({ source: "executor", query: sourceQuery, limit: 2, offset: sourceOffset });
+    records = result?.results ?? []; previousButton.disabled = sourceOffset === 0; nextButton.disabled = records.length < 2;
+    select.replaceChildren(new Option("Search Packages sources", "")); for (const record of records) { const label = record.status === "setup_required" ? `${record.name} — setup required` : record.status === "unsupported" ? `${record.name} — unsupported` : record.name; select.append(new Option(label, record.candidateId ?? "")); }
+    summary.textContent = records.length > 0 ? "Search Packages sources to choose a pinned candidate." : "No pinned Packages sources matched this search."; return records;
   };
-  const sourceDetails = (record) => {
-    const attribution = record.attribution;
-    const details = document.createDocumentFragment();
-    const source = document.createElement("span");
-    source.textContent = ` Source: ${attribution.repository} @ ${attribution.commit}; ${record.source_locator}; file SHA-256 ${record.source_digest}.`;
-    details.append(source);
-    if (attribution.evidence_ref) {
-      const evidence = document.createElement("a");
-      evidence.href = attribution.evidence_ref;
-      evidence.target = "_blank";
-      evidence.rel = "noopener noreferrer";
-      evidence.textContent = " View source evidence";
-      details.append(evidence);
-    }
-    return details;
-  };
-  select.addEventListener("focus", populate, { once: true });
+  const populateSafely = () => { void populate().catch((error) => { summary.textContent = `Package source browse failed: ${failureText(error)}`; }); };
+  select.addEventListener("focus", populateSafely, { once: true });
+  searchButton.addEventListener("click", () => { sourceQuery = searchBox.value.trim(); sourceOffset = 0; populateSafely(); });
+  previousButton.addEventListener("click", () => { if (sourceOffset < 2) return; sourceOffset -= 2; populateSafely(); });
+  nextButton.addEventListener("click", () => { sourceOffset += 2; populateSafely(); });
   select.addEventListener("change", () => {
-    const record = populate().find((entry) => entry.capability_id === select.value);
-    if (!record) { summary.textContent = "Enter any supported source address, or choose a supported preset to fill this form."; return; }
-    if (record.status !== "ready" || record.source === undefined) {
-      summary.replaceChildren(document.createTextNode(`${record.name} is listed with attribution, but Connect cannot install it yet: ${record.reason ?? "unsupported"}.`), sourceDetails(record));
-      return;
-    }
-    const packageInstall = document.createElement("button"); packageInstall.type = "button"; packageInstall.textContent = "Review as Package";
-    packageInstall.addEventListener("click", () => void handoffGeneratedPackage({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.capability_id }, label: record.name, license: "MIT", desiredState: "enabled" }, packageInstall));
-    summary.replaceChildren(document.createTextNode(`${record.summary} Source-pinned Executor record.`), sourceDetails(record), document.createTextNode(" "), packageInstall);
+    const record = records.find((entry) => entry.candidateId === select.value); if (!record) { summary.textContent = "Search Packages sources to choose a pinned candidate."; return; }
+    const details = document.createElement("div"); details.append(document.createTextNode(`${record.description} Status: ${record.status ?? "unknown"}.`)); if (record.reason) details.append(document.createTextNode(` Reason: ${record.reason}.`));
+    if (record.attribution) details.append(document.createTextNode(` Source: ${record.attribution.repository}@${record.attribution.commit}; locator ${record.sourceLocator ?? "unknown"}; digest ${record.sourceDigest ?? "unknown"}; evidence ${record.attribution.evidenceRef}; licence ${record.attribution.licensePath ?? "unknown"} (${record.attribution.licenseDigest ?? "unknown"}).`));
+    summary.replaceChildren(details);
+    if (record.status !== "unsupported") { const packageInstall = document.createElement("button"); packageInstall.type = "button"; packageInstall.textContent = "Review as Package"; packageInstall.addEventListener("click", () => void handoffGeneratedPackage({ kind: "install", source: { kind: "generated_descriptor", capabilityId: record.candidateId }, label: record.name, license: "MIT", desiredState: "enabled" }, packageInstall)); summary.append(document.createTextNode(" "), packageInstall); }
   });
+  const integrationSearchBox = document.createElement("input"); integrationSearchBox.type = "search"; integrationSearchBox.placeholder = "Search published integration surfaces";
+  const integrationSearchButton = document.createElement("button"); integrationSearchButton.type = "button"; integrationSearchButton.textContent = "Search sources";
+  const integrationPreviousButton = document.createElement("button"); integrationPreviousButton.type = "button"; integrationPreviousButton.textContent = "Previous source page"; integrationPreviousButton.disabled = true;
+  const integrationNextButton = document.createElement("button"); integrationNextButton.type = "button"; integrationNextButton.textContent = "Next source page"; integrationNextButton.disabled = true;
+  const searchResults = document.createElement("div"); searchResults.setAttribute("aria-live", "polite"); summary.parentElement?.append(integrationSearchBox, integrationSearchButton, integrationPreviousButton, integrationNextButton, searchResults);
+  let dynamicOffset = 0;
+  const searchIntegrations = () => { const query = integrationSearchBox.value.trim(); if (!query) { searchResults.textContent = "Enter a search term."; return; } integrationSearchButton.disabled = true; searchResults.textContent = "Searching published source records…"; void host.searchPackageSources({ source: "integrations", query, limit: 2, offset: dynamicOffset }).then((result) => { integrationNextButton.disabled = (result?.results?.length ?? 0) < 2; integrationPreviousButton.disabled = dynamicOffset === 0; searchResults.replaceChildren(); for (const entry of result?.results ?? []) { const row = document.createElement("div"); row.append(document.createTextNode(`${entry.name}: ${entry.description}${entry.status ? ` Status: ${entry.status}.` : ""}${entry.reason ? ` Reason: ${entry.reason}.` : ""} `)); for (const surface of entry.surfaces ?? []) { if (surface.unsupportedReason) { row.append(document.createTextNode(`${surface.slug}: unsupported — ${surface.unsupportedReason} `)); continue; } if (surface.authStatus !== "none") { row.append(document.createTextNode(`${surface.slug}: setup required — ${surface.authStatus} `)); continue; } if (!surface.url || surface.kind === "cli" || !entry.surfaceDigest) { row.append(document.createTextNode(`${surface.slug}: unsupported — ${surface.kind === "cli" ? "cli_surface_not_reviewable" : !entry.surfaceDigest ? "source_digest_missing" : "missing_source_url"} `)); continue; } const button = document.createElement("button"); button.type = "button"; button.textContent = `Review ${surface.slug}`; button.addEventListener("click", () => void handoffGeneratedPackage({ kind: "install", source: { kind: "integrations_surface", domain: entry.domain, surfaceSlug: surface.slug, expectedDigest: entry.surfaceDigest }, label: `${entry.name} ${surface.slug}`, license: "MIT", desiredState: "enabled" }, button)); row.append(button); } searchResults.append(row); } if (searchResults.childElementCount === 0) searchResults.textContent = "No installable validated surfaces were returned."; }).catch((error) => { searchResults.textContent = `Source search failed: ${failureText(error)}`; }).finally(() => { integrationSearchButton.disabled = false; }); };
+  integrationSearchButton.addEventListener("click", () => { dynamicOffset = 0; integrationPreviousButton.disabled = true; searchIntegrations(); }); integrationPreviousButton.addEventListener("click", () => { if (dynamicOffset < 2) return; dynamicOffset -= 2; searchIntegrations(); }); integrationNextButton.addEventListener("click", () => { dynamicOffset += 2; searchIntegrations(); });
 };
 
 presetPicker();

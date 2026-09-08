@@ -284,6 +284,13 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
       // no serving authority, and both operation and grant material belong to
       // this connection's durable OAuth identity.
       if (row.lifecycleState === "dispatching" || row.lifecycleState === "effect_unknown") throw new Error("OAuth authorization effect is still settling");
+      // Terminalize the durable operation before removing its staged material.
+      // This closes the callback's state lookup while cleanup is in flight and
+      // lets the Connections owner safely delete the staged row only after the
+      // operation no longer reports pending_callback.
+      if (row.lifecycleState === "staging" || row.lifecycleState === "pending_callback") {
+        mark(row.operationId, "failed", "provider_denied", [row.lifecycleState]);
+      }
       if (row.operationLocator) {
         try { await credentials.remove({ kind: "oauth_operation", account: row.operationLocator }); }
         catch { throw new OAuthCleanupPendingError([row.operationId]); }

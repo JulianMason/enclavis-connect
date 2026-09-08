@@ -95,6 +95,24 @@ describe("durable local OAuth operations", () => {
     }
   });
 
+  it("terminalizes pending callback before cancellation cleanup", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
+    const database = openOwnerDatabase(join(directory, "connect.sqlite"));
+    const credentials = store();
+    try {
+      const owner = createOAuthOperations({ database: database.database, credentials, exchange: async () => ({ accessToken: "unused" }) });
+      const challenge = await owner.begin({ connectionId: "connection-cancel", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client-id", redirectUri: "http://127.0.0.1:46321/oauth/callback", scopes: ["profile"] });
+      expect(database.database.prepare("SELECT lifecycle_state FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "pending_callback" });
+      await expect(owner.cancelAuthorization?.("connection-cancel")).resolves.toBeUndefined();
+      expect(database.database.prepare("SELECT lifecycle_state, failure_code FROM oauth_operations WHERE operation_id = ?").get(challenge.operationId)).toEqual({ lifecycle_state: "failed", failure_code: "provider_denied" });
+      await expect(owner.statusForConnection("connection-cancel")).resolves.toMatchObject({ status: "failed", reason: "provider_denied" });
+      expect(credentials.removals.some((locator) => locator.kind === "oauth_operation")).toBe(true);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps the same authorization challenge available while its callback is durably dispatching", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-oauth-"));
     const database = openOwnerDatabase(join(directory, "connect.sqlite"));

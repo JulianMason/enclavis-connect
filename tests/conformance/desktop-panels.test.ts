@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { createPolicyExplanationPanel, render } from "../../apps/desktop/src/render.js";
 
 /**
@@ -188,6 +189,18 @@ describe("the agent rows", () => {
     kiloToolkit.dispatchEvent({ type: "change" });
     expect(repair("claude-code").dataset.agentToolkitId).toBe("default");
     expect(repair("kilo").dataset.agentToolkitId).toBe("engineering");
+  });
+});
+
+describe("the Desktop source breadth path", () => {
+  it("keeps source search wired through both Desktop hosts and the reviewed Package handoff", () => {
+    const source = readFileSync(new URL("../../apps/desktop/src/app.js", import.meta.url), "utf8");
+    expect(source).toContain('searchPackageSources: (input) => control("packages.sources", "query", input)');
+    expect(source).toContain('searchPackageSources: (input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input } })');
+    expect(source).toContain('integrationSearchBox.placeholder = "Search published integration surfaces"');
+    expect(source).toContain('source: "integrations"');
+    expect(source).toContain('kind: "integrations_surface"');
+    expect(source).toContain('textContent = "Review as Package"');
   });
 });
 
