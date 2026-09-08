@@ -1,6 +1,6 @@
 import { createVisibleRefreshController } from "./refresh-controller.js";
 import { createAgentPanel, createPolicyExplanationPanel, isJsonRecord, mcpAppReadRequest, policyExplanationTemplate, validMcpApp, validMcpAppArtifact } from "./render.js";
-import { modelProviderProfiles, oauthPublicClients, oauthSubscriptionProfiles, createPackagePanel, createToolkitPanel } from "./render.js";
+import { modelProviderProfiles, oauthSubscriptionProfiles, createPackagePanel, createToolkitPanel } from "./render.js";
 import { render } from "./render.js";
 
 const invoke = window.__TAURI__?.core?.invoke;
@@ -446,7 +446,7 @@ const packageRecipePanel = () => {
     document.querySelector("#package-recipe-oauth-provider").value = "Microsoft Graph";
     document.querySelector("#package-recipe-oauth-authorization-endpoint").value = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
     document.querySelector("#package-recipe-oauth-token-endpoint").value = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
-    document.querySelector("#package-recipe-oauth-client-id").value = oauthPublicClients.microsoftGraph;
+    document.querySelector("#package-recipe-oauth-client-id").value = "";
     document.querySelector("#package-recipe-oauth-scopes").value = ["offline_access", ...recipe.scopeHints].join(" ");
     document.querySelector("#package-recipe-oauth-delivery-audience").value = "https://graph.microsoft.com";
     message.textContent = "Microsoft Graph scope hints came from this immutable Package record. Review or change them before Connect prepares the separate Connection.";
@@ -1023,7 +1023,6 @@ const providerProfilePicker = () => {
       tokenEndpoint: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
       scopes: "offline_access User.Read",
       deliveryAudience: "https://graph.microsoft.com",
-      defaultClientId: oauthPublicClients.microsoftGraph,
     },
   };
   select.addEventListener("change", () => {
@@ -1040,10 +1039,8 @@ const providerProfilePicker = () => {
     document.querySelector("#tool-oauth-token-endpoint").value = profile.tokenEndpoint;
     document.querySelector("#tool-oauth-scopes").value = profile.scopes;
     document.querySelector("#tool-oauth-delivery-audience").value = profile.deliveryAudience;
-    if (profile.defaultClientId) document.querySelector("#tool-oauth-client-id").value = profile.defaultClientId;
-    summary.textContent = profile.defaultClientId
-      ? `${profile.provider} is prefilled with Connect's public desktop client ID. You can replace it with your own; Connect will send its grant only to graph.microsoft.com after you review the connection.`
-      : "Google Drive needs a public desktop OAuth client ID. Connect requests offline refresh access and will send its grant only to www.googleapis.com after you review the connection.";
+    document.querySelector("#tool-oauth-client-id").value = "";
+    summary.textContent = `${profile.provider} needs a public desktop OAuth client ID from you. Connect will send its grant only to ${new URL(profile.deliveryAudience).hostname} after you review the connection.`;
   });
 };
 

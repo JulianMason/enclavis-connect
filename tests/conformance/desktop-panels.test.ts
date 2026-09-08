@@ -66,7 +66,7 @@ const element = (tagName: string): Fake => {
   return node;
 };
 
-const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#policy-explanation-search", "#policy-explanation-agent", "#policy-explanation-source-label", "#policy-explanation-text", "#policy-explanation-submit", "#policy-explanation-message", "#policy-explanation-results", "#policy-explanation-next", "#policy-explanation-facts", "#policy-explanation-facts-list", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
+const selectors = [".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove", "#agent-list", "#agent-toolkit", "#agent-plan", "#agent-plan-changes", "#agent-message", "#agent-approve", "#agent-cancel", "#policy-explanation-search", "#policy-explanation-agent", "#policy-explanation-source-label", "#policy-explanation-text", "#policy-explanation-submit", "#policy-explanation-message", "#policy-explanation-results", "#policy-explanation-next", "#policy-explanation-facts", "#policy-explanation-facts-list", "#connection-list", "#connection-plan", "#connection-plan-changes", "#connection-message", "#connection-approve", "#connection-cancel", "#add-model", "#model-provider", "#model-endpoint", "#model-name", "#model-key", "#model-review", "#model-plan", "#model-plan-changes", "#model-message", "#model-approve", "#model-cancel", "#package-install", "#package-source-kind", "#package-root", "#package-locator-field", "#package-locator", "#package-label", "#package-license", "#package-state", "#package-recovery-target", "#package-recovery-review", "#package-recovery-choice-field", "#package-recovery-choice", "#package-plan", "#package-plan-changes", "#package-message", "#package-approve", "#package-cancel", "#package-recipe", "#package-recipe-review", "#package-recipe-credential-kind", "#package-recipe-api-key-field", "#package-recipe-key", "#package-recipe-oauth-fields", "#package-recipe-oauth-provider", "#package-recipe-oauth-authorization-endpoint", "#package-recipe-oauth-token-endpoint", "#package-recipe-oauth-client-id", "#package-recipe-oauth-scopes", "#package-recipe-oauth-delivery-audience", "#package-recipe-plan", "#package-recipe-plan-changes", "#package-recipe-message", "#package-recipe-approve", "#package-recipe-cancel", "#add-tool", "#tool-provider-profile", "#tool-provider-profile-summary", "#tool-preset", "#tool-preset-summary", "#tool-protocol", "#tool-source", "#tool-name", "#tool-key", "#tool-credential-kind", "#tool-oauth-fields", "#tool-oauth-provider", "#tool-oauth-authorization-endpoint", "#tool-oauth-token-endpoint", "#tool-oauth-client-id", "#tool-oauth-scopes", "#tool-oauth-delivery-audience", "#tool-review", "#tool-plan", "#tool-plan-changes", "#tool-message", "#tool-approve", "#tool-cancel", "#tool-authorization", "#tool-authorization-link", "#tool-authorization-complete"];
 
 const page = () => {
   const nodes = new Map(selectors.map((selector) => [selector, element(selector === "#agent-list" || selector === "#connection-list" ? "ul" : "div")]));
@@ -848,6 +848,27 @@ describe("the Package panel", () => {
     delete (globalThis as { window?: unknown }).window;
     delete (globalThis as { document?: unknown }).document;
     delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
+  });
+
+  it("prefills Microsoft Package scope hints but requires the owner's client ID", async () => {
+    const { nodes, document } = page();
+    const invoke = vi.fn((name: string) => name === "connect_status" ? Promise.resolve(status([])) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    nodes.get("#package-recipe")!.value = JSON.stringify({ setupRequirement: "microsoft_graph_scope_consent", scopeHints: ["User.Read"] });
+    nodes.get("#package-recipe")!.listeners.get("change")?.({});
+    expect(nodes.get("#package-recipe-credential-kind")!.value).toBe("oauth");
+    expect(nodes.get("#package-recipe-oauth-provider")!.value).toBe("Microsoft Graph");
+    expect(nodes.get("#package-recipe-oauth-scopes")!.value).toBe("offline_access User.Read");
+    expect(nodes.get("#package-recipe-oauth-client-id")!.value).toBe("");
+
+    nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#package-recipe-message")!.textContent).toContain("client ID");
+    expect(invoke.mock.calls.some(([name, args]) => name === "connect_control" && args?.envelope?.operation === "prepare")).toBe(false);
   });
 
   it("submits a Claude plugin as an absolute file source through Packages only", async () => {
