@@ -543,7 +543,7 @@ const packageRecipePanel = () => {
         if (openAuthorization && requestId === lifecycleGeneration) try { await host.openAuthorization(activeAuthorizationUrl); } catch (error) { message.textContent = `Connect could not open provider sign-in: ${failureText(error)} Use the link above instead.`; }
         return;
       }
-      if (requestId !== lifecycleGeneration || result.planId !== current.planId || (result.status === "applied" && result.planDigest !== current.planDigest)) throw new Error("that answer was about a different recipe");
+      if (requestId !== lifecycleGeneration || result.planId !== current.planId || ((result.status === "applied" || result.status === "rejected") && result.planDigest !== current.planDigest)) throw new Error("that answer was about a different recipe");
       if (result.status === "rejected" && result.reason !== "owner_denied") { pending = current; planBox.hidden = false; message.textContent = "Connections refused that Package recipe."; return; }
       clear(); message.textContent = result.status === "applied" ? "Package recipe connected." : "Nothing was changed.";
     } catch (error) { pending = current; if (!pendingAuthorization) planBox.hidden = false; if (requestId === lifecycleGeneration) message.textContent = `Connections could not settle that recipe: ${failureText(error)} Recovery is still available.`; }
@@ -557,7 +557,7 @@ const packageRecipePanel = () => {
     const saved = JSON.parse(sessionStorage.getItem(recoveryKey) ?? "null");
     if (saved?.planId && saved?.planDigest && saved?.authorizationUrl) void host.status().then((current) => {
       const durable = current.product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending"));
-      if (!durable) { sessionStorage.removeItem(recoveryKey); return; }
+      if (!durable || !validAuthorizationUrl(saved.authorizationUrl)) { sessionStorage.removeItem(recoveryKey); return; }
       pending = { planId: saved.planId, planDigest: saved.planDigest }; pendingAuthorization = true; cleanupPending = durable.state === "cleanup_pending"; activeAuthorizationUrl = saved.authorizationUrl; authorizationLink.href = "#"; authorization.hidden = false; message.textContent = cleanupPending ? "Connect still needs to finish authorization cleanup; continue here to retry it." : durable.state === "authorized" ? "Authorization is complete. Continue here to finish this reviewed recipe." : "Authorization is still waiting. Finish it in your system browser, then continue here.";
     }).catch(() => undefined);
   } catch { try { sessionStorage.removeItem(recoveryKey); } catch {} }
@@ -737,7 +737,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     let result;
     try { result = await host.applyConnection(current.planId, current.planDigest, "deny"); }
     catch (error) { pending = current; cleanupPending = true; if (authorization) authorization.hidden = false; throw error; }
-    if (result?.status !== "rejected" || result.planId !== current.planId || result.reason !== "owner_denied") {
+    if (result?.status !== "rejected" || result.planId !== current.planId || result.planDigest !== current.planDigest || result.reason !== "owner_denied") {
       pending = current; cleanupPending = true; if (authorization) authorization.hidden = false;
       throw new Error("owner did not confirm authorization cleanup");
     }
@@ -790,7 +790,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
       if (requestId !== lifecycleGeneration) return;
       // The answer must be about the change that was on screen. Anything else is
       // not this approval, whatever it says about itself.
-      if (result.planId !== planId || (result.status === "applied" && result.planDigest !== planDigest)) {
+      if (result.planId !== planId || ((result.status === "applied" || result.status === "rejected") && result.planDigest !== planDigest)) {
         clearPlan();
         message.textContent = "That answer was about a different change. Review this one again.";
         return;
@@ -843,7 +843,7 @@ const connectPanel = ({ name, draft, success, credential = () => {
     if (saved?.planId && saved?.planDigest && saved?.authorizationUrl && authorization && authorizationLink) {
       void host.status().then((status) => {
         const durableAuthorization = status.product?.connections?.pendingAuthorizations?.find((entry) => entry.planId === saved.planId && entry.planDigest === saved.planDigest && (entry.state === "authorization_pending" || entry.state === "authorized" || entry.state === "cleanup_pending"));
-        if (!durableAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
+        if (!durableAuthorization || !validAuthorizationUrl(saved.authorizationUrl)) { sessionStorage.removeItem(recoveryKey); return; }
         pending = { planId: saved.planId, planDigest: saved.planDigest };
         pendingAuthorization = true;
         cleanupPending = durableAuthorization.state === "cleanup_pending";
@@ -1195,7 +1195,7 @@ const connectionPanel = () => {
         const models = status.product?.connections?.models ?? [];
         const connected = models.some((model) => model.connectionId === saved.connectionId && model.lifecycleState === "connected");
         const pendingAuthorization = status.product?.connections?.pendingAuthorizations?.some((entry) => entry.connectionId === saved.connectionId && entry.planId === saved.planId && entry.planDigest === saved.planDigest && entry.state === "authorization_pending");
-        if (!connected || !pendingAuthorization) { sessionStorage.removeItem(recoveryKey); return; }
+        if (!connected || !pendingAuthorization || !validAuthorizationUrl(saved.authorizationUrl)) { sessionStorage.removeItem(recoveryKey); return; }
         pending = { planId: saved.planId, planDigest: saved.planDigest, connectionId: saved.connectionId, name: saved.name ?? "this model", actionId: "connections.reauthorize", action: "reauthorize" };
         authorizationLink.href = saved.authorizationUrl;
         authorization.hidden = false;

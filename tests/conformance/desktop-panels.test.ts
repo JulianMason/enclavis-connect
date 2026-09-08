@@ -813,6 +813,7 @@ describe("the Package panel", () => {
     vi.resetModules();
     delete (globalThis as { window?: unknown }).window;
     delete (globalThis as { document?: unknown }).document;
+    delete (globalThis as { sessionStorage?: unknown }).sessionStorage;
   });
 
   it("submits a Claude plugin as an absolute file source through Packages only", async () => {
@@ -952,6 +953,50 @@ describe("the Package panel", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.some(([name]) => name === "connect_open_authorization")).toBe(false);
     expect(nodes.get("#package-recipe-message")!.textContent).toContain("Recovery is still available");
+  });
+
+  it("does not accept a terminal Package Recipe rejection for a different digest", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-owned", planDigest: "3".repeat(64), changeSummary: { redactedChanges: ["connect the recipe"] } };
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_control" && args?.envelope?.actionId === "packages.recipe" && args.envelope.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "rejected", planId: plan.planId, planDigest: "4".repeat(64), reason: "owner_denied" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-recipe")!.value = JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs" });
+    nodes.get("#package-recipe-credential-kind")!.value = "api_key";
+    nodes.get("#package-recipe-key")!.value = "recipe-key";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(nodes.get("#package-recipe-message")!.textContent).toContain("Recovery is still available");
+    expect(nodes.get("#package-recipe-plan")!.hidden).toBe(false);
+  });
+
+  it("drops a matching Package Recipe recovery record with an unsafe URL", async () => {
+    const { nodes, document } = page();
+    let removed = false;
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string } }) => name === "connect_control" && args?.envelope?.actionId === "product.status" ? Promise.resolve({ product: { connections: { pendingAuthorizations: [{ planId: "saved-plan", planDigest: "5".repeat(64), state: "authorization_pending" }] } } }) : Promise.resolve());
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    (globalThis as { sessionStorage?: Storage }).sessionStorage = {
+      getItem: () => JSON.stringify({ planId: "saved-plan", planDigest: "5".repeat(64), authorizationUrl: "javascript:alert(1)" }),
+      removeItem: () => { removed = true; },
+      setItem: () => undefined,
+      clear: () => undefined,
+      key: () => null,
+      length: 0,
+    } as Storage;
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(removed).toBe(true);
+    expect(nodes.get("#package-recipe-message")!.textContent).not.toContain("Authorization is still waiting");
   });
 
   it("does not silently downgrade an empty recipe API key to no credential", async () => {
