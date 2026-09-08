@@ -626,8 +626,8 @@ describe("the connections panel", () => {
     nodes.get("#tool-source")!.value = "https://replacement.example/openapi.json";
     nodes.get("#add-tool")!.listeners.get("submit")?.({ preventDefault: () => undefined });
     resolveApproval({ schema: "ConnectionResultV1", status: "authorization_pending", planId: firstPlan.planId, planDigest: firstPlan.planDigest, operationId: "oauth-late", authorizationUrl: "https://accounts.example/late", expiresAt: "2030-01-01T00:00:00.000Z" });
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 10));
     const commits = invoke.mock.calls.filter(([name, args]) => name === "connect_control" && args?.envelope?.operation === "commit");
     expect(commits.map(([, args]) => args?.envelope?.input?.decision)).toEqual(["approve", "deny"]);
     expect(commits[1]?.[1]).toMatchObject({ envelope: { input: { planId: firstPlan.planId, planDigest: firstPlan.planDigest } } });
@@ -928,6 +928,30 @@ describe("the Package panel", () => {
     nodes.get("#package-recipe-approve")!.listeners.get("click")?.({});
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(invoke.mock.calls.find(([name, args]) => name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit")?.[1]).toMatchObject({ envelope: { schema: "connect.control.v1", actionId: "connections.add_tool_source", operation: "commit", input: { planId: "recipe-plan", planDigest: "d".repeat(64), decision: "approve" } } });
+  });
+
+  it("does not open or display a mismatched Package Recipe OAuth result", async () => {
+    const { nodes, document } = page();
+    const plan = { schema: "ConnectionPlanV1", status: "ready", planId: "recipe-owned", planDigest: "3".repeat(64), changeSummary: { redactedChanges: ["connect the recipe"] } };
+    const invoke = vi.fn((name: string, args?: { envelope?: { actionId?: string; operation?: string } }) => {
+      if (name === "connect_status") return Promise.resolve(status([]));
+      if (name === "connect_control" && args?.envelope?.actionId === "packages.recipe" && args.envelope.operation === "prepare") return Promise.resolve(plan);
+      if (name === "connect_control" && args?.envelope?.actionId === "connections.add_tool_source" && args.envelope.operation === "commit") return Promise.resolve({ schema: "ConnectionResultV1", status: "authorization_pending", planId: "other-plan", planDigest: "4".repeat(64), authorizationUrl: "https://accounts.example/wrong" });
+      return Promise.resolve();
+    });
+    (globalThis as { document?: unknown }).document = document;
+    (globalThis as { window?: unknown }).window = { __TAURI__: { core: { invoke } }, addEventListener: () => undefined };
+    nodes.get("#package-recipe")!.value = JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs" });
+    nodes.get("#package-recipe-credential-kind")!.value = "api_key";
+    nodes.get("#package-recipe-key")!.value = "recipe-key";
+    await import("../../apps/desktop/src/app.js");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-review")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    nodes.get("#package-recipe-approve")!.listeners.get("click")?.({});
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(invoke.mock.calls.some(([name]) => name === "connect_open_authorization")).toBe(false);
+    expect(nodes.get("#package-recipe-message")!.textContent).toContain("Recovery is still available");
   });
 
   it("does not silently downgrade an empty recipe API key to no credential", async () => {
