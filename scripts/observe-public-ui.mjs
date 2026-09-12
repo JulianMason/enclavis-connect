@@ -16,6 +16,13 @@ const boundedText = (limit) => {
 const getJson = (port, path, signal) => requestJson({ port, path, timeoutMs: 2_000, signal });
 const textSchema = z.string();
 const textValue = (value) => textSchema.safeParse(value).data;
+export const isProductStatusRequest = (url, postData) => {
+  if (typeof url !== "string" || !url.endsWith("/v1/ui/action") || typeof postData !== "string") return false;
+  try {
+    const request = JSON.parse(postData);
+    return request?.schema === "connect.control.v1" && request?.actionId === "product.status" && request?.operation === "query" && request?.input && typeof request.input === "object" && !Array.isArray(request.input) && Object.keys(request.input).length === 0;
+  } catch { return false; }
+};
 
 export class CdpConnection {
   #socket;
@@ -198,8 +205,9 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   cdp.on("Network.requestWillBeSent", (event) => {
     try {
       const url = textValue(event.request?.url);
+      const postData = textValue(event.request?.postData);
       const requestId = textValue(event.requestId);
-      if (url === undefined || !url.endsWith("/v1/ui/status") || requestId === undefined) return;
+      if (!isProductStatusRequest(url, postData) || requestId === undefined) return;
       const response = { requestId, generation: ++nextGeneration, outcome: undefined, httpStatus: undefined, body: undefined, probeError: undefined };
       if (statusRequestIds.size >= 256) return;
       statusRequestIds.set(requestId, response);
@@ -263,7 +271,7 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
 
 export const navigateAndObserve = async (observer, url, expectedText = [], scope) => {
   await observer.cdp.send("Page.navigate", { url });
-  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => { const parsed = JSON.parse(value); return expectedText.every((text) => parsed.text.includes(text)) ? parsed : undefined; }), 20_000, 100, scope?.signal);
+  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""}}); })()`).then((value) => { const parsed = JSON.parse(value); return expectedText.every((text) => parsed.text.includes(text)) ? { ...parsed, statusRequests: observer.requestTrace.status } : undefined; }), 20_000, 100, scope?.signal);
   return observation;
 };
 
@@ -309,7 +317,7 @@ export const readPublicStatus = async (observer, { afterGeneration = 0, afterCom
   observer.lastStatusRead = { generation: response.generation, completedRequestCount: observer.requestTrace.completedRequestCount };
   return response.body;
 };
- export const observeUi = async (observer) => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); return JSON.stringify({url:location.href,visibility:document.visibilityState,active:document.hasFocus(),text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator:dot?.dataset.indicatorState ?? "",indicator_color:dot ? getComputedStyle(dot).backgroundColor : "",connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""},statusRequests:performance.getEntriesByType("resource").filter((entry)=>entry.name.endsWith("/v1/ui/status")).length}); })()`).then((value) => JSON.parse(value));
+export const observeUi = async (observer) => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); return JSON.stringify({url:location.href,visibility:document.visibilityState,active:document.hasFocus(),text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator:dot?.dataset.indicatorState ?? "",indicator_color:dot ? getComputedStyle(dot).backgroundColor : "",connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""}}); })()`).then((value) => ({ ...JSON.parse(value), statusRequests: observer.requestTrace.status }));
 export const setHidden = async (observer) => {
   await observer.cdp.send("Emulation.setFocusEmulationEnabled", { enabled: false });
   await observer.cdp.evaluate("window.__c0HiddenWindow = window.open('about:blank', '__enclavis_connect_c0_background__'); void 0");
