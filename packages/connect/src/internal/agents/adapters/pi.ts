@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
@@ -104,8 +103,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     return modelKey === undefined ? undefined : ["--extension", bridgePath(runtime), "--model", `${ownName}/${modelKey}`, ...supplied];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
-    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
-    try {
+    const directory = dirname(request.installation.configPath);
       const environment = prepareAgentLaunchEnvironment({
         adapter,
         request: { installation: request.installation, source: undefined, modelOrigin: request.surface.modelOrigin, grantToken: request.grantToken },
@@ -149,7 +147,6 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         child.on("error", () => finish(failed("the agent would not start")));
         child.on("close", (code) => finish(code === 0 ? completed() : failed(`the agent exited with code ${String(code ?? -1)}`)));
       });
-    } finally { rmSync(directory, { recursive: true, force: true }); }
   };
   const adapter: AgentAdapter = { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
   return adapter;
