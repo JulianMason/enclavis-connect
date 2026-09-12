@@ -382,10 +382,15 @@ const upstreamUrl = (endpoint: string, path: string, search: string): string => 
  */
 const relayedPaths: Readonly<Record<string, string>> = {
   "/v1/chat/completions": "/chat/completions",
+  "/chat/completions": "/chat/completions",
   "/v1/responses": "/responses",
+  "/responses": "/responses",
   "/v1/responses/compact": "/responses/compact",
+  "/responses/compact": "/responses/compact",
   "/v1/messages": "/messages",
+  "/messages": "/messages",
   "/v1/messages/count_tokens": "/messages/count_tokens",
+  "/messages/count_tokens": "/messages/count_tokens",
 };
 
 /**
