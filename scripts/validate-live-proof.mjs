@@ -195,6 +195,17 @@ const validateV8Diagnostic = (dir, evidence, manifest) => {
   const expectedMessage = `idle resource measurement ${expectedClassification === "product_failure" ? "failed" : "blocked"}: ${JSON.stringify({ stage: diagnostic.stage, violations: expectedViolations })}`;
   if (diagnostic.message !== expectedMessage) fail("V8 resource diagnostic message does not reconcile with canonical violations");
 };
+const validateV10Diagnostic = (dir, evidence, manifest) => {
+  const listed = evidence.has("evidence/resource-measurement.json");
+  const hasDiagnostic = manifest.resource_measurement_diagnostic !== undefined;
+  if (!hasDiagnostic && !listed) return;
+  if (!hasDiagnostic || !listed) fail("V10 resource measurement diagnostic and evidence must be paired");
+  const diagnostic = readEvidence(dir, evidence, "resource-measurement.json");
+  if (!equal(manifest.resource_measurement_diagnostic, diagnostic)) fail("V10 resource measurement diagnostic does not reconcile between manifest and evidence");
+  if (diagnostic.schema !== "C0IdleResourceDiagnosticV2") fail("V10 resource measurement diagnostic schema is invalid");
+  if (diagnostic.classification === "product_failure" && manifest.verdict !== "fail") fail("V10 product resource failure has a non-fail manifest verdict");
+  if (diagnostic.classification === "environment_blocked" && manifest.verdict !== "blocked") fail("V10 environment resource condition has a non-blocked manifest verdict");
+};
 const validateV8SuccessMeasurement = (measurement) => {
   if (measurement.schema !== "C0IdleResourceMeasurementV2") fail("V8 resource measurement schema is not V2");
   const attribution = measurement.process_attribution;
@@ -357,6 +368,7 @@ const checkBundle = async (dir, tierB) => {
    }
   if (version === 8 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV8Diagnostic(dir, evidence, manifest);
   if (version === 9 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV9Diagnostic(dir, evidence, manifest, fail);
+  if (version === 10 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV10Diagnostic(dir, evidence, manifest);
    if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);

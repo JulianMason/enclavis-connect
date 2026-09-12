@@ -33,6 +33,37 @@ describe("production proof writer", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
+  it("writes and validates a V10 blocked resource-observation diagnostic", () => {
+    const fixture = makeBlocked();
+    try {
+      const manifestPath = `${fixture.bundle}/manifest.json`;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const violations = [{ code: "measurement_observation_unavailable", field: "measurement", before: null, after: false }];
+      const diagnostic = {
+        schema: "C0IdleResourceDiagnosticV2",
+        stage: "settling",
+        classification: "environment_blocked",
+        code: "measurement_observation_unavailable",
+        message: `idle resource measurement blocked: ${JSON.stringify({ stage: "settling", violations })}`,
+        window_ms: 5000,
+        actual_window_ms: 0,
+        violations,
+        settling: { timeout_ms: 30000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "blocked" },
+        process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: null, after: null, owned_comparison: { stable: false, violations: [] }, foreign_comparison: { stable: false, violations: [] }, outcome: "environment_blocked" },
+        window_comparison: { stable: false, violations },
+      };
+      writeFileSync(`${fixture.bundle}/evidence/resource-measurement.json`, `${JSON.stringify(diagnostic)}\n`);
+      manifest.schema = currentLiveProofSchema;
+      manifest.resource_measurement_diagnostic = diagnostic;
+      manifest.evidence_files.push({ path: "evidence/resource-measurement.json", sha256: sha(readFileSync(`${fixture.bundle}/evidence/resource-measurement.json`)) });
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const inventoryPath = `${fixture.temp}/inventory-copy.json`;
+      copyFileSync(`${fixture.bundle}/artifact_inventory.json`, inventoryPath);
+      writeProof({ activeProofRoot: fixture.bundle, inventoryPath, evidence: manifest.evidence_files.map((entry: { path: string }) => entry.path), manifest });
+      expect(() => validateBare(fixture)).not.toThrow();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("rejects a V6 public listener even when the raw and structured evidence agree", () => {
     const fixture = makeCurrentRichPass();
     try {
