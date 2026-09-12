@@ -1143,10 +1143,14 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const affinityHeader = request.headers["x-enclavis-affinity-key"];
         const affinityKey = affinityHeader === undefined ? undefined : Array.isArray(affinityHeader) ? undefined : affinityPattern.test(affinityHeader) && principal.kind === "attachment" ? affinityHeader : undefined;
         if (affinityHeader !== undefined && affinityKey === undefined) { send(response, 400, failure("The affinity key is invalid.", "invalid_request")); return; }
+        // Pi selects a custom provider as `provider/model`, but OpenAI wire
+        // requests must name the model that Connect catalogued.  The provider
+        // prefix is Connect-owned and has no upstream meaning.
         const requestedModel = normalized.model;
+        const routedModel = requestedModel.startsWith("enclavis-connect/") ? requestedModel.slice("enclavis-connect/".length) : requestedModel;
         const model = requestedModel === claudeLocalModelAlias && principal.agentId === "claude-code" && principal.kind === "attachment"
           ? attachment?.credentialModelKey ?? requestedModel
-          : requestedModel;
+          : routedModel;
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         const connection = countsTokensOnly(path) ? (() => {
           const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
