@@ -58,10 +58,10 @@ describe("physical C2 packaged upgrade smoke", () => {
     const calls: string[] = [];
     const observer = { cdp: { evaluate: async (expression: string) => {
       calls.push(expression);
-      return expression.includes("querySelectorAll") ? true : "Connect a tool source";
+      return expression.includes("sessionStorage") || expression.includes("querySelectorAll") ? true : "Connect a tool source";
     } } };
     await expect(selectPublicPanel(observer as never, { href: "#add-tool", expectedText: ["Connect a tool source"] })).resolves.toBe("Connect a tool source");
-    expect(calls[0]).toContain("a.home-action");
+    expect(calls[1]).toContain("a.home-action");
   });
 
   it("keeps the login HOME for Keychain while isolating Connect data", () => {

@@ -276,14 +276,15 @@ export const navigateAndObserve = async (observer, url, expectedText = [], scope
  */
 export const selectPublicPanel = async (observer, { href, expectedText = [], scope } = {}) => {
   if (typeof href !== "string" || !href.startsWith("#")) throw new Error("Desktop panel selection requires a home-action hash");
-  const clicked = await observer.cdp.evaluate(`(() => {
-    const action = [...document.querySelectorAll("a.home-action")].find((candidate) => candidate.getAttribute("href") === ${JSON.stringify(href)});
-    if (!action) return false;
-    action.click();
-    return true;
-  })()`);
-  if (clicked !== true) throw new Error(`Desktop home action ${href} was unavailable`);
   try {
+    await waitFor(() => observer.cdp.evaluate(`Boolean(sessionStorage.getItem("enclavis-connect-session")) && document.querySelector("#startup-error")?.hidden !== false`).then((ready) => ready === true ? ready : undefined), 20_000, 100, scope?.signal);
+    const clicked = await observer.cdp.evaluate(`(() => {
+      const action = [...document.querySelectorAll("a.home-action")].find((candidate) => candidate.getAttribute("href") === ${JSON.stringify(href)});
+      if (!action) return false;
+      action.click();
+      return true;
+    })()`);
+    if (clicked !== true) throw new Error(`Desktop home action ${href} was unavailable`);
     return await waitFor(() => observer.cdp.evaluate(`document.body?.innerText ?? ""`).then((text) => expectedText.every((expected) => text.includes(expected)) ? text : undefined), 20_000, 100, scope?.signal);
   } catch (error) {
     const diagnostic = await observer.cdp.evaluate(`JSON.stringify({ title: document.title, panel: document.querySelector("#dynamic-panels")?.innerText?.slice(0, 256) ?? "", startup: document.querySelector("#startup-error")?.textContent?.slice(0, 256) ?? "", transport: document.querySelector("#transport")?.textContent?.slice(0, 128) ?? "", actions: [...document.querySelectorAll("a.home-action")].map((action) => action.getAttribute("href")) })`).catch(() => undefined);
