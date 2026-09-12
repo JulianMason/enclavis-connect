@@ -250,7 +250,14 @@ const restartDaemon = async (message) => {
       // check outcome so a failed live attempt remains actionable without
       // recording a provider response, pass, or Desktop message.
       const canaryFailure = agentMessage.includes("did not finish in the time allowed") ? "timeout" : agentMessage.includes("agent exited with code") ? "agent_exit" : agentMessage.includes("agent would not start") ? "agent_start" : agentMessage.includes("model did not answer") || agentMessage.includes("unknown_model") || agentMessage.includes("invalid_grant") ? "proxy_refusal" : "unknown";
-      evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false, canary_failure: canaryFailure } });
+      const attachment = (() => {
+        const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+        try {
+          const row = database.prepare("SELECT lifecycle_state, model_canary, tool_canary FROM attachments WHERE agent_id = ? ORDER BY generation DESC LIMIT 1").get(agentId);
+          return { lifecycle_state: optionalText(row?.lifecycle_state) ?? "unknown", model_canary_state: optionalText(row?.model_canary) ?? "unknown", tool_canary_state: optionalText(row?.tool_canary) ?? "unknown" };
+        } finally { database.close(); }
+      })();
+      evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false, canary_failure: canaryFailure, attachment } });
       throw error;
     }
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"], model_canary: true, tool_canary: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
