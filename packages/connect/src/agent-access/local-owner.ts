@@ -1,12 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
-import { realpathSync, statSync } from "node:fs";
-import type { DatabaseSync } from "node:sqlite";
+import { isAbsolute, join } from "node:path";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { AgentAccess } from "./index.js";
-import type { Toolkits } from "../toolkits/index.js";
 import type {
   AgentCommandV1,
   AgentPlanV1,
@@ -15,15 +12,12 @@ import type {
   ReadyAgentPlanV1,
   AgentSnapshotV1,
   AgentSummaryV1,
-  PackageManifestV1,
   OwnerConfirmationV1,
   PlanRejectReasonV1,
-  ResultRejectReasonV1,
 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import { agentGrantTokenEnvironment, connectTokenEnvName, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
-import type { CanaryWitness } from "../internal/agents/canary-witness.js";
-import { grantLifetimeMs, type GrantRegister } from "../internal/agents/grants.js";
+import { agentGrantTokenEnvironment, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
+import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
   findAttachmentByPlan,
   findLiveAttachment,
@@ -41,31 +35,14 @@ import {
   type AttachmentRow,
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
-import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
-import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
-import { findCanaryTool } from "../internal/persistence/tool-connection-store.js";
-import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
 import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
-import {
-  createNativeSkillsPackageProjectionEffect,
-  canonicalProjectionTarget,
-  isSealedPackageAuthorization,
-  isSealedPackageProjectionCommand,
-  sealPackageProjectionPlan,
-  packageReceiptDigest,
-  type PackageProjectionEffectV1,
-  type PackageProjectionReceiptV1,
-  type SealedPackageProjectionCommandV1,
-  type SealedPackageProjectionPlanV1,
-} from "../internal/agents/package-projection.js";
-import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
-import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
@@ -85,7 +62,7 @@ import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestRestorableSource, longestWaitBeforeStartMs, nativeProjectionHome, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan, type PreparedPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestRestorableSource, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan, type PreparedPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 
 export const createLocalAgentAccess = ({
@@ -316,7 +293,7 @@ export const createLocalAgentAccess = ({
     }
   };
 
-  const packageProjectionOwner = createPackageProjectionOwner({ database, adapters, byId, initialDiscovery, newId });
+  const packageProjectionOwner = createPackageProjectionOwner({ database, byId, initialDiscovery, newId });
   const { packageProjectionTargets, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
 
   /**
@@ -483,7 +460,8 @@ export const createLocalAgentAccess = ({
     }
     const installationIdentity = binaryIdentity(installation.binaryPath);
     if (installationIdentity === undefined) return { reason: "conflict" };
-    const shared = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: installationIdentity, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }) };
+    const sharedBase = { command, toolkitId: selectedToolkitId, installation, binaryIdentity: installationIdentity, expectedGeneration: live?.generation ?? 0, nextGeneration: command.kind === "detach" ? live?.generation ?? 0 : nextAttachmentGeneration(database, command.agentId), expectedSourceDigest, restoreBytes: source };
+    const shared = restoreAfterApply === undefined ? sharedBase : { ...sharedBase, restoreAfterApply };
     if (command.kind === "detach") {
       // A file with no mark of Connect's in it has nothing of Connect's to take
       // out, and neither has a file that is not there. Whatever became of the
@@ -543,7 +521,9 @@ export const createLocalAgentAccess = ({
     const mcpOAuth = adapter.agentId === "codex" && surface.toolUrl !== undefined
       ? { clientId: "com.enclavis.connect.codex", callbackUrl: `http://127.0.0.1:${49152 + (Number.parseInt(randomUUID().slice(0, 4), 16) % 16384)}/callback/${randomUUID().replaceAll("-", "")}` }
       : undefined;
-    const plannedSurface = { ...surface, credentialLeaf, ...(mcpOAuth === undefined ? {} : { mcpOAuth }) };
+    const plannedSurface = mcpOAuth === undefined
+      ? { ...surface, credentialLeaf }
+      : { ...surface, credentialLeaf, mcpOAuth };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     if (repairingExactManagedSource && repairBaseline === undefined) {
@@ -558,7 +538,8 @@ export const createLocalAgentAccess = ({
       fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface);
       if (fragment === undefined) return { reason: "unsupported_in_c0" };
     }
-    return { ...shared, ...(restoreAfterApply === undefined ? {} : { restoreAfterApply }), bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
+    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
+    return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
 
   return {
@@ -599,7 +580,12 @@ export const createLocalAgentAccess = ({
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        return { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(environment === undefined ? {} : { environment }), ...(agentGrantTokenEnvironment(agentId) === undefined ? {} : { grantTokenEnvironmentVariable: agentGrantTokenEnvironment(agentId) }) };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
+        const withEnvironment = environment === undefined ? launchLeaf : { ...launchLeaf, environment };
+        const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
+        return grantTokenEnvironmentVariable === undefined
+          ? withEnvironment
+          : { ...withEnvironment, grantTokenEnvironmentVariable };
       } catch { return undefined; }
     },
 
@@ -832,10 +818,10 @@ export const createLocalAgentAccess = ({
             if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
             else supersedeAttachment(database, live, row, at.toISOString());
           }
-          catch (error: unknown) {
-            const detail = error as { readonly code?: unknown; readonly message?: unknown };
-            const code = typeof detail.code === "string" ? detail.code : "unknown";
-            const message = typeof detail.message === "string" ? detail.message.slice(0, 256) : "database write failed";
+          catch (error) {
+            const codeValue = error instanceof Error ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
+            const code = Object.prototype.toString.call(codeValue) === "[object String]" ? String(codeValue) : "unknown";
+            const message = error instanceof Error ? error.message.slice(0, 256) : "database write failed";
             console.error(JSON.stringify({ event: "attachment_stage_failed", code, message }));
             return rejectedResult(planId, code === "SQLITE_CONSTRAINT" ? "generation_conflict" : "apply_failed");
           }

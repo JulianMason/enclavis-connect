@@ -12,7 +12,6 @@ import {
   packageReceiptDigest,
   type PackageProjectionEffectV1,
   type PackageProjectionReceiptV1,
-  type SealedPackageAuthorizationV1,
   type SealedPackageProjectionCommandV1,
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
@@ -21,13 +20,12 @@ import { digest, nativeProjectionHome } from "./agent-access-primitives.js";
 
 interface PackageProjectionOwnerOptions {
   readonly database: DatabaseSync;
-  readonly adapters: readonly AgentAdapter[];
   readonly byId: ReadonlyMap<string, AgentAdapter>;
   readonly initialDiscovery: Promise<unknown>;
   readonly newId: () => string;
 }
 
-export const createPackageProjectionOwner = ({ database, adapters, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
+export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
 const findPackageProjectionEffect = async (manifest: PackageManifestV1, _installationId: string, _installationGeneration: number, requestedAttachmentId?: string, requestedAttachmentGeneration?: number, requestedContributionId?: string, consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[]): Promise<PackageProjectionEffectV1 | undefined> => {
   // A discovered executable is not an eligible target by itself. Packages

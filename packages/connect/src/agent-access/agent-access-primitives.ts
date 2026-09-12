@@ -4,7 +4,7 @@ import { realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "./index.js";
 import type { Toolkits } from "../toolkits/index.js";
-import type { AgentCommandV1, AgentPlanV1, AgentResultV1, OwnerConfirmationV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "../contracts/types.js";
+import type { AgentCommandV1, AgentPlanV1, AgentResultV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
@@ -35,7 +35,7 @@ const canonicalExecutablePath = (path: string): string | undefined => {
 };
 
 /** A bounded adapter diagnostic; canary reports never carry raw credentials. */
-const canaryDiagnosticDetail = (value: unknown, grantToken: string): string => typeof value !== "string" ? "" : value.trim().slice(-4_096)
+const canaryDiagnosticDetail = (value: string, grantToken: string): string => value.trim().slice(-4_096)
   .replaceAll(grantToken, "[redacted]")
   .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
   .replace(/((?:"(?:api[_-]?key|token|authorization)"|(?:api[_-]?key|token|authorization))\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
