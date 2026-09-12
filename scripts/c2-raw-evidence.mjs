@@ -46,6 +46,7 @@ const enumPatterns = {
   refresh: /^(?:observed|not_due_within_window)$/,
   schema: /^[A-Z][A-Za-z0-9]{0,95}$/,
   status: /^(?:pass|fail|passed|failed|blocked|completed|ready|connected|disconnected)$/,
+  version: /^[A-Za-z0-9._+ -]{1,128}$/,
   system_browser: /^(?:true|false)$/,
   terminal: /^ready$/,
   tool: /^enclavis_connect_[a-z0-9_]{1,80}$/,

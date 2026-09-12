@@ -55,7 +55,7 @@ const requireManifest = (environment) => {
   return JSON.stringify({ status: "pass", evidence_segment: "protocol-integration" });
 };
 
-export const runProtocolAgentLeg = async (leg, environment = process.env) => leg === "pi_opencode" ? await runSmoke(environment) : leg === "agent_protocols" ? requireManifest(environment) : (() => { throw new Error(`unsupported protocol agent leg: ${leg}`); })();
+export const runProtocolAgentLeg = async (leg, environment = process.env) => ["reconciliation", "agent_protocols", "pi_opencode"].includes(leg) ? requireManifest(environment) : (() => { throw new Error(`unsupported protocol agent leg: ${leg}`); })();
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   try {

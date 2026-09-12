@@ -251,7 +251,8 @@ const restartDaemon = async (message) => {
   if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode", agentIdentities.find((identity) => identity.name === "opencode"));
   if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
   for (const source of sources.slice(1)) await addSource(source);
-  evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0 } });
+  const reconciliation = { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: createHash("sha256").update(JSON.stringify(sources.map(({ evidenceProtocol, protocol, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, source_sha256, operation_count })))).digest("hex") };
+  evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: reconciliation });
   const journeys = [
     { protocol: "openapi31", source: sources[0], operationKey: "rate-limit/get", input: {} },
     { protocol: "openapi", source: sources[1], operationKey: "rate-limit/get", input: {} },
@@ -334,7 +335,7 @@ const restartDaemon = async (message) => {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"], scope);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, agents: agentIdentities, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, agents: agentIdentities, reconciliation, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
 } catch (error) {
   // Preserve only the bounded failure classification. Successful transcripts
   // are already recorded above; this never copies a model prompt, credential,

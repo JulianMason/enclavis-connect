@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptReconciliationEvidence, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
 import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand, parseOAuthTerminalResult } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
@@ -192,9 +192,10 @@ describe("C2-LIVE runner adapters", () => {
     const witnessPaths: string[] = [];
     const records: Array<{ leg: string; source: string; command: string; value: unknown }> = [];
     for (const agent of ["Pi", "OpenCode"]) {
-      records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready" } });
-      records.push({ leg: "pi_opencode", source: "agent", command: `${agent} completed canaries`, value: { agent, model_exchange: true, tool_invocation: true } });
+      records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready", version: "1", executable_sha256: agent === "Pi" ? digest : "b".repeat(64) } });
+      records.push({ leg: "pi_opencode", source: "agent", command: `${agent} completed canaries`, value: { agent, model_exchange: true, tool_invocation: true, version: "1", executable_sha256: agent === "Pi" ? digest : "b".repeat(64) } });
     }
+    records.push({ leg: "reconciliation", source: "upstream", command: "reconciled source inventory", value: { source_operation_count: 3300, reconciled_operation_count: 3300, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: digest } });
     for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, tool_called: true, status_completed: tool === "enclavis_connect_invoke" } });
     for (const [index, record] of records.entries()) {
       const raw = `raw/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}.json`; const witnessPath = `evidence/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}-witness.json`;
@@ -205,6 +206,7 @@ describe("C2-LIVE runner adapters", () => {
     }
     await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "agent-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
     expect(adaptPiOpenCodeEvidence({ status: "pass", agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] }, { rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] } });
+    expect(adaptReconciliationEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { source_operation_count: 3300, source_sha256: digest } });
     const protocolResult = adaptAgentProtocolsEvidence({ rawEvidenceRoot: root, runId: "agent-test" });
     expect(protocolResult).toMatchObject({ status: "pass" });
     expect(protocolResult.fact?.protocols).toEqual(expect.arrayContaining([expect.objectContaining({ protocol: "mcp", search: true, describe: true, invoke: true }), expect.objectContaining({ protocol: "openapi", search: true, describe: true, invoke: true })]));

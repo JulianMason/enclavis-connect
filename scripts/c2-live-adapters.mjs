@@ -55,6 +55,11 @@ export const adaptReconciliationResult = (result) => {
   return pass(Object.fromEntries([...required, "source_sha256"].map((key) => [key, fact[key]])));
 };
 
+export const adaptReconciliationEvidence = ({ rawEvidenceRoot, runId }) => {
+  const observation = rawRecords({ rawEvidenceRoot, runId, leg: "reconciliation" }).find(({ witness }) => witness.source === "upstream");
+  return adaptReconciliationResult(observation === undefined ? undefined : { status: "pass", reconciliation: observation.value });
+};
+
 export const adaptRevisionOutageResult = (result) => {
   if (!record(result) || result.status !== "pass") return blocked("revision/outage runner did not return a passing observation");
   const keys = ["stale_cursor_rejected", "stale_invocation_rejected", "network_interrupted", "source_unavailable", "last_complete_revision_retained"];
@@ -97,8 +102,8 @@ export const adaptPiOpenCodeEvidence = (result, { rawEvidenceRoot, runId }) => {
   const agents = ["Pi", "OpenCode"].map((agent) => {
     const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && value.model_canary === true && value.tool_canary === true);
     const attached = observations.find(({ witness, value }) => witness.source === "agent" && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true);
-    const identity = result?.agents?.find((entry) => entry?.name === agent.toLowerCase());
-    return desktop !== undefined && attached !== undefined && string(identity?.version) && identity.version.length > 0 && digest(identity?.executable_sha256)
+    const identity = [desktop?.value, attached?.value].find((value) => string(value?.version) && value.version.length > 0 && digest(value?.executable_sha256));
+    return desktop !== undefined && attached !== undefined && identity !== undefined
       ? { name: agent.toLowerCase(), version: identity.version, executable_sha256: identity.executable_sha256, model_exchange: true, tool_invocation: true }
       : undefined;
   });
@@ -122,7 +127,7 @@ export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
 export const adaptC2LegResult = (leg, result, context = {}) => ({
   upgrade: (value) => adaptUpgradeResult(value, context),
   protocol_inventory: adaptProtocolInventoryResult,
-  reconciliation: adaptReconciliationResult,
+  reconciliation: (_value, context) => adaptReconciliationEvidence(context),
   revision_outage: adaptRevisionOutageResult,
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
   agent_protocols: () => adaptAgentProtocolsEvidence(context),
