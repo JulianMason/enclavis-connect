@@ -242,7 +242,16 @@ const restartDaemon = async (message) => {
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]')?.click()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `Desktop did not render the ${displayName} review`);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
-    await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+    let agentMessage = "";
+    try {
+      await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message !== undefined) agentMessage = message; if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+    } catch (error) {
+      // The raw proof deliberately excludes UI diagnostics. Preserve only the
+      // check outcome so a failed live attempt remains actionable without
+      // recording a provider response, pass, or Desktop message.
+      evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false } });
+      throw error;
+    }
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"], model_canary: true, tool_canary: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
     evidence?.record({ leg: "pi_opencode", source: "agent", command: `${displayName} completed its direct model and GitHub OpenAPI tool canaries through Connect`, stdout: { agent: displayName, model_exchange: true, tool_invocation: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
   };
