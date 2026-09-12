@@ -14,7 +14,7 @@ const get = (url: string): Promise<{ readonly status: number; readonly body: str
 });
 
 const getAtLoopback = (hostname: "127.0.0.1" | "::1", port: number, path: string, host = `localhost:${port}`): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
-  const call = request({ hostname, port, path, method: "GET", headers: { host } }, (response) => {
+  const call = request({ hostname, port, path, method: "GET", setHost: false, headers: { host } }, (response) => {
     let body = "";
     response.setEncoding("utf8");
     response.on("data", (chunk) => { body += chunk; });
@@ -41,13 +41,14 @@ describe("the OAuth callback listener", () => {
       await callbacks.releaseProfile("generic_oauth");
       expect(callbacks.origin).toMatch(/^http:\/\/localhost:\d+$/);
       const port = Number(new URL(callbacks.origin).port);
-      await expect(getAtLoopback("127.0.0.1", port, "/oauth/callback?state=wrong-state&code=provider-code")).resolves.toMatchObject({ status: 400 });
+      await expect(getAtLoopback("127.0.0.1", port, "/oauth/callback?state=wrong-state&code=provider-code")).resolves.toMatchObject({ status: 404 });
       await expect(getAtLoopback("127.0.0.1", port, "/oauth/callback?state=right-state&code=provider-code", `127.0.0.1:${port}`)).resolves.toMatchObject({ status: 400 });
-      const accepted = await getAtLoopback("::1", port, "/oauth/callback?state=right-state&code=provider-code");
+      await expect(getAtLoopback("::1", port, "/?state=wrong-state&code=provider-code")).resolves.toMatchObject({ status: 400 });
+      const accepted = await getAtLoopback("::1", port, "/?state=right-state&code=provider-code");
       expect(accepted.status).toBe(200);
       expect(accepted.body).toContain("Authorization completed");
       expect(calls).toEqual([{ state: "wrong-state", code: "provider-code" }, { state: "right-state", code: "provider-code" }]);
-      await expect(get(`${callbacks.origin}/oauth/callback?state=wrong-state&code=provider-code`)).resolves.toMatchObject({ status: 400 });
+      await expect(get(`${callbacks.origin}/?state=wrong-state&code=provider-code`)).resolves.toMatchObject({ status: 400 });
       await expect(get(`${callbacks.origin}/v1/ui/session`)).resolves.toMatchObject({ status: 404 });
     } finally {
       await callbacks.close();
