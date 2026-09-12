@@ -10,7 +10,7 @@ import { layeredDeadline, createLifecycleScope, requestText, runBounded, runOwne
 import { productStatus } from "./control-status.mjs";
 import { sourceBytesDigest } from "./c2-source-observation.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
-import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, observeUi, selectPublicPanel } from "./observe-public-ui.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 
 const textSchema = z.string();
@@ -221,7 +221,8 @@ const restartDaemon = async (message) => {
   await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver({ scope });
-  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"], scope);
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
+  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading source presets");
   await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`} document.getElementById("model-review").click(); })()`);
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");

@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnOwnedChild, terminateOwnedChild, runOwnedCommand } from "./bounded-io.mjs";
 import { digest, inventoryArtifactPath, readInventory } from "./c1-live-state.mjs";
-import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 import { requestText } from "./bounded-io.mjs";
 import { verifyC2UpgradePreflight } from "./c2-live-preflight.mjs";
 
@@ -141,9 +141,10 @@ const reproduceC1State = async ({ socket }) => {
   if (config.model.keyPath !== undefined) assert(key.length > 0, "C1 state reproduction model credential is empty");
   const ticket = JSON.parse((await requestText({ label: "C1 state reproduction browser ticket", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } })).body);
   assert(string(ticket.origin) && string(ticket.ticket), "C1 state reproduction could not obtain a browser ticket");
-  const observer = await launchChromeObserver({ headless: true });
+    const observer = await launchChromeObserver({ headless: true });
   try {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
+    await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
     await waitFor("Desktop source form", () => observer.cdp.evaluate("document.getElementById('tool-preset') !== null"), hasPopulatedPresetCatalogue);
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {

@@ -267,6 +267,25 @@ export const navigateAndObserve = async (observer, url, expectedText = [], scope
   return observation;
 };
 
+/**
+ * Choose a Desktop home action and wait for the resulting public panel.
+ *
+ * Browser tickets deliberately open the neutral home view.  Live runners must
+ * therefore use the same visible navigation as an owner before interacting
+ * with a panel-specific form.
+ */
+export const selectPublicPanel = async (observer, { href, expectedText = [], scope } = {}) => {
+  if (typeof href !== "string" || !href.startsWith("#")) throw new Error("Desktop panel selection requires a home-action hash");
+  const clicked = await observer.cdp.evaluate(`(() => {
+    const action = [...document.querySelectorAll("a.home-action")].find((candidate) => candidate.getAttribute("href") === ${JSON.stringify(href)});
+    if (!action) return false;
+    action.click();
+    return true;
+  })()`);
+  if (clicked !== true) throw new Error(`Desktop home action ${href} was unavailable`);
+  return await waitFor(() => observer.cdp.evaluate(`document.body?.innerText ?? ""`).then((text) => expectedText.every((expected) => text.includes(expected)) ? text : undefined), 20_000, 100, scope?.signal);
+};
+
 export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);
 export const readPublicStatus = async (observer, { afterGeneration = 0, afterCompletedRequestCount = 0 } = {}) => {
   const response = await waitFor(() => {

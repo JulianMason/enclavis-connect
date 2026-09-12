@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { canStartC2AfterC1, c1StateConfigFromEnvironment, hasPopulatedPresetCatalogue, packagedUpgradeEnvironment, sanitizeReviewDiagnostic, verifyPhysicalUpgradeBindings } from "../../scripts/c2-packaged-upgrade-smoke.mjs";
+import { selectPublicPanel } from "../../scripts/observe-public-ui.mjs";
 
 const sha = "a".repeat(64);
 const artifactSha = createHash("sha256").update("artifact").digest("hex");
@@ -51,6 +52,16 @@ describe("physical C2 packaged upgrade smoke", () => {
   it("requires the direct-source form without imposing C2 catalogue breadth on C1", () => {
     expect(hasPopulatedPresetCatalogue(false)).toBe(false);
     expect(hasPopulatedPresetCatalogue(true)).toBe(true);
+  });
+
+  it("uses the visible Desktop home action before waiting for a panel form", async () => {
+    const calls: string[] = [];
+    const observer = { cdp: { evaluate: async (expression: string) => {
+      calls.push(expression);
+      return expression.includes("querySelectorAll") ? true : "Connect a tool source";
+    } } };
+    await expect(selectPublicPanel(observer as never, { href: "#add-tool", expectedText: ["Connect a tool source"] })).resolves.toBe("Connect a tool source");
+    expect(calls[0]).toContain("a.home-action");
   });
 
   it("keeps the login HOME for Keychain while isolating Connect data", () => {
