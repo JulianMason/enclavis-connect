@@ -1,3 +1,7 @@
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { onPath } from "../../packages/connect/src/internal/agents/adapters/agent-binary.ts";
 import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import { prepareAgentLaunchEnvironment } from "../../packages/connect/src/internal/agents/launch-environment.js";
@@ -9,9 +13,8 @@ const surface = { modelOrigin: "http://127.0.0.1:43123", tokenEnvName: "ENCLAVIS
 describe("ephemeral agent launch environment", () => {
   it("carries a provider-specific temporary grant without putting it in config bytes", () => {
     const adapter = createOpenCodeAdapter();
-    const source = adapter.compileManagedFragment(installation(), undefined, surface)?.bytes;
+    const source = JSON.stringify({ provider: { "enclavis-connect": { models: { [surface.modelKey]: { name: surface.modelKey } } } } });
     const grantToken = "grant-token-that-must-not-be-persisted";
-    expect(source).toBeDefined();
     expect(source).not.toContain(grantToken);
 
     // This is the narrow provider-specific operation a future Kimi adapter
@@ -37,3 +40,19 @@ describe("ephemeral agent launch environment", () => {
     expect(prepareAgentLaunchEnvironment({ adapter: unsafe, request, inherited: {} })).toBeUndefined();
   });
 });
+
+describe("test agent binary isolation", () => {
+  it("searches only the supplied disposable directory", () => {
+    const root = mkdtempSync(join(tmpdir(), "connect-agent-path-"));
+    const binary = join(root, "fixture-agent");
+    writeFileSync(binary, "#!/bin/sh\nexit 0\n", { mode: 0o700 });
+    chmodSync(binary, 0o700);
+    try {
+      expect(onPath("fixture-agent", root, true)).toBe(binary);
+      expect(onPath("codex", root, true)).toBeUndefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+

@@ -42,10 +42,13 @@ export const atLeast = (version: readonly number[], floor: readonly number[]): b
 };
 
 /** The first runnable file of this name on a search path. */
-export const onPath = (name: string, searchPath: string): string | undefined => {
-  // launchd does not read the owner's shell profile. Look on its inherited
-  // PATH first, then in the ordinary user and macOS package-manager bins.
-  const folders = [...searchPath.split(delimiter), join(homedir(), ".local", "bin"), join(homedir(), ".cargo", "bin"), join(homedir(), ".bun", "bin"), join(homedir(), ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
+export const onPath = (name: string, searchPath: string, isolated = process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH !== undefined): string | undefined => {
+  // Production launchd does not read the owner's shell profile, so it searches
+  // ordinary user and package-manager bins after its configured PATH. A test
+  // service must not escape its disposable PATH and discover user agents.
+  const folders = isolated
+    ? searchPath.split(delimiter)
+    : [...searchPath.split(delimiter), join(homedir(), ".local", "bin"), join(homedir(), ".cargo", "bin"), join(homedir(), ".bun", "bin"), join(homedir(), ".npm-global", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"];
   for (const folder of new Set(folders)) {
     if (folder.length === 0) continue;
     const candidate = join(folder, name);
