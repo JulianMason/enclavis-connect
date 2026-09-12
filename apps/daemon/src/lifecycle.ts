@@ -35,15 +35,15 @@ const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSIO
 // GUI services do not inherit an interactive shell's PATH. These are the
 // ordinary user, Homebrew, and system locations in which the supported native
 // agents are installed; no caller-controlled search path is persisted.
-const agentSearchPath = (): string => {
+const testAgentPath = (): string | undefined => {
   const isolated = launchAgentLabel === productionLaunchAgentLabel ? undefined : process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH;
   if (isolated !== undefined) {
     const entries = isolated.split(":");
     if (!entries.length || entries.some((entry) => !isAbsolute(entry) || entry.includes("\n") || entry.includes("\r"))) throw new Error("test agent PATH must contain absolute directory entries");
-    return isolated;
   }
-  return [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+  return isolated;
 };
+const agentSearchPath = (): string => testAgentPath() ?? [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
 /**
  * C1 starts a unique, disposable test LaunchAgent.  Its agent homes must be
  * carried into launchd or the daemon falls back to the owner's real homes.
@@ -89,7 +89,8 @@ export const launchAgentPlist = (): string => {
   const openCodeConfig = testAgentHome("OPENCODE_CONFIG");
   const runtimeBinding = process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING;
   const browserPort = process.env.ENCLAVIS_CONNECT_BROWSER_PORT;
-  const runtimeInputs = `${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}`;
+  const isolatedAgentPath = testAgentPath();
+  const runtimeInputs = `${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>

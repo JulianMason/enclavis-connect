@@ -33,6 +33,7 @@ describe("daemon rendering", () => {
       expect(render()).toContain("<key>PI_CODING_AGENT_DIR</key><string>/tmp/connect-data/agent-homes/pi</string>");
       expect(render()).toContain("<key>OPENCODE_CONFIG</key><string>/tmp/connect-data/agent-homes/opencode/opencode.json</string>");
       expect(render()).toContain("<key>PATH</key><string>/usr/bin:/bin</string>");
+      expect(render()).toContain("<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>/usr/bin:/bin</string>");
     } finally {
       if (prior.label === undefined) delete process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL; else process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL = prior.label;
       if (prior.data === undefined) delete process.env.ENCLAVIS_CONNECT_DATA_DIR; else process.env.ENCLAVIS_CONNECT_DATA_DIR = prior.data;
