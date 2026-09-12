@@ -124,6 +124,12 @@ const daemonDiagnostic = async (socket) => {
     return { status_code: response.status, database_owner: value.database?.owner, daemon_status: value.product?.daemon?.status };
   } catch (error) { return { status_code: 0, error: error instanceof Error ? error.message.slice(0, 160) : "status unavailable" }; }
 };
+const browserReceiptDiagnostic = async (socket, ticketSha256) => {
+  try {
+    const response = await requestText({ label: "C1 browser ticket diagnostic", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: `/v1/control/browser-receipt?ticket_sha256=${encodeURIComponent(ticketSha256)}`, method: "GET" } });
+    return { status_code: response.status, receipt: JSON.parse(response.body) };
+  } catch (error) { return { status_code: 0, error: error instanceof Error ? error.message.slice(0, 160) : "receipt unavailable" }; }
+};
 const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
   const deadline = Date.now() + timeoutMs; let latest;
   while (Date.now() < deadline) {
@@ -144,15 +150,15 @@ const reproduceC1State = async ({ socket }) => {
     const observer = await launchChromeObserver({ headless: true });
   try {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"]);
-    await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
-    await waitFor("Desktop source form", () => observer.cdp.evaluate("document.getElementById('tool-preset') !== null"), hasPopulatedPresetCatalogue);
+    try { await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"] }); }
+    catch (error) { throw new Error(`${error instanceof Error ? error.message : "C1 model panel did not open"}; browser_receipt=${JSON.stringify(await browserReceiptDiagnostic(socket, ticket.ticket_sha256))}`); }
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
     if (!page.sources.some((row) => row.includes(config.model.name))) {
       const beforeReview = await reviewDiagnostic(observer);
       try {
         await observer.cdp.evaluate(`(() => {
           const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; };
-          set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
+          set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); set("model-credential-kind", "api_key"); document.getElementById("model-credential-kind")?.dispatchEvent(new Event("change", { bubbles: true })); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
         })()`);
         await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
       } catch (error) {
@@ -170,6 +176,8 @@ const reproduceC1State = async ({ socket }) => {
     }
     page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.tool.name))) {
+      await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
+      await waitFor("Desktop source form", () => observer.cdp.evaluate("document.getElementById('tool-preset') !== null"), hasPopulatedPresetCatalogue);
       await observer.cdp.evaluate(`(() => {
         const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing tool field"); input.value = value; };
         set("tool-source", ${JSON.stringify(config.tool.source)}); set("tool-name", ${JSON.stringify(config.tool.name)}); document.getElementById("tool-review")?.click();

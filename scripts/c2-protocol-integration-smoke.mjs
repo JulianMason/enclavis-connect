@@ -222,12 +222,13 @@ const restartDaemon = async (message) => {
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver({ scope });
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
-  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading source presets");
-  await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`} document.getElementById("model-review").click(); })()`);
+  await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
+  await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); set("model-credential-kind", "api_key"); document.getElementById("model-credential-kind").dispatchEvent(new Event("change", { bubbles: true })); ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`} document.getElementById("model-review").click(); })()`);
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");
   await observer.cdp.evaluate("document.getElementById('model-approve').click()");
   await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent")); if (message?.includes("Connected.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message); return false; }, "Desktop could not connect the local model", 90_000);
+  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
+  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading source presets");
   const addSource = async (source) => {
     await observeSourceIdentity(source);
     await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("tool-protocol", ${JSON.stringify(source.protocol)}); set("tool-source", ${JSON.stringify(source.source)}); set("tool-name", ${JSON.stringify(source.label)}); set("tool-credential-kind", "none"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("tool-review").click(); })()`);
@@ -238,7 +239,7 @@ const restartDaemon = async (message) => {
     if (source.operation_count !== source.count) throw new Error(`${source.label} Desktop catalogue count ${source.operation_count} differed from the observed source count ${source.count}`);
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, identity: source.identity, source_sha256: source.source_sha256, expected_operation_count: source.count, operation_count: source.operation_count } });
   };
-  await addSource(sources[0]);
+  for (const source of sources) await addSource(source);
   const attach = async (agentId, displayName, identity) => {
     await eventually(async () => await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]') !== null`) === true, `${displayName} was not available to attach`);
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]')?.click()`);
@@ -248,10 +249,10 @@ const restartDaemon = async (message) => {
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"], model_canary: true, tool_canary: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
     evidence?.record({ leg: "pi_opencode", source: "agent", command: `${displayName} completed its direct model and GitHub OpenAPI tool canaries through Connect`, stdout: { agent: displayName, model_exchange: true, tool_invocation: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
   };
+  await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
   if (requestedAgents.includes("pi")) await attach("pi", "Pi", agentIdentities.find((identity) => identity.name === "pi"));
   if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode", agentIdentities.find((identity) => identity.name === "opencode"));
   if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
-  for (const source of sources.slice(1)) await addSource(source);
   const reconciliation = { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: createHash("sha256").update(JSON.stringify(sources.map(({ evidenceProtocol, protocol, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, source_sha256, operation_count })))).digest("hex") };
   evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: reconciliation });
   const journeys = [

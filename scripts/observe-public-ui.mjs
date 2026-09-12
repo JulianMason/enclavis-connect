@@ -283,7 +283,12 @@ export const selectPublicPanel = async (observer, { href, expectedText = [], sco
     return true;
   })()`);
   if (clicked !== true) throw new Error(`Desktop home action ${href} was unavailable`);
-  return await waitFor(() => observer.cdp.evaluate(`document.body?.innerText ?? ""`).then((text) => expectedText.every((expected) => text.includes(expected)) ? text : undefined), 20_000, 100, scope?.signal);
+  try {
+    return await waitFor(() => observer.cdp.evaluate(`document.body?.innerText ?? ""`).then((text) => expectedText.every((expected) => text.includes(expected)) ? text : undefined), 20_000, 100, scope?.signal);
+  } catch (error) {
+    const diagnostic = await observer.cdp.evaluate(`JSON.stringify({ title: document.title, panel: document.querySelector("#dynamic-panels")?.innerText?.slice(0, 256) ?? "", startup: document.querySelector("#startup-error")?.textContent?.slice(0, 256) ?? "", transport: document.querySelector("#transport")?.textContent?.slice(0, 128) ?? "", actions: [...document.querySelectorAll("a.home-action")].map((action) => action.getAttribute("href")) })`).catch(() => undefined);
+    throw new Error(`Desktop home action ${href} did not render its panel${typeof diagnostic === "string" ? `: ${diagnostic}` : ""}`, { cause: error });
+  }
 };
 
 export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);

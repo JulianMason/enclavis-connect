@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { requestText } from "./bounded-io.mjs";
 import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
-import { launchChromeObserver, navigateAndObserve, observeUi } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, observeUi, selectPublicPanel } from "./observe-public-ui.mjs";
 
 const valueTag = (value) => Object.prototype.toString.call(value);
 const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
@@ -138,11 +138,11 @@ try {
   await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
   const ticket = await controlJson("/v1/control/browser-ticket", "POST");
   observer = await launchChromeObserver();
-  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connect a tool source"]);
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading its source catalogue");
+  await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."]);
+  await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"] });
   await observer.cdp.evaluate(`(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
-    set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)});
+    set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); set("model-credential-kind", "api_key"); document.getElementById("model-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
     ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`}
     document.getElementById("model-review").click();
   })()`);
@@ -154,6 +154,8 @@ try {
     if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
     return false;
   }, "Desktop could not connect the local model", 90_000);
+  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
+  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading its source catalogue");
   await observer.cdp.evaluate(`(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("tool-protocol", "openapi"); set("tool-source", ${JSON.stringify(`${origin}/openapi.json`)}); set("tool-name", "Revision and outage OpenAPI");
@@ -168,6 +170,7 @@ try {
     if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`);
     return false;
   }, "Desktop could not connect the revision source", 90_000);
+  await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"] });
   await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=attach]') !== null") === true, "Pi was not available to attach");
   await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=attach]')?.click()");
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, "Desktop did not render the Pi review");
