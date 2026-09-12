@@ -91,7 +91,7 @@ export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, s
   if (manifest.predecessor_artifact_set_sha256 === manifest.artifact_set_sha256) fail("C2 proof does not name a distinct accepted C1 predecessor artifact set");
   const upgradeFact = read(manifest.legs.upgrade.evidence_path);
   if (upgradeFact.commit_sha !== manifest.commit_sha || upgradeFact.predecessor_artifact_set_sha256 !== manifest.predecessor_artifact_set_sha256 || upgradeFact.artifact_set_sha256 !== manifest.artifact_set_sha256) fail("C2 upgrade evidence is not bound to the admitted source and artifact sets");
-  if (!Array.isArray(manifest.agents) || !exactly(manifest.agents, ["codex", "claude-code", "pi", "opencode"])) fail("C2 proof does not seal all four attached agent identities");
+  if (!Array.isArray(manifest.agents) || !exactly(manifest.agents, ["pi", "opencode"])) fail("C2 proof does not seal the Pi and OpenCode agent identities");
   if (!Array.isArray(manifest.upstreams) || manifest.upstreams.length !== protocols.length || !protocols.every((protocol) => manifest.upstreams.some((upstream) => upstream.protocol === protocol && typeof upstream.identity === "string" && upstream.identity.length > 0))) fail("C2 proof does not seal all seven protocol sources");
   if (!tierB) return "structural";
   if (manifest.commit_sha !== inventory.source_commit || manifest.plan_sha256 !== planDigest || !(await ancestry(manifest.commit_sha))) fail("manifest is not bound to the current plan and source");

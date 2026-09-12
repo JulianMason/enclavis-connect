@@ -40,10 +40,10 @@ const facts = {
   protocol_inventory: { sources: protocols.map((protocol) => ({ protocol, surface: "desktop", identity: `${protocol}-source`, source_sha256: sha(protocol), operation_count: 1 })) },
   oauth_lifecycle: { system_browser: true, provider_profile: "microsoft-graph-v1", provider: "Microsoft Graph", authorization_origin: "https://login.microsoftonline.com", token_origin: "https://login.microsoftonline.com", authorized: true, daemon_restarted_before_refresh: true, refreshed: true, disconnected: true, agents_reauthorized: false },
   reconciliation: { source_operation_count: 3300, reconciled_operation_count: 3300, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: sha("catalogue") },
-  agent_protocols: { protocols: protocols.map((protocol) => ({ protocol, search: true, describe: true, invoke: true, agent: "pi", witness: protocol })) },
+  agent_protocols: { protocols: protocols.map((protocol) => ({ protocol, search: true, describe: true, invoke: true, agent: "Pi", witness: protocol })) },
   revision_outage: { real_source_revision_changed: true, stale_cursor_rejected: true, stale_invocation_rejected: true, network_interrupted: true, source_unavailable: true, last_complete_revision_retained: true },
   pi_opencode: { agents: [{ name: "pi", model_exchange: true, tool_invocation: true }, { name: "opencode", model_exchange: true, tool_invocation: true }], codex_config_rewritten: false, claude_config_rewritten: false },
-  artifact_lifecycle: { agent: "pi", first_sha256: sha("one"), second_sha256: sha("two"), created: true, updated: true, daemon_restarted_before_replay: true, replayed_same_bytes: true, tombstoned: true },
+  artifact_lifecycle: { agent: "Pi", first_sha256: sha("one"), second_sha256: sha("two"), created: true, updated: true, daemon_restarted_before_replay: true, replayed_same_bytes: true, tombstoned: true },
 } satisfies Record<LegName, { [key: string]: Json }>;
 
 const witnessCount = { preflight: 1, upgrade: 2, protocol_inventory: 7, oauth_lifecycle: 2, reconciliation: 1, agent_protocols: 7, revision_outage: 2, pi_opencode: 2, artifact_lifecycle: 4 } as const;
@@ -88,7 +88,7 @@ const fixture = () => {
     return [name, { status: "passed", evidence_path: path, witness_paths }];
   }));
   writeFileSync(join(bundle, "artifact_inventory.json"), JSON.stringify(inventory));
-  writeFileSync(join(bundle, "manifest.json"), JSON.stringify({ schema: "LiveProofC2V1", milestone: "C2-LIVE", run_id: runId, commit_sha: sourceCommit, plan_sha256: sha(readFileSync(join(root, "docs/PLAN.md"), "utf8")), artifact_set_sha256: inventory.artifact_set_sha256, predecessor_artifact_set_sha256: sha("c1"), expires_at: "2099-01-01T00:00:00.000Z", operator: "test", started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:01:00.000Z", verdict: "pass", legs, agents: ["codex", "claude-code", "pi", "opencode"].map((name) => ({ name, version: "1", executable_sha256: digest })), upstreams: protocols.map((protocol) => ({ protocol, identity: `${protocol}-source` })), artifacts: { dmg_sha256: sha("dmg"), npm_sha256: sha("npm"), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }, evidence_files }));
+  writeFileSync(join(bundle, "manifest.json"), JSON.stringify({ schema: "LiveProofC2V1", milestone: "C2-LIVE", run_id: runId, commit_sha: sourceCommit, plan_sha256: sha(readFileSync(join(root, "docs/PLAN.md"), "utf8")), artifact_set_sha256: inventory.artifact_set_sha256, predecessor_artifact_set_sha256: sha("c1"), expires_at: "2099-01-01T00:00:00.000Z", operator: "test", started_at: "2026-01-01T00:00:00.000Z", finished_at: "2026-01-01T00:01:00.000Z", verdict: "pass", legs, agents: ["pi", "opencode"].map((name) => ({ name, version: "1", executable_sha256: digest })), upstreams: protocols.map((protocol) => ({ protocol, identity: `${protocol}-source` })), artifacts: { dmg_sha256: sha("dmg"), npm_sha256: sha("npm"), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, resource_profile_sha256: inventory.resource_profile_sha256 }, evidence_files }));
   return { temp, docs, bundle, artifactSet: inventory.artifact_set_sha256 };
 };
 const validate = (value: ReturnType<typeof fixture>, ...args: string[]) => execFileSync(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), value.docs, ...args], { cwd: root, encoding: "utf8" });
@@ -124,7 +124,7 @@ describe("C2-LIVE proof validation", () => {
         const enriched = name === "preflight"
           ? { ...fact, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256 }
           : name === "upgrade"
-          ? { ...fact, agents: ["codex", "claude-code", "pi", "opencode"].map((agent, index) => ({ name: agent, version: "1", executable_sha256: sha(`agent-${index}`) })) }
+          ? { ...fact, commit_sha: inventory.source_commit, predecessor_artifact_set_sha256: preflight.c1.artifact_set_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }
           : name === "pi_opencode"
           ? { ...facts.pi_opencode, agents: facts.pi_opencode.agents.map((agent, index) => ({ ...agent, version: "1", executable_sha256: sha(`agent-${index}`) })) }
           : fact;

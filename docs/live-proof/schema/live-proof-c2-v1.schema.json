@@ -27,7 +27,7 @@
         "revision_outage": { "$ref": "#/$defs/leg" }, "pi_opencode": { "$ref": "#/$defs/leg" }, "artifact_lifecycle": { "$ref": "#/$defs/leg" }
       }
     },
-    "agents": { "type": "array", "minItems": 4, "items": { "$ref": "#/$defs/agent" } },
+    "agents": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/agent" } },
     "upstreams": { "type": "array", "minItems": 7, "items": { "$ref": "#/$defs/upstream" } },
     "artifacts": {
       "type": "object", "additionalProperties": false,

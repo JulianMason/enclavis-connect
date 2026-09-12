@@ -92,14 +92,17 @@ export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
   return pass({ protocols: facts });
 };
 
-export const adaptPiOpenCodeEvidence = ({ rawEvidenceRoot, runId }) => {
+export const adaptPiOpenCodeEvidence = (result, { rawEvidenceRoot, runId }) => {
   const observations = rawRecords({ rawEvidenceRoot, runId, leg: "pi_opencode" });
   const agents = ["Pi", "OpenCode"].map((agent) => {
     const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && value.model_canary === true && value.tool_canary === true);
     const attached = observations.find(({ witness, value }) => witness.source === "agent" && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true);
-    return desktop !== undefined && attached !== undefined ? { name: agent.toLowerCase(), model_exchange: true, tool_invocation: true } : undefined;
+    const identity = result?.agents?.find((entry) => entry?.name === agent.toLowerCase());
+    return desktop !== undefined && attached !== undefined && string(identity?.version) && identity.version.length > 0 && digest(identity?.executable_sha256)
+      ? { name: agent.toLowerCase(), version: identity.version, executable_sha256: identity.executable_sha256, model_exchange: true, tool_invocation: true }
+      : undefined;
   });
-  if (agents.some((agent) => agent === undefined)) return blocked("Pi/OpenCode evidence does not contain Desktop and agent canaries for both agents");
+  if (agents.some((agent) => agent === undefined)) return blocked("Pi/OpenCode evidence does not contain Desktop and agent canaries with sealed executable identities for both agents");
   return pass({ agents, codex_config_rewritten: false, claude_config_rewritten: false });
 };
 
@@ -123,7 +126,7 @@ export const adaptC2LegResult = (leg, result, context = {}) => ({
   revision_outage: adaptRevisionOutageResult,
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
   agent_protocols: () => adaptAgentProtocolsEvidence(context),
-  pi_opencode: () => adaptPiOpenCodeEvidence(context),
+  pi_opencode: (value) => adaptPiOpenCodeEvidence(value, context),
   oauth_lifecycle: (value) => adaptOAuthLifecycleResult(value, context),
 }[leg]?.(result) ?? blocked(`no concrete adapter is implemented for ${leg}`));
 

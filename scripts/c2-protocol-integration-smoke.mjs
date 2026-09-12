@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -77,6 +79,14 @@ const boundedMilliseconds = (name, fallback) => {
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`${name} must be a positive integer`);
   return value;
 };
+const agentIdentity = (name) => {
+  const executable = execFileSync("/usr/bin/which", [name], { encoding: "utf8", timeout: 5_000 }).trim();
+  if (executable.length === 0 || !existsSync(executable)) throw new Error(`${name} executable is unavailable`);
+  const version = execFileSync(executable, ["--version"], { encoding: "utf8", timeout: 10_000 }).trim().split("\n")[0]?.trim();
+  if (version === undefined || version.length === 0) throw new Error(`${name} version is unavailable`);
+  return { name, version: version.slice(0, 128), executable_sha256: createHash("sha256").update(readFileSync(executable)).digest("hex") };
+};
+const agentIdentities = requestedAgents.map(agentIdentity);
 const protocolPhaseTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_PHASE_TIMEOUT_MS", 180_000);
 const protocolJourneyTimeoutMs = boundedMilliseconds("C2_LIVE_PROTOCOL_JOURNEY_TIMEOUT_MS", 900_000);
 const progress = (journey, tool, phase, extra = {}) => {
@@ -228,17 +238,17 @@ const restartDaemon = async (message) => {
     evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, identity: source.identity, source_sha256: source.source_sha256, expected_operation_count: source.count, operation_count: source.operation_count } });
   };
   await addSource(sources[0]);
-  const attach = async (agentId, displayName) => {
+  const attach = async (agentId, displayName, identity) => {
     await eventually(async () => await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]') !== null`) === true, `${displayName} was not available to attach`);
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agentId)}][data-agent-action=attach]')?.click()`);
     await eventually(async () => await observer.cdp.evaluate("document.getElementById('agent-plan')?.hidden === false") === true, `Desktop did not render the ${displayName} review`);
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
-    evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"] } });
-    evidence?.record({ leg: "pi_opencode", source: "agent", command: `${displayName} completed its direct model and GitHub OpenAPI tool canaries through Connect`, stdout: { agent: displayName, model_exchange: true, tool_invocation: true } });
+    evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"], model_canary: true, tool_canary: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
+    evidence?.record({ leg: "pi_opencode", source: "agent", command: `${displayName} completed its direct model and GitHub OpenAPI tool canaries through Connect`, stdout: { agent: displayName, model_exchange: true, tool_invocation: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
   };
-  if (requestedAgents.includes("pi")) await attach("pi", "Pi");
-  if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode");
+  if (requestedAgents.includes("pi")) await attach("pi", "Pi", agentIdentities.find((identity) => identity.name === "pi"));
+  if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode", agentIdentities.find((identity) => identity.name === "opencode"));
   if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
   for (const source of sources.slice(1)) await addSource(source);
   evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0 } });
@@ -324,7 +334,7 @@ const restartDaemon = async (message) => {
   await navigateAndObserve(observer, `${restartTicket.origin}/#ticket=${restartTicket.ticket}`, ["C2 portable custom manifest"], scope);
   const ui = await observeUi(observer);
   if (!ui.projection.catalogue.includes(`${expectedToolCount} tools`) || !ui.projection.agents.includes(`${requestedAgents.length} attached agent${requestedAgents.length === 1 ? "" : "s"}`)) throw new Error(`Desktop did not visibly render the complete C2 protocol inventory: ${JSON.stringify(ui.projection)}`);
-  result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
+  result = { schema: "C2ProtocolIntegrationBrowserSmokeV1", status: "pass", browser: "Chrome CDP", sources: sources.map(({ protocol, evidenceProtocol, label, source: identity, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, surface: "desktop", label, identity, source_sha256, operation_count })), total_operation_count: expectedToolCount, restart: "eight-source-inventory-remained-connected", attached_agents: requestedAgents, initial_agent_tool_invocation: "GitHub OpenAPI 3.1", protocol_agent_journeys: journeys.map(({ protocol }) => protocol), local_model: modelName, agents: agentIdentities, custom_manifest_transport: "loopback HTTP allowed only for local source testing" };
 } catch (error) {
   // Preserve only the bounded failure classification. Successful transcripts
   // are already recorded above; this never copies a model prompt, credential,

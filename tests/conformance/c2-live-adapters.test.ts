@@ -204,7 +204,7 @@ describe("C2-LIVE runner adapters", () => {
       witnessPaths.push(witnessPath);
     }
     await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "agent-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
-    expect(adaptPiOpenCodeEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi" }, { name: "opencode" }] } });
+    expect(adaptPiOpenCodeEvidence({ status: "pass", agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] }, { rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] } });
     const protocolResult = adaptAgentProtocolsEvidence({ rawEvidenceRoot: root, runId: "agent-test" });
     expect(protocolResult).toMatchObject({ status: "pass" });
     expect(protocolResult.fact?.protocols).toEqual(expect.arrayContaining([expect.objectContaining({ protocol: "mcp", search: true, describe: true, invoke: true }), expect.objectContaining({ protocol: "openapi", search: true, describe: true, invoke: true })]));

@@ -69,7 +69,7 @@ const copyRawEvidence = ({ rawRoot, runId, staging }) => {
       witnessesByLeg[witness.leg].push(witnessPath);
     }
   }
-  return { evidenceFiles, witnessesByLeg };
+  return { evidenceFiles, witnessesByLeg, totalBytes };
 };
 
 const manifestLegs = (state, witnessesByLeg) => Object.fromEntries(c2Legs.map((name) => {
@@ -79,8 +79,8 @@ const manifestLegs = (state, witnessesByLeg) => Object.fromEntries(c2Legs.map((n
 }));
 
 const publishedAgents = (state) => {
-  const agents = state.legs.upgrade.fact.agents;
-  assert(Array.isArray(agents), "upgrade evidence has no four-agent identity");
+  const agents = state.legs.pi_opencode.fact.agents;
+  assert(Array.isArray(agents) && agents.length === 2 && new Set(agents.map(({ name }) => name)).size === 2 && ["pi", "opencode"].every((name) => agents.some((agent) => agent?.name === name && isString(agent.version) && isDigest(agent.executable_sha256))), "Pi/OpenCode evidence has no sealed executable identities");
   return agents.map(({ name, version, executable_sha256 }) => ({ name, version, executable_sha256 }));
 };
 
@@ -103,7 +103,8 @@ export const publishC2Proof = async ({ root: repositoryRoot = root, stateRoot, r
   assert(!existsSync(staging), `staging C2-LIVE proof already exists for artifact set ${inventory.artifact_set_sha256}`);
   mkdirSync(join(staging, "evidence"), { recursive: true, mode: 0o700 });
   try {
-    const { evidenceFiles, witnessesByLeg } = copyRawEvidence({ rawRoot: rawEvidenceRoot, runId, staging });
+    const { evidenceFiles, witnessesByLeg, totalBytes: copiedRawEvidenceBytes } = copyRawEvidence({ rawRoot: rawEvidenceRoot, runId, staging });
+    let totalBytes = copiedRawEvidenceBytes;
     for (const name of c2Legs) {
       const source = state.legs[name].evidence_path;
       assertRegularFile(source, `run evidence ${name}`); assert(sha256(source) === state.legs[name].evidence_sha256, `run evidence changed: ${name}`);
