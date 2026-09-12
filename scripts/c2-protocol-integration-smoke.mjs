@@ -249,7 +249,9 @@ const restartDaemon = async (message) => {
       // The raw proof deliberately excludes UI diagnostics. Preserve only the
       // check outcome so a failed live attempt remains actionable without
       // recording a provider response, pass, or Desktop message.
-      const canaryFailure = agentMessage.includes("did not finish in the time allowed") ? "timeout" : agentMessage.includes("agent exited with code") ? "agent_exit" : agentMessage.includes("agent would not start") ? "agent_start" : agentMessage.includes("model did not answer") || agentMessage.includes("unknown_model") || agentMessage.includes("invalid_grant") ? "proxy_refusal" : "unknown";
+      const daemonCanary = daemonError.split("\n").reverse().map((line) => { try { return JSON.parse(line); } catch { return undefined; } }).find((entry) => entry?.event === "agent_canary_failed");
+      const diagnostic = optionalText(daemonCanary?.report?.detail) ?? agentMessage;
+      const canaryFailure = diagnostic.includes("did not finish in the time allowed") ? "timeout" : diagnostic.includes("agent exited with code") ? "agent_exit" : diagnostic.includes("agent would not start") ? "agent_start" : diagnostic.includes("model did not answer") || diagnostic.includes("unknown_model") || diagnostic.includes("invalid_grant") ? "proxy_refusal" : "unknown";
       const attachment = (() => {
         const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
         try {
