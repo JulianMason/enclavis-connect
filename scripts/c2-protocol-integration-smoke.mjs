@@ -210,7 +210,11 @@ const piCatalogueCommand = async (tool, prompt, deadline = scope.deadlineMs) => 
     timeoutMs,
     gracefulMs: 1_000,
     hardMs: 2_000,
-    maxBuffer: 72 * 1024,
+    // A live source inventory can contain thousands of operations. Pi emits
+    // the selected Connect-tool result in JSON mode, so retain enough of that
+    // bounded transcript to prove the requested action without treating a
+    // normal catalogue response as a process failure.
+    maxBuffer: 2 * 1024 * 1024,
     scope,
   });
 };
