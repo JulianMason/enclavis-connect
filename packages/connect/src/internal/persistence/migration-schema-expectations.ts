@@ -1,0 +1,539 @@
+import { DatabaseSync } from "node:sqlite";
+import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable } from "./migration-schema-definitions.js";
+
+interface TableExpectation {
+  readonly name: string;
+  readonly columns: readonly string[];
+}
+interface IndexExpectation {
+  readonly name: string;
+  readonly table: string;
+  readonly columns: readonly string[];
+  readonly unique: boolean;
+  /**
+   * The condition that decides which rows the index covers, exactly as the
+   * index states it, or nothing when it covers them all.
+   *
+   * Which rows an index covers is half of what it enforces. An endpoint index
+   * over every row would refuse an upstream the owner disconnected and wants
+   * back; one over the ended rows only would let two live connections claim the
+   * same upstream. Both of those are partial indexes, so the condition itself is
+   * what has to match.
+   */
+  readonly where: string | undefined;
+}
+interface TriggerExpectation {
+  readonly name: string;
+  readonly table: string;
+  readonly statement: string;
+}
+
+interface SchemaExpectation {
+  readonly version: number;
+  readonly tables: readonly TableExpectation[];
+  readonly indexes: readonly IndexExpectation[];
+  readonly triggers?: readonly TriggerExpectation[];
+}
+
+const modelConnectionColumns: readonly string[] = [
+  "connection_id", "authority_id", "provider", "endpoint", "label", "enabled", "generation",
+  "lifecycle_state", "credential_kind", "credential_locator", "account_label",
+  "plan_id", "plan_digest", "created_at", "updated_at",
+];
+const toolConnectionColumns: readonly string[] = [
+  "connection_id", "authority_id", "protocol", "source", "label", "enabled", "generation", "revision",
+  "lifecycle_state", "credential_kind", "credential_locator", "account_label",
+  "plan_id", "plan_digest", "created_at", "updated_at",
+];
+const toolConnectionColumnsWithPackageRef: readonly string[] = [
+  ...toolConnectionColumns.slice(0, -2), "package_id", "package_revision", "trust_grant_digest", "created_at", "updated_at",
+];
+
+const toolCatalogueColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at",
+];
+const toolCatalogueRecipeColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "input_schema", "created_at", "delivery_recipe",
+];
+const toolCatalogueAppColumns: readonly string[] = [...toolCatalogueRecipeColumns, "app_artifact_id"];
+const toolCanaryCandidateColumns: readonly string[] = ["connection_id", "connection_generation", "operation_key", "candidate_priority", "input_json", "retry_safe", "candidate_digest"];
+const toolCanaryCandidateColumnsWithSourceBinding: readonly string[] = ["connection_id", "connection_generation", "operation_key", "source", "source_revision", "candidate_priority", "input_json", "retry_safe", "candidate_digest"];
+
+const modelCatalogueColumns: readonly string[] = [
+  "connection_id", "connection_generation", "operation_key", "label", "description", "created_at",
+];
+
+const attachmentColumns: readonly string[] = [
+  "attachment_id", "agent_id", "generation", "lifecycle_state", "binary_path", "binary_version",
+  "config_path", "source_digest", "managed_digest", "restore_digest", "restore_bytes",
+  "model_canary", "tool_canary", "plan_id", "plan_digest", "created_at", "updated_at",
+];
+const attachmentColumnsWithToolkit: readonly string[] = [...attachmentColumns, "toolkit_id"];
+
+const invocationColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "lifecycle_state",
+  "result_inline", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
+];
+const invocationArtifactColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "lifecycle_state",
+  "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
+];
+const invocationCodeColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "parent_invocation_id", "child_ordinal", "lifecycle_state",
+  "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason",
+  "created_at", "updated_at",
+];
+const invocationApprovalColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "request_inline", "parent_invocation_id", "child_ordinal", "lifecycle_state",
+  "continuation_id", "continuation_kind", "continuation_digest", "continuation_prompt", "approval_decision", "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason", "created_at", "updated_at",
+];
+const invocationToolkitPolicyColumns: readonly string[] = [
+  "invocation_id", "attachment_id", "client_request_id", "resource_address", "catalogue_revision", "input_digest", "request_inline", "policy_context", "parent_invocation_id", "child_ordinal", "lifecycle_state",
+  "continuation_id", "continuation_kind", "continuation_digest", "continuation_prompt", "approval_decision", "result_inline", "result_artifact_id", "result_sha256", "result_media_type", "result_size", "failure_reason", "failure_message", "reconciliation_id", "effect_reason", "created_at", "updated_at",
+];
+const artifactColumns: readonly string[] = ["artifact_id", "lineage_id", "version", "prior_artifact_id", "lifecycle_state", "label", "sha256", "media_type", "size", "created_at"];
+const oauthOperationColumns: readonly string[] = ["operation_id", "connection_id", "operation_kind", "provider", "lifecycle_state", "operation_locator", "grant_locator", "state_sha256", "request_digest", "expires_at", "failure_code", "created_at", "updated_at"];
+const packageRevisionColumns: readonly string[] = ["package_id", "revision", "manifest_json", "root_sha256", "source_locator", "license", "created_at"];
+const packageRevisionColumnsWithArtifact: readonly string[] = [...packageRevisionColumns, "root_artifact_id"];
+const packageInstallationColumns: readonly string[] = ["installation_id", "package_id", "revision", "generation", "desired_state", "lifecycle_state", "current_revision", "created_at", "updated_at"];
+const packageInstallationColumnsWithTrust: readonly string[] = [...packageInstallationColumns, "trust_document_json", "trust_digest", "trust_package_revision", "trust_root_artifact_id", "trust_content_sha256", "trust_created_at"];
+const packageInstallationPredecessorTrustColumns: readonly string[] = ["installation_id", "update_generation", "package_id", "package_revision", "trust_document_json", "trust_digest", "trust_root_artifact_id", "trust_content_sha256", "trust_created_at"];
+const packageReceiptColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "attachment_generation", "status", "before_digest", "after_digest", "rollback_digest", "receipt_digest", "updated_at"];
+const packageRevisionFileColumns: readonly string[] = ["package_id", "revision", "path", "bytes", "sha256", "size", "created_at"];
+const packageRevisionFileColumnsWithExecutable: readonly string[] = [...packageRevisionFileColumns, "executable"];
+const packageRevisionFileColumnsWithContribution: readonly string[] = ["package_id", "revision", "contribution_id", "path", "bytes", "sha256", "size", "executable", "created_at"];
+const packageProjectionIntentColumns: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at", "canonical_target_json", "effect_identity", "preimage_digest", "preimage_state", "desired_digest", "rollback_reference", "consumer_generations_json", "rollback_artifact_json"];
+const agentInstallationColumns: readonly string[] = ["installation_id", "agent_id", "generation", "lifecycle_state", "source_manifest", "publisher", "version", "artifact_sha256", "ownership_marker", "receipt_json", "recovery_state", "removal_state", "last_error", "created_at", "updated_at"];
+const toolkitGenerationColumns: readonly string[] = ["toolkit_id", "generation", "slug", "label", "default_action", "rules_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
+const toolkitGenerationColumnsWithCapabilities: readonly string[] = [...toolkitGenerationColumns, "capabilities_json"];
+const modelRouteGenerationColumns: readonly string[] = ["route_id", "generation", "revision", "label", "model_id", "targets_json", "policy_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
+const channelDeliveryColumns: readonly string[] = ["delivery_id", "provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id", "agent_id", "attachment_generation", "toolkit_id", "ingress_cursor", "recent_event_ids_json", "receipt_json", "status", "lifecycle_state", "created_at", "updated_at"];
+const currentTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "agent_installations", columns: agentInstallationColumns }, { name: "invocations", columns: invocationToolkitPolicyColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns }, { name: "package_revisions", columns: packageRevisionColumns }, { name: "package_installations", columns: packageInstallationColumns }, { name: "package_projection_receipts", columns: packageReceiptColumns }, { name: "package_revision_files", columns: packageRevisionFileColumns }, { name: "package_projection_intents", columns: packageProjectionIntentColumns },
+];
+const currentTablesWithContribution: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_revision_files" ? { ...table, columns: packageRevisionFileColumnsWithContribution } : table);
+const currentTablesWithToolkits: readonly TableExpectation[] = [...currentTablesWithContribution, { name: "toolkit_generations", columns: toolkitGenerationColumns }];
+const currentTablesWithAttachmentToolkits: readonly TableExpectation[] = currentTablesWithToolkits.map((table) => table.name === "attachments" ? { ...table, columns: attachmentColumnsWithToolkit } : table);
+const currentTablesWithInvocationToolkitPolicy: readonly TableExpectation[] = currentTablesWithAttachmentToolkits; const currentTablesWithModelKey: readonly TableExpectation[] = currentTablesWithInvocationToolkitPolicy.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "model_key"] } : table);
+const currentTablesWithModelRoutes: readonly TableExpectation[] = [...currentTablesWithModelKey, { name: "model_route_generations", columns: modelRouteGenerationColumns }];
+const invocationModelRouteColumns: readonly string[] = [
+  ...invocationToolkitPolicyColumns.slice(0, 6),
+  "route_id", "route_generation", "selected_connection_id", "selected_connection_generation", "selected_upstream_model_id", "model_attempts_json",
+  ...invocationToolkitPolicyColumns.slice(6),
+];
+const currentTablesWithModelRouteInvocations: readonly TableExpectation[] = currentTablesWithModelRoutes.map((table) => table.name === "invocations" ? { ...table, columns: invocationModelRouteColumns } : table);
+const currentTablesWithEligibility: readonly TableExpectation[] = currentTablesWithModelRouteInvocations.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "eligibility_reason", "eligibility_until"] } : table);
+const currentTablesWithPackageArtifacts: readonly TableExpectation[] = currentTablesWithEligibility.map((table) => table.name === "package_revisions"
+  ? { ...table, columns: packageRevisionColumnsWithArtifact }
+  : table.name === "package_installations" ? { ...table, columns: packageInstallationColumnsWithTrust } : table);
+const currentTablesWithToolPackageRef: readonly TableExpectation[] = currentTablesWithPackageArtifacts.map((table) => table.name === "tool_connections" ? { ...table, columns: toolConnectionColumnsWithPackageRef } : table);
+const currentTablesWithPredecessorTrust: readonly TableExpectation[] = [...currentTablesWithToolPackageRef, { name: "package_installation_predecessor_trust", columns: packageInstallationPredecessorTrustColumns }];
+const currentTablesWithAttachmentCredentials: readonly TableExpectation[] = currentTablesWithPredecessorTrust.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "verifier_digest", "delivery_mode", "managed_effect_digest", "credential_binding_digest", "predecessor_attachment_id", "credential_model_key", "credential_tool_key"] } : table);
+const currentTablesWithC1Profiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections" ? { ...table, columns: [...table.columns, "subscription_profile", "wire_profile"] } : table.name === "oauth_operations" ? { ...table, columns: [...table.columns, "subscription_profile"] } : table);
+const currentTablesWithCanaryCandidates: readonly TableExpectation[] = [...currentTablesWithC1Profiles, { name: "tool_canary_candidates", columns: toolCanaryCandidateColumns }];
+const currentTablesWithCanaryCandidatesSourceBinding: readonly TableExpectation[] = [...currentTablesWithC1Profiles, { name: "tool_canary_candidates", columns: toolCanaryCandidateColumnsWithSourceBinding }];
+const currentTablesWithC1V37RecoveredProfiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections"
+  ? { ...table, columns: [...modelConnectionColumns, "revision", "model_key", "model_config_json", "subscription_profile", "wire_profile", "eligibility_reason", "eligibility_until"] }
+  : table.name === "oauth_operations" ? { ...table, columns: [...oauthOperationColumns, "subscription_profile"] } : table);
+const currentTablesWithC1V37FinalProfiles: readonly TableExpectation[] = currentTablesWithAttachmentCredentials.map((table) => table.name === "model_connections"
+  ? { ...table, columns: [...modelConnectionColumns, "revision", "model_key", "model_config_json", "eligibility_reason", "eligibility_until", "subscription_profile", "wire_profile"] }
+  : table.name === "oauth_operations" ? { ...table, columns: [...oauthOperationColumns, "subscription_profile"] } : table);
+const currentTablesWithC1V31HistoricalProfiles: readonly TableExpectation[] = currentTablesWithC1Profiles;
+const currentTablesBeforeAgentInstallations: readonly TableExpectation[] = currentTables.filter((table) => table.name !== "agent_installations");
+const packageProjectionIntentColumnsBeforeIntegrity: readonly string[] = ["installation_id", "package_id", "package_revision", "installation_generation", "target_id", "contribution_id", "ownership_marker", "desired_state", "expected_digest", "inspection_state", "updated_at"];
+const currentTablesBeforeProjectionIntegrity: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_projection_intents" ? { ...table, columns: packageProjectionIntentColumnsBeforeIntegrity } : table);
+const packageProjectionIntentColumnsBeforeRollbackArtifact: readonly string[] = packageProjectionIntentColumns.filter((column) => column !== "rollback_artifact_json");
+const currentTablesBeforeRollbackArtifact: readonly TableExpectation[] = currentTables.map((table) => table.name === "package_projection_intents" ? { ...table, columns: packageProjectionIntentColumnsBeforeRollbackArtifact } : table);
+const currentTablesBeforePackages: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationApprovalColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
+];
+const currentTablesBeforeMcpApps: readonly TableExpectation[] = [{ name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns }, { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns }, { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationApprovalColumns }, { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns }];
+const preApprovalTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationCodeColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
+];
+/** Schema versions 12–17 predate Conductor invocation lineage. */
+const preCodeTables: readonly TableExpectation[] = [
+  { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
+  { name: "tool_catalogue", columns: toolCatalogueRecipeColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
+  { name: "attachments", columns: attachmentColumns }, { name: "invocations", columns: invocationArtifactColumns },
+  { name: "artifacts", columns: artifactColumns }, { name: "oauth_operations", columns: oauthOperationColumns },
+];
+const currentIndexes: readonly IndexExpectation[] = [
+  { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" }, { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+  { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" }, { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+  { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: false, where: undefined }, { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+  { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" }, { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+  { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined }, { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined }, { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+  { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "invocations_parent_ordinal", table: "invocations", columns: ["parent_invocation_id", "child_ordinal"], unique: true, where: "parent_invocation_id IS NOT NULL" }, { name: "invocations_continuation", table: "invocations", columns: ["continuation_id"], unique: true, where: "continuation_id IS NOT NULL" }, { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+  { name: "oauth_operations_operation_locator", table: "oauth_operations", columns: ["operation_locator"], unique: true, where: "operation_locator IS NOT NULL" }, { name: "oauth_operations_grant_locator", table: "oauth_operations", columns: ["grant_locator"], unique: true, where: "grant_locator IS NOT NULL" },
+  { name: "oauth_operations_live_connection", table: "oauth_operations", columns: ["connection_id", "operation_kind"], unique: true, where: "connection_id IS NOT NULL AND lifecycle_state IN ('staging', 'pending_callback', 'dispatching')" },
+];
+const refreshIndexes: readonly IndexExpectation[] = currentIndexes.map((index) => index.name === "oauth_operations_grant_locator" ? { ...index, unique: false } : index);
+const currentIndexesWithToolkits: readonly IndexExpectation[] = [
+  ...refreshIndexes,
+  { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" },
+  { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined },
+  { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined },
+  { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined },
+  { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined },
+  { name: "agent_installations_current", table: "agent_installations", columns: ["agent_id"], unique: true, where: "lifecycle_state NOT IN ('removed', 'failed', 'update_pending')" },
+  { name: "agent_installations_state", table: "agent_installations", columns: ["lifecycle_state"], unique: false, where: undefined },
+  { name: "toolkit_generations_plan", table: "toolkit_generations", columns: ["plan_id"], unique: true, where: undefined },
+  { name: "toolkit_generations_current", table: "toolkit_generations", columns: ["toolkit_id", "generation"], unique: false, where: undefined },
+];
+const currentIndexesWithModelRoutes: readonly IndexExpectation[] = [
+  ...currentIndexesWithToolkits,
+  { name: "model_route_generations_plan", table: "model_route_generations", columns: ["plan_id"], unique: true, where: undefined },
+];
+const currentIndexesWithEligibility: readonly IndexExpectation[] = [
+  ...currentIndexesWithModelRoutes,
+  { name: "model_connections_eligibility", table: "model_connections", columns: ["eligibility_until"], unique: false, where: "eligibility_until IS NOT NULL" },
+];
+const currentIndexesWithPackageArtifacts: readonly IndexExpectation[] = currentIndexesWithEligibility;
+const currentIndexesWithCanaryCandidates: readonly IndexExpectation[] = [
+  ...currentIndexesWithPackageArtifacts,
+  { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" },
+  { name: "tool_canary_candidates_selection", table: "tool_canary_candidates", columns: ["candidate_priority", "connection_id", "connection_generation", "operation_key"], unique: false, where: undefined },
+];
+const currentIndexesWithPooledModels: readonly IndexExpectation[] = currentIndexesWithCanaryCandidates.map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index);
+const currentTablesWithChannels: readonly TableExpectation[] = [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }, { name: "channel_deliveries", columns: channelDeliveryColumns }];
+const currentTablesWithFinancialToolkits: readonly TableExpectation[] = currentTablesWithChannels.map((table) => table.name === "toolkit_generations" ? { ...table, columns: toolkitGenerationColumnsWithCapabilities } : table);
+const currentTablesWithProviderEffects: readonly TableExpectation[] = currentTablesWithFinancialToolkits.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "provider_effect_context"] } : table);
+const currentTablesWithModelAttemptFormat: readonly TableExpectation[] = currentTablesWithProviderEffects.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "model_attempt_format"] } : table);
+const currentIndexesWithChannels: readonly IndexExpectation[] = [...currentIndexesWithPooledModels, { name: "channel_deliveries_binding", table: "channel_deliveries", columns: ["provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id"], unique: true, where: "lifecycle_state = 'active'" }, { name: "channel_deliveries_agent", table: "channel_deliveries", columns: ["agent_id", "attachment_generation"], unique: false, where: "lifecycle_state = 'active'" }];
+const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
+  { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
+  { name: "package_revisions_trust_immutable", table: "package_revisions", statement: packageRevisionsTrustImmutableTrigger },
+  { name: "artifacts_trust_immutable", table: "artifacts", statement: artifactsTrustImmutableTrigger },
+];
+const currentPackageTrustTriggersWithPredecessor: readonly TriggerExpectation[] = [...currentPackageTrustTriggers, { name: "package_installation_predecessor_trust_binding", table: "package_installation_predecessor_trust", statement: packageInstallationPredecessorTrustBindingTrigger }, { name: "package_installation_predecessor_trust_immutable", table: "package_installation_predecessor_trust", statement: packageInstallationPredecessorTrustImmutableTrigger }];
+
+const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
+  { version: 1, tables: [], indexes: [] },
+  {
+    version: 2,
+    tables: [{ name: "model_connections", columns: modelConnectionColumns }],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["provider", "endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+    ],
+  },
+  {
+    version: 3,
+    tables: [{ name: "model_connections", columns: [...modelConnectionColumns, "revision"] }],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+    ],
+  },
+  {
+    version: 4,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+    ],
+  },
+  {
+    version: 5,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+    ],
+  },
+  {
+    version: 6,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: undefined },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+    ],
+  },
+  {
+    version: 7,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+    ],
+  },
+  {
+    version: 8,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 9,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 10,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationArtifactColumns },
+      { name: "artifacts", columns: artifactColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+      { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+    ],
+  },
+  {
+    version: 11,
+    tables: [
+      { name: "model_connections", columns: [...modelConnectionColumns, "revision"] },
+      { name: "tool_connections", columns: toolConnectionColumns },
+      { name: "tool_catalogue", columns: toolCatalogueRecipeColumns },
+      { name: "model_catalogue", columns: modelCatalogueColumns },
+      { name: "attachments", columns: attachmentColumns },
+      { name: "invocations", columns: invocationArtifactColumns },
+      { name: "artifacts", columns: artifactColumns },
+    ],
+    indexes: [
+      { name: "model_connections_endpoint", table: "model_connections", columns: ["endpoint"], unique: true, where: "lifecycle_state <> 'disconnected'" },
+      { name: "model_connections_plan", table: "model_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "model_connections_locator", table: "model_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "model_connections_revision", table: "model_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "tool_connections_source", table: "tool_connections", columns: ["source"], unique: false, where: undefined },
+      { name: "tool_connections_plan", table: "tool_connections", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "tool_connections_locator", table: "tool_connections", columns: ["credential_locator"], unique: true, where: "credential_locator IS NOT NULL" },
+      { name: "tool_connections_revision", table: "tool_connections", columns: ["revision"], unique: true, where: "revision > 0" },
+      { name: "attachments_generation", table: "attachments", columns: ["agent_id", "generation"], unique: true, where: undefined },
+      { name: "attachments_plan", table: "attachments", columns: ["plan_id"], unique: true, where: undefined },
+      { name: "attachments_live", table: "attachments", columns: ["agent_id"], unique: true, where: "lifecycle_state <> 'detached'" },
+      { name: "invocations_state", table: "invocations", columns: ["lifecycle_state"], unique: false, where: undefined },
+      { name: "artifacts_lineage", table: "artifacts", columns: ["lineage_id", "version"], unique: false, where: undefined },
+    ],
+  },
+  { version: 12, tables: preCodeTables, indexes: currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)) },
+  { version: 13, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 14, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 15, tables: preCodeTables, indexes: [...currentIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 16, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 17, tables: preCodeTables, indexes: [...refreshIndexes.filter((index) => !["invocations_parent_ordinal", "invocations_continuation"].includes(index.name)), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 18, tables: preApprovalTables, indexes: [...refreshIndexes.filter((index) => index.name !== "invocations_continuation"), { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 19, tables: currentTablesBeforeMcpApps, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 20, tables: currentTablesBeforePackages, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }] },
+  { version: 21, tables: currentTables.filter((table) => !["package_revision_files", "package_projection_intents"].includes(table.name)), indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 22, tables: currentTablesBeforeProjectionIntegrity, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 23, tables: currentTablesBeforeRollbackArtifact, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 24, tables: currentTablesBeforeAgentInstallations, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 25, tables: currentTablesBeforeAgentInstallations.map((table) => table.name === "package_revision_files" ? { ...table, columns: packageRevisionFileColumnsWithExecutable } : table), indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 26, tables: currentTablesBeforeAgentInstallations.map((table) => table.name === "package_revision_files" ? { ...table, columns: packageRevisionFileColumnsWithContribution } : table), indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }] },
+  { version: 27, tables: currentTablesWithContribution, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }, { name: "agent_installations_current", table: "agent_installations", columns: ["agent_id"], unique: true, where: "lifecycle_state NOT IN ('removed', 'failed')" }, { name: "agent_installations_state", table: "agent_installations", columns: ["lifecycle_state"], unique: false, where: undefined }] },
+  { version: 28, tables: currentTablesWithContribution, indexes: [...refreshIndexes, { name: "oauth_operations_state", table: "oauth_operations", columns: ["state_sha256"], unique: true, where: "state_sha256 IS NOT NULL" }, { name: "package_installations_state", table: "package_installations", columns: ["lifecycle_state"], unique: false, where: undefined }, { name: "package_receipts_installation", table: "package_projection_receipts", columns: ["installation_id"], unique: false, where: undefined }, { name: "package_revision_files_revision", table: "package_revision_files", columns: ["package_id", "revision"], unique: false, where: undefined }, { name: "package_projection_intents_installation", table: "package_projection_intents", columns: ["installation_id"], unique: false, where: undefined }, { name: "agent_installations_current", table: "agent_installations", columns: ["agent_id"], unique: true, where: "lifecycle_state NOT IN ('removed', 'failed', 'update_pending')" }, { name: "agent_installations_state", table: "agent_installations", columns: ["lifecycle_state"], unique: false, where: undefined }] },
+  { version: 29, tables: currentTablesWithToolkits, indexes: currentIndexesWithToolkits },
+  { version: 30, tables: currentTablesWithAttachmentToolkits, indexes: currentIndexesWithToolkits },
+  { version: 31, tables: currentTablesWithInvocationToolkitPolicy, indexes: currentIndexesWithToolkits },
+  { version: 32, tables: currentTablesWithInvocationToolkitPolicy, indexes: currentIndexesWithToolkits },
+  { version: 33, tables: currentTablesWithModelKey, indexes: currentIndexesWithToolkits },
+  { version: 34, tables: currentTablesWithModelRoutes, indexes: currentIndexesWithModelRoutes },
+  { version: 35, tables: currentTablesWithModelRouteInvocations, indexes: currentIndexesWithModelRoutes },
+  { version: 36, tables: currentTablesWithModelRouteInvocations, indexes: currentIndexesWithModelRoutes },
+  { version: 37, tables: currentTablesWithEligibility, indexes: [...currentIndexesWithModelRoutes, { name: "model_connections_eligibility", table: "model_connections", columns: ["eligibility_until"], unique: false, where: "eligibility_until IS NOT NULL" }] },
+  { version: 38, tables: currentTablesWithPackageArtifacts, indexes: currentIndexesWithPackageArtifacts, triggers: currentPackageTrustTriggers },
+  { version: 39, tables: currentTablesWithPackageArtifacts, indexes: currentIndexesWithPackageArtifacts, triggers: currentPackageTrustTriggers },
+  { version: 40, tables: currentTablesWithToolPackageRef, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggers },
+  { version: 41, tables: currentTablesWithPredecessorTrust, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 42, tables: currentTablesWithAttachmentCredentials, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 43, tables: currentTablesWithAttachmentCredentials, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 44, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 45, tables: currentTablesWithC1Profiles, indexes: [...currentIndexesWithPackageArtifacts, { name: "tool_connections_package_ref", table: "tool_connections", columns: ["package_id", "package_revision", "trust_grant_digest"], unique: false, where: "package_id IS NOT NULL" }], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 46, tables: currentTablesWithCanaryCandidates, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 47, tables: currentTablesWithCanaryCandidatesSourceBinding, indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 48, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithCanaryCandidates], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 49, tables: [...currentTablesWithCanaryCandidatesSourceBinding, { name: "product_state_generations", columns: ["authority_id", "generation", "state_json", "created_at"] }], indexes: [...currentIndexesWithPooledModels], triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 50, tables: currentTablesWithChannels, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 51, tables: currentTablesWithFinancialToolkits, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 52, tables: currentTablesWithProviderEffects, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 53, tables: currentTablesWithProviderEffects, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 54, tables: currentTablesWithModelAttemptFormat, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+];
+export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
+  const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
+  // The C1 bridge preserves the physical order of its already-created model
+  // profile columns. Names and constraints are identical; only this historical
+  // append order differs from a fresh C2 v44 database.
+  const c1V37RecoveredModelColumns = currentTablesWithC1V37RecoveredProfiles.find((table) => table.name === "model_connections")?.columns.join(",");
+  const historicalV31ModelColumns = currentTablesWithC1V31HistoricalProfiles.find((table) => table.name === "model_connections")?.columns.join(",");
+  const c1V37FinalModelColumns = currentTablesWithC1V37FinalProfiles.find((table) => table.name === "model_connections")?.columns.join(",");
+  const actualModelColumns = (version === 44 || version === 45)
+    ? (db.prepare("PRAGMA table_info(model_connections)").all() as Array<{ name: string }>).map((column) => String(column.name)).join(",")
+    : undefined;
+  const expectation = (version === 44 || version === 45) && actualModelColumns === historicalV31ModelColumns
+    ? { version, tables: currentTablesWithC1V31HistoricalProfiles, indexes: standardExpectation?.indexes ?? [], triggers: standardExpectation?.triggers }
+    : (version === 44 || version === 45) && actualModelColumns === c1V37FinalModelColumns
+    ? { version, tables: currentTablesWithC1V37FinalProfiles, indexes: (standardExpectation?.indexes ?? []).map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index), triggers: standardExpectation?.triggers }
+    : (version === 44 || version === 45) && actualModelColumns === c1V37RecoveredModelColumns
+    ? { version, tables: currentTablesWithC1V37RecoveredProfiles, indexes: (standardExpectation?.indexes ?? []).map((index) => index.name === "model_connections_endpoint" ? { ...index, unique: false } : index), triggers: standardExpectation?.triggers }
+    : standardExpectation;
+  if (expectation === undefined) throw new Error(`connectd has no schema expectation for version ${version}`);
+  for (const table of expectation.tables) {
+    // SAFETY: this query selects one named sqlite_master column for the table identity being verified.
+    const definition = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table.name) as { sql?: string } | undefined;
+    if (definition?.sql == null) throw new Error(`connectd database declares schema version ${version} but has no ${table.name} table`);
+    if (!/\)\s*STRICT\s*$/i.test(String(definition.sql).trim())) throw new Error(`connectd database table ${table.name} is not STRICT`);
+    // SAFETY: PRAGMA table_info returns rows with the named `name` field for this table.
+    const columns = (db.prepare(`PRAGMA table_info(${table.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
+    if (columns.join(",") !== table.columns.join(",")) throw new Error(`connectd database table ${table.name} has columns ${columns.join(",") || "none"}, expected ${table.columns.join(",")}`);
+  }
+  for (const index of expectation.indexes) {
+    // SAFETY: this query selects the named index metadata row, which is checked immediately below.
+    const found = db.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND name = ?").get(index.name) as { name?: string; sql?: string } | undefined;
+    if (found?.name == null) throw new Error(`connectd database declares schema version ${version} but is missing index ${index.name}`);
+    // A name proves nothing. An index that is not unique, or that covers other
+    // columns, would let the writes this schema depends on succeed twice.
+    // SAFETY: PRAGMA index_list returns the documented name/unique fields for indexes on this table.
+    const listed = (db.prepare(`PRAGMA index_list(${index.table})`).all() as Array<{ name: string; unique: number }>).find((entry) => String(entry.name) === index.name);
+    // SAFETY: PRAGMA index_info returns the documented name field for this verified index.
+    const columns = (db.prepare(`PRAGMA index_info(${index.name})`).all() as Array<{ name: string }>).map((column) => String(column.name));
+    if (listed === undefined || (Number(listed.unique) === 1) !== index.unique) throw new Error(`connectd database index ${index.name} is not ${index.unique ? "unique" : "non-unique"}`);
+    // The condition is read from the index itself rather than from a flag that
+    // says only whether there is one. A wrong condition is still a partial
+    // index, and it changes which writes SQLite refuses.
+    const statement = String(found.sql ?? "").replace(/\s+/g, " ").trim();
+    const marker = statement.indexOf(" WHERE ");
+    const applies = marker === -1 ? undefined : statement.slice(marker + " WHERE ".length);
+    if (applies !== index.where) throw new Error(`connectd database index ${index.name} applies where ${applies ?? "there is no condition"}, expected ${index.where ?? "no condition"}`);
+    if (columns.join(",") !== index.columns.join(",")) throw new Error(`connectd database index ${index.name} covers ${columns.join(",") || "nothing"}, expected ${index.columns.join(",")}`);
+  }
+  // A trigger or view can change every write below. Version 38 deliberately
+  // owns three trust invariants, so compare their complete statements rather
+  // than merely allowing their names; any view remains foreign.
+  // SAFETY: this query selects the fixed sqlite_master programmable-object shape.
+  const programmable = db.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master WHERE type IN ('trigger', 'view') ORDER BY name").all() as Array<{ type: string; name: string; tbl_name: string; sql: string | null }>;
+  const expectedTriggers = new Map((expectation.triggers ?? []).map((trigger) => [trigger.name, trigger]));
+  const foreign = programmable.filter((entry) => entry.type !== "trigger" || !expectedTriggers.has(entry.name));
+  if (foreign.length !== 0) throw new Error(`connectd database carries triggers or views it did not create: ${foreign.map((entry) => entry.name).join(", ")}`);
+  for (const trigger of expectation.triggers ?? []) {
+    const stored = programmable.find((entry) => entry.name === trigger.name);
+    if (stored === undefined || stored.tbl_name !== trigger.table || stored.sql === null || stored.sql.replace(/\s+/g, " ").trim() !== trigger.statement.replace(/\s+/g, " ").trim()) throw new Error(`connectd database trigger ${trigger.name} does not match its schema invariant`);
+  }
+  const expectedIndexes = new Set(expectation.indexes.map((index) => index.name));
+  // SAFETY: this query selects only the named sqlite_master `name` column.
+  const extra = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name").all() as Array<{ name: string }>)
+    .map((entry) => String(entry.name))
+    .filter((name) => !name.startsWith("sqlite_autoindex_") && !expectedIndexes.has(name));
+  if (extra.length !== 0) throw new Error(`connectd database carries indexes outside its schema: ${extra.join(", ")}`);
+};
