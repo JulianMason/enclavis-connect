@@ -1,0 +1,54 @@
+import type { DatabaseSync } from "node:sqlite";
+import { connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
+import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
+import { findCanaryTool } from "../internal/persistence/tool-connection-store.js";
+import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
+
+interface AgentSurfaceResolverOptions {
+  readonly database: DatabaseSync;
+  readonly modelOrigin: () => string;
+}
+
+export const createAgentSurfaceResolver = ({ database, modelOrigin }: AgentSurfaceResolverOptions) => {
+/**
+ * The address and names an agent is given.
+ *
+ * Nothing here is a secret. The pass an agent needs is read from its own
+* environment when it runs, so a configuration file Connect writes grants
+* nothing to anyone who copies it.
+*/
+return (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
+  const models = listCatalogueModels(database);
+  const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
+  const route = readDefaultModelRoute(database);
+  const routed = route === undefined ? undefined : models.find((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey);
+  // A connection label can intentionally name one advertised model. Honour
+  // that choice before the catalogue fallback: providers need not publish
+  // their usable models first.  A connection whose label names an advertised
+  // model is that explicit choice.  A one-model connection needs no further
+  // question.  More than one otherwise has no safe default: choosing an
+  // arbitrary row can send an agent to a model that the owner's credential
+  // cannot use and make a good connection look broken.
+  const selected = models.filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
+  // Keep the original explicit label convention for connections created
+  // before model selection existed. New multi-model sources must use the
+  // persisted modelKey above; they are never auto-picked.
+  const named = selected.length === 1 ? selected[0] : models.find((candidate) => {
+    const connection = connections.get(candidate.connectionId);
+    return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
+  });
+  const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
+  // The agent calls Connect's stable `invoke`; the source operation stays an
+  // address argument, so catalogue breadth never changes its MCP vocabulary.
+  const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
+  if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
+  if (withTools && tool === undefined) return undefined;
+  const origin = modelOrigin();
+  if (origin.length === 0) return undefined;
+  if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
+  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+};
+
+};

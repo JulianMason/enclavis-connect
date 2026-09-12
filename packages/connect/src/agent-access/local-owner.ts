@@ -67,6 +67,9 @@ import { currentAgentInstallation } from "../internal/persistence/agent-installa
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
+import { createPackageProjectionOwner } from "./package-projection-owner.js";
+import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
+import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 
 /**
  * The one attachment transition.
@@ -82,164 +85,8 @@ import { controlSocketPath } from "../internal/control/control-client.js";
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-
-/**
- * The digest of a configuration source.
- *
- * A file that does not exist and an empty file are different states, and an
- * adapter treats them differently, so they cannot share a digest.
- */
-const sourceDigest = (source: string | undefined): string => digest(source === undefined ? "absent" : `present:${source}`);
-const binaryIdentity = (path: string): string | undefined => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return undefined; } };
-export const nativeProjectionHome = (agentId: string, configPath: string): string => {
-  const directory = dirname(configPath);
-  if (agentId === "pi") return directory.endsWith(join(".pi", "agent")) ? dirname(dirname(directory)) : dirname(directory);
-  if (agentId === "opencode") return directory.endsWith(join(".config", "opencode")) ? dirname(dirname(directory)) : directory;
-  return directory;
-};
-const canonicalExecutablePath = (path: string): string | undefined => {
-  try {
-    const canonical = realpathSync(path);
-    return isAbsolute(canonical) && statSync(canonical).isFile() ? canonical : undefined;
-  } catch { return undefined; }
-};
-
-/** A bounded adapter diagnostic; canary reports never carry raw credentials. */
-const canaryDiagnosticDetail = (value: unknown, grantToken: string): string => typeof value !== "string" ? "" : value.trim().slice(-4_096)
-  .replaceAll(grantToken, "[redacted]")
-  .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
-  .replace(/((?:"(?:api[_-]?key|token|authorization)"|(?:api[_-]?key|token|authorization))\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
-
-const planTimeToLiveMs = 5 * 60 * 1000;
-const confirmationSkewMs = 60 * 1000;
-const sweepIntervalMs = 30 * 1000;
-/**
- * The longest a confirmed change may wait for its turn before it is given up on.
- *
- * One change runs at a time, so a confirmation that arrives while another is
- * running waits. The owner is waiting too, and their window gives up after
- * seven minutes. A change that starts later than this cannot finish inside that
- * window, and a change that lands after the owner was told their answer was
- * lost is worse than one that never happened. Thirty seconds of waiting, six
- * minutes of checks and half a minute for everything else is the whole of the
- * seven minutes the owner waits.
- */
-const longestWaitBeforeStartMs = 30 * 1000;
-/**
- * The longest a canary may take. An agent that has not called by now is not attached.
- *
- * A subscription-backed agent may need time to establish its upstream session.
- * Two minutes remains bounded while avoiding a false rollback of a real call.
- */
-const defaultCanaryBudgetMs = 2 * 60 * 1000;
-/** The largest configuration file Connect will take responsibility for putting back. */
-const longestRestorableSource = 1024 * 1024;
-/**
- * A status read must not be held hostage by an executable it has just found.
- *
- * Native CLIs may initialise plug-ins, prompt infrastructure, or simply take
- * seconds to print their version.  That work decides whether an agent can be
- * edited, but it is not a prerequisite for answering the control socket.  A
- * short first-read window lets the ordinary quick probe appear immediately;
- * slower probes keep refreshing in the background.
- */
-const discoveryReadBudgetMs = 150;
-
-
-/**
- * Gives up on work that has taken its whole budget.
- *
- * An adapter runs somebody else's binary. One that never comes back would hold
- * this transition, and with it every other agent operation, until the daemon is
- * restarted. Waiting is bounded here rather than trusted to the adapter.
- */
-const within = async <T>(work: Promise<T>, budgetMs: number): Promise<T | undefined> => {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const clock = new Promise<undefined>((resolve) => {
-    timer = setTimeout(() => resolve(undefined), budgetMs);
-    timer.unref?.();
-  });
-  try { return await Promise.race([work.catch(() => undefined), clock]); }
-  finally { if (timer !== undefined) clearTimeout(timer); }
-};
-
-/** Elapsed time no clock change can move. A plan's five minutes are five real minutes. */
-const elapsedMs = (): number => Number(process.hrtime.bigint() / 1_000_000n);
-
-/** Everything a plan says, before it is given an identity and a life. */
-interface PreparedPlan {
-  readonly command: AgentCommandV1;
-  readonly toolkitId: string;
-  readonly installation: AgentInstallationV1;
-  readonly expectedGeneration: number;
-  readonly nextGeneration: number;
-  readonly binaryIdentity: string;
-  readonly expectedSourceDigest: string;
-  /** The bytes to write when the owner approves. Nothing means remove the file. */
-  readonly bytes: string | undefined;
-  /** The bytes that are there now, kept so a rollback restores what was found. */
-  readonly restoreBytes: string | undefined;
-  /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
-  readonly restoreAfterApply?: string;
-  /** Connect-owned changes only, in the words the owner is shown. */
-  readonly changes: readonly string[];
-  /**
-   * The address and names these bytes were composed against.
-   *
-   * The canaries prove exactly what the file says. Reading the catalogue again
-   * at apply time could prove a model the file does not name.
-   */
-  readonly surface: ConnectSurfaceV1 | undefined;
-}
-
-interface PendingPlan extends PreparedPlan {
-  readonly planId: string;
-  readonly planDigest: string;
-  readonly deadlineMs: number;
-  readonly issuedAtMs: number;
-  readonly expiresAtMs: number;
-}
-
-/**
- * The owner-local AgentAccess, plus the one thing a host must do at startup.
- *
- * Recovery is not a public product operation. It is what a new run of the
- * daemon owes the last one, so it is offered here and nowhere else.
- */
-export interface LocalAgentAccess extends AgentAccess {
-  /** Undoes any change the last run of this daemon did not finish. */
-  recover(): Promise<void>;
-  /** Daemon-private current attachment material for the local credential helper. */
-  readAttachmentCredential(agentId: string, generation: number): Promise<string | undefined>;
-}
-
-export interface LocalAgentAccessOptions {
-  readonly database: DatabaseSync;
-  readonly adapters: readonly AgentAdapter[];
-  readonly grants: GrantRegister;
-  readonly witness: CanaryWitness;
-  /** The address this daemon serves agents on, known only once it is listening. */
-  readonly modelOrigin: () => string;
-  readonly verifyDatabaseIdentity?: () => void;
-  readonly canaryBudgetMs?: number;
-  /** How long a confirmed change may wait for its turn before it is given up on. */
-  readonly startWaitBudgetMs?: number;
-  readonly now?: () => Date;
-  readonly newId?: () => string;
-  /** Connect-owned root for immutable acquired agent binaries. */
-  readonly acquisitionRoot?: string;
-  readonly credentials?: CredentialStore;
-  /** Toolkits remain the sole owner of current selectable policy generations. */
-  readonly toolkits: Toolkits;
-}
-
-const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
-const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason });
-
-/** Which canary failed, said the way the owner is told. */
-const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>
-  (model === "pass" || model === "skipped") && tool === "fail" ? "mcp_canary_failed" : model === "fail" && tool === "fail" ? "both_canaries_failed" : "model_canary_failed";
+import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestRestorableSource, longestWaitBeforeStartMs, nativeProjectionHome, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan, type PreparedPlan } from "./agent-access-primitives.js";
+export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 
 export const createLocalAgentAccess = ({
   database,
@@ -263,7 +110,6 @@ export const createLocalAgentAccess = ({
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
-  const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
   // A refusal changes nothing durable, so it is remembered for this run only. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, AgentResultV1>();
@@ -271,117 +117,8 @@ export const createLocalAgentAccess = ({
   // from here. After a restart the owner is told the plan is unknown, and the
   // snapshot already shows the agent detached.
   const answered = new Map<string, AgentResultV1>();
-  const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
-  const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
-  type Discovery =
-    | { readonly status: "pending"; readonly work: Promise<void> }
-    | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined; readonly binaryIdentity: string | undefined }
-    | { readonly status: "failed" };
-  const discoveries = new Map<string, Discovery>();
-
-  /** Start one probe per agent and retain its last settled answer for reads. */
-  const discover = (adapter: AgentAdapter): Promise<void> => {
-    const current = discoveries.get(adapter.agentId);
-    if (current?.status === "pending") return current.work;
-    let finish: () => void = () => undefined;
-    const work = new Promise<void>((resolve) => { finish = resolve; });
-    discoveries.set(adapter.agentId, { status: "pending", work });
-    void adapter.detect().then(
-      (installation) => discoveries.set(adapter.agentId, { status: "ready", installation, binaryIdentity: installation === undefined ? undefined : binaryIdentity(installation.binaryPath) }),
-      () => discoveries.set(adapter.agentId, { status: "failed" }),
-    ).finally(finish);
-    return work;
-  };
-
-  // Begin discovery with the daemon, rather than making its first status read
-  // the point at which arbitrary native binaries are launched.
-  const initialDiscovery = Promise.all(adapters.map(discover));
-  type CachedAttachmentCredential = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
-  const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
-
-  const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
-    try {
-      const adapter = byId.get(row.agentId);
-      const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
-      const installation = discovery?.status === "ready" ? discovery.installation : undefined;
-      if (adapter === undefined || installation === undefined || discovery?.status !== "ready" || discovery.binaryIdentity === undefined || discovery.binaryIdentity !== binaryIdentity(installation.binaryPath) || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
-      const source = await adapter.readSource(installation);
-      return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
-    } catch { return undefined; }
-  };
-
-  const cachedAttachmentCredential = async (agentId: string, generation: number): Promise<string | undefined> => {
-    const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
-    const cached = attachmentCredentials.get(agentId);
-    // An unrecognised generation is never evidence that the current cache is
-    // stale. A helper may ask for a just-revoked generation while its agent is
-    // stopping, and that must not evict the current one.
-    if (row === undefined) return undefined;
-    try {
-      if (cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest && await attestedAttachment(row) !== undefined) {
-        const current = liveAttachments(database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
-        if (current?.lifecycleState === "attached" || current?.lifecycleState === "staging" && witness.isWatched(cached.secret)) return cached.secret;
-        // A staged helper can race its canary window opening or closing. It is
-        // not a stale binding, so retain it for the watched request.
-        if (current?.lifecycleState === "staging") return undefined;
-      }
-    }
-    catch { /* stale source fails closed below */ }
-    attachmentCredentials.delete(agentId);
-    return undefined;
-  };
-
-  const rehydrateAttachmentCredentials = async (): Promise<void> => {
-    attachmentCredentials.clear();
-    if (credentials === undefined) return;
-    for (const row of liveAttachments(database)) {
-      if (row.lifecycleState !== "attached" || row.verifierDigest === undefined) continue;
-      try {
-        if (await attestedAttachment(row) === undefined) continue;
-        const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
-        if (secret === undefined) { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage: "startup" })); continue; }
-        attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret });
-      } catch { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage: "startup" })); }
-    }
-  };
-
-  /**
-   * The settled answer for one adapter, sharing the daemon's discovery work.
-   *
-   * Prepare must not launch a second version probe while startup discovery is
-   * still running: a slow or temporarily unavailable executable used to be
-   * reported as an unsupported version. One fresh retry is enough to recover a
-   * transient probe failure without turning prepare into an unbounded loop.
-   */
-  const installationFor = async (adapter: AgentAdapter, retryFailed = true): Promise<AgentInstallationV1 | { readonly reason: "conflict" }> => {
-    const settled = async (): Promise<Discovery | undefined> => {
-      await discover(adapter);
-      const current = discoveries.get(adapter.agentId);
-      if (current?.status === "pending") await current.work;
-      return discoveries.get(adapter.agentId);
-    };
-    let current = await settled();
-    // Acquisition can add a Connect-owned binary after startup discovery. A
-    // cached "not found" answer must not hide that new installation from the
-    // next explicit attach request.
-    if (current?.status === "ready" && current.installation === undefined) {
-      discoveries.delete(adapter.agentId);
-      current = await settled();
-    }
-    if (retryFailed && current?.status === "failed") current = await settled();
-    if (current?.status !== "ready" || current.installation === undefined || current.binaryIdentity === undefined) {
-      console.error(JSON.stringify({ event: "agent_discovery_unavailable", agentId: adapter.agentId, status: current?.status ?? "missing" }));
-      return { reason: "conflict" };
-    }
-    // An unknown version means the bounded probe did not produce a parseable
-    // answer. Only a real, parsed version outside the adapter's proved range
-    // is an unsupported agent.
-    if (!current.installation.supported && !/^\d+\.\d+\.\d+$/.test(current.installation.binaryVersion)) {
-      console.error(JSON.stringify({ event: "agent_discovery_unusable_version", agentId: adapter.agentId, binaryVersion: current.installation.binaryVersion }));
-      return { reason: "conflict" };
-    }
-    return current.installation;
-  };
+  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
+  const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
 
   /**
    * When each confirmation that is still waiting its turn arrived.
@@ -457,45 +194,7 @@ export const createLocalAgentAccess = ({
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
 
-  /**
-   * The address and names an agent is given.
-   *
-   * Nothing here is a secret. The pass an agent needs is read from its own
-  * environment when it runs, so a configuration file Connect writes grants
-  * nothing to anyone who copies it.
-  */
-  const surfaceNow = (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
-    const models = listCatalogueModels(database);
-    const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
-    const route = readDefaultModelRoute(database);
-    const routed = route === undefined ? undefined : models.find((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey);
-    // A connection label can intentionally name one advertised model. Honour
-    // that choice before the catalogue fallback: providers need not publish
-    // their usable models first.  A connection whose label names an advertised
-    // model is that explicit choice.  A one-model connection needs no further
-    // question.  More than one otherwise has no safe default: choosing an
-    // arbitrary row can send an agent to a model that the owner's credential
-    // cannot use and make a good connection look broken.
-    const selected = models.filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
-    // Keep the original explicit label convention for connections created
-    // before model selection existed. New multi-model sources must use the
-    // persisted modelKey above; they are never auto-picked.
-    const named = selected.length === 1 ? selected[0] : models.find((candidate) => {
-      const connection = connections.get(candidate.connectionId);
-      return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
-    });
-    const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
-    // The agent calls Connect's stable `invoke`; the source operation stays an
-    // address argument, so catalogue breadth never changes its MCP vocabulary.
-    const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
-    if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
-    if (withTools && tool === undefined) return undefined;
-    const origin = modelOrigin();
-    if (origin.length === 0) return undefined;
-    if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
-    if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
-    return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
-  };
+  const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin });
   /**
    * Puts an agent's file back exactly as Connect found it.
    *
@@ -617,129 +316,8 @@ export const createLocalAgentAccess = ({
     }
   };
 
-  const findPackageProjectionEffect = async (manifest: PackageManifestV1, _installationId: string, _installationGeneration: number, requestedAttachmentId?: string, requestedAttachmentGeneration?: number, requestedContributionId?: string, consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[]): Promise<PackageProjectionEffectV1 | undefined> => {
-    // A discovered executable is not an eligible target by itself. Packages
-    // may project only into an attachment that AgentAccess has already proved.
-    await initialDiscovery;
-    // Keep one durable Package/intents store. Select the first attached native
-    // Skills leaf whose exact installation still matches its attachment. Codex
-    // remains first for compatibility; Claude is the grounded fallback.
-    const requestedContribution = manifest.contributions.find((entry) => entry.contributionId === requestedContributionId);
-    const extensionRequested = requestedContribution?.kind === "engine_extension";
-    for (const candidate of [
-      { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-      { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-      { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-      { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    ] as const) {
-      if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
-      const adapter = byId.get(candidate.agentId);
-      if (adapter === undefined) continue;
-      let installation: AgentInstallationV1 | undefined;
-      try { installation = await adapter.detect(); } catch { continue; }
-      if (installation === undefined || !installation.supported) continue;
-      const live = findLiveAttachment(database, candidate.agentId);
-      if (live === undefined || live.lifecycleState !== "attached") continue;
-      if (requestedAttachmentGeneration !== undefined && live.generation !== requestedAttachmentGeneration) continue;
-      if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
-      const home = nativeProjectionHome(candidate.agentId, installation.configPath);
-      const leaf = extensionRequested
-        ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined
-        : candidate.leaf(installation, home);
-      if (leaf === undefined) continue;
-      try { return createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId: requestedContributionId, consumerAttachmentGenerations, leaf }); } catch { continue; }
-    }
-    return undefined;
-  };
-
-  /**
-   * Return every already-attached, version-certified native Skills consumer.
-   * The Package owner still prepares and applies each target separately; this
-   * method only lets one immutable Package revision fan out without teaching
-   * Packages about binaries, paths, or adapter formats.
-   */
-  const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]> => {
-    await initialDiscovery;
-    const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
-    const extensionRequested = contribution?.kind === "engine_extension";
-    const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[] }>();
-    for (const candidate of [
-      { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-      { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-      { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-      { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    ] as const) {
-      const adapter = byId.get(candidate.agentId);
-      if (adapter === undefined) continue;
-      let installation: AgentInstallationV1 | undefined;
-      try { installation = await adapter.detect(); } catch { continue; }
-      if (installation === undefined || !installation.supported) continue;
-      const live = findLiveAttachment(database, candidate.agentId);
-      if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
-      const home = nativeProjectionHome(candidate.agentId, installation.configPath);
-      const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : candidate.leaf(installation, home);
-      if (leaf === undefined) continue;
-      try {
-        createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId, leaf });
-        const targetRoot = leaf.targetRoot?.(manifest.packageId, contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contributionId));
-        const canonicalTargetId = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory").canonicalTargetId;
-        const existing = targets.get(canonicalTargetId);
-        if (existing !== undefined) existing.consumerAttachmentGenerations.push({ attachmentId: candidate.agentId, generation: live.generation });
-        else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }] });
-      } catch { continue; }
-    }
-    return [...targets.values()].map((target) => ({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]) }));
-  };
-
-  /**
-   * Package projection deliberately enters through the same AgentAccess
-   * prepare/apply seam as a host transition. The adapter effect is selected
-   * here, never returned to Packages, and the prepared effect is retained only
-   * behind the opaque plan id until its matching sealed authorization arrives.
-   */
-  const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => {
-    if (!isSealedPackageProjectionCommand(command)) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId: newId(), status: "rejected", planDigest: "", reason: "invalid_command" });
-    const planId = newId();
-    const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration, command.attachmentId === "pending" ? undefined : command.attachmentId, command.attachmentGeneration > 0 ? command.attachmentGeneration : undefined, command.contributionId, command.consumerAttachmentGenerations);
-    if (effect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
-    try {
-      if (command.kind === "inspect_package_fragment") {
-        if (command.receipt === undefined || effect.inspect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "invalid_command" });
-        const inspection = await effect.inspect(command.manifest, command.receipt, command.canonicalProjectionTarget);
-        const planDigest = digest(JSON.stringify({ planId, command, inspection }));
-        return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
-      }
-      const prepared = command.desiredState === "disabled"
-        ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact)
-        : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact);
-      if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
-      const receipt = prepared.receipt;
-      if (command.projectionIntentId !== undefined && prepared.intent?.effectIdentity !== command.projectionIntentId) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });
-      const planDigest = digest(JSON.stringify({ planId, command, receipt, intent: prepared.intent }));
-      const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt, intent: prepared.intent });
-      pendingPackageProjections.set(planId, { command, effect, prepared, plan });
-      return plan;
-    } catch {
-      return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
-    }
-  };
-
-  const applyPackageProjection = async (planId: string, authorization: import("../internal/agents/package-projection.js").SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1> => {
-    if (!isSealedPackageAuthorization(authorization)) throw new Error("invalid sealed Package authorization");
-    const pendingProjection = pendingPackageProjections.get(planId);
-    if (pendingProjection === undefined || pendingProjection.plan.status !== "ready" || authorization.planDigest !== pendingProjection.plan.planDigest || authorization.packageId !== pendingProjection.command.packageId || authorization.packageRevision !== pendingProjection.command.packageRevision || authorization.installationGeneration !== pendingProjection.command.installationGeneration || (authorization.installationId !== undefined && authorization.installationId !== pendingProjection.command.installationId) || (authorization.targetId !== undefined && authorization.targetId !== pendingProjection.plan.receipt?.attachmentId) || (authorization.contributionId !== undefined && authorization.contributionId !== pendingProjection.plan.receipt?.contributionId) || (authorization.projectionIntentId !== undefined && authorization.projectionIntentId !== pendingProjection.command.projectionIntentId)) throw new Error("invalid sealed Package authorization");
-    pendingPackageProjections.delete(planId);
-    const prepared = pendingProjection.prepared;
-    if (prepared === undefined) throw new Error("Package inspection cannot be applied");
-    try {
-      const settled = await pendingProjection.effect.apply(prepared);
-      return { ...settled, receiptDigest: settled.receiptDigest || packageReceiptDigest({ ...settled, status: settled.status }) };
-    } catch {
-      const recovery = await pendingProjection.effect.rollback(prepared);
-      const receipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
-      return receipt;
-    }
-  };
+  const packageProjectionOwner = createPackageProjectionOwner({ database, adapters, byId, initialDiscovery, newId });
+  const { packageProjectionTargets, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
 
   /**
    * Whether one canary proved what it was meant to prove.
