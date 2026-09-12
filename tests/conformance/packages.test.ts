@@ -13,7 +13,7 @@ import type { PackageManifestV1 } from "../../packages/connect/src/contracts/typ
 import { createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../../packages/connect/src/internal/agents/native-skills.js";
 import { createNativeSkillsPackageProjectionEffect, createCodexPackageProjectionEffect, isSealedPackageAuthorization, type PackageProjectionEffectV1, type SealedPackageAuthorizationV1 } from "../../packages/connect/src/internal/agents/package-projection.js";
 import type { AgentAccess } from "../../packages/connect/src/agent-access/index.js";
-import { nativeProjectionHome } from "../../packages/connect/src/agent-access/local-owner.js";
+import { nativeProjectionHome } from "../../packages/connect/src/agent-access/agent-access-primitives.js";
 import { findPackageInstallation, findPackageRevision, listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts, setPackageInstallationState, settlePackageProjectionReceipt, stagePackageInstallation, stagePackageProjectionReceipt, upsertPackageProjectionIntent } from "../../packages/connect/src/internal/persistence/package-store.js";
 import { createProjectionOnlyAgentAccess, createUnavailableAgentAccess } from "./support/package-agent-access.js";
 
@@ -24,9 +24,9 @@ const skillDocument = (name: string, body: string): string => `---\nname: ${name
 
 describe("C2 Package and native projection foundation", () => {
   it("keeps native Pi and OpenCode projections inside their selected profile", () => {
-    expect(nativeProjectionHome("pi", "/Users/test/.pi/agent/models.json")).toBe("/Users/test");
+    expect(nativeProjectionHome("pi", "/tmp/fixture-home/.pi/agent/models.json")).toBe("/tmp/fixture-home");
     expect(nativeProjectionHome("pi", "/tmp/connect-data/agent-homes/pi/models.json")).toBe("/tmp/connect-data/agent-homes");
-    expect(nativeProjectionHome("opencode", "/Users/test/.config/opencode/opencode.jsonc")).toBe("/Users/test");
+    expect(nativeProjectionHome("opencode", "/tmp/fixture-home/.config/opencode/opencode.jsonc")).toBe("/tmp/fixture-home");
     expect(nativeProjectionHome("opencode", "/tmp/connect-data/agent-homes/opencode.json")).toBe("/tmp/connect-data/agent-homes");
   });
 

@@ -20,6 +20,7 @@ const historicalWriterPacketDigests = new Map([
 const permittedFixtureLocator = (relativePath, value) => relativePath === "tests/conformance/c2-packaged-upgrade-smoke.test.ts" && value === "/Users/tester";
 const permittedOAuthFixture = (relativePath, literal) => new Set([
   "tests/conformance/agent-endpoint.test.ts\0access_token: \"codex-token\"",
+  "tests/conformance/agent-endpoint-admission.test.ts\0access_token: \"fixture-access\"",
   "tests/conformance/oauth-http-exchange.test.ts\0access_token: \"codex-access\"",
   "tests/conformance/oauth-http-exchange.test.ts\0access_token: \"access\"",
 ]).has(`${relativePath}\0${literal}`);

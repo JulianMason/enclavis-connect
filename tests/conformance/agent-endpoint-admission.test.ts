@@ -314,7 +314,7 @@ describe("endpoint admission and provider wire behavior", () => {
     cleanup.push(() => server.close());
     const tokenServer: Server = createServer((_request, response) => {
       const idToken = ["eyJhbGciOiJub25lIn0", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-123" } })).toString("base64url"), "test-signature"].join(".");
-      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ access_token: "codex-token", id_token: idToken }));
+      response.writeHead(200, { "content-type": "application/json" }); response.end(JSON.stringify({ access_token: "fixture-access", id_token: idToken }));
     });
     await new Promise<void>((resolve) => tokenServer.listen(0, "127.0.0.1", resolve));
     cleanup.push(() => new Promise<void>((resolve) => tokenServer.close(() => resolve())));
@@ -326,7 +326,7 @@ describe("endpoint admission and provider wire behavior", () => {
     const grant = connect.grants.issue();
     const response = await fetch(`${connect.origin}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(ask) });
     expect(response.status).toBe(200);
-    expect(server.seen[0]).toMatchObject({ authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
+    expect(server.seen[0]).toMatchObject({ authorization: "Bearer fixture-access", accountId: "acct-123", originator: "codex-tui" });
     expect(server.seen[0]?.userAgent).toContain("codex-tui/0.146.0");
     expect(server.seen[0]?.path).toBe("/v1/responses");
   });
