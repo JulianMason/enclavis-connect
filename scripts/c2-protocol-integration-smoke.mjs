@@ -251,7 +251,13 @@ const restartDaemon = async (message) => {
       // recording a provider response, pass, or Desktop message.
       const daemonCanary = daemonError.split("\n").reverse().map((line) => { try { return JSON.parse(line); } catch { return undefined; } }).find((entry) => entry?.event === "agent_canary_failed");
       const diagnostic = optionalText(daemonCanary?.report?.detail) ?? agentMessage;
-      const canaryFailure = diagnostic.includes("did not finish in the time allowed") ? "timeout" : diagnostic.includes("agent exited with code") ? "agent_exit" : diagnostic.includes("agent would not start") ? "agent_start" : diagnostic.includes("model did not answer") || diagnostic.includes("unknown_model") || diagnostic.includes("invalid_grant") ? "proxy_refusal" : "unknown";
+      const canaryFailure = diagnostic.includes("did not finish in the time allowed") ? "timeout"
+        : diagnostic.includes("No API key for provider") ? "missing_api_key"
+          : diagnostic.includes("Unknown provider") || diagnostic.includes("Unknown model") ? "provider_configuration"
+            : diagnostic.includes("extension") && (diagnostic.includes("load") || diagnostic.includes("import")) ? "extension_load"
+              : diagnostic.includes("agent exited with code") ? "agent_exit"
+                : diagnostic.includes("agent would not start") ? "agent_start"
+                  : diagnostic.includes("model did not answer") || diagnostic.includes("unknown_model") || diagnostic.includes("invalid_grant") ? "proxy_refusal" : "unknown";
       const attachment = (() => {
         const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
         try {
