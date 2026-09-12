@@ -6,6 +6,7 @@ import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type Agent
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { prepareAgentLaunchEnvironment } from "../launch-environment.js";
 
 /**
  * Pi's core intentionally has no MCP client.  Its documented extension seam
@@ -18,7 +19,6 @@ const ownName = "enclavis-connect";
 const provedFrom = [0, 80, 0] as const;
 const provedBelow = [0, 81, 0] as const;
 const bridgePath = (runtime?: AgentLaunchRuntimeV1): string => runtime?.piExtensionPath ?? process.env.ENCLAVIS_CONNECT_PI_EXTENSION ?? join(process.cwd(), "packages", "connect", "src", "runtime", "pi-connect-extension.mjs");
-const bridgeEnvironment = (origin: string): NodeJS.ProcessEnv => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), ENCLAVIS_CONNECT_MODEL_ORIGIN: origin });
 
 export interface PiAdapterOptions { readonly searchPath?: string; readonly agentDir?: string }
 
@@ -106,6 +106,13 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
+      const environment = prepareAgentLaunchEnvironment({
+        adapter,
+        request: { installation: request.installation, source: undefined, modelOrigin: request.surface.modelOrigin, grantToken: request.grantToken },
+        inherited: process.env,
+        piExtensionPath: bridgePath(),
+      });
+      if (environment === undefined) return { ran: false, detail: "the agent launch environment was refused" };
       return await new Promise((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
@@ -119,7 +126,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         // bridge.  This is the same ephemeral launch shape a real owner gets
         // for a bounded one-off command, not an alternate integration path.
         const arguments_ = ["--extension", bridgePath(), "--model", `${ownName}/${request.surface.modelKey}`, "--no-session", ...(kind === "tool" ? ["--no-builtin-tools", "--tools", "enclavis_connect_invoke", "--mode", "json"] : ["--no-tools"]), "--print", prompt];
-        const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { ...bridgeEnvironment(request.surface.modelOrigin), PI_CODING_AGENT_DIR: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken } });
+        const child = spawn(request.installation.binaryPath, arguments_, { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { ...environment, PI_CODING_AGENT_DIR: dirname(request.installation.configPath) } });
         let stdout: Buffer<ArrayBufferLike> = Buffer.alloc(0);
         let stderr: Buffer<ArrayBufferLike> = Buffer.alloc(0);
         const appendTail = (current: Buffer<ArrayBufferLike>, chunk: Buffer | string): Buffer<ArrayBufferLike> => {
@@ -144,5 +151,6 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
       });
     } finally { rmSync(directory, { recursive: true, force: true }); }
   };
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
+  const adapter: AgentAdapter = { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
+  return adapter;
 };

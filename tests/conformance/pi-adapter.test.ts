@@ -43,6 +43,23 @@ describe("the Pi configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
+  it("keeps the inherited launch environment while replacing Pi's ephemeral Connect pass", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
+    const inheritedName = "ENCLAVIS_CONNECT_PI_CANARY_ENV_TEST";
+    const previous = process.env[inheritedName];
+    try {
+      const binary = join(directory, "pi");
+      writeFileSync(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ]\n`);
+      chmodSync(binary, 0o755);
+      process.env[inheritedName] = "kept";
+      const adapter = createPiAdapter({ agentDir: directory });
+      await expect(adapter.runCanary({ installation: { ...installation(join(directory, "models.json")), binaryPath: binary }, surface, grantToken: "test-pass", budgetMs: 5_000 }, "model")).resolves.toMatchObject({ ran: true });
+    } finally {
+      if (previous === undefined) delete process.env[inheritedName]; else process.env[inheritedName] = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("removes only its provider when a repair's managed bytes equal the owner's drifted pre-image", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-pi-"));
     try {
