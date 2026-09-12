@@ -45,7 +45,7 @@ describe("the fixed Connect MCP catalogue surface", () => {
 
     const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
-    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "execute", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "result", "execute", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
     expect(owner.search).not.toHaveBeenCalled();
     expect(owner.describe).not.toHaveBeenCalled();
 
@@ -63,7 +63,7 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(completed).toHaveBeenCalledTimes(1);
 
     const executed = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(5, "execute", { clientRequestId: "program-7", code: "return { answer: 42 };" }), undefined, undefined, undefined, completed));
-    expect(owner.execute).toHaveBeenCalledWith({ schema: "CodeExecutionRequestV1", attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^mcp-[a-f0-9]{64}$/), code: "return { answer: 42 };" }, undefined);
+    expect(owner.execute).toHaveBeenCalledWith({ schema: "ConductorRunRequestV1", attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^mcp-[a-f0-9]{64}$/), code: "return { answer: 42 };" }, undefined);
     expect(executed.structuredContent).toMatchObject({ status: "completed", invocationId: "execute-1", output: { answer: 42 } });
     expect(completed).toHaveBeenCalledTimes(2);
   });

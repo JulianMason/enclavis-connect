@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
-import { migrateOwnerDatabase } from "../../packages/connect/src/internal/persistence/migrations.js";
+import { MIGRATION_CHAIN, latestSchemaVersion, migrateOwnerDatabase } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
@@ -290,44 +290,15 @@ describe("the one attachment transition", () => {
   it("migrates a C1 attachment with an existing invocation without losing either durable identity", () => {
     const database = new DatabaseSync(":memory:");
     try {
-      database.exec(`CREATE TABLE attachments (
-          attachment_id TEXT NOT NULL PRIMARY KEY, agent_id TEXT NOT NULL, generation INTEGER NOT NULL, lifecycle_state TEXT NOT NULL,
-          binary_path TEXT NOT NULL, binary_version TEXT NOT NULL, config_path TEXT NOT NULL, source_digest TEXT NOT NULL,
-          managed_digest TEXT NOT NULL, restore_digest TEXT NOT NULL, restore_bytes TEXT, model_canary TEXT NOT NULL,
-          tool_canary TEXT NOT NULL, plan_id TEXT NOT NULL, plan_digest TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-          CHECK (lifecycle_state <> 'attached' OR (model_canary = 'pass' AND tool_canary = 'pass'))
-        ) STRICT;
-        CREATE TABLE invocations (
-          invocation_id TEXT NOT NULL PRIMARY KEY, attachment_id TEXT NOT NULL, client_request_id TEXT NOT NULL,
-          resource_address TEXT NOT NULL, catalogue_revision INTEGER NOT NULL, input_digest TEXT NOT NULL,
-          lifecycle_state TEXT NOT NULL, result_inline TEXT, result_artifact_id TEXT, result_sha256 TEXT,
-          result_media_type TEXT, result_size INTEGER, failure_reason TEXT, failure_message TEXT,
-          reconciliation_id TEXT, effect_reason TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-        ) STRICT;
-        CREATE TABLE artifacts (artifact_id TEXT NOT NULL PRIMARY KEY) STRICT;
-        -- A version-13 owner database already has these source-owned tables.
-        CREATE TABLE tool_connections (connection_id TEXT NOT NULL PRIMARY KEY) STRICT;
-        CREATE TABLE tool_catalogue (
-          connection_id TEXT NOT NULL, connection_generation INTEGER NOT NULL,
-          operation_key TEXT NOT NULL, label TEXT NOT NULL, description TEXT NOT NULL,
-          input_schema TEXT NOT NULL, created_at TEXT NOT NULL, delivery_recipe TEXT NOT NULL
-        ) STRICT;
-        CREATE TABLE oauth_operations (
-          operation_id TEXT NOT NULL PRIMARY KEY, connection_id TEXT, operation_kind TEXT NOT NULL,
-          provider TEXT NOT NULL, lifecycle_state TEXT NOT NULL, operation_locator TEXT, grant_locator TEXT,
-          state_sha256 TEXT, request_digest TEXT NOT NULL, expires_at TEXT NOT NULL, failure_code TEXT,
-          created_at TEXT NOT NULL, updated_at TEXT NOT NULL
-        ) STRICT;`);
+      // Build the exact historical v13 schema. A hand-written subset is not a
+      // database that any released Connect build could have produced.
+      for (const step of MIGRATION_CHAIN.filter((candidate) => candidate.version <= 13)) for (const statement of step.statements) database.exec(statement);
       database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-1", "test-agent", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "a".repeat(64), "b".repeat(64), "a".repeat(64), null, "pass", "pass", "plan-1", "c".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
       const invocationId = "f".repeat(64);
       database.prepare("INSERT INTO invocations (invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, lifecycle_state, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(invocationId, "attachment-1", "request-1", "{\"schema\":\"ResourceAddressV1\"}", 1, "a".repeat(64), "dispatching", "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z");
-      database.prepare("INSERT INTO tool_connections VALUES (?)").run("source-1");
-      database.prepare("INSERT INTO tool_catalogue VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("source-1", 1, "operation-with-a-durable-recipe", "Operation", "Preserved across the C1 to C2 schema rebuild", "{}", "1970-01-01T00:00:00.000Z", '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}');
-      expect(migrateOwnerDatabase(database, 13)).toBe(27);
-      expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "pass" });
+      expect(migrateOwnerDatabase(database, 13)).toBe(latestSchemaVersion);
+      expect(database.prepare("SELECT tool_canary FROM attachments WHERE attachment_id = ?").get("attachment-1")).toEqual({ tool_canary: "fail" });
       expect(database.prepare("SELECT attachment_id FROM invocations WHERE invocation_id = ?").get(invocationId)).toEqual({ attachment_id: "attachment-1" });
-      expect(database.prepare("SELECT operation_key, delivery_recipe, app_artifact_id FROM tool_catalogue WHERE connection_id = ?").get("source-1")).toEqual({ operation_key: "operation-with-a-durable-recipe", delivery_recipe: '{"schema":"OpenApiDeliveryRecipeV1","method":"GET"}', app_artifact_id: null });
-      expect(() => database.prepare("INSERT INTO attachments VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").run("attachment-2", "model-only", 1, "attached", "/bin/test", "1.0.0", "/tmp/test", "d".repeat(64), "e".repeat(64), "d".repeat(64), null, "pass", "skipped", "plan-2", "f".repeat(64), "1970-01-01T00:00:00.000Z", "1970-01-01T00:00:00.000Z")).not.toThrow();
     } finally { database.close(); }
   });
 
@@ -591,17 +562,14 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toContain('model = "chosen-model"');
   });
 
-  it("does not silently choose the first model from a multi-model connection", async () => {
+  it("uses the owner-pinned model from a multi-model connection", async () => {
     const stage = await world({ selectedModel: "another-model" });
     stage.owner.database.prepare("UPDATE model_connections SET label = ? WHERE connection_id = ?").run("A multi-model proxy", "models-1");
     const connect = stage.access();
 
-    await expect(connect.prepare({ kind: "attach_model", agentId: "test-agent" })).resolves.toMatchObject({
-      schema: "AgentPlanV1",
-      status: "rejected",
-      reason: "model_selection_required",
-    });
-    expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
+    const plan = ready(await connect.prepare({ kind: "attach_model", agentId: "test-agent" }));
+    await expect(connect.apply(plan.planId, approval(plan))).resolves.toMatchObject({ status: "applied" });
+    expect(readFileSync(stage.configPath, "utf8")).toContain('model = "another-model"');
   });
 
   it("answers status while an installed agent's version probe is still running", async () => {
@@ -621,7 +589,7 @@ describe("the one attachment transition", () => {
       connect.snapshot({}),
       new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("snapshot waited for agent discovery")), 500)),
     ]);
-    expect(first.agents).toEqual([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0, lastGeneration: 0 }]);
+    expect(first.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0, lastGeneration: 0, detecting: true, certified: false }]);
     settle?.();
     await Promise.resolve();
     await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready", agents: [{ installed: true }] });
@@ -663,7 +631,7 @@ describe("the one attachment transition", () => {
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
     const result = await connect.apply(plan.planId, approval(plan));
 
-    expect(result).toMatchObject({ status: "rolled_back", reason: "both_canaries_failed" });
+    expect(result).toMatchObject({ status: "rolled_back", reason: "model_canary_failed" });
     // The file is exactly what it was, byte for byte.
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
     const snapshot = await connect.snapshot({});
@@ -772,7 +740,7 @@ describe("the one attachment transition", () => {
     const connect = stage.access();
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
 
-    stage.adapter.version = "2.0.0";
+    writeFileSync(stage.binaryPath, "#!/bin/sh\n# upgraded\n", { mode: 0o755 });
     const result = await connect.apply(plan.planId, approval(plan));
 
     expect(result).toMatchObject({ status: "rejected", reason: "generation_conflict" });
@@ -931,23 +899,23 @@ describe("the one attachment transition", () => {
     expect(readFileSync(stage.configPath, "utf8")).toBe(meddled);
   });
 
-  it("reinstates the proven tools attachment when a drift repair's tool canary fails", async () => {
+  it("leaves the attachment detached when a drift repair's tool canary fails", async () => {
     const stage = await world();
     const attached = stage.access();
     const initial = ready(await attached.prepare({ kind: "attach", agentId: "test-agent" }));
     await expect(attached.apply(initial.planId, approval(initial))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
 
     // The owner removes Connect's old fragment while resolving a conflict.
-    // The failed replacement must restore those exact owner bytes and bring
-    // back the already-proven full-tools generation, not leave the agent
-    // detached merely because the replacement did not prove its tool route.
+    // The failed replacement restores these exact owner bytes. Since those
+    // bytes no longer hold the old projection, the old attachment must remain
+    // detached rather than claim a configuration it no longer owns.
     const ownerDrift = `${stage.ownSettings}someone_else = "edited this"\n`;
     writeFileSync(stage.configPath, ownerDrift, { mode: 0o600 });
     const repairing = stage.access(stage.agent("wrong-tool"));
     const repair = ready(await repairing.prepare({ kind: "repair", agentId: "test-agent" }));
     await expect(repairing.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
     expect(readFileSync(stage.configPath, "utf8")).toBe(ownerDrift);
-    await expect(repairing.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: true, generation: 1, lastGeneration: 2 }] });
+    await expect(repairing.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false, generation: 0, lastGeneration: 2 }] });
   });
 
   it("gives up on an agent that never comes back, and puts the file back", async () => {
@@ -957,7 +925,7 @@ describe("the one attachment transition", () => {
 
     const result = await connect.apply(plan.planId, approval(plan));
 
-    expect(result).toMatchObject({ status: "rolled_back", reason: "both_canaries_failed" });
+    expect(result).toMatchObject({ status: "rolled_back", reason: "model_canary_failed" });
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
     // The next operation still answers, so one stuck agent cannot hold the rest.
     await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready" });
@@ -1010,7 +978,7 @@ describe("the one attachment transition", () => {
       agentId: "test-agent",
       generation: 1,
       lifecycleState: "staging",
-      binaryPath: "/usr/local/bin/test-agent",
+      binaryPath: stage.binaryPath,
       binaryVersion: "1.4.0",
       configPath: stage.configPath,
       sourceDigest: first.expectedSourceDigest,

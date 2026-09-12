@@ -1372,7 +1372,12 @@ export const createLocalAgentAccess = ({
           }
           rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-          reinstateSupersededAttachment(database, row, at.toISOString());
+          // A tools upgrade keeps the preceding managed configuration, so its
+          // proven predecessor can become live again. A failed repair does so
+          // only when its restored bytes still carry that projection; owner
+          // drift has no Connect fragment and must remain detached.
+          const restoredSource = await adapter.readSource(installation);
+          if (plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())) reinstateSupersededAttachment(database, row, at.toISOString());
           await rehydrateAttachmentCredentials();
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.

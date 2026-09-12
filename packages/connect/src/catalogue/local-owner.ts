@@ -223,6 +223,8 @@ interface FrozenPolicyContextV1 {
   readonly action: "allow" | "require_approval" | "block";
   readonly sourceMinimum: ToolPolicy;
   readonly policyDigest: string;
+  /** Whether this invocation began through a durable agent attachment. */
+  readonly attachmentBound?: boolean;
   readonly toolkitId?: string;
   readonly toolkitGeneration?: number;
   readonly matchedRuleId?: string;
@@ -243,6 +245,13 @@ const frozenPolicyAction = (context: string): FrozenPolicyContextV1["action"] | 
 const frozenPolicyDigest = (context: string): string | undefined => {
   try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.policyDigest === "string" && /^[0-9a-f]{64}$/.test(parsed.policyDigest) ? parsed.policyDigest : undefined; } catch { return undefined; }
 };
+/** Older rows did not record this fact, so keep their conservative release check. */
+const frozenAttachmentBound = (context: string): boolean => {
+  try {
+    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
+    return parsed.schema !== "InvocationPolicyContextV1" || parsed.attachmentBound !== false;
+  } catch { return true; }
+};
 
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
@@ -259,11 +268,11 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const policiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolPolicy> => new Map(availableTools.map((tool) => [toolIdentity(tool), toolPolicy(tool.deliveryRecipe)]));
   const capabilitiesFor = (availableTools: readonly CatalogueToolRow[]): ReadonlyMap<string, ToolkitCapabilityV1> => new Map(availableTools.flatMap((tool) => { const capability = requiredCapabilityForToolRecipe(tool.deliveryRecipe); return capability === undefined ? [] : [[toolIdentity(tool), capability] as const]; }));
   const policyForAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, source: ToolPolicy, requiredCapability?: ToolkitCapabilityV1): AttachmentPolicyV1 => {
-    const withoutToolkit = (): AttachmentPolicyV1 => ({ action: requiredCapability === undefined ? source : "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: requiredCapability === undefined ? source : "block", sourceMinimum: source }) });
-    if (attachmentId === undefined) return withoutToolkit();
+    const withoutToolkit = (attachmentBound: boolean): AttachmentPolicyV1 => ({ action: requiredCapability === undefined ? source : "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: requiredCapability === undefined ? source : "block", sourceMinimum: source, attachmentBound }) });
+    if (attachmentId === undefined) return withoutToolkit(false);
     const attachment = findAttachedById(database, attachmentId);
     const toolkit = attachment === undefined ? undefined : currentToolkit(database, attachment.toolkitId);
-    if (attachment === undefined) return withoutToolkit();
+    if (attachment === undefined) return withoutToolkit(false);
     if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId }) };
     const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability);
     return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }) }) };
@@ -532,7 +541,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const catalogueRevision = currentAuthorityRevision(database);
       const identityRequest = { attachmentId: request.attachmentId, clientRequestId: request.clientRequestId, catalogueRevision };
       if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit");
-      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: noToolkitPolicyContext }, new Date().toISOString());
+      const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined }) }, new Date().toISOString());
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
@@ -635,7 +644,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");
       }
       const frozen = frozenInvocation(database, request.invocationId);
-      if (frozen !== undefined && findAttachedById(database, frozen.attachment_id) === undefined) {
+      if (frozen !== undefined && frozenAttachmentBound(frozen.policy_context) && findAttachedById(database, frozen.attachment_id) === undefined) {
         rejectPendingForAttachmentRelease(database, frozen.attachment_id, new Date().toISOString());
         return failed(request.invocationId, "permission_denied", "the agent attachment is no longer attached");
       }

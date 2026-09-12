@@ -16,7 +16,17 @@ const manifestFileName = "conductor-runtime-manifest.json";
 let runtime: ConductorRuntime | undefined;
 let loading: Promise<ConductorRuntime> | undefined;
 
-const runtimeDirectory = (): string => process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath);
+const runtimeDirectory = (): string => {
+  const configured = process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR;
+  if (configured !== undefined) return configured;
+  const executableDirectory = dirname(process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath);
+  // The packaged daemon keeps the immutable assets beside its sidecar. Source
+  // execution has no sidecar, so use the repository's generated artifacts
+  // rather than treating the Node binary's directory as a product runtime.
+  return existsSync(join(executableDirectory, manifestFileName))
+    ? executableDirectory
+    : resolve(process.env.ENCLAVIS_CONNECT_SOURCE_ROOT ?? process.cwd(), "artifacts");
+};
 
 const manifest = (): ConductorRuntimeManifest => {
   const text = isSea()

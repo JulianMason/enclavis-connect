@@ -151,7 +151,7 @@ describe("calling one connected tool", () => {
       const invoked = await catalogue.invoke({ address: description.address, catalogueRevision: page.authorityRevision, input: { text: "code" } });
       return { childInvocationId: invoked.invocationId, childStatus: invoked.status };
     `;
-    const request = { schema: "CodeExecutionRequestV1" as const, clientRequestId: "program-1", attachmentId: "attachment-1", code: program };
+    const request = { schema: "ConductorRunRequestV1" as const, clientRequestId: "program-1", attachmentId: "attachment-1", code: program };
     const completed = await catalogue.execute(request);
     expect(completed.status).toBe("completed");
     expect(await catalogue.execute(request)).toEqual(completed);
@@ -233,7 +233,7 @@ describe("calling one connected tool", () => {
     });
     try {
       const first = owner(server.origin, true, false);
-      const request = { schema: "CodeExecutionRequestV1" as const, clientRequestId: "program-approval", attachmentId: "attachment-1", code: `
+      const request = { schema: "ConductorRunRequestV1" as const, clientRequestId: "program-approval", attachmentId: "attachment-1", code: `
         const page = await catalogue.search({ resourceKind: "tool" });
         const description = await catalogue.describe({ address: page.items[0].address, catalogueRevision: page.authorityRevision });
         const invoked = await catalogue.invoke({ address: description.address, catalogueRevision: page.authorityRevision, input: { text: "approve code" } });
