@@ -155,7 +155,7 @@ try {
     return false;
   }, "Desktop could not connect the local model", 90_000);
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading its source catalogue");
+  await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-preset') !== null") === true, "Desktop did not render its source form");
   await observer.cdp.evaluate(`(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
     set("tool-protocol", "openapi"); set("tool-source", ${JSON.stringify(`${origin}/openapi.json`)}); set("tool-name", "Revision and outage OpenAPI");

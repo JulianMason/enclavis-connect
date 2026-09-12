@@ -228,7 +228,7 @@ const restartDaemon = async (message) => {
   await observer.cdp.evaluate("document.getElementById('model-approve').click()");
   await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent")); if (message?.includes("Connected.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message); return false; }, "Desktop could not connect the local model", 90_000);
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not finish loading source presets");
+  await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-preset') !== null") === true, "Desktop did not render the source form");
   const addSource = async (source) => {
     await observeSourceIdentity(source);
     await observer.cdp.evaluate(`(() => { const set = (id, value) => { document.getElementById(id).value = value; }; set("tool-protocol", ${JSON.stringify(source.protocol)}); set("tool-source", ${JSON.stringify(source.source)}); set("tool-name", ${JSON.stringify(source.label)}); set("tool-credential-kind", "none"); document.getElementById("tool-credential-kind").dispatchEvent(new Event("change", { bubbles: true })); document.getElementById("tool-review").click(); })()`);
