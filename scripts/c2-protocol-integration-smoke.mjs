@@ -106,12 +106,17 @@ const withBound = async (work, journey, tool, phase, timeoutMs) => {
     throw error;
   }
 };
+class TerminalUiFailure extends Error {}
+
 const eventually = async (operation, message, timeoutMs = 30_000) => {
   const deadline = Math.min(Date.now() + timeoutMs, scope.deadlineMs);
   let latest;
   while (Date.now() < deadline) {
     scope.throwIfCancelled();
-    try { latest = await operation(); if (latest !== undefined && latest !== false) return latest; } catch (error) { latest = error; }
+    try { latest = await operation(); if (latest !== undefined && latest !== false) return latest; } catch (error) {
+      if (error instanceof TerminalUiFailure) throw error;
+      latest = error;
+    }
     await wait(100);
   }
   throw new Error(`${message}: ${latest instanceof Error ? latest.message : String(latest)}`);
@@ -244,7 +249,7 @@ const restartDaemon = async (message) => {
     await observer.cdp.evaluate("document.getElementById('agent-approve').click()");
     let agentMessage = "";
     try {
-      await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message !== undefined) agentMessage = message; if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
+      await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent")); if (message !== undefined) agentMessage = message; if (message?.includes(`${displayName} is connected.`)) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new TerminalUiFailure(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${displayName} did not complete the initial real model and OpenAPI tool canaries`, 420_000);
     } catch (error) {
       // The raw proof deliberately excludes UI diagnostics. Preserve only the
       // check outcome so a failed live attempt remains actionable without

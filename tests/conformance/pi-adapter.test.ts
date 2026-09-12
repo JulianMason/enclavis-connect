@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -49,7 +49,7 @@ describe("the Pi configuration Connect writes", () => {
     const previous = process.env[inheritedName];
     try {
       const binary = join(directory, "pi");
-      writeFileSync(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ]\n`);
+      writeFileSync(binary, `#!/bin/sh\n[ "\$${inheritedName}" = "kept" ] && [ "\$ENCLAVIS_CONNECT_MODEL_ORIGIN" = "${surface.modelOrigin}" ] && [ "\$ENCLAVIS_CONNECT_TOKEN" = "test-pass" ] && [ "\$PI_CODING_AGENT_DIR" = "${directory}" ] && [ "\$(/bin/pwd -P)" = "${realpathSync(directory)}" ]\n`);
       chmodSync(binary, 0o755);
       process.env[inheritedName] = "kept";
       const adapter = createPiAdapter({ agentDir: directory });
