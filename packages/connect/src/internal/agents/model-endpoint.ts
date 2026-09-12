@@ -1048,6 +1048,16 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      const requestedModel = /^\/(?:v1\/)?models\/([^/]+)$/.exec(path);
+      if (requestedModel !== null && request.method === "GET") {
+        let modelId: string;
+        try { modelId = decodeURIComponent(requestedModel[1]); } catch { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
+        const model = listCatalogueModels(database).find((entry) => entry.operationKey === modelId);
+        if (model === undefined) { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
+        send(response, 200, { id: model.operationKey, object: "model", owned_by: "enclavis-connect", name: model.operationKey });
+        return;
+      }
+
       if (path === "/v1/models" && request.method === "GET") {
         // Native Codex accepts the OpenAI list envelope, but its provider
         // catalogue uses a compact model card. These are presentation defaults
