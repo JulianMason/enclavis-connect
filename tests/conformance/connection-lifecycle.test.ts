@@ -6,6 +6,7 @@ import { createLocalConnections } from "../../packages/connect/src/connections/l
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { latestSchemaVersion, verifyOwnerSchema } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { listCatalogueModels } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import { listCurrentModelRoutes } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 import { listCatalogueTools, listToolConnections } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { createProtocolRegistry } from "../../packages/connect/src/internal/protocols/registry.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
@@ -61,6 +62,25 @@ const storedCatalogueRows = (database: DatabaseSync): number =>
 const endpoint = "https://models.example/v1";
 
 describe("a model connection", () => {
+  it("makes a pinned model callable as part of the reviewed add", async () => {
+    const { directory, database } = ownerDatabase();
+    const store = recordingStore();
+    try {
+      const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
+      const added = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint, label: "Pinned model", modelKey: "stub-model", credential: { kind: "none" } }));
+
+      await expect(owner.apply(added.planId, approve(added))).resolves.toMatchObject({ status: "applied", currentGeneration: 1 });
+      expect(listCurrentModelRoutes(database.database)).toEqual([expect.objectContaining({
+        routeId: "default",
+        modelId: "stub-model",
+        targets: [expect.objectContaining({ upstreamModelId: "stub-model" })],
+      })]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("refuses a requested model that the upstream did not advertise", async () => {
     const { directory, database } = ownerDatabase();
     const store = recordingStore();

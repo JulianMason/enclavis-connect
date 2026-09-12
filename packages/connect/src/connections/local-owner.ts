@@ -514,6 +514,7 @@ export const createLocalConnections = ({
     const stamp = at.toISOString();
     const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
     if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed");
+    const revision = nextAuthorityRevision(database);
     const write = connectionWrite(change.draft, {
       database,
       models: probe,
@@ -523,7 +524,7 @@ export const createLocalConnections = ({
       planDigest: plan.planDigest,
       connectionId,
       generation,
-      revision: nextAuthorityRevision(database),
+      revision,
       credentialKind: change.credentialKind,
       credentialLocator: locator?.account,
       subscriptionProfile,
@@ -568,7 +569,32 @@ export const createLocalConnections = ({
       // the owner is told their agents can use it.
       const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
       verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
-      if (verified) write.settle(stamp);
+      if (verified) {
+        // A pinned model is the Desktop's one-step "connect and use this
+        // model" flow.  Settling it without its route leaves a verified model
+        // visible to the owner but impossible for an attached agent to call.
+        // Keep the catalogue, connection, and matching route in one durable
+        // transaction so recovery sees either the staging row or a callable
+        // model.
+        database.exec("BEGIN IMMEDIATE");
+        try {
+          write.settle(stamp);
+          if (change.draft.kind === "add_model" && change.draft.modelKey !== undefined) {
+            writeDefaultModelRoute(database, {
+              connectionId,
+              connectionGeneration: generation,
+              modelKey: change.draft.modelKey,
+              revision,
+              planId: plan.planId,
+              planDigest: plan.planDigest,
+            }, stamp);
+          }
+          database.exec("COMMIT");
+        } catch (error) {
+          try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+          throw error;
+        }
+      }
     } catch (error) {
       // A cleanup that itself fails is not discarded: the staging row stays,
       // so the next start recovers it, and the owner is told the real cause
