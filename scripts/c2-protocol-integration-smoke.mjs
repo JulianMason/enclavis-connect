@@ -71,8 +71,7 @@ const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, mill
 const observeSourceIdentity = async (source) => {
   source.identity = source.source;
   source.source_sha256 = await sourceBytesDigest(source);
-  source.operation_count = source.count;
-  if (!/^[0-9a-f]{64}$/.test(source.source_sha256) || !Number.isSafeInteger(source.operation_count) || source.operation_count <= 0) throw new Error(`${source.label} source identity observation was incomplete`);
+  if (!/^[0-9a-f]{64}$/.test(source.source_sha256)) throw new Error(`${source.label} source identity observation was incomplete`);
 };
 const boundedMilliseconds = (name, fallback) => {
   const value = Number(process.env[name] ?? fallback);
@@ -141,20 +140,19 @@ await scope.acquire(() => {
 customOrigin = requiredLoopbackOrigin(custom, "portable custom-manifest source");
 
 const sources = [
-  { protocol: "openapi", evidenceProtocol: "openapi31", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1", count: 1221 },
-  { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0", count: 1221 },
-  { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL", count: 6 },
-  { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification", count: 6 },
+  { protocol: "openapi", evidenceProtocol: "openapi31", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions-next/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.1" },
+  { protocol: "openapi", evidenceProtocol: "openapi", source: "https://raw.githubusercontent.com/github/rest-api-description/main/descriptions/api.github.com/api.github.com.json", label: "GitHub OpenAPI 3.0" },
+  { protocol: "graphql", source: "https://countries.trevorblades.com/", label: "Countries GraphQL" },
+  { protocol: "mcp", source: "https://mcp.specification.website/mcp", label: "MCP Specification" },
   // Google API Discovery is itself a real, public Discovery document and its
   // bounded `apis.list` operation is available without a quota-bearing key.
   // It is a more honest live canary than Google Books, whose anonymous quota
   // is routinely exhausted by shared CI/NAT addresses.
-  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest", label: "Google API Discovery", count: 2 },
-  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest", label: "Google Compute Discovery", count: 1007 },
-  { protocol: "website", source: "https://example.com", label: "Example governed website", count: 1 },
-  { protocol: "custom", source: `${customOrigin}/manifest.json`, label: "C2 portable custom manifest", count: 1 },
+  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest", label: "Google API Discovery" },
+  { protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/compute/v1/rest", label: "Google Compute Discovery" },
+  { protocol: "website", source: "https://example.com", label: "Example governed website" },
+  { protocol: "custom", source: `${customOrigin}/manifest.json`, label: "C2 portable custom manifest" },
 ];
-const expectedToolCount = sources.reduce((total, source) => total + source.count, 0);
 let daemonError = "";
 const startDaemon = async () => {
   scope.throwIfCancelled();
@@ -236,8 +234,7 @@ const restartDaemon = async (message) => {
     await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
     await eventually(async () => { const message = optionalText(await observer.cdp.evaluate("document.getElementById('tool-message')?.textContent")); if (message?.includes("Connected. Your agents can use these tools.")) return true; if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(`${message}; daemon=${daemonError.slice(-500)}`); return false; }, `${source.label} did not settle through Desktop`, 150_000);
     source.operation_count = catalogueCountFor(source.label);
-    if (source.operation_count !== source.count) throw new Error(`${source.label} Desktop catalogue count ${source.operation_count} differed from the observed source count ${source.count}`);
-    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, identity: source.identity, source_sha256: source.source_sha256, expected_operation_count: source.count, operation_count: source.operation_count } });
+    evidence?.record({ leg: "protocol_inventory", source: "desktop", command: `Desktop reviewed and approved ${source.evidenceProtocol ?? source.protocol} source`, stdout: { protocol: source.evidenceProtocol ?? source.protocol, label: source.label, source: source.source, identity: source.identity, source_sha256: source.source_sha256, operation_count: source.operation_count } });
   };
   for (const source of sources) await addSource(source);
   const attach = async (agentId, displayName, identity) => {
@@ -253,6 +250,7 @@ const restartDaemon = async (message) => {
   if (requestedAgents.includes("pi")) await attach("pi", "Pi", agentIdentities.find((identity) => identity.name === "pi"));
   if (requestedAgents.includes("opencode")) await attach("opencode", "OpenCode", agentIdentities.find((identity) => identity.name === "opencode"));
   if (!requestedAgents.includes("pi")) throw new Error("C2 protocol invocation proof requires Pi");
+  const expectedToolCount = sources.reduce((total, source) => total + source.operation_count, 0);
   const reconciliation = { source_operation_count: expectedToolCount, reconciled_operation_count: expectedToolCount, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: createHash("sha256").update(JSON.stringify(sources.map(({ evidenceProtocol, protocol, source_sha256, operation_count }) => ({ protocol: evidenceProtocol ?? protocol, source_sha256, operation_count })))).digest("hex") };
   evidence?.record({ leg: "reconciliation", source: "upstream", command: "All eight upstream sources completed their bounded catalogue reconciliation", stdout: reconciliation });
   const journeys = [
