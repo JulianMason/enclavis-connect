@@ -116,12 +116,13 @@ const agentToolkit = (list: Fake, agentId = "claude-code"): Fake | undefined => 
 describe("the Desktop source breadth path", () => {
   it("keeps source search wired through both Desktop hosts and the reviewed Package handoff", () => {
     const source = readFileSync(new URL("../../apps/desktop/src/app.js", import.meta.url), "utf8");
+    const pickers = readFileSync(new URL("../../apps/desktop/src/desktop-source-pickers.js", import.meta.url), "utf8");
     expect(source).toContain('searchPackageSources: (input) => control("packages.sources", "query", input)');
     expect(source).toContain('searchPackageSources: (input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input } })');
-    expect(source).toContain('integrationSearchBox.placeholder = "Search published integration surfaces"');
-    expect(source).toContain('source: "integrations"');
-    expect(source).toContain('kind: "integrations_surface"');
-    expect(source).toContain('textContent = "Review as Package"');
+    expect(pickers).toContain('integrationSearchBox.placeholder = "Search published integration surfaces"');
+    expect(pickers).toContain('source: "integrations"');
+    expect(pickers).toContain('kind: "integrations_surface"');
+    expect(pickers).toContain('textContent = "Review as Package"');
   });
 });
 
