@@ -249,7 +249,8 @@ const restartDaemon = async (message) => {
       // The raw proof deliberately excludes UI diagnostics. Preserve only the
       // check outcome so a failed live attempt remains actionable without
       // recording a provider response, pass, or Desktop message.
-      evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false } });
+      const canaryFailure = agentMessage.includes("did not finish in the time allowed") ? "timeout" : agentMessage.includes("agent exited with code") ? "agent_exit" : agentMessage.includes("agent would not start") ? "agent_start" : agentMessage.includes("model did not answer") || agentMessage.includes("unknown_model") || agentMessage.includes("invalid_grant") ? "proxy_refusal" : "unknown";
+      evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false, canary_failure: canaryFailure } });
       throw error;
     }
     evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${displayName} after real model and tool canaries`, stdout: { agent: displayName, canaries: ["model", "GitHub OpenAPI 3.1 tool"], model_canary: true, tool_canary: true, version: identity.version, executable_sha256: identity.executable_sha256 } });
