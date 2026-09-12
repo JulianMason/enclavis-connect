@@ -14,6 +14,14 @@ import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { containsHostPath, redactHostPaths } from "./host-path.mjs";
 
 export const currentLiveProofSchema = "LiveProofV10";
+export const c0TestRegistrationName = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) throw new Error("C0 test registration requires a positive process ID");
+  return `com.enclavis.connect.test.c0-${pid}`;
+};
+export const c0SandboxEnvironment = ({ inherited = process.env, productionHome, data, socket, npxAcceptanceRoot, registrationName }) => {
+  if (!/^com\.enclavis\.connect\.test\.c0-\d+$/.test(registrationName)) throw new Error("C0 test registration label is invalid");
+  return { ...inherited, HOME: productionHome, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot, ENCLAVIS_CONNECT_LAUNCH_LABEL: registrationName };
+};
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
   mkdirSync(activeProofRoot, { recursive: true });
   copyFileSync(inventoryPath, join(activeProofRoot, "artifact_inventory.json"));
@@ -140,7 +148,12 @@ mkdirSync(home, { recursive: true }); mkdirSync(install, { recursive: true }); m
 const npmArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".tgz")).relative_path);
 const dmgArtifact = join(root, inventory.artifacts.find((entry) => entry.relative_path.endsWith(".dmg")).relative_path);
 const socket = join(acceptance, "connectd.sock");
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot };
+const testRegistrationName = c0TestRegistrationName(process.pid);
+const testRegistrationLabel = `gui/${process.getuid?.() ?? ""}/${testRegistrationName}`;
+// launchd only accepts GUI agents from the signed-in user's LaunchAgents
+// directory. The unique test label keeps that registration disposable; all
+// Connect data remains inside the acceptance root.
+const env = c0SandboxEnvironment({ productionHome, data, socket, npxAcceptanceRoot, registrationName: testRegistrationName });
 const productionEnv = { ...process.env, HOME: productionHome };
 const cliPath = join(install, "node_modules/.bin/enclavis-connect");
 const installedApp = join(installedApps, "Enclavis Connect.app");
@@ -171,7 +184,7 @@ const issueOwnedBrowserTicket = async () => {
     return value;
   } catch (error) { throw new Error("connectd returned invalid owned browser ticket", { cause: error }); }
 };
-const launchAgentPlist = join(home, "Library/LaunchAgents", `${productionLaunchLabel.split("/").at(-1)}.plist`);
+const launchAgentPlist = join(productionHome, "Library/LaunchAgents", `${testRegistrationName}.plist`);
 const lockPath = join(data, "connectd-owner.sqlite");
 let launchctl;
 let ps;
@@ -181,10 +194,10 @@ let daemonSidecar;
 let lastCleanupFacts;
 let lastLifecycleOutcome;
 const launchctlAbsence = (error) => error?.signal == null && /could not find (?:service|specified service)|no such service|service .*not found|unknown service/i.test(String(error?.stderr ?? error?.message ?? ""));
-const observeLaunchctl = async (environment, label) => { try { return { status: "observed", stdout: await runOwnedCommand(launchctl, ["print", productionLaunchLabel], { cwd: root, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 5_000, label }) }; } catch (error) { return launchctlAbsence(error) ? { status: "expected_absence", stdout: "" } : { status: "probe_error", probe_error: diagnosticError(error) }; } };
-const launchAgentObservation = async (environment, label) => { const observation = await observeLaunchctl(environment, label); return { ...observation, loaded: observation.status === "observed" ? true : observation.status === "expected_absence" ? false : null }; };
-const launchAgentLoaded = async () => launchAgentObservation(env, "C0 observe terminal LaunchAgent state");
-const productionLaunchAgentLoaded = async () => launchAgentObservation(productionEnv, "C0 observe production LaunchAgent state");
+const observeLaunchctl = async (environment, target, label) => { try { return { status: "observed", stdout: await runOwnedCommand(launchctl, ["print", target], { cwd: root, env: environment, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeoutMs: 5_000, label }) }; } catch (error) { return launchctlAbsence(error) ? { status: "expected_absence", stdout: "" } : { status: "probe_error", probe_error: diagnosticError(error) }; } };
+const launchAgentObservation = async (environment, target, label) => { const observation = await observeLaunchctl(environment, target, label); return { ...observation, loaded: observation.status === "observed" ? true : observation.status === "expected_absence" ? false : null }; };
+const launchAgentLoaded = async () => launchAgentObservation(env, testRegistrationLabel, "C0 observe test LaunchAgent state");
+const productionLaunchAgentLoaded = async () => launchAgentObservation(productionEnv, productionLaunchLabel, "C0 observe production LaunchAgent state");
 const databasePath = () => join(data, "connect.sqlite");
 const preservedDatabaseObservation = async () => observePreservedDatabase({ database: databasePath(), sqlite3Path: sqlite3, sanitize, execute: (file, args, options) => runOwnedCommand(file, args, { cwd: root, env, ...options }) });
 const preserveCleanupFacts = async () => {
@@ -202,8 +215,8 @@ const removeCleanupFacts = async () => {
 };
 const preserveCleanupComplete = (facts) => facts.launch_agent_loaded === false && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && facts.data_directory_exists && facts.connect_database_exists && facts.connect_database_valid;
 const removeCleanupComplete = (facts) => facts.launch_agent_loaded === false && !facts.launch_agent_plist_exists && !facts.configured_socket_exists && !facts.data_directory_exists;
-const getPid = async () => { const observation = await observeLaunchctl(env, "C0 observe production LaunchAgent"); if (observation.status !== "observed") { getPid.probeObservation = { ...observation, pid: null }; return undefined; } const match = observation.stdout.match(/\bpid = (\d+)\b/); if (!match) { getPid.probeObservation = { status: "probe_error", probe_label: "C0 observe production LaunchAgent", probe_error: "launchctl output did not contain a pid", pid: null }; return undefined; } const pid = Number(match[1]); getPid.probeObservation = { status: "observed", pid }; return pid; };
-const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand(launchctl, ["kill", "SIGKILL", productionLaunchLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${productionLaunchLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
+const getPid = async () => { const observation = await observeLaunchctl(env, testRegistrationLabel, "C0 observe test LaunchAgent"); if (observation.status !== "observed") { getPid.probeObservation = { ...observation, pid: null }; return undefined; } const match = observation.stdout.match(/\bpid = (\d+)\b/); if (!match) { getPid.probeObservation = { status: "probe_error", probe_label: "C0 observe test LaunchAgent", probe_error: "launchctl output did not contain a pid", pid: null }; return undefined; } const pid = Number(match[1]); getPid.probeObservation = { status: "observed", pid }; return pid; };
+const killLaunchdOwner = async (pid) => { if (await getPid() !== pid) throw failedLiveError("refusing to signal a reused or foreign LaunchAgent PID"); try { await runOwnedCommand(launchctl, ["kill", "SIGKILL", testRegistrationLabel], { cwd: root, env, stdio: "ignore", timeoutMs: 5_000, label: `C0 kill leased LaunchAgent ${testRegistrationLabel}` }); } catch (error) { throw blockedLiveError("LaunchAgent process control was unavailable", { cause: error }); } };
 const processTable = async () => { try { return await runOwnedCommand(ps, ["-axo", "pid=,lstart=,comm="], { cwd: root, env, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, timeoutMs: 5_000, label: "C0 observe Tauri process table" }); } catch (error) { throw blockedLiveError("C0-LIVE could not read the process table to observe the installed Tauri app", { cause: error }); } };
 const getTauriLease = async (binary, pid) => { let realBinary = binary; try { realBinary = realpathSync(binary); } catch {} return findTauriLease(await processTable(), binary, realBinary, pid); };
 const getTauriPid = async (binary) => (await getTauriLease(binary))?.pid;
