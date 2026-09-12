@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const status = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: [], toolSources: [] }, catalogue: { models: [], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" } };
+const status = { product: { daemon: { status: "healthy", socketTransport: "unix-domain" }, connections: { models: [], toolSources: [] }, catalogue: { models: [], tools: [] }, agentAccess: { agents: [] } }, database: { owner: "connectd" }, pendingApprovals: [] };
+const transientElement = () => ({ dataset: {}, textContent: "", addEventListener: vi.fn(), querySelector: () => undefined });
 
 describe("desktop refresh IPC path", () => {
   afterEach(() => {
@@ -10,9 +11,9 @@ describe("desktop refresh IPC path", () => {
   });
 
   it("reports the exact status response through the single rendered frame call", async () => {
-    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
+    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#runtime-identity", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
     const invoke = vi.fn().mockResolvedValue(status);
-    (globalThis as any).document = { title: "", body: { innerText: "" }, visibilityState: "visible", hasFocus: () => true, querySelector: (selector: string) => nodes.get(selector), addEventListener: vi.fn() };
+    (globalThis as any).document = { title: "", body: { innerText: "" }, visibilityState: "visible", hasFocus: () => true, querySelector: (selector: string) => nodes.get(selector), createElement: transientElement, addEventListener: vi.fn() };
     (globalThis as any).window = { __TAURI__: { core: { invoke } }, addEventListener: vi.fn() };
     await import("../../apps/desktop/src/app.js");
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -23,12 +24,13 @@ describe("desktop refresh IPC path", () => {
   });
 
   it("advances healthy and unavailable generations, including across a rejected invoke", async () => {
-    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
+    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#runtime-identity", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
     let healthy = true;
     let focused = true;
     let reportCalls = 0;
-    const invoke = vi.fn((name: string) => {
-      if (name === "connect_status") return healthy ? Promise.resolve(status) : Promise.reject(new Error("connectd stopped"));
+    const invoke = vi.fn((name: string, payload?: { envelope?: { actionId?: string } }) => {
+      if (name === "connect_control" && payload?.envelope?.actionId === "product.status") return healthy ? Promise.resolve(status) : Promise.reject(new Error("connectd stopped"));
+      if (name !== "report_rendered_frame") return Promise.resolve(undefined);
       reportCalls += 1;
       if (reportCalls === 1) {
         const rejected = Promise.reject(new Error("rejected frame invoke"));
@@ -38,7 +40,7 @@ describe("desktop refresh IPC path", () => {
       return Promise.resolve();
     });
     const listeners = new Map<string, () => void>();
-    (globalThis as any).document = { title: "", body: { innerText: "" }, visibilityState: "visible", hasFocus: () => focused, querySelector: (selector: string) => nodes.get(selector), addEventListener: vi.fn() };
+    (globalThis as any).document = { title: "", body: { innerText: "" }, visibilityState: "visible", hasFocus: () => focused, querySelector: (selector: string) => nodes.get(selector), createElement: transientElement, addEventListener: vi.fn() };
     (globalThis as any).window = { __TAURI__: { core: { invoke } }, addEventListener: (name: string, handler: () => void) => listeners.set(name, handler) };
     await import("../../apps/desktop/src/app.js");
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -55,20 +57,21 @@ describe("desktop refresh IPC path", () => {
   });
 
   it("does not start the app refresh while hidden or unfocused", async () => {
-    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
+    const nodes = new Map<string, any>([".dot", "#daemon-status", "#transport", "#runtime-identity", "#connections", "#catalogue", "#agents", "#stop", "#uninstall-preserve", "#uninstall-remove"].map((selector) => [selector, { dataset: {}, textContent: "", addEventListener: vi.fn() }]));
     let visibility = "hidden";
     let focused = false;
     const documentListeners = new Map<string, () => void>();
     const invoke = vi.fn().mockResolvedValue(status);
-    (globalThis as any).document = { title: "", body: { innerText: "" }, get visibilityState() { return visibility; }, hasFocus: () => focused, querySelector: (selector: string) => nodes.get(selector), addEventListener: (name: string, handler: () => void) => documentListeners.set(name, handler) };
+    (globalThis as any).document = { title: "", body: { innerText: "" }, get visibilityState() { return visibility; }, hasFocus: () => focused, querySelector: (selector: string) => nodes.get(selector), createElement: transientElement, addEventListener: (name: string, handler: () => void) => documentListeners.set(name, handler) };
     (globalThis as any).window = { __TAURI__: { core: { invoke } }, addEventListener: vi.fn() };
     await import("../../apps/desktop/src/app.js");
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_status")).toHaveLength(0);
+    expect(invoke.mock.calls.filter(([name, payload]) => name === "connect_control" && payload?.envelope?.actionId === "product.status")).toHaveLength(0);
     visibility = "visible";
     focused = true;
+    expect(documentListeners.has("visibilitychange")).toBe(true);
     documentListeners.get("visibilitychange")?.();
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(invoke.mock.calls.filter(([name]) => name === "connect_status")).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([name, payload]) => name === "connect_control" && payload?.envelope?.actionId === "product.status")).toHaveLength(1);
   });
 });

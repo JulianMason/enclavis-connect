@@ -128,13 +128,16 @@ describe("MCP App artifact admission", () => {
       const session = await fetch(`${browser.origin}/v1/ui/session`, { method: "POST", headers: { origin: browser.origin, authorization: `Bearer ${ticket.ticket}` } });
       const token = (await session.json() as { token: string }).token;
       const headers = { origin: browser.origin, authorization: `Bearer ${token}`, "content-type": "application/json" };
-      const app = await fetch(`${browser.origin}/v1/ui/apps/open`, { method: "POST", headers, body: JSON.stringify({ artifactId: bundle.artifactId }) }).then(async (response) => response.json() as Promise<{ bridgeToken: string; url: string }>);
-      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers: { origin: browser.origin, "content-type": "application/json" }, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) })).status).toBe(401);
-      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) })).status).toBe(404);
+      const action = (token: string | undefined, actionId: string, operation: string, input: Record<string, string>) => fetch(`${browser.origin}/v1/ui/action`, { method: "POST", headers: { origin: browser.origin, "content-type": "application/json", ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) }, body: JSON.stringify({ schema: "connect.control.v1", actionId, operation, input }) });
+      const opened = await action(token, "mcp_apps.open", "present", { artifactId: bundle.artifactId });
+      expect(opened.status).toBe(200);
+      const app = await opened.json() as { bridgeToken: string; url: string };
+      expect((await action(undefined, "mcp_apps.read", "query", { bridgeToken: app.bridgeToken, artifactId: declared.artifactId })).status).toBe(401);
+      expect((await action(token, "mcp_apps.read", "query", { bridgeToken: app.bridgeToken, artifactId: declared.artifactId })).status).toBe(404);
       expect((await fetch(app.url)).status).toBe(200);
-      const read = await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: declared.artifactId }) });
+      const read = await action(token, "mcp_apps.read", "query", { bridgeToken: app.bridgeToken, artifactId: declared.artifactId });
       expect(await read.json()).toMatchObject({ schema: "McpAppArtifactReadV1", artifactId: declared.artifactId, contentBase64: Buffer.from("visible").toString("base64") });
-      expect((await fetch(`${browser.origin}/v1/ui/apps/read`, { method: "POST", headers, body: JSON.stringify({ bridgeToken: app.bridgeToken, artifactId: hidden.artifactId }) })).status).toBe(404);
+      expect((await action(token, "mcp_apps.read", "query", { bridgeToken: app.bridgeToken, artifactId: hidden.artifactId })).status).toBe(404);
     } finally { await browser.close(); }
   });
 

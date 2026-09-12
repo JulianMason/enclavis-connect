@@ -152,9 +152,10 @@ export const startBrowserServer = async (projection: ProductProjection, database
     void (async () => {
       if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
       const path = new URL(request.url ?? "/", origin).pathname;
-      if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets.index, "text/html; charset=utf-8"); return; }
+      if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets["index.html"]!, "text/html; charset=utf-8"); return; }
       if (path === "/v1/runtime-identity") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const binding = runtimeIdentity.status(); if (binding.status === "verified") send(response, 200, JSON.stringify(binding.identity)); else send(response, 503, JSON.stringify(binding)); return; }
-      if (["/app.js", "/render.js", "/styles.css", "/refresh-controller.js"].includes(path)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const asset = path === "/app.js" ? uiAssets.app : path === "/render.js" ? uiAssets.render : path === "/styles.css" ? uiAssets.styles : uiAssets.refreshController; send(response, 200, asset, path.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
+      const assetName = path.slice(1);
+      if (Object.hasOwn(uiAssets, assetName)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets[assetName]!, assetName.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
       const app = /^\/v1\/apps\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (app !== null) {
         if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
