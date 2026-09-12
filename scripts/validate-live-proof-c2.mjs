@@ -67,7 +67,7 @@ const verifyRawWitnesses = ({ name, leg, manifest, evidence, fail }) => {
   if (!requiredWitnessSources[name].every((source) => sources.has(source))) fail(`leg ${name} is missing its required raw observation source`);
 };
 
-export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, safe, within, exists, isFile, digest: fileDigest, parse, walk, artifactExists, artifactIsFile, artifactDigest, rejectPrivateData, containsHostPath, planDigest, inventoryDigest, resourceProfileDigest, ancestry, fail }) => {
+export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, safe, within, exists, isFile, digest: fileDigest, parse, walk, artifactExists, artifactIsFile, artifactDigest, rejectPrivateData, containsHostPath, planDigest, inventoryDigest, resourceProfileDigests, ancestry, fail }) => {
   rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory");
   if (containsHostPath(manifest) || containsHostPath(inventory)) fail("bundle contains an unredacted host path");
   const evidence = sealEvidence({ entries: manifest.evidence_files, safe, within, exists, isFile, digest: fileDigest, parse, walk, fail }); const read = evidence.read;
@@ -96,7 +96,7 @@ export const checkC2Proof = async ({ manifest, inventory, tierB, artifactRoot, s
   if (!tierB) return "structural";
   if (manifest.commit_sha !== inventory.source_commit || manifest.plan_sha256 !== planDigest || !(await ancestry(manifest.commit_sha))) fail("manifest is not bound to the current plan and source");
   if (!Number.isFinite(Date.parse(manifest.started_at)) || !Number.isFinite(Date.parse(manifest.finished_at)) || Date.parse(manifest.finished_at) < Date.parse(manifest.started_at) || !Number.isFinite(Date.parse(manifest.expires_at)) || Date.parse(manifest.expires_at) <= Date.now()) fail("proof timestamps are invalid or expired");
-  if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || inventory.resource_profile_sha256 !== resourceProfileDigest || inventory.artifact_set_sha256 !== inventoryDigest(inventory) || manifest.artifact_set_sha256 !== inventory.artifact_set_sha256) fail("inventory is not current and content-bound");
+  if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || !resourceProfileDigests.has(inventory.resource_profile_sha256) || inventory.artifact_set_sha256 !== inventoryDigest(inventory) || manifest.artifact_set_sha256 !== inventory.artifact_set_sha256) fail("inventory is not current and content-bound");
   const npm = inventory.artifacts?.find((entry) => entry.relative_path?.endsWith(".tgz")); const dmg = inventory.artifacts?.find((entry) => entry.relative_path?.endsWith(".dmg"));
   if (!npm || !dmg || manifest.artifacts?.npm_sha256 !== npm.sha256 || manifest.artifacts?.dmg_sha256 !== dmg.sha256 || manifest.artifacts.daemon_sidecar_sha256 !== inventory.daemon_sidecar_sha256 || manifest.artifacts.ui_build_sha256 !== inventory.ui_build_sha256 || manifest.artifacts.resource_profile_sha256 !== inventory.resource_profile_sha256) fail("manifest artifact digests are not inventory-bound");
   if (artifactRoot && inventory.artifacts.some((entry) => !safe(entry.relative_path) || !artifactExists(entry.relative_path) || !artifactIsFile(entry.relative_path) || artifactDigest(entry.relative_path) !== entry.sha256)) fail("C2 artifact root does not match the inventory");

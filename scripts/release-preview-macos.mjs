@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
 import { assertCleanTrackedTree } from "./release-source.mjs";
+import { currentResourceProfilePath } from "./resource-profile.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const version = "0.1.0-c3.15";
@@ -16,7 +17,7 @@ const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
 const canonicalConductorRuntime = join(artifacts, "conductor-runtime.cjs");
 const canonicalConductorManifest = join(artifacts, "conductor-runtime-manifest.json");
-const resourceProfilePath = join(root, "docs/live-proof/resource-profile-v1.json");
+const resourceProfilePath = currentResourceProfilePath;
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const fileHash = (path) => { const stat = lstatSync(path); if (stat.isFile()) return hash(readFileSync(path)); if (!stat.isDirectory()) throw new Error(`cannot hash non-file artifact ${path}`); return hash(readdirSync(path).sort().map((name) => `${name}\0${fileHash(join(path, name))}`).join("\0")); };
 const fileSize = (path) => { const stat = lstatSync(path); if (stat.isFile()) return stat.size; if (!stat.isDirectory()) throw new Error(`cannot size non-file artifact ${path}`); return readdirSync(path).reduce((sum, name) => sum + fileSize(join(path, name)), 0); };

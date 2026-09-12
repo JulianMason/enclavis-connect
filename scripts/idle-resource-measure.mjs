@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { redactHostPaths } from "./host-path.mjs";
 import { classifyOwnershipFacts, deriveOwnershipObservation, parseWebkitCommandBasename, parseWebkitServiceLabel, pidDomainCommandKind } from "./live-proof-ownership.mjs";
+import { currentResourceProfile } from "./resource-profile.mjs";
 
-const profilePath = new URL("../docs/live-proof/resource-profile-v1.json", import.meta.url).pathname;
-const profile = JSON.parse(readFileSync(profilePath, "utf8"));
+const profile = currentResourceProfile;
 const maxPlausibleFootprintBytes = 1 * 1024 ** 4;
 const privateValues = [...new Set([process.env.HOME, process.env.USER, process.env.LOGNAME, userInfo().username].filter(Boolean))];
 export const redactText = (value) => redactHostPaths(privateValues.reduce((text, privateValue) => text.replaceAll(privateValue, "<private-redacted>"), String(value)).slice(0, 2000));

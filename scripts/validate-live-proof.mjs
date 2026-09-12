@@ -13,6 +13,7 @@ import { isAllowedLoopbackListener, parseNetworkConnection, processMembershipCom
 import { validateV9Diagnostic, validateV9SuccessMeasurement } from "./live-proof-v9-validation.mjs";
 import { LATEST_SCHEMA_VERSION } from "./schema-version.mjs";
 import { checkC1Proof } from "./validate-live-proof-c1.mjs"; import { checkC2Proof } from "./validate-live-proof-c2.mjs";
+import { isKnownResourceProfileDigest, resourceProfileDigests, resourceProfileForDigest } from "./resource-profile.mjs";
 const root = new URL("..", import.meta.url).pathname;
 const currentCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const positionalRoot = process.argv[2] && !process.argv[2].startsWith("-") ? process.argv[2] : undefined;
@@ -25,7 +26,6 @@ const explicitBundle = valueAfter("--bundle-root");
 const sha = (value) => createHash("sha256").update(value).digest("hex");
 const fileSha = (path) => sha(readFileSync(path));
 const fileSize = (path) => { const stat = lstatSync(path); return stat.isFile() ? stat.size : readdirSync(path).reduce((sum, name) => sum + fileSize(join(path, name)), 0); };
-const resourceProfile = JSON.parse(readFileSync(join(root, "docs/live-proof/resource-profile-v1.json"), "utf8"));
 const schemas = new Map([
   ["LiveProofV1", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v1.schema.json"), "utf8"))],
   ["LiveProofV2", JSON.parse(readFileSync(join(root, "docs/live-proof/schema/live-proof-v2.schema.json"), "utf8"))],
@@ -133,7 +133,7 @@ const validateEvidenceSchema = (name, value, schema) => {
   const validate = ajv.compile(schema);
   if (!validate(value)) fail(`${name} schema invalid: ${validate.errors?.map((entry) => `${entry.instancePath} ${entry.message}`).join("; ")}`);
 };
-const c1ProofOptions = (dir, manifest, inventory, tierB) => ({ manifest, inventory, tierB, artifactRoot, safe, within: (path) => within(dir, path), exists: (path) => existsSync(join(dir, path)), isFile: (path) => lstatSync(join(dir, path)).isFile(), digest: (path) => fileSha(join(dir, path)), parse: (path) => parse(join(dir, path)), artifactExists: (path) => Boolean(artifactRoot && within(artifactRoot, path) && existsSync(join(artifactRoot, path))), artifactIsFile: (path) => Boolean(artifactRoot && lstatSync(join(artifactRoot, path)).isFile()), artifactDigest: (path) => fileSha(join(artifactRoot, path)), rejectPrivateData, containsHostPath, planDigest: fileSha(join(root, "docs/PLAN.md")), inventoryDigest, resourceProfileDigest: fileSha(join(root, "docs/live-proof/resource-profile-v1.json")), ancestry: async (commit) => { try { const options = { cwd: root, stdio: ["ignore", "ignore", "ignore"], timeoutMs: 10_000, label: "live proof Git ancestry check" }; await runOwnedCommand("git", ["cat-file", "-e", `${commit}^{commit}`], options); await runOwnedCommand("git", ["merge-base", "--is-ancestor", commit, "HEAD"], options); return true; } catch { return false; } }, fail });
+const c1ProofOptions = (dir, manifest, inventory, tierB) => ({ manifest, inventory, tierB, artifactRoot, safe, within: (path) => within(dir, path), exists: (path) => existsSync(join(dir, path)), isFile: (path) => lstatSync(join(dir, path)).isFile(), digest: (path) => fileSha(join(dir, path)), parse: (path) => parse(join(dir, path)), artifactExists: (path) => Boolean(artifactRoot && within(artifactRoot, path) && existsSync(join(artifactRoot, path))), artifactIsFile: (path) => Boolean(artifactRoot && lstatSync(join(artifactRoot, path)).isFile()), artifactDigest: (path) => fileSha(join(artifactRoot, path)), rejectPrivateData, containsHostPath, planDigest: fileSha(join(root, "docs/PLAN.md")), inventoryDigest, resourceProfileDigests, ancestry: async (commit) => { try { const options = { cwd: root, stdio: ["ignore", "ignore", "ignore"], timeoutMs: 10_000, label: "live proof Git ancestry check" }; await runOwnedCommand("git", ["cat-file", "-e", `${commit}^{commit}`], options); await runOwnedCommand("git", ["merge-base", "--is-ancestor", commit, "HEAD"], options); return true; } catch { return false; } }, fail });
 const sortedPids = (values) => [...new Set((values ?? []).filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
 const exactSortedPids = (values, label) => { const expected = sortedPids(values); if (JSON.stringify(values) !== JSON.stringify(expected)) fail(`${label} is not a unique PID-sorted set`); return expected; };
 const endpointOwnedPids = (endpoint, appPid, daemonPid) => sortedPids([appPid, daemonPid, ...(endpoint?.tauri_descendant_pids ?? []), ...(endpoint?.owned_webkit_services ?? []).map((service) => service.pid)]);
@@ -301,6 +301,7 @@ const checkBundle = async (dir, tierB) => {
   const manifestPath = join(dir, "manifest.json"); const inventoryPath = join(dir, "artifact_inventory.json");
   if (!existsSync(manifestPath) || !existsSync(inventoryPath)) fail("manifest.json and artifact_inventory.json are required");
    const manifest = parse(manifestPath); const inventory = parse(inventoryPath); const legacyArchive = manifest.schema === "LiveProofV1" && manifest.commit_sha !== currentCommit;
+   const resourceProfile = resourceProfileForDigest(inventory.resource_profile_sha256);
    if (tierB && (dir.split(sep).at(-1) !== inventory.artifact_set_sha256 || dir.split(sep).at(-1) !== manifest.artifact_set_sha256)) fail("artifact selector, bundle basename, manifest and inventory artifact sets disagree");
    validateWithSchema(manifest, legacyArchive);
    if (manifest.schema === "LiveProofC1V1") return checkC1Proof({ ...c1ProofOptions(dir, manifest, inventory, tierB), within: (path) => within(dir, path), walk: (listed) => { const visit = (base, prefix = "") => { for (const entry of readdirSync(base, { withFileTypes: true })) { const path = prefix ? `${prefix}/${entry.name}` : entry.name; if (entry.isDirectory()) visit(join(base, entry.name), path); else if (!listed.has(path)) fail(`unlisted proof file ${path}`); } }; visit(dir); } });
@@ -310,6 +311,7 @@ const checkBundle = async (dir, tierB) => {
    if (version >= 2) { rejectPrivateData(manifest, "manifest"); rejectPrivateData(inventory, "artifact inventory"); }
    if (!inventory.sizes || Object.values(inventory.sizes).some((value) => typeof value === "object" ? Object.values(value).some((size) => !Number.isInteger(size) || size < 0) : !Number.isInteger(value) || value < 0)) fail("inventory sizes are missing or invalid");
    if (version >= 2 && (!inventory.release_status || !inventory.signing || !inventory.notarization || !/^[0-9a-f]{64}$/.test(inventory.resource_profile_sha256 ?? ""))) fail("legacy artifact inventory digest shape is not accepted");
+   if (version >= 3 && !resourceProfile) fail("inventory resource profile digest is not recognized");
   if (!Array.isArray(inventory.artifacts) || inventory.artifacts.length !== 2 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".dmg")).length !== 1 || inventory.artifacts.filter((entry) => entry.relative_path.endsWith(".tgz")).length !== 1) fail("C0 inventory must contain exactly one DMG and one npm tarball");
   for (const artifact of inventory.artifacts) {
     if (!safe(artifact.relative_path) || !/^[0-9a-f]{64}$/.test(artifact.sha256)) fail("invalid artifact path or digest");
@@ -347,7 +349,7 @@ const checkBundle = async (dir, tierB) => {
       await runOwnedCommand("git", ["cat-file", "-e", `${manifest.commit_sha}^{commit}`], options);
       await runOwnedCommand("git", ["merge-base", "--is-ancestor", manifest.commit_sha, "HEAD"], options);
     } catch { fail("manifest source commit is missing or is not an ancestor of the evidence HEAD"); }
-    if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || !/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "") || inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run" || !/^[0-9a-f]{64}$/.test(inventory.resource_profile_sha256 ?? "") || inventory.resource_profile_sha256 !== fileSha(join(root, "docs/live-proof/resource-profile-v1.json"))) fail("inventory release metadata or resource profile is not current and content-bound");
+    if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.platform !== "darwin-arm64" || !/^[0-9a-f]{40}$/.test(inventory.source_commit ?? "") || inventory.release_status !== "Developer Preview — not notarized" || inventory.signing !== "ad-hoc" || inventory.notarization !== "not_run" || !isKnownResourceProfileDigest(inventory.resource_profile_sha256)) fail("inventory release metadata or resource profile is not current and content-bound");
      if (manifest.expires_at && Date.parse(manifest.expires_at) <= Date.now()) fail("proof is expired");
    }
    if (version < 2) return "structural";
