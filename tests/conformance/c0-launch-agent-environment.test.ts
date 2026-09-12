@@ -20,6 +20,11 @@ describe("C0 packaged registration environment", () => {
       ENCLAVIS_CONNECT_DATA_DIR: "/tmp/c0-acceptance/home/Library/Application Support/Enclavis Connect",
       ENCLAVIS_CONNECT_SOCKET: "/tmp/c0-acceptance/connectd.sock",
       ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: "/tmp/c0-npx",
+      ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin",
+      CODEX_HOME: "/tmp/c0-acceptance/home/Library/Application Support/Enclavis Connect/agent-homes/codex",
+      CLAUDE_CONFIG_DIR: "/tmp/c0-acceptance/home/Library/Application Support/Enclavis Connect/agent-homes/claude",
+      PI_CODING_AGENT_DIR: "/tmp/c0-acceptance/home/Library/Application Support/Enclavis Connect/agent-homes/pi",
+      OPENCODE_CONFIG: "/tmp/c0-acceptance/home/Library/Application Support/Enclavis Connect/agent-homes/opencode/opencode.json",
     });
   });
 

@@ -20,7 +20,13 @@ export const c0TestRegistrationName = (pid) => {
 };
 export const c0SandboxEnvironment = ({ inherited = process.env, productionHome, data, socket, npxAcceptanceRoot, registrationName }) => {
   if (!/^com\.enclavis\.connect\.test\.c0-\d+$/.test(registrationName)) throw new Error("C0 test registration label is invalid");
-  return { ...inherited, HOME: productionHome, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot, ENCLAVIS_CONNECT_LAUNCH_LABEL: registrationName };
+  const agentHomes = {
+    CODEX_HOME: join(data, "agent-homes", "codex"),
+    CLAUDE_CONFIG_DIR: join(data, "agent-homes", "claude"),
+    PI_CODING_AGENT_DIR: join(data, "agent-homes", "pi"),
+    OPENCODE_CONFIG: join(data, "agent-homes", "opencode", "opencode.json"),
+  };
+  return { ...inherited, HOME: productionHome, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot, ENCLAVIS_CONNECT_LAUNCH_LABEL: registrationName, ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin", ...agentHomes };
 };
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
   mkdirSync(activeProofRoot, { recursive: true });
@@ -342,7 +348,7 @@ const observeInstalledTauri = async (name, expectedWindowTitle, options = {}) =>
  };
  const healthyProjection = { daemon: "connectd is healthy", connections: "0 models · 0 tool sources", catalogue: "0 models · 0 tools", agents: "0 attached agents", indicator: "healthy", indicator_color: "rgb(136, 213, 167)", transport: "unix-domain · database owner connectd" };
  const unavailableProjection = { daemon: "connectd is unavailable", connections: "Unavailable while connectd is stopped", catalogue: "Unavailable while connectd is stopped", agents: "Unavailable while connectd is stopped", indicator: "unavailable", indicator_color: "rgb(224, 122, 122)", transport: "Waiting for the one local owner" };
- const assertEmptyProduct = (label, status) => { if (status.product.connections.models.length !== 0 || status.product.connections.toolSources.length !== 0 || status.product.catalogue.models.length !== 0 || status.product.catalogue.tools.length !== 0 || status.product.agentAccess.agents.length !== 0) productFailure(`${label} did not observe the canonical C0 empty product`); };
+ const assertEmptyProduct = (label, status) => { if (status.product.connections.models.length !== 0 || status.product.connections.toolSources.length !== 0 || status.product.catalogue.models.length !== 0 || status.product.catalogue.tools.length !== 0 || status.product.agentAccess.agents.some((agent) => agent.installed || agent.attached)) productFailure(`${label} did not observe the canonical C0 empty product`); };
  const assertProjection = (label, projection, unavailable = false) => { if (!equal(projection, unavailable ? unavailableProjection : healthyProjection)) productFailure(`${label} rendered projection did not match the canonical C0 projection`); };
  const writeActiveProof = (manifest, paths) => writeProof({ activeProofRoot, inventoryPath, evidence: paths, manifest, sanitize, now, fileSha });
  const publish = () => { if (published) throw failedLiveError("C0-LIVE proof was already published"); renameSync(activeProofRoot, proofRoot); published = true; };

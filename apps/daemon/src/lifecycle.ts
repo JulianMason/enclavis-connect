@@ -35,7 +35,15 @@ const runtimeVersion = (): string => process.env.ENCLAVIS_CONNECT_RUNTIME_VERSIO
 // GUI services do not inherit an interactive shell's PATH. These are the
 // ordinary user, Homebrew, and system locations in which the supported native
 // agents are installed; no caller-controlled search path is persisted.
-const agentSearchPath = (): string => [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+const agentSearchPath = (): string => {
+  const isolated = launchAgentLabel === productionLaunchAgentLabel ? undefined : process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH;
+  if (isolated !== undefined) {
+    const entries = isolated.split(":");
+    if (!entries.length || entries.some((entry) => !isAbsolute(entry) || entry.includes("\n") || entry.includes("\r"))) throw new Error("test agent PATH must contain absolute directory entries");
+    return isolated;
+  }
+  return [join(homedir(), ".local", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"].join(":");
+};
 /**
  * C1 starts a unique, disposable test LaunchAgent.  Its agent homes must be
  * carried into launchd or the daemon falls back to the owner's real homes.
