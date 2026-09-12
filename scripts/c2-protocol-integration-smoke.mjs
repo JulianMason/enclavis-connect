@@ -255,8 +255,24 @@ const restartDaemon = async (message) => {
       const attachment = (() => {
         const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
         try {
-          const row = database.prepare("SELECT lifecycle_state, model_canary, tool_canary FROM attachments WHERE agent_id = ? ORDER BY generation DESC LIMIT 1").get(agentId);
-          return { lifecycle_state: optionalText(row?.lifecycle_state) ?? "unknown", model_canary_state: optionalText(row?.model_canary) ?? "unknown", tool_canary_state: optionalText(row?.tool_canary) ?? "unknown" };
+          const row = database.prepare("SELECT attachment_id, lifecycle_state, model_canary, tool_canary FROM attachments WHERE agent_id = ? ORDER BY generation DESC LIMIT 1").get(agentId);
+          const attachmentId = optionalText(row?.attachment_id);
+          const invocation = attachmentId === undefined ? undefined : database.prepare("SELECT lifecycle_state, model_attempts_json FROM invocations WHERE attachment_id = ? ORDER BY updated_at DESC LIMIT 1").get(attachmentId);
+          const modelDeliveryState = optionalText(invocation?.lifecycle_state);
+          const attempts = (() => { try { const parsed = JSON.parse(optionalText(invocation?.model_attempts_json) ?? "[]"); return Array.isArray(parsed) ? parsed : []; } catch { return []; } })();
+          const attempt = attempts.at(-1);
+          const terminalClass = optionalText(attempt?.terminalClass);
+          const providerStatus = attempt?.providerStatus;
+          return {
+            lifecycle_state: optionalText(row?.lifecycle_state) ?? "unknown",
+            model_canary_state: optionalText(row?.model_canary) ?? "unknown",
+            tool_canary_state: optionalText(row?.tool_canary) ?? "unknown",
+            model_delivery_observed: invocation !== undefined,
+            model_delivery_state: ["accepted", "dispatching", "succeeded", "failed", "effect_unknown"].includes(modelDeliveryState ?? "") ? (modelDeliveryState === "succeeded" ? "completed" : modelDeliveryState) : invocation === undefined ? "not_observed" : "unknown",
+            model_terminal_class: terminalClass === undefined ? invocation === undefined ? "not_observed" : attempts.length === 0 ? "pending" : "unknown" : terminalClass,
+            model_attempt_output_started: attempt?.outputStarted === true,
+            ...(Number.isSafeInteger(providerStatus) ? { model_provider_status: providerStatus } : {}),
+          };
         } finally { database.close(); }
       })();
       evidence?.record({ leg: "pi_opencode", source: "desktop", command: `Desktop ${displayName} canary outcome`, stdout: { agent: displayName, status: "failed", model_canary: agentMessage.includes("passed the model check"), tool_canary: false, canary_failure: canaryFailure, attachment } });

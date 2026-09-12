@@ -24,9 +24,9 @@ const assertNoSymlinkDescendant = (base, target) => {
   }
 };
 const digestName = /(?:sha256|digest)$/i;
-const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "command_kind", "credential", "daemon_restarted", "disconnected", "invocation", "lifecycle_state", "live_stage", "method", "model_canary_state", "plan_status", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "token_exchange", "restart", "disconnect"]);
-const countNames = /(?:count|calls|operations|version|size|generation|revision|exit_code|expected_operation_count|operation_count|tombstone_version)$/i;
-const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
+const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "command_kind", "credential", "daemon_restarted", "disconnected", "invocation", "lifecycle_state", "live_stage", "method", "model_canary_state", "model_delivery_state", "model_terminal_class", "plan_status", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "token_exchange", "restart", "disconnect"]);
+const countNames = /(?:count|calls|operations|version|size|generation|revision|exit_code|provider_status|expected_operation_count|operation_count|tombstone_version)$/i;
+const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
 const forbiddenNames = /(?:reason|message|error|stderr|stdout|transcript|source$|url|endpoint|path|command$|label|prompt|config|request|response|text|diagnostic|cause|stack)/i;
 const enumPatterns = {
   action: /^(?:create|update|show|delete)$/,
@@ -36,6 +36,8 @@ const enumPatterns = {
   browser: /^(?:Chrome|Brave|Chrome CDP)$/,
   canary_failure: /^(?:timeout|agent_exit|agent_start|proxy_refusal|unknown)$/,
   model_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
+  model_delivery_state: /^(?:not_observed|accepted|dispatching|completed|failed|effect_unknown|unknown)$/,
+  model_terminal_class: /^(?:not_observed|pending|success|provider_refusal|provider_failure|local_failure|partial_stream|effect_unknown|unknown)$/,
   tool_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
   command_kind: /^[a-z][a-z0-9_-]{0,63}$/,
   credential: /^(?:none|api_key|oauth)$/,
