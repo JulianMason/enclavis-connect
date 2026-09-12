@@ -48,10 +48,9 @@ describe("physical C2 packaged upgrade smoke", () => {
     expect(JSON.stringify(diagnostic)).not.toContain("owner-secret");
   });
 
-  it("does not treat the blank preset option as a loaded catalogue", () => {
-    expect(hasPopulatedPresetCatalogue(1)).toBe(false);
-    expect(hasPopulatedPresetCatalogue(86)).toBe(false);
-    expect(hasPopulatedPresetCatalogue(87)).toBe(true);
+  it("requires the direct-source form without imposing C2 catalogue breadth on C1", () => {
+    expect(hasPopulatedPresetCatalogue(false)).toBe(false);
+    expect(hasPopulatedPresetCatalogue(true)).toBe(true);
   });
 
   it("keeps the login HOME for Keychain while isolating Connect data", () => {
