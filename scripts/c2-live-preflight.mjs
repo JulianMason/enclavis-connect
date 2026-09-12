@@ -18,9 +18,9 @@ const json = (path, label) => {
   try { return JSON.parse(readFileSync(path, "utf8")); } catch { throw new Error(`C2-LIVE upgrade preflight ${label} is not JSON`); }
 };
 
-const validateAcceptedC1 = ({ proofRoot, artifactRoot }) => {
-  const docsRoot = resolve(proofRoot, "..", "..");
-  execFileSync(process.execPath, [join(root, "scripts", "validate-live-proof.mjs"), docsRoot, "--milestone", "C1-LIVE", "--require-pass", "--bundle-root", proofRoot, "--artifact-root", artifactRoot], { cwd: root, stdio: "pipe" });
+export const validateAcceptedC1 = ({ proofRoot, artifactRoot, exec = execFileSync }) => {
+  const sourceRoot = resolve(artifactRoot); const docsRoot = resolve(proofRoot, "..", "..");
+  exec(process.execPath, [join(sourceRoot, "scripts", "validate-live-proof.mjs"), docsRoot, "--milestone", "C1-LIVE", "--require-pass", "--bundle-root", proofRoot, "--artifact-root", sourceRoot], { cwd: sourceRoot, stdio: "pipe" });
 };
 
 const verifiedArtifacts = ({ artifactRoot, inventory, label }) => {

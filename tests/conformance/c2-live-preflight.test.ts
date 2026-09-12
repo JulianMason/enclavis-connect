@@ -17,6 +17,11 @@ const inventory = (setSeed: string, commit = currentCommit) => {
 const writeRelease = (base: string, release: ReturnType<typeof inventory>) => { mkdirSync(join(base, "artifacts"), { recursive: true }); writeFileSync(join(base, release.value.artifacts[0].relative_path), release.npm); writeFileSync(join(base, release.value.artifacts[1].relative_path), release.dmg); };
 
 describe("C2-LIVE upgrade preflight", () => {
+  it("validates the C1 proof with the physical C1 source", async () => {
+    const { validateAcceptedC1 } = await import("../../scripts/c2-live-preflight.mjs"); const calls: unknown[][] = [];
+    validateAcceptedC1({ proofRoot: "/proof/docs/live-proof/C1/accepted", artifactRoot: "/releases/c1", exec: (...args: unknown[]) => { calls.push(args); } });
+    expect(calls).toEqual([[process.execPath, ["/releases/c1/scripts/validate-live-proof.mjs", "/proof/docs/live-proof", "--milestone", "C1-LIVE", "--require-pass", "--bundle-root", "/proof/docs/live-proof/C1/accepted", "--artifact-root", "/releases/c1"], { cwd: "/releases/c1", stdio: "pipe" }]]);
+  });
   it("requires distinct, hash-matched accepted C1 and current C2 release bytes", async () => {
     const temp = mkdtempSync(join(tmpdir(), "enclavis-c2-upgrade-")); const c1Root = join(temp, "c1"); const c2Root = join(temp, "c2"); const proof = join(temp, "docs/live-proof/C1/accepted"); const c1 = inventory("c1"); const c2 = inventory("c2");
     try {

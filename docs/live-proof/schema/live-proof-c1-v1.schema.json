@@ -41,7 +41,7 @@
         "additionalProperties": false,
         "required": ["name", "version", "executable_sha256"],
         "properties": {
-          "name": { "enum": ["codex", "claude-code"] },
+          "name": { "enum": ["codex", "claude-code", "pi", "opencode"] },
           "version": { "type": "string", "minLength": 1 },
           "executable_sha256": { "$ref": "#/$defs/digest" }
         }
