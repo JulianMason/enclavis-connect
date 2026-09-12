@@ -64,6 +64,45 @@ describe("production proof writer", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
+  it("writes and validates a V10 baseline resource-budget diagnostic", () => {
+    const fixture = makeBlocked();
+    try {
+      const manifestPath = `${fixture.bundle}/manifest.json`;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      const violations = [{ code: "resource_budget_exceeded", field: "total_phys_footprint_bytes", before: false, after: true }];
+      const diagnostic = {
+        schema: "C0IdleResourceDiagnosticV2",
+        stage: "baseline",
+        classification: "product_failure",
+        code: "resource_budget_exceeded",
+        message: `idle resource measurement failed: ${JSON.stringify({ stage: "baseline", violations })}`,
+        window_ms: 5000,
+        actual_window_ms: 0,
+        app_pid: 10,
+        daemon_pid: 11,
+        pids: [10, 11, 12],
+        roles: { "10": "tauri", "11": "connectd", "12": "webkit-webcontent" },
+        footprint: { available: true, total_phys_footprint_bytes: 130000000, per_pid: [] },
+        total_phys_footprint_bytes: 130000000,
+        max_total_footprint_bytes: 128000000,
+        violations,
+        settling: { timeout_ms: 30000, poll_ms: 100, quiescence_ms: 5000, snapshots: [], outcome: "quiescent" },
+        process_attribution: { method: "launchd_pid_domain", status: "unavailable", before: null, after: null, owned_comparison: { stable: false, violations: [] }, foreign_comparison: { stable: false, violations: [] }, outcome: "product_failure" },
+        window_comparison: { stable: false, violations },
+      };
+      writeFileSync(`${fixture.bundle}/evidence/resource-measurement.json`, `${JSON.stringify(diagnostic)}\n`);
+      manifest.schema = currentLiveProofSchema;
+      manifest.verdict = "fail";
+      manifest.resource_measurement_diagnostic = diagnostic;
+      manifest.evidence_files.push({ path: "evidence/resource-measurement.json", sha256: sha(readFileSync(`${fixture.bundle}/evidence/resource-measurement.json`)) });
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      const inventoryPath = `${fixture.temp}/inventory-copy.json`;
+      copyFileSync(`${fixture.bundle}/artifact_inventory.json`, inventoryPath);
+      writeProof({ activeProofRoot: fixture.bundle, inventoryPath, evidence: manifest.evidence_files.map((entry: { path: string }) => entry.path), manifest });
+      expect(() => validateBare(fixture)).not.toThrow();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("rejects a V6 public listener even when the raw and structured evidence agree", () => {
     const fixture = makeCurrentRichPass();
     try {

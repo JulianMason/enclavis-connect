@@ -250,6 +250,7 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
       requestTrace.inFlight -= 1;
       response.outcome = "failed";
       response.probeError = "CDP_STATUS_REQUEST_FAILED";
+      response.failure = { error_text: textValue(event.errorText) ?? "unknown", canceled: event.canceled === true, ...(textValue(event.blockedReason) === undefined ? {} : { blocked_reason: textValue(event.blockedReason) }) };
       completeStatusResponse(response);
     } catch {}
   });
@@ -307,7 +308,7 @@ export const readPublicStatus = async (observer, { afterGeneration = 0, afterCom
     if (afterGeneration > 0 && later.length > 1) throw new Error(`status refresh overlapped acceptance window: ${later.length} later requests`);
     const candidate = afterGeneration > 0 ? later[0] : observer.statusResponses.at(-1);
     if (!candidate || candidate.outcome === undefined) return undefined;
-    if (candidate.outcome !== "finished") throw new Error(`status request generation ${candidate.generation} terminated with ${candidate.outcome}`);
+    if (candidate.outcome !== "finished") throw new Error(`status request generation ${candidate.generation} terminated with ${candidate.outcome}: ${JSON.stringify(candidate.failure ?? null)}`);
     if (candidate.probeError) throw new Error(`status request generation ${candidate.generation} probe failed: ${candidate.probeError}`);
     if (candidate.body === undefined) return undefined;
     if (observer.requestTrace.inFlight !== 0) return undefined;
