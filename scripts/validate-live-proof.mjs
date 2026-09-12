@@ -784,7 +784,6 @@ if (explicitBundle && !/^[0-9a-f]{64}$/.test(selectedDir.split(sep).at(-1) ?? ""
 if (!selectedDir && requirePass) failures.push("--artifact-set or --bundle-root is required for pass acceptance");
 const roots = selectedDir ? [] : [milestoneRoot];
 const candidates = selectedDir ? [selectedDir] : roots.flatMap((proofDirectory) => existsSync(proofDirectory) ? readdirSync(proofDirectory, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !entry.name.startsWith(".") && entry.name !== "attempts").map((entry) => join(proofDirectory, entry.name)).filter(trackedBundle) : []).sort();
-for (const proofDirectory of selectedDir ? [] : roots) if (existsSync(join(proofDirectory, "attempts"))) for (const artifactDir of readdirSync(join(proofDirectory, "attempts"), { withFileTypes: true }).filter((entry) => entry.isDirectory())) for (const attemptDir of readdirSync(join(proofDirectory, "attempts", artifactDir.name), { withFileTypes: true }).filter((entry) => entry.isDirectory())) { const candidate = join(proofDirectory, "attempts", artifactDir.name, attemptDir.name); if (trackedBundle(candidate)) candidates.push(candidate); }
 if (!candidates.length && !failures.length) failures.push(`${proofRoot}: evidence root does not exist`);
 for (const dir of candidates) {
   try {

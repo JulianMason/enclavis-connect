@@ -194,7 +194,9 @@ const makeValidPassShape = () => {
 };
 if (!process.env.ENCLAVIS_FIXTURE_IMPORT) describe("C0-LIVE fail-closed validation", () => {
   const tracked = execFileSync("git", ["ls-files", "docs/live-proof"], { cwd: root, encoding: "utf8" }).trim().split("\n").filter(Boolean);
-  const bundleSegments = new Set(tracked.filter((file) => file.startsWith("docs/live-proof/C0/")).map((file) => file.split("/")[3]));
+  const bundleSegments = new Set(tracked
+    .filter((file) => /^docs\/live-proof\/C0\/[^/]+\/manifest\.json$/.test(file))
+    .map((file) => file.split("/")[3]));
   const expected = bundleSegments.size;
   const enumerationTimeoutMs = Math.max(5_000, expected * 1_000);
   it.each([failedLiveError("executed assertion"), blockedLiveError("unavailable prerequisite")])("records the typed live verdict and exits nonzero", async (error) => {
