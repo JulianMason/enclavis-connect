@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { c0SandboxEnvironment, c0TestRegistrationName } from "../../scripts/c0-live.mjs";
+import { c0ResourceMeasurementOptions, c0SandboxEnvironment, c0TestRegistrationName } from "../../scripts/c0-live.mjs";
 
 describe("C0 packaged registration environment", () => {
   it("registers a disposable test label in the signed-in user domain while isolating Connect data", () => {
@@ -30,5 +30,10 @@ describe("C0 packaged registration environment", () => {
 
   it("rejects labels outside C0's disposable namespace", () => {
     expect(() => c0SandboxEnvironment({ productionHome: "/tmp/fixture-home", data: "/tmp/data", socket: "/tmp/socket", npxAcceptanceRoot: "/tmp/npx", registrationName: "com.enclavis.connect.connectd" })).toThrow("C0 test registration label is invalid");
+  });
+
+  it("measures the daemon registered for this exact disposable run", () => {
+    expect(c0ResourceMeasurementOptions({ appPid: 8422, registrationName: c0TestRegistrationName(8421) })).toEqual({ appPid: 8422, daemonLaunchLabel: "com.enclavis.connect.test.c0-8421" });
+    expect(() => c0ResourceMeasurementOptions({ appPid: 8422, registrationName: "com.enclavis.connect.connectd" })).toThrow("C0 resource measurement label is invalid");
   });
 });

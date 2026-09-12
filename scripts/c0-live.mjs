@@ -18,6 +18,11 @@ export const c0TestRegistrationName = (pid) => {
   if (!Number.isInteger(pid) || pid <= 0) throw new Error("C0 test registration requires a positive process ID");
   return `com.enclavis.connect.test.c0-${pid}`;
 };
+export const c0ResourceMeasurementOptions = ({ appPid, registrationName }) => {
+  if (!Number.isInteger(appPid) || appPid <= 0) throw new Error("C0 resource measurement requires a positive application process ID");
+  if (!/^com\.enclavis\.connect\.test\.c0-\d+$/.test(registrationName)) throw new Error("C0 resource measurement label is invalid");
+  return { appPid, daemonLaunchLabel: registrationName };
+};
 export const c0SandboxEnvironment = ({ inherited = process.env, productionHome, data, socket, npxAcceptanceRoot, registrationName }) => {
   if (!/^com\.enclavis\.connect\.test\.c0-\d+$/.test(registrationName)) throw new Error("C0 test registration label is invalid");
   const agentHomes = {
@@ -481,7 +486,7 @@ try {
    tauriPid = await waitFor(() => getTauriPid(tauriBinary), 10_000, "measurement installed Tauri process");
    let integratedResourceMeasurement;
     try {
-      integratedResourceMeasurement = await measureIdleResources({ appPid: tauriPid });
+      integratedResourceMeasurement = await measureIdleResources(c0ResourceMeasurementOptions({ appPid: tauriPid, registrationName: testRegistrationName }));
     } catch (error) {
      if (!error?.report || !error?.diagnostic) throw failedLiveError("idle resource measurement exited without a validator-reconciled report", { cause: error });
      resourceMeasurementDiagnostic = error.diagnostic;
