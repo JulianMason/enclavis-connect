@@ -12,6 +12,7 @@ import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
 import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
+import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 const main = async () => {
 const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
 const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: 45 * 60 * 1_000, cleanupMs });
@@ -171,11 +172,13 @@ const directSource = exerciseOpenApi30
 if (directSource?.requiresAgent !== false && exerciseDirectSource && !exerciseAgents) throw new Error("this direct source smoke requires at least one attached live agent");
 if (exerciseC3RepairRollback && (!exercisePi || directSource !== undefined)) throw new Error("C3_LIVE_REPAIR_ROLLBACK=1 requires C2_LIVE_PI=1 and the disposable OAuth source journey");
 if (exerciseC3FailureIsolation && !(exerciseCodex && exerciseClaude && exerciseOpenCode && exercisePi && exerciseHermes && exerciseOpenClaw)) throw new Error("C3_LIVE_FAILURE_ISOLATION=1 requires all six agents");
+const localModelAuth = process.env.C2_LIVE_MODEL_AUTH ?? "api_key";
+if (localModelAuth !== "api_key" && localModelAuth !== "oauth") throw new Error("C2_LIVE_MODEL_AUTH must be api_key or oauth");
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
-const localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
-const localModelName = process.env.C2_LIVE_MODEL_NAME;
-if (exerciseModelAgents && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("model-attached live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
-if (exerciseModelAgents && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
+let localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
+let localModelName = process.env.C2_LIVE_MODEL_NAME;
+if (exerciseModelAgents && localModelAuth === "api_key" && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("model-attached live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+if (exerciseModelAgents && localModelAuth === "api_key" && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
 // The live journey takes an optional path rather than a secret environment
 // value.  This keeps the credential out of process listings, evidence and
 // command transcripts; Desktop carries it once into Connect's credential
@@ -185,6 +188,7 @@ const localModelAuthPath = process.env.C2_LIVE_OPENCODE_AUTH_FILE;
 if (localModelKeyPath !== undefined && !existsSync(localModelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
 if (localModelAuthPath !== undefined && !existsSync(localModelAuthPath)) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE is unavailable");
 if (localModelKeyPath !== undefined && localModelAuthPath !== undefined) throw new Error("choose only one live model credential source");
+if (localModelAuth === "oauth" && (localModelKeyPath !== undefined || localModelAuthPath !== undefined)) throw new Error("C2 subscription OAuth cannot use an API-key credential source");
 const localModelKey = localModelKeyPath === undefined
   ? localModelAuthPath === undefined
     ? undefined
@@ -357,6 +361,7 @@ const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_$
 const scopedRequestText = (options) => requestText({ ...options, signal: scope.signal });
 const control = (path, method = "GET") => scopedRequestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: Math.min(2_000, scope.remainingMs()), requestOptions: { socketPath: socket, path, method } });
 const status = () => productStatus({ requestText: scopedRequestText, socketPath: socket, label: "OAuth browser product status", timeoutMs: Math.min(2_000, scope.remainingMs()) });
+const statusValue = async () => { const response = await status(); if (response.status !== 200) throw new Error(`product status returned ${response.status}`); return JSON.parse(response.body); };
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
@@ -388,7 +393,7 @@ const restartDaemon = async (message) => {
   daemon = await startDaemon();
   return eventually(async () => { const response = await status(); return response.status === 200 ? JSON.parse(response.body) : undefined; }, message);
 };
-const support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
+let support;
 const supportDeadline = () => scope.deadlineMs;
 const piArtifactCommand = (tool, prompt) => support.piArtifactCommand(tool, prompt, supportDeadline());
 const piCatalogueCommand = (tool, prompt) => support.piCatalogueCommand(tool, prompt, supportDeadline());
@@ -466,23 +471,12 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   await selectHomePanel("#add-model", "#add-model", "Desktop did not open the model panel");
   if (exerciseModelAgents) {
     liveStage = "model_prepare";
-    await observer.cdp.evaluate(`(() => {
-      const set = (id, value) => { document.getElementById(id).value = value; };
-      set("model-provider", ${JSON.stringify(localModelProvider)}); set("model-endpoint", ${JSON.stringify(localModelEndpoint)}); set("model-name", ${JSON.stringify(localModelName)});
-      set("model-credential-kind", ${JSON.stringify(localModelKey === undefined ? "none" : "api_key")}); document.getElementById("model-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
-      ${localModelKey === undefined ? "" : `set("model-key", ${JSON.stringify(localModelKey)});`}
-      document.getElementById("model-review").click();
-    })()`);
-    await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "browser did not render the model review");
     liveStage = "model_apply";
-    await observer.cdp.evaluate("document.getElementById('model-approve').click()");
+    const connectedModel = await connectC2LiveModel({ observer, config: { auth: localModelAuth, endpoint: localModelEndpoint, provider: localModelProvider, name: localModelName, key: localModelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
+    localModelProvider = connectedModel.provider;
+    localModelName = connectedModel.modelName;
+    support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
     liveStage = "model_connection";
-    await eventually(async () => {
-      const message = textValue(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"));
-      if (message?.includes("Connected.")) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new TerminalOutcomeError("terminal model connection outcome");
-      return false;
-    }, "local model did not settle through Desktop", 90_000);
   }
   await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not open the tool panel");
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");

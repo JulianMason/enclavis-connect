@@ -7,6 +7,7 @@ import { requestText } from "./bounded-io.mjs";
 import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { launchChromeObserver, navigateAndObserve, observeUi, selectPublicPanel } from "./observe-public-ui.mjs";
+import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 
 const valueTag = (value) => Object.prototype.toString.call(value);
 const optionalText = (value) => valueTag(value) === "[object String]" ? String(value) : undefined;
@@ -20,16 +21,19 @@ const root = new URL("..", import.meta.url).pathname;
 const staging = mkdtempSync(join(tmpdir(), "ec-revision-outage-"));
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
+const modelAuth = process.env.C2_LIVE_MODEL_AUTH ?? "api_key";
+if (modelAuth !== "api_key" && modelAuth !== "oauth") throw new Error("C2_LIVE_MODEL_AUTH must be api_key or oauth");
 const modelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
-const modelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
-const modelName = process.env.C2_LIVE_MODEL_NAME;
-if (modelEndpoint === undefined || modelProvider === undefined || modelName === undefined) throw new Error("C2 revision/outage live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
-if (modelProvider.trim().toLowerCase() === "ollama") throw new Error("C2 revision/outage live proof does not permit Ollama; use an explicit direct provider");
+let modelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
+let modelName = process.env.C2_LIVE_MODEL_NAME;
+if (modelAuth === "api_key" && (modelEndpoint === undefined || modelProvider === undefined || modelName === undefined)) throw new Error("C2 revision/outage live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+if (modelAuth === "api_key" && modelProvider.trim().toLowerCase() === "ollama") throw new Error("C2 revision/outage live proof does not permit Ollama; use an explicit direct provider");
 const modelKeyPath = process.env.C2_LIVE_MODEL_KEY_FILE;
 const modelAuthPath = process.env.C2_LIVE_OPENCODE_AUTH_FILE;
 if (modelKeyPath !== undefined && !existsSync(modelKeyPath)) throw new Error("C2_LIVE_MODEL_KEY_FILE is unavailable");
 if (modelAuthPath !== undefined && !existsSync(modelAuthPath)) throw new Error("C2_LIVE_OPENCODE_AUTH_FILE is unavailable");
 if (modelKeyPath !== undefined && modelAuthPath !== undefined) throw new Error("choose only one live model credential source");
+if (modelAuth === "oauth" && (modelKeyPath !== undefined || modelAuthPath !== undefined)) throw new Error("C2 subscription OAuth cannot use an API-key credential source");
 const modelKey = modelKeyPath === undefined
   ? modelAuthPath === undefined ? undefined : (() => {
     const key = optionalText(JSON.parse(readFileSync(modelAuthPath, "utf8"))?.opencode?.key);
@@ -104,6 +108,7 @@ const startDaemon = () => {
 let daemon = startDaemon();
 const control = (path, method = "GET") => requestText({ label: `revision smoke ${method} ${path}`, timeoutMs: 2_000, requestOptions: { socketPath: socket, path, method } });
 const status = () => productStatus({ requestText, socketPath: socket, label: "revision smoke product status", timeoutMs: 2_000 });
+const statusValue = async () => { const response = await status(); if (response.status !== 200) throw new Error(`product status returned ${response.status}`); return JSON.parse(response.body); };
 const controlJson = async (path, method = "GET") => {
   const response = await control(path, method);
   if (response.status !== 200) throw new Error(`${method} ${path} returned ${response.status}: ${response.body.slice(0, 500)}`);
@@ -140,20 +145,9 @@ try {
   observer = await launchChromeObserver();
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."]);
   await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"] });
-  await observer.cdp.evaluate(`(() => {
-    const set = (id, value) => { document.getElementById(id).value = value; };
-    set("model-provider", ${JSON.stringify(modelProvider)}); set("model-endpoint", ${JSON.stringify(modelEndpoint)}); set("model-name", ${JSON.stringify(modelName)}); set("model-credential-kind", "api_key"); document.getElementById("model-credential-kind").dispatchEvent(new Event("change", { bubbles: true }));
-    ${modelKey === undefined ? "" : `set("model-key", ${JSON.stringify(modelKey)});`}
-    document.getElementById("model-review").click();
-  })()`);
-  await eventually(async () => await observer.cdp.evaluate("document.getElementById('model-plan')?.hidden === false") === true, "Desktop did not render the model review");
-  await observer.cdp.evaluate("document.getElementById('model-approve').click()");
-  await eventually(async () => {
-    const message = optionalText(await observer.cdp.evaluate("document.getElementById('model-message')?.textContent"));
-    if (message?.includes("Connected.")) return true;
-    if (message !== undefined && message.length > 0 && !message.startsWith("Saving")) throw new Error(message);
-    return false;
-  }, "Desktop could not connect the local model", 90_000);
+  const connectedModel = await connectC2LiveModel({ observer, config: { auth: modelAuth, endpoint: modelEndpoint, provider: modelProvider, name: modelName, key: modelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
+  modelProvider = connectedModel.provider;
+  modelName = connectedModel.modelName;
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"] });
   await eventually(async () => await observer.cdp.evaluate("document.getElementById('tool-preset') !== null") === true, "Desktop did not render its source form");
   await observer.cdp.evaluate(`(() => {
