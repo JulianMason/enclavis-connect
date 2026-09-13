@@ -1,4 +1,5 @@
 import { getAsset, isSea } from "node:sea";
+import { spawn } from "node:child_process";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
@@ -411,7 +412,14 @@ const scheduleLifecycleAction = async (action: ReturnType<typeof lifecycleAction
   await writeValidatedPlist(path, handoffPlist(label, action));
   try {
     await launchctl(["bootstrap", launchDomain(), path]);
-    await launchctl(["kickstart", "-k", `${launchDomain()}/${label}`], false, false);
+    // kickstart intentionally creates a separate job. Do not use the general
+    // process-group runner here: it would mistake that job for a lingering
+    // descendant of launchctl after launchctl has already acknowledged start.
+    await new Promise<void>((resolve, reject) => {
+      const child = spawn("launchctl", ["kickstart", "-k", `${launchDomain()}/${label}`], { detached: false, stdio: "ignore" });
+      child.once("error", reject);
+      child.once("spawn", () => { child.unref(); resolve(); });
+    });
     writeC0HandoffResult({ status: "started", action, label });
   } catch (error) {
     removePath(path);
