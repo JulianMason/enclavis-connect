@@ -123,13 +123,11 @@ export const startBrowserServer = async (projection: ProductProjection, database
     try { action = JSON.parse(raw).action; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) }; }
     if (action !== "stop" && action !== "uninstall-preserve" && action !== "uninstall-remove") return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) };
     const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
-    // The browser reconciles its status after a lifecycle acceptance. Let that
-    // bounded local request finish before the one-shot job closes this process,
-    // so the next reconciliation can render the unavailable state cleanly.
+    // The one-shot scheduler registers the successor before it can stop this
+    // service. Start that registration in the same command turn: a deferred
+    // timer is not reliable once a desktop lifecycle request has settled.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
-    setTimeout(() => {
-      void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
-    }, 1_500);
+    void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
   const commands = createPostAuthenticationCommandDispatcher({
