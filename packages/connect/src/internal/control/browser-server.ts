@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { join } from "node:path";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
@@ -53,6 +55,14 @@ const maxTicketReceipts = 1024;
 const commandQuietMs = 420_000;
 /** The ordinary idle clock, restored as soon as the long command is answered. */
 const quietMs = 5_000;
+
+const writeC0BrowserLifecycleReceipt = (status: "dispatching" | "scheduler_registered" | "scheduler_failed", action: string, error?: unknown): void => {
+  const data = process.env.ENCLAVIS_CONNECT_DATA_DIR;
+  const label = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
+  const result = process.env.ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH;
+  if (!data || !label || !/^com\.enclavis\.connect\.test\.c0-\d+$/.test(label) || result !== join(data, "c0-lifecycle-handoff.json")) return;
+  writeFileSync(result, `${JSON.stringify({ schema: "C0LifecycleHandoffV1", status, action, ...(error === undefined ? {} : { error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500) }), observed_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+};
 
 /**
  * Holds the socket open for the length of one command.
@@ -127,7 +137,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // service. Start that registration in the same command turn: a deferred
     // timer is not reliable once a desktop lifecycle request has settled.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
-    await runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` });
+    writeC0BrowserLifecycleReceipt("dispatching", action);
+    try {
+      await runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` });
+      writeC0BrowserLifecycleReceipt("scheduler_registered", action);
+    } catch (error) {
+      writeC0BrowserLifecycleReceipt("scheduler_failed", action, error);
+      throw error;
+    }
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
   const commands = createPostAuthenticationCommandDispatcher({
