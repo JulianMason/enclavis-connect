@@ -1,6 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::PathBuf;
+use sha2::{Digest, Sha256};
 
 fn main() {
     // Tauri embeds `../dist`, which the packaging script copies from these
@@ -8,19 +9,27 @@ fn main() {
     // relationship from the generated directory, so name the source assets
     // here: a changed shared UI must rebuild the embedded Desktop bytes.
     let mut ui_fingerprint = 0xcbf29ce484222325_u64;
-    for asset in ["index.html", "app.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js"] {
+    let assets = ["index.html", "app.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js"];
+    let mut ui_digest = Sha256::new();
+    for (index, asset) in assets.iter().enumerate() {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
+        let bytes = fs::read(&source).expect("shared UI asset");
         println!("cargo:rerun-if-changed={}", source.display());
+        if index > 0 { ui_digest.update([0]); }
+        ui_digest.update(asset.as_bytes());
+        ui_digest.update([0]);
+        ui_digest.update(&bytes);
         // The Tauri code generator writes an asset manifest whose Rust source
         // can otherwise look unchanged when only a frontend byte changes.
         // Feed the exact shared bytes into a compile-time environment value so
         // Cargo must rebuild the context that embeds that manifest as well.
-        for byte in asset.as_bytes().iter().chain([0].iter()).chain(fs::read(&source).expect("shared UI asset").iter()) {
+        for byte in asset.as_bytes().iter().chain([0].iter()).chain(bytes.iter()) {
             ui_fingerprint ^= u64::from(*byte);
             ui_fingerprint = ui_fingerprint.wrapping_mul(0x100000001b3);
         }
     }
     println!("cargo:rustc-env=ENCLAVIS_UI_BUILD_FINGERPRINT={ui_fingerprint:016x}");
+    println!("cargo:rustc-env=ENCLAVIS_UI_BUILD_SHA256={:x}", ui_digest.finalize());
     // tauri-codegen names its compressed files by their input digest but keeps
     // old files in OUT_DIR.  Its generated manifest can therefore keep naming
     // the previous bytes across a frontend-only rebuild.  OUT_DIR is Cargo's

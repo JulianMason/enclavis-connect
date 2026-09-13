@@ -46,6 +46,7 @@ const UI_ASSET_NAMES: [&str; 7] = ["index.html", "app.js", "desktop-connection-p
 // Produced from the exact shared UI bytes by build.rs. Referencing it below
 // makes a frontend-only change rebuild the Tauri context that embeds assets.
 const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
+const UI_BUILD_SHA256: &str = env!("ENCLAVIS_UI_BUILD_SHA256");
 const SIDECAR_STDERR_LIMIT: usize = 16 * 1024;
 
 struct RenderedFrame {
@@ -562,18 +563,6 @@ async fn capture_webview(_window: &tauri::WebviewWindow) -> Result<CaptureEviden
     Err("WKWebView snapshots are only available on macOS".to_string())
 }
 
-fn resolved_ui_digest<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<String, String> {
-    let mut digest = sha2::Sha256::new();
-    for (index, name) in UI_ASSET_NAMES.iter().enumerate() {
-        let asset = app.asset_resolver().get((*name).to_string()).ok_or_else(|| format!("Tauri asset resolver could not resolve {name}"))?;
-        if index > 0 { digest.update([0]); }
-        digest.update(name.as_bytes());
-        digest.update([0]);
-        digest.update(asset.bytes());
-    }
-    Ok(format!("{:x}", digest.finalize()))
-}
-
 fn app_context() -> tauri::Context<tauri::Wry> {
     let _ = UI_BUILD_FINGERPRINT;
     tauri::generate_context!()
@@ -589,7 +578,7 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
     builder
         .setup(|app| {
-            C0_UI_BUILD_SHA256.set(resolved_ui_digest(&app.handle()).map_err(std::io::Error::other)?).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
+            C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {
