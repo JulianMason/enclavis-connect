@@ -370,7 +370,7 @@ const checkBundle = async (dir, tierB) => {
    }
   if (version === 8 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV8Diagnostic(dir, evidence, manifest);
   if (version === 9 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV9Diagnostic(dir, evidence, manifest, fail);
-  if (version === 10 && (manifest.resource_measurement_diagnostic !== undefined || (manifest.verdict !== "pass" && evidence.has("evidence/resource-measurement.json")))) validateV10Diagnostic(dir, evidence, manifest);
+  if (version === 10 && (manifest.resource_measurement_diagnostic !== undefined || (evidence.has("evidence/resource-measurement.json") && readEvidence(dir, evidence, "resource-measurement.json").schema === "C0IdleResourceDiagnosticV2"))) validateV10Diagnostic(dir, evidence, manifest);
    if (manifest.verdict === "blocked") return "blocked";
   if (manifest.verdict !== "pass") return "fail";
   for (const name of requiredEvidence) readEvidence(dir, evidence, name);

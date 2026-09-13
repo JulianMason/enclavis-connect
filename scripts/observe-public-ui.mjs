@@ -23,6 +23,13 @@ export const isProductStatusRequest = (url, postData) => {
     return request?.schema === "connect.control.v1" && request?.actionId === "product.status" && request?.operation === "query" && request?.input && typeof request.input === "object" && !Array.isArray(request.input) && Object.keys(request.input).length === 0;
   } catch { return false; }
 };
+export const isProductLifecycleRequest = (url, postData) => {
+  if (typeof url !== "string" || !url.endsWith("/v1/ui/action") || typeof postData !== "string") return false;
+  try {
+    const request = JSON.parse(postData);
+    return request?.schema === "connect.control.v1" && request?.actionId === "product.lifecycle" && request?.operation === "commit" && request?.input && typeof request.input === "object" && !Array.isArray(request.input) && ["stop", "uninstall-preserve", "uninstall-remove"].includes(request.input.action) && Object.keys(request.input).length === 1;
+  } catch { return false; }
+};
 
 export class CdpConnection {
   #socket;
@@ -193,6 +200,7 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   const rememberDetachment = (value) => { if (targetDetachments.length < 128) targetDetachments.push(value); };
   const requestTrace = { status: 0, inFlight: 0, maxInFlight: 0, completedRequestCount: 0, completedGeneration: 0 };
   const statusResponses = [];
+  const lifecycleResponses = [];
   const rememberStatusResponse = (value) => { if (statusResponses.length < 256) statusResponses.push(value); };
   const statusRequestIds = new Map();
   let nextGeneration = 0;
@@ -217,8 +225,20 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
       requestTrace.maxInFlight = Math.max(requestTrace.maxInFlight, requestTrace.inFlight);
     } catch {}
   });
+  cdp.on("Network.requestWillBeSent", (event) => {
+    try {
+      const url = textValue(event.request?.url);
+      const postData = textValue(event.request?.postData);
+      const requestId = textValue(event.requestId);
+      if (!isProductLifecycleRequest(url, postData) || requestId === undefined || lifecycleResponses.length >= 32) return;
+      lifecycleResponses.push({ requestId, action: JSON.parse(postData).input.action, outcome: undefined, httpStatus: undefined });
+    } catch {}
+  });
   cdp.on("Network.responseReceived", (event) => {
-    try { const response = statusRequestIds.get(event.requestId); if (response && Number.isSafeInteger(event.response?.status)) response.httpStatus = event.response.status; } catch {}
+    try {
+      const response = statusRequestIds.get(event.requestId) ?? lifecycleResponses.find((entry) => entry.requestId === event.requestId);
+      if (response && Number.isSafeInteger(event.response?.status)) response.httpStatus = event.response.status;
+    } catch {}
   });
   cdp.on("Network.loadingFinished", async (event) => {
     let response;
@@ -254,6 +274,12 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
       completeStatusResponse(response);
     } catch {}
   });
+  cdp.on("Network.loadingFinished", (event) => {
+    try { const response = lifecycleResponses.find((entry) => entry.requestId === event.requestId); if (response) response.outcome = "finished"; } catch {}
+  });
+  cdp.on("Network.loadingFailed", (event) => {
+    try { const response = lifecycleResponses.find((entry) => entry.requestId === event.requestId); if (response) response.outcome = "failed"; } catch {}
+  });
   cdp.on("Page.javascriptDialogOpening", () => { void cdp.send("Page.handleJavaScriptDialog", { accept: true }).catch(() => undefined); });
   let closePromise;
   const close = () => closePromise ??= (async () => {
@@ -266,7 +292,7 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   })();
   if (startupRegistration?.active) startupRegistration.replace(() => close());
   else if (scope?.signal.aborted) throw new Error("Chrome observer startup cancelled", { cause: scope.signal.reason });
-  const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, close };
+  const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, lifecycleResponses, close };
   return observer;
 };
 
@@ -301,7 +327,18 @@ export const selectPublicPanel = async (observer, { href, expectedText = [], sco
   }
 };
 
-export const clickUi = async (observer, id) => observer.cdp.evaluate(`document.getElementById(${JSON.stringify(id)})?.click()`);
+export const clickUi = async (observer, id) => {
+  const before = observer.lifecycleResponses?.length ?? 0;
+  const clicked = await observer.cdp.evaluate(`Boolean(document.getElementById(${JSON.stringify(id)})) && (document.getElementById(${JSON.stringify(id)}).click(), true)`);
+  if (clicked !== true) throw new Error(`public UI action ${id} was unavailable`);
+  const response = await waitFor(() => {
+    const candidate = observer.lifecycleResponses?.slice(before).find((entry) => entry.outcome !== undefined);
+    if (!candidate) return undefined;
+    if (candidate.outcome !== "finished" || candidate.httpStatus !== 202) throw new Error(`public UI action ${id} was not accepted: ${JSON.stringify(candidate)}`);
+    return candidate;
+  }, 5_000);
+  return response;
+};
 export const readPublicStatus = async (observer, { afterGeneration = 0, afterCompletedRequestCount = 0 } = {}) => {
   const response = await waitFor(() => {
     const later = observer.statusResponses.filter((entry) => entry.generation > afterGeneration);
