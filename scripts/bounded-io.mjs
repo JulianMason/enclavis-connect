@@ -405,10 +405,10 @@ const waitForChildAndGroupGone = async (child, timeoutMs) => {
 };
 
 export const spawnOwnedChild = (file, args = [], options = {}) => {
-  const { label = `owned child ${file}`, ...spawnOptions } = options;
+  const { label = `owned child ${file}`, detached: requestedDetached, ...spawnOptions } = options;
   const child = spawn(file, args, {
     ...spawnOptions,
-    detached: process.platform === "win32" ? false : true,
+    detached: process.platform === "win32" ? false : requestedDetached ?? true,
   });
   Object.defineProperty(child, ownedChild, { value: { label }, configurable: false });
   return child;

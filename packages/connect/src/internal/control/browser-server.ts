@@ -128,7 +128,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // so the next reconciliation can render the unavailable state cleanly.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
     setTimeout(() => {
-      void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: true, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+      void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
     }, 1_500);
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
