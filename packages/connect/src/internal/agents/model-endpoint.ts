@@ -383,7 +383,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         }
       }
       if (!buffer && output !== undefined) output.finishStream(contentType ?? "text/event-stream");
-      if (call.path === "/responses" || call.path === "/responses/compact") reportSettlement(explicitFailure ?? (responseCompleted ? "response_completed" : "upstream_eof_incomplete"));
+      if ((call.path === "/responses" || call.path === "/responses/compact") && (explicitFailure !== undefined || !responseCompleted)) reportSettlement(explicitFailure ?? "upstream_eof_incomplete");
       const completed: RelayAnswer = { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage, retryAfterMs: retryAfterMs(answer.headers) };
       if (buffer) {
         completed.body = Buffer.concat(chunks);
