@@ -461,8 +461,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   });
   liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
-  await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
   if (exerciseModelAgents) {
+    await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
     liveStage = "model_prepare";
     liveStage = "model_apply";
     const connectedModel = await connectC2LiveModel({ observer, config: { auth: localModelAuth, endpoint: localModelEndpoint, provider: localModelProvider, name: localModelName, key: localModelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
