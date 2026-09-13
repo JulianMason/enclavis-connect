@@ -231,16 +231,16 @@ describe("a model connection survives a daemon restart", () => {
     }
   });
 
-  it("refuses a second connection to the same upstream and never leaves credential material behind", async () => {
+  it("keeps a stale same-endpoint plan from writing, then admits a labelled second account", async () => {
     const directory = isolatedDataDirectory();
     const host = await composeProductionHost();
     const store = recordingStore();
     const owner = createLocalConnections({ database: host.database.database, credentials: store, probe: reachableUpstream });
     try {
-      const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-key" } }));
+      const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", label: "primary vLLM account", credential: { kind: "api_key", value: "first-key" } }));
       // Both plans are prepared before either applies, so both bind to the same
       // source state. The second must lose rather than write a second connection.
-      const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "second-key" } }));
+      const second = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", label: "secondary vLLM account", credential: { kind: "api_key", value: "second-key" } }));
       expect(JSON.stringify([first, second])).not.toContain("first-key");
       expect(JSON.stringify([first, second])).not.toContain("second-key");
 
@@ -252,11 +252,13 @@ describe("a model connection survives a daemon restart", () => {
       expect(store.writes).toHaveLength(1);
       expect(store.removals).toHaveLength(0);
 
-      // A fresh attempt at the same upstream is refused before any effect at all.
-      await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "third-key" } }))
-        .resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+      // Same-endpoint accounts are distinct labelled targets.  Only the stale
+      // prepared plan loses; a fresh target may be added after the first settles.
+      const replacement = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", label: "secondary vLLM account", credential: { kind: "api_key", value: "third-key" } }));
+      await expect(owner.apply(replacement.planId, approve(replacement))).resolves.toMatchObject({ status: "applied" });
+      expect(store.writes).toHaveLength(2);
 
-      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", generation: 1 });
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ status: "ready", generation: 2, models: [expect.objectContaining({ label: "primary vLLM account" }), expect.objectContaining({ label: "secondary vLLM account" })] });
       // Only the opaque locator is persisted; the key itself never reaches a row.
       expect(readFileSync(host.database.path).includes("first-key")).toBe(false);
     } finally {
@@ -502,8 +504,11 @@ describe("an interrupted model connection write", () => {
       // Control: the same endpoint and the same key without the padding are accepted.
       const plan = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "padded-key" } }));
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "applied" });
-      // A trailing slash names the same upstream, so it is a repeat, not a second connection.
-      await expect(owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1/", credential: { kind: "none" } })).resolves.toMatchObject({ status: "rejected", reason: "conflict" });
+      // A trailing slash canonicalizes to the same endpoint, while a labelled
+      // account remains an independently selectable connection target.
+      const secondAccount = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1/", label: "uncredentialed vLLM account", credential: { kind: "none" } }));
+      await expect(owner.apply(secondAccount.planId, approve(secondAccount))).resolves.toMatchObject({ status: "applied" });
+      await expect(owner.snapshot({ authorityId: "local" })).resolves.toMatchObject({ models: [expect.any(Object), expect.objectContaining({ label: "uncredentialed vLLM account" })] });
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -519,7 +524,9 @@ describe("an interrupted model connection write", () => {
     const tamper = new DatabaseSync(path);
     tamper.exec("ALTER TABLE model_connections DROP COLUMN plan_digest;");
     tamper.close();
-    expect(() => openOwnerDatabase(path)).toThrow(/model_connections has columns/);
+    const corruptedBytes = readFileSync(path);
+    expect(() => openOwnerDatabase(path)).toThrow(/refused unknown schema lineage before metadata mutation/);
+    expect(readFileSync(path)).toEqual(corruptedBytes);
     rmSync(directory, { recursive: true, force: true });
   });
 
