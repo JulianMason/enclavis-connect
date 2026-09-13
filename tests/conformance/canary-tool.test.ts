@@ -32,6 +32,16 @@ describe("agent tool canary selection", () => {
     expect(selected).toMatchObject({ tool: { operationKey: "rate-limit/get" }, input: {}, retrySafe: true });
   });
 
+  it("prefers the pinned Microsoft Graph profile read over another empty GET", () => {
+    const source = "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml";
+    const recipe = (operationKey: string, path: string) => JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey, method: "GET", path, server: "https://graph.microsoft.com" });
+    const selected = selectCanaryTool([
+      { source, operationKey: "applications.get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: recipe("applications.get", "/applications") },
+      { source, operationKey: "me.get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: recipe("me.get", "/me") },
+    ]);
+    expect(selected).toMatchObject({ tool: { operationKey: "me.get" }, input: {}, retrySafe: true });
+  });
+
   it("does not accept a forged Countries GraphQL canary", () => {
     const selected = selectCanaryTool([
       { operationKey: "query.continents", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: JSON.stringify({ schema: "GraphqlDeliveryRecipeV1", operationKey: "query.continents", kind: "query", endpoint: "https://countries.trevorblades.com/", argumentNames: ["filter"], requiredArgumentNames: [], query: "query Continents($filter: ContinentFilterInput) { continents(filter: $filter) { __typename } } forged" }) },

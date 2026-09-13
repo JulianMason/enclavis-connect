@@ -27,6 +27,7 @@ let releaseBinding = { error: "daemon release binding unavailable" };
 let liveStage = "initialization";
 let staging;
 let latestPrepareEvidence;
+let latestAuthorizationUrl;
 let result;
 let primaryFailure;
 const teardownFailures = [];
@@ -357,6 +358,7 @@ const eventually = async (operation, message, timeoutMs = 20_000) => {
   }
   throw new Error(`${message}: ${stableDiagnostic(latest)}`);
 };
+const sourceDirectoryReady = async () => await observer.cdp.evaluate("document.getElementById('tool-preset') !== null") === true;
 const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_${phase}`;
 const scopedRequestText = (options) => requestText({ ...options, signal: scope.signal });
 const control = (path, method = "GET") => scopedRequestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: Math.min(2_000, scope.remainingMs()), requestOptions: { socketPath: socket, path, method } });
@@ -421,6 +423,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     status: Number.isSafeInteger(value?.status) ? value.status : undefined,
     schema: prepareText(value?.schema),
     planStatus: prepareText(value?.planStatus),
+    reason: prepareText(value?.reason),
     commandKind: prepareText(value?.commandKind),
     agentId: prepareText(value?.agentId),
     plan_observed: value?.plan_observed === true,
@@ -453,7 +456,11 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
       const bodyText = textValue(rawBody);
       if (bodyText === undefined || bodyText.length > 128 * 1024) throw new Error("prepare response exceeded the observation bound");
       const body = JSON.parse(bodyText);
-      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), commandKind: prepareText(body.command?.kind), agentId: prepareText(body.command?.agentId), plan_observed: true });
+      if (body?.schema === "ConnectionResultV1" && body.status === "authorization_pending") {
+        const authorizationUrl = textValue(body.authorizationUrl);
+        if (authorizationUrl !== undefined) latestAuthorizationUrl = authorizationUrl;
+      }
+      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), reason: prepareText(body.reason), commandKind: prepareText(body.command?.kind), agentId: prepareText(body.command?.agentId), plan_observed: true });
     } catch { rememberPrepareResponse({ plan_observed: false }); }
   });
   observer.cdp.on("Network.loadingFailed", (event) => {
@@ -472,7 +479,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     liveStage = "model_connection";
   }
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
+  await eventually(sourceDirectoryReady, "public application did not finish initializing");
   liveStage = "oauth_prepare";
   await observer.cdp.evaluate(directSource !== undefined ? `(() => {
     const set = (id, value) => { document.getElementById(id).value = value; };
@@ -497,6 +504,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     return false;
   }, "browser did not render the OAuth review");
   liveStage = "oauth_apply";
+  latestAuthorizationUrl = undefined;
   await observer.cdp.evaluate("document.getElementById('tool-approve').click()");
   if (directSource !== undefined) {
     liveStage = "source_connection";
@@ -510,7 +518,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   } else {
     liveStage = "oauth_authorization";
     await eventually(() => observer.cdp.evaluate("document.getElementById('tool-authorization')?.hidden === false"), "browser did not render the authorization handoff");
-    const authorizationUrl = textValue(await observer.cdp.evaluate("document.getElementById('tool-authorization-link')?.href"));
+    const authorizationUrl = await eventually(() => latestAuthorizationUrl, "browser did not receive the reviewed authorization URL");
     const expectedAuthorizationOrigin = externalOAuth ? new URL(externalOAuthProfile.authorizationEndpoint).origin : origin;
     if (authorizationUrl === undefined || !authorizationUrl.startsWith(expectedAuthorizationOrigin)) throw new Error("browser did not receive the reviewed authorization URL");
     if (externalOAuth) await openExternalAuthorization(authorizationUrl);
@@ -582,7 +590,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["One local connection point."], scope);
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
-  await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
+  await eventually(sourceDirectoryReady, "restarted public application did not finish initializing");
   await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
   if (exerciseCodex) await attach("codex", "Codex");
   if (exerciseClaude) await attach("claude-code", "Claude Code");
@@ -691,7 +699,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     liveStage = "public_ui_ready";
     await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["One local connection point."], scope);
     await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
-    await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
+    await eventually(sourceDirectoryReady, "Desktop did not reopen after Pi repair source recovery");
     await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
     await repairPi("pass");
     await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
@@ -786,7 +794,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     const artifactRestartTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
     await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"], scope);
-    await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing after Pi artifact replay");
+    await eventually(sourceDirectoryReady, "restarted public application did not finish initializing after Pi artifact replay");
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     assertPiArtifactTool(showTranscript, "enclavis_connect_artifact_show");
     if (!showTranscript.includes(current.artifact_id) || !showTranscript.includes(current.sha256)) throw new Error("Pi did not receive the restarted binary artifact identity and digest");

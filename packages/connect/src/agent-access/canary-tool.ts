@@ -43,6 +43,7 @@ const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined 
     const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly method?: unknown; readonly endpoint?: unknown; readonly path?: unknown; readonly server?: unknown; readonly kind?: unknown; readonly query?: unknown; readonly argumentNames?: unknown; readonly requiredArgumentNames?: unknown };
     if (tool.source === "https://mcp.deepwiki.com/mcp" && tool.operationKey === "read_wiki_structure" && recipe.schema === "McpDeliveryRecipeV1" && recipe.operationKey === "read_wiki_structure") return { repoName: "openai/codex" };
     if (recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === "rate-limit/get" && recipe.method === "GET" && recipe.path === "/rate_limit" && recipe.server === "https://api.github.com") return {};
+    if (tool.source === "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml" && recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === tool.operationKey && recipe.method === "GET" && recipe.path === "/me" && recipe.server === "https://graph.microsoft.com") return {};
     // Countries is the pinned public GraphQL source used by the C2 journey.
     // Validate the complete adapter-owned recipe, including the generated
     // operation and argument declaration, before selecting it as a canary.

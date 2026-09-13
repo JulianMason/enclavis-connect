@@ -133,7 +133,7 @@ describe("C2-LIVE runner adapters", () => {
   it("requires explicit external OAuth inputs and routes the OAuth leg through the real browser smoke", () => {
     expect(oauthLifecycleRunnerCommand[0]).toBe(process.execPath);
     expect(oauthLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
-    expect(oauthLifecycleEnvironment({ C2_LIVE_OAUTH_CLIENT_ID: "public-client" })).toMatchObject({ C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_OAUTH_CLIENT_ID: "public-client" });
+    expect(oauthLifecycleEnvironment({ C2_LIVE_OAUTH_CLIENT_ID: "public-client" })).toMatchObject({ C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_PI: "1", C2_LIVE_OAUTH_CLIENT_ID: "public-client" });
     expect(adaptOAuthLifecycleResult({ status: "pass", system_browser: true }, { rawEvidenceRoot: "/tmp/missing-oauth-evidence", runId: "oauth-test" })).toMatchObject({ status: "blocked" });
   });
 
