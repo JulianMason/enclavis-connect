@@ -411,7 +411,8 @@ const scheduleLifecycleAction = async (action: ReturnType<typeof lifecycleAction
   await writeValidatedPlist(path, handoffPlist(label, action));
   try {
     await launchctl(["bootstrap", launchDomain(), path]);
-    writeC0HandoffResult({ status: "bootstrapped", action, label });
+    await launchctl(["kickstart", "-k", `${launchDomain()}/${label}`]);
+    writeC0HandoffResult({ status: "started", action, label });
   } catch (error) {
     removePath(path);
     throw error;
