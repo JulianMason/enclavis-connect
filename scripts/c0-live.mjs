@@ -450,7 +450,7 @@ try {
    assertEmptyProduct("foreground browser", foregroundBrowserStatus);
    assertProjection("foreground browser", afterForeground.projection);
   const browserRendered = browser.rendered;
-  const browserRequestTrace = { ...browser.observer.requestTrace, requests: browser.observer.statusResponses.map(({ requestId, generation, outcome, httpStatus, body, probeError }) => ({ request_id: requestId, generation, outcome, http_status: httpStatus, ...(body !== undefined ? { body } : { probe_error: probeError }) })) };
+  const browserRequestTrace = { ...browser.observer.requestTrace, requests: browser.observer.statusResponses.map(({ requestId, generation, outcome, httpStatus, body, probeError, failure }) => ({ request_id: requestId, generation, outcome, http_status: httpStatus, ...(body !== undefined ? { body } : { probe_error: probeError, ...(failure === undefined ? {} : { failure }) }) })) };
   event("browser", "render empty projection and authenticated status", "pass");
    event("browser", "hidden for one bounded cadence then foregrounded", { before: { visibility: beforeHidden.visibility, active: beforeHidden.active, status_requests: beforeHidden.statusRequests }, during: { visibility: hiddenState.visibility, active: hiddenState.active, status_requests: hiddenStatusRequests }, after: { visibility: activeState.visibility, active: activeState.active, status_requests: afterForeground.statusRequests }, hidden_events: hiddenEvents.map((entry) => entry.name), max_in_flight: browser.observer.requestTrace.maxInFlight });
   const browserSnapshot = { ...browserStatus, digest: sha(JSON.stringify(browserStatus)) };
