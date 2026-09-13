@@ -408,6 +408,11 @@ const agentAttachment = async () => {
     }
     await useBrowserObserver(async (observer) => {
       await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === agent.id && entry.actions.includes("attach")) ? page : undefined), 60_000);
+      // The projection is rendered before its delegated handler is rebound.
+      // Give that same browser frame a bounded turn to finish binding before
+      // using the public control; otherwise a first-load click can land on a
+      // visible, replacement row that is not interactive yet.
+      await wait(300);
       await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agent.id)}][data-agent-action="attach"]')?.click()`);
       await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => {
         if (page.plan) return page;
