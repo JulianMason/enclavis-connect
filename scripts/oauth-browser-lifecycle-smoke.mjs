@@ -10,7 +10,7 @@ import { childSettlementBudget, settlementBudgetFromEnvironment, createLifecycle
 import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
-import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 const main = async () => {
@@ -459,16 +459,9 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   observer.cdp.on("Network.loadingFailed", (event) => {
     try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
   });
-  const selectHomePanel = async (hash, selector, message) => {
-    await eventually(async () => await observer.cdp.evaluate("document.querySelector('#daemon-status')?.textContent === 'connectd is healthy'") === true, "connectd did not become healthy before selecting a Home panel");
-    const beforeReload = await observer.cdp.evaluate("performance.timeOrigin");
-    await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(`a.home-action[href="${hash}"]`)})?.click()`);
-    await eventually(async () => await observer.cdp.evaluate(`performance.timeOrigin !== ${JSON.stringify(beforeReload)}`) === true, `${message} reload`);
-    await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(selector)}) !== null`) === true, message);
-  };
   liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
-  await selectHomePanel("#add-model", "#add-model", "Desktop did not open the model panel");
+  await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
   if (exerciseModelAgents) {
     liveStage = "model_prepare";
     liveStage = "model_apply";
@@ -478,7 +471,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
     liveStage = "model_connection";
   }
-  await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not open the tool panel");
+  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "public application did not finish initializing");
   liveStage = "oauth_prepare";
   await observer.cdp.evaluate(directSource !== undefined ? `(() => {
@@ -588,9 +581,9 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
   liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["One local connection point."], scope);
-  await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not reopen the tool panel");
+  await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
   await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "restarted public application did not finish initializing");
-  await selectHomePanel("#agents-panel", "#agent-list", "Desktop did not open the agent panel");
+  await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
   if (exerciseCodex) await attach("codex", "Codex");
   if (exerciseClaude) await attach("claude-code", "Claude Code");
   if (exerciseOpenCode) {
@@ -697,9 +690,9 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     const recoveredTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
     await navigateAndObserve(observer, `${recoveredTicket.origin}/#ticket=${recoveredTicket.ticket}`, ["One local connection point."], scope);
-    await selectHomePanel("#add-tool", "#tool-preset", "Desktop did not reopen the tool panel after Pi repair");
+    await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
     await eventually(async () => Number(await observer.cdp.evaluate("document.getElementById('tool-preset')?.options.length")) === 87, "Desktop did not reopen after Pi repair source recovery");
-    await selectHomePanel("#agents-panel", "#agent-list", "Desktop did not reopen the agent panel after Pi repair");
+    await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
     await repairPi("pass");
     await eventually(async () => await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]') !== null") === true, "Desktop did not offer Pi disconnect after repair");
     await observer.cdp.evaluate("document.querySelector('#agent-list button[data-agent-id=pi][data-agent-action=detach]')?.click()");
