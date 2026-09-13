@@ -45,11 +45,23 @@ export const classifyPiCommandSettlement = ({ output, error, tool }) => {
   const signal = textValue(error?.signal);
   const providerRefusal = /\b(?:401|402|403|429)\b|unauthori[sz]ed|forbidden|quota|credit|rate.?limit/i.test(combined);
   const providerFailure = /provider|upstream|oauth|access.?token|refresh.?token/i.test(combined);
+  const piErrorClass = status === 0 ? "none"
+    : /OpenAI Responses stream ended before a terminal response event/i.test(stderr) ? "missing_terminal_event"
+      : /Unexpected token|JSON.*(?:parse|syntax)|invalid.*(?:SSE|JSON)/i.test(stderr) ? "invalid_sse_json"
+        : /Cannot read propert(?:y|ies).*\bid\b|response\.created.*(?:shape|invalid|missing)/i.test(stderr) ? "response_created_shape"
+          : /Cannot read propert(?:y|ies).*\b(?:item|type)\b|startsWith is not a function|output_item.*(?:shape|invalid|missing)/i.test(stderr) ? "output_item_shape"
+            : /Unhandled stop reason|Cannot read propert(?:y|ies)|is not a function|TypeError/i.test(stderr) ? "event_shape_error"
+              : /Error Code\s+[^:]+:|response\.failed|response\.error/i.test(stderr) ? "provider_reported_error"
+                : /Request was aborted|\babort(?:ed|ing)?\b|\bSIG(?:INT|TERM|KILL)\b/i.test(stderr) ? "request_aborted"
+                  : /premature.*close|connection.*closed|socket.*(?:closed|hang up)|EPIPE/i.test(stderr) ? "connection_closed"
+                    : /fetch failed|ECONN|ETIMEDOUT|network|transport/i.test(stderr) ? "transport_error"
+                      : "other";
   return {
     child_exit_code: Math.max(0, status),
     child_signal: signal === undefined ? "none" : ["SIGINT", "SIGTERM", "SIGKILL"].includes(signal) ? signal : "other",
     pi_event_class: parsedEvents === 0 ? "none" : errorEvent ? "error" : toolCalled ? "tool" : modelOutput ? "model" : "other",
     model_terminal_class: status === 0 ? "success" : providerRefusal ? "provider_refusal" : providerFailure ? "provider_failure" : "local_failure",
+    pi_error_class: piErrorClass,
     tool_called: toolCalled,
     tool_outcome: toolFailed ? "failed" : toolCompleted ? "completed" : toolCalled ? "started" : "not_observed",
   };
@@ -78,6 +90,10 @@ export const classifyDaemonModelStreamSettlement = (value) => {
       daemon_model_stream_response_completed_observed: event.responseCompletedObserved === true,
       daemon_model_stream_done_marker_observed: event.doneMarkerObserved === true,
       daemon_model_stream_downstream_closed: event.downstreamClosed === true,
+      daemon_model_stream_valid_forwarded_event_count: Number.isSafeInteger(event.validForwardedEventCount) && event.validForwardedEventCount >= 0 && event.validForwardedEventCount <= 100_000 ? event.validForwardedEventCount : 0,
+      daemon_model_stream_response_done_observed: event.responseDoneObserved === true,
+      daemon_model_stream_last_event_class: typeof event.lastEventClass === "string" && /^(?:none|response_created|output_item_added|reasoning_delta|output_text_delta|refusal_delta|function_arguments_delta|function_arguments_done|output_item_done|response_completed|response_done|response_incomplete|response_failed|response_error|error|other)$/.test(event.lastEventClass) ? event.lastEventClass : "none",
+      daemon_model_stream_last_event_contract_valid: event.lastEventContractValid === true,
     };
   }
   return observed ?? { daemon_model_stream_class: "none" };

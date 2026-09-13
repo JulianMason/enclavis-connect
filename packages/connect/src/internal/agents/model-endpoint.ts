@@ -214,6 +214,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let malformed = false;
     let doneMarker = false;
     let responseCompleted = false;
+    type StreamEventClass = "none" | "response_created" | "output_item_added" | "reasoning_delta" | "output_text_delta" | "refusal_delta" | "function_arguments_delta" | "function_arguments_done" | "output_item_done" | "response_completed" | "response_done" | "response_incomplete" | "response_failed" | "response_error" | "error" | "other";
+    let validForwardedEventCount = 0;
+    let lastEventClass: StreamEventClass = "none";
+    let lastEventContractValid = false;
+    let responseDoneObserved = false;
     let explicitFailure: "response_incomplete" | "response_failed" | "response_error" | "error" | undefined;
     let savedProviderRequestId: string | undefined;
     let usage: ModelUsageV1 | undefined;
@@ -225,6 +230,34 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const incoming = createIncrementalModelEventParser((event) => {
       if (event.kind === "comment") return;
       if (event.kind === "malformed") { malformed = true; return; }
+      if (event.kind === "data" || event.kind === "terminal") {
+        const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
+        if (named === "response.done") responseDoneObserved = true;
+        const outputIndex = event.payload?.output_index;
+        const item = event.payload?.item;
+        const responseValue = event.payload?.response;
+        lastEventClass = named === "response.created" ? "response_created"
+          : named === "response.output_item.added" ? "output_item_added"
+            : named === "response.reasoning_summary_text.delta" || named === "response.reasoning_text.delta" ? "reasoning_delta"
+              : named === "response.output_text.delta" ? "output_text_delta"
+                : named === "response.refusal.delta" ? "refusal_delta"
+                  : named === "response.function_call_arguments.delta" ? "function_arguments_delta"
+                    : named === "response.function_call_arguments.done" ? "function_arguments_done"
+                      : named === "response.output_item.done" ? "output_item_done"
+                        : named === "response.completed" ? "response_completed"
+                          : named === "response.done" ? "response_done"
+                            : named === "response.incomplete" ? "response_incomplete"
+                            : named === "response.failed" ? "response_failed"
+                              : named === "response.error" ? "response_error"
+                                : named === "error" ? "error" : "other";
+        lastEventContractValid = named === "response.created" ? isWireObject(responseValue) && isWireText(responseValue.id)
+          : named === "response.output_item.added" || named === "response.output_item.done" ? isWireNumber(outputIndex) && isWireObject(item) && isWireText(item.type)
+            : named === "response.function_call_arguments.done" ? isWireNumber(outputIndex) && isWireText(event.payload?.arguments)
+              : named?.endsWith(".delta") === true ? isWireNumber(outputIndex) && isWireText(event.payload?.delta)
+                : named === "response.completed" || named === "response.done" || named === "response.incomplete" || named === "response.failed" ? isWireObject(responseValue)
+                  : named === "error" || named === "response.error" ? true
+                    : named !== undefined;
+      }
       if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
       if (event.kind === "terminal" && event.event === "response.completed") responseCompleted = true;
       if (event.kind === "data" || event.kind === "terminal") {
@@ -238,6 +271,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
       if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
       if (!malformed) {
+        validForwardedEventCount += 1;
         if (rewrite !== undefined) converted.push(rewrite.pushEvent(event));
         else framed.push(event.raw);
       }
@@ -266,6 +300,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         responseCompletedObserved: responseCompleted,
         doneMarkerObserved: doneMarker,
         downstreamClosed: response.destroyed,
+        validForwardedEventCount,
+        responseDoneObserved,
+        lastEventClass,
+        lastEventContractValid,
       }));
     };
     try {
