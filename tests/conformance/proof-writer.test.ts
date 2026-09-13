@@ -128,6 +128,32 @@ describe("production proof writer", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
+  it("accepts multiple loopback services when the one daemon owns every listener", () => {
+    const fixture = makeCurrentRichPass();
+    try {
+      const measurementPath = `${fixture.bundle}/evidence/resource-measurement.json`;
+      const measurement = JSON.parse(readFileSync(measurementPath, "utf8"));
+      const connection = measurement.network.connections[0];
+      const observation = measurement.network.observations[0];
+      measurement.network.connections = Array(4).fill(connection);
+      measurement.network.observations = Array(4).fill(observation);
+      measurement.network.observed_count = 4;
+      measurement.network.allowed_loopback_count = 4;
+      writeFileSync(measurementPath, `${JSON.stringify(measurement)}\n`);
+      const acceptancePath = `${fixture.bundle}/evidence/acceptance-observations.json`;
+      const acceptance = JSON.parse(readFileSync(acceptancePath, "utf8"));
+      acceptance.listener_observations.initial = { ...acceptance.listener_observations.initial, connections: measurement.network.connections, observations: measurement.network.observations, observed_count: 4, allowed_loopback_count: 4 };
+      writeFileSync(acceptancePath, `${JSON.stringify(acceptance)}\n`);
+      const manifestPath = `${fixture.bundle}/manifest.json`;
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      manifest.resource_measurement = measurement;
+      manifest.acceptance_observations = acceptance;
+      writeFileSync(manifestPath, JSON.stringify(manifest));
+      refreshManifestEvidence(fixture);
+      expect(() => validateSelected(fixture)).not.toThrow();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("compares the complete V6 rendered projection across hosts", () => {
     const fixture = makeCurrentRichPass();
     try {

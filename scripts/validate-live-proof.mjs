@@ -81,14 +81,18 @@ const checkListenerObservation = (label, value, daemonPid, strict = true) => {
   const unexpected = strict ? parsed.filter((entry) => !isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => !entry.loopback && !entry.listening);
   const loopback = parsed.filter((entry) => entry.loopback);
   const listeners = strict ? parsed.filter((entry) => isAllowedLoopbackListener(entry, daemonPid)) : parsed.filter((entry) => entry.loopback && entry.listening);
+  const listenerOwnerPids = [...new Set(listeners.map((entry) => entry.pid))];
   const submittedUnexpectedCountMatches = value.count === unexpected.length;
   const noUnexpectedTraffic = unexpected.length === 0;
   if (!(submittedUnexpectedCountMatches && noUnexpectedTraffic)) fail(`${label} listener observations: ${label}.unexpected_traffic_count submitted=${value.count} submitted_matches_recomputed=${submittedUnexpectedCountMatches} recomputed=${unexpected.length} no_unexpected_traffic=${noUnexpectedTraffic} expected_recomputed=0 unexpected_observations=${JSON.stringify(unexpected)}`);
   checkChecklist(`${label} listener observations`, [
     { label: `${label}.observed_count`, pass: value.observed_count === parsed.length, observed: value.observed_count, expected: parsed.length },
     { label: `${label}.allowed_loopback_count`, pass: value.allowed_loopback_count === (strict ? listeners.length : loopback.length), observed: value.allowed_loopback_count, expected: strict ? listeners.length : loopback.length },
-    { label: `${label}.listener_count`, pass: listeners.length === 1, observed: listeners.length, expected: 1 },
-    { label: `${label}.listener_owner_pid`, pass: listeners.length === 1 && listeners[0].pid === daemonPid, observed: listeners[0]?.pid, expected: daemonPid },
+    // The daemon owns several intentional loopback services (browser, model
+    // endpoint, and OAuth callbacks).  They must all resolve to one daemon
+    // owner, while the raw endpoint count remains evidence and is reconciled.
+    { label: `${label}.listener_owner_count`, pass: listenerOwnerPids.length === 1, observed: listenerOwnerPids.length, expected: 1 },
+    { label: `${label}.listener_owner_pid`, pass: listenerOwnerPids.length === 1 && listenerOwnerPids[0] === daemonPid, observed: listenerOwnerPids[0], expected: daemonPid },
   ]);
 };
 const checkExecutableSet = (label, value, expectedApp, expectedDaemon) => checkChecklist(`${label} executable identities`, [
