@@ -372,6 +372,7 @@ export const runBounded = (label, timeoutMs, operation, { onTimeout, cleanupMs =
 };
 
 const groupExists = (child) => {
+  if (child[ownedChild]?.detached === false) return false;
   if (process.platform === "win32" || !child.pid) return child.exitCode === null && child.signalCode === null;
   try { process.kill(-child.pid, 0); return true; } catch (error) {
     if (error?.code === "EPERM") return true;
@@ -383,7 +384,7 @@ const signalOwnedChild = (child, signal) => {
   const metadata = child[ownedChild];
   if (!metadata || !child.pid) throw new Error(`refusing to signal an unowned child for ${metadata?.label ?? "unknown operation"}`);
   try {
-    if (process.platform === "win32") child.kill(signal);
+    if (process.platform === "win32" || metadata.detached === false) child.kill(signal);
     else process.kill(-child.pid, signal);
   } catch (error) {
     if (error?.code === "ESRCH") {
@@ -406,11 +407,12 @@ const waitForChildAndGroupGone = async (child, timeoutMs) => {
 
 export const spawnOwnedChild = (file, args = [], options = {}) => {
   const { label = `owned child ${file}`, detached: requestedDetached, ...spawnOptions } = options;
+  const detached = process.platform === "win32" ? false : requestedDetached ?? true;
   const child = spawn(file, args, {
     ...spawnOptions,
-    detached: process.platform === "win32" ? false : requestedDetached ?? true,
+    detached,
   });
-  Object.defineProperty(child, ownedChild, { value: { label }, configurable: false });
+  Object.defineProperty(child, ownedChild, { value: { label, detached }, configurable: false });
   return child;
 };
 
