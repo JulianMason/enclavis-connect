@@ -96,6 +96,37 @@ const connectedModelPresent = (status) => {
   const expectedProvider = modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex");
   return status?.product?.connections?.models?.some((model) => model?.provider === expectedProvider && model?.enabled === true) === true;
 };
+const selectDiscoveredModel = async (observer) => {
+  const selection = await until("Desktop discovered model picker", async () => {
+    const encoded = await observer.cdp.evaluate(`JSON.stringify([...document.querySelectorAll("#connection-list li")].map((row) => {
+      const picker = row.querySelector("select[data-model-connection-id]");
+      const button = row.querySelector("button[data-model-select]");
+      const choices = picker ? [...picker.options].map((option) => option.value).filter(Boolean) : [];
+      return { text: row.textContent.replace(/\\s+/g, " ").trim(), connectionId: button?.dataset.connectionId, selectedModel: picker?.value, choices };
+    }).find((row) => row.text.includes(${JSON.stringify(`Model · ${modelProviderForAssertion}`)}) && typeof row.connectionId === "string" && row.choices.length > 0)) ?? "null"`);
+    const row = typeof encoded === "string" ? JSON.parse(encoded) : undefined;
+    return row?.connectionId && Array.isArray(row.choices) && row.choices.length > 0 ? row : undefined;
+  }, 90_000);
+  const modelKey = selection.selectedModel || selection.choices[0];
+  if (typeof modelKey !== "string" || modelKey.length === 0) fail("Desktop did not offer a discovered model to select");
+  if (selection.selectedModel !== modelKey) {
+    const selected = await observer.cdp.evaluate(`(() => {
+      const button = [...document.querySelectorAll("button[data-model-select]")].find((candidate) => candidate.dataset.connectionId === ${JSON.stringify(selection.connectionId)});
+      const picker = button?.parentElement?.querySelector("select[data-model-connection-id]");
+      if (!picker || ![...picker.options].some((option) => option.value === ${JSON.stringify(modelKey)})) return false;
+      picker.value = ${JSON.stringify(modelKey)};
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+      button.click();
+      return true;
+    })()`);
+    if (selected !== true) fail("Desktop could not select the discovered model");
+  }
+  await until("Canonical selected model", async () => {
+    const status = await jsonStatus(state.paths.socket);
+    return status.product?.connections?.models?.some((connection) => connection.connectionId === selection.connectionId && connection.modelKey === modelKey) ? status : undefined;
+  }, 90_000);
+  return modelKey;
+};
 const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
   agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", actions: [...row.querySelectorAll("button")].map((button) => button.dataset.agentAction ?? "") })),
   plan: document.querySelector("#agent-plan")?.hidden === false,
@@ -286,7 +317,8 @@ const modelConnection = async () => {
     const modelsAfter = modelCatalogueCount(statusAfter);
     if (!connectedModelPresent(statusAfter)) fail("Desktop did not show the connected model source");
     if (modelAuth === "oauth" && (recoveredAuthorization ? modelsAfter === 0 : modelsAfter <= modelsBefore)) fail("subscription authorization did not discover any models");
-    return { upstream: modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex"), models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, ...(recoveredAuthorization ? { recovered_authorization: true } : {}), surface: "browser-observer-nonaccepting" };
+    const modelPin = modelAuth === "oauth" ? await selectDiscoveredModel(observer) : configuredModelName;
+    return { upstream: modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex"), models_before: modelsBefore, models_after: modelsAfter, model_pin: modelPin, ...(recoveredAuthorization ? { recovered_authorization: true } : {}), surface: "browser-observer-nonaccepting" };
   }, { route: "add-model", marker: "Connect a model" });
 };
 
