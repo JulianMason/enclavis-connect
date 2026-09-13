@@ -15,6 +15,7 @@ import { digest, inventoryArtifactPath, readInventory } from "./c1-live-state.mj
 import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 import { requestText } from "./bounded-io.mjs";
 import { verifyC2UpgradePreflight } from "./c2-live-preflight.mjs";
+import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const tag = (value) => Object.prototype.toString.call(value);
@@ -79,9 +80,12 @@ const installRelease = async ({ release, label, staging, environment }) => {
 };
 
 export const c1StateConfigFromEnvironment = (environment = process.env) => {
-  const model = { endpoint: environment.C2_LIVE_MODEL_ENDPOINT, provider: environment.C2_LIVE_MODEL_PROVIDER, name: environment.C2_LIVE_MODEL_NAME, keyPath: environment.C2_LIVE_MODEL_KEY_FILE };
+  const auth = environment.C2_LIVE_MODEL_AUTH ?? "api_key";
+  assert(auth === "api_key" || auth === "oauth", "C2_LIVE_MODEL_AUTH must be api_key or oauth");
+  const model = { auth, endpoint: environment.C2_LIVE_MODEL_ENDPOINT, provider: environment.C2_LIVE_MODEL_PROVIDER, name: environment.C2_LIVE_MODEL_NAME, keyPath: environment.C2_LIVE_MODEL_KEY_FILE, oauthProfile: environment.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" };
   const tool = { source: environment.C2_LIVE_TOOL_SOURCE, name: environment.C2_LIVE_TOOL_NAME ?? "C1 upgrade tools" };
-  assert(string(model.endpoint) && model.endpoint.length > 0 && string(model.provider) && model.provider.length > 0 && string(model.name) && model.name.length > 0, "C1 state reproduction requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+  if (auth === "api_key") assert(string(model.endpoint) && model.endpoint.length > 0 && string(model.provider) && model.provider.length > 0 && string(model.name) && model.name.length > 0, "C1 state reproduction requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
+  else assert(model.keyPath === undefined, "subscription OAuth cannot use an API-key credential file");
   assert(string(tool.source) && /^https?:\/\//.test(tool.source), "C1 state reproduction requires an explicit C2_LIVE_TOOL_SOURCE URL");
   return { model, tool };
 };
@@ -139,6 +143,12 @@ const waitFor = async (label, read, predicate, timeoutMs = 90_000) => {
   }
   throw new Error(`${label} did not settle`);
 };
+const eventually = (operation, message, timeoutMs) => waitFor(message, operation, (value) => value !== undefined && value !== false, timeoutMs);
+const productStatusValue = async (socket) => {
+  const response = await requestText({ label: "C2 model product status", timeoutMs: 5_000, requestOptions: { socketPath: socket, path: "/v1/control/action", method: "POST", headers: { "content-type": "application/json" } }, body: JSON.stringify({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }) });
+  assert(response.status === 200, `product status returned ${response.status}`);
+  return JSON.parse(response.body);
+};
 export const hasPopulatedPresetCatalogue = (present) => present === true;
 
 const reproduceC1State = async ({ socket }) => {
@@ -153,26 +163,19 @@ const reproduceC1State = async ({ socket }) => {
     try { await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"] }); }
     catch (error) { throw new Error(`${error instanceof Error ? error.message : "C1 model panel did not open"}; browser_receipt=${JSON.stringify(await browserReceiptDiagnostic(socket, ticket.ticket_sha256))}`); }
     let page = await waitFor("C1 connection projection", () => pageState(observer), (value) => Array.isArray(value.sources));
-    if (!page.sources.some((row) => row.includes(config.model.name))) {
+    let modelName = config.model.name;
+    if (!page.sources.some((row) => row.includes("Model ·"))) {
       const beforeReview = await reviewDiagnostic(observer);
       try {
-        await observer.cdp.evaluate(`(() => {
-          const set = (id, value) => { const input = document.getElementById(id); if (!input) throw new Error("missing model field"); input.value = value; };
-          set("model-provider", ${JSON.stringify(config.model.provider)}); set("model-endpoint", ${JSON.stringify(config.model.endpoint)}); set("model-name", ${JSON.stringify(config.model.name)}); set("model-credential-kind", "api_key"); document.getElementById("model-credential-kind")?.dispatchEvent(new Event("change", { bubbles: true })); ${key === undefined ? "" : `set("model-key", ${JSON.stringify(key)});`} document.getElementById("model-review")?.click();
-        })()`);
-        await waitFor("C1 model review", () => pageState(observer), (value) => value.modelPlan === true);
+        const connected = await connectC2LiveModel({ observer, config: { ...config.model, key }, status: () => productStatusValue(socket), eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
+        modelName = connected.modelName;
       } catch (error) {
         const afterReview = await reviewDiagnostic(observer);
         const daemon = await daemonDiagnostic(socket);
         throw new Error(`${error instanceof Error ? error.message : "C1 model review failed"}; review_diagnostic=${JSON.stringify({ before: beforeReview, after: afterReview, daemon })}`);
       }
-      await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
-      await waitFor("C1 model connection", () => pageState(observer), (value) => {
-        if (value.modelMessage.length > 0 && !value.modelMessage.startsWith("Saving") && !value.modelMessage.startsWith("Connected.")) throw new Error(`C1 model connection failed: ${value.modelMessage}`);
-        return value.modelMessage.startsWith("Connected.");
-      });
-      page = await waitFor("C1 model projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)));
-      assert(!page.modelMessage || page.sources.some((row) => row.includes(config.model.name)), `C1 model connection failed: ${page.modelMessage}`);
+      page = await waitFor("C1 model projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(modelName)));
+      assert(!page.modelMessage || page.sources.some((row) => row.includes(modelName)), `C1 model connection failed: ${page.modelMessage}`);
     }
     page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.tool.name))) {
@@ -192,9 +195,9 @@ const reproduceC1State = async ({ socket }) => {
       assert(!page.toolMessage || page.sources.some((row) => row.includes(config.tool.name)), `C1 tool connection failed: ${page.toolMessage}`);
     }
     page = await pageState(observer);
-    assert(page.sources.some((row) => row.includes(config.model.name)), "C1 Desktop did not show the connected model");
+    assert(string(modelName) && page.sources.some((row) => row.includes(modelName)), "C1 Desktop did not show the connected model");
     assert(page.sources.some((row) => row.includes(config.tool.name)), "C1 Desktop did not show the connected tool source");
-    return { model: true, tool: true, model_name: config.model.name, tool_name: config.tool.name, surface: "desktop", public_actions: true };
+    return { model: true, tool: true, model_name: modelName, tool_name: config.tool.name, surface: "desktop", public_actions: true };
   } finally { await observer.close(); }
 };
 

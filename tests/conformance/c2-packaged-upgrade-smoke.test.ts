@@ -37,10 +37,12 @@ describe("physical C2 packaged upgrade smoke", () => {
     expect(canStartC2AfterC1({ c1Stopped: true, socketExists: false })).toBe(true);
   });
 
-  it("requires explicit direct model and harmless tool-source configuration for C1 replay", () => {
+  it("accepts subscription OAuth or an explicit direct model for C1 replay", () => {
     expect(() => c1StateConfigFromEnvironment({})).toThrow(/requires C2_LIVE_MODEL_ENDPOINT/);
     expect(() => c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "file:///tmp/not-a-live-source" })).toThrow(/requires an explicit C2_LIVE_TOOL_SOURCE URL/);
     expect(c1StateConfigFromEnvironment({ C2_LIVE_MODEL_ENDPOINT: "https://model.example", C2_LIVE_MODEL_PROVIDER: "opencode", C2_LIVE_MODEL_NAME: "zen", C2_LIVE_TOOL_SOURCE: "https://tools.example/mcp" })).toMatchObject({ model: { endpoint: "https://model.example" }, tool: { source: "https://tools.example/mcp" } });
+    expect(c1StateConfigFromEnvironment({ C2_LIVE_MODEL_AUTH: "oauth", C2_LIVE_TOOL_SOURCE: "https://tools.example/mcp" })).toMatchObject({ model: { auth: "oauth", oauthProfile: "codex_subscription" }, tool: { source: "https://tools.example/mcp" } });
+    expect(() => c1StateConfigFromEnvironment({ C2_LIVE_MODEL_AUTH: "oauth", C2_LIVE_MODEL_KEY_FILE: "/tmp/key", C2_LIVE_TOOL_SOURCE: "https://tools.example/mcp" })).toThrow(/subscription OAuth.*API-key credential/);
   });
 
   it("keeps review diagnostics bounded and never includes the model key", () => {
@@ -60,6 +62,7 @@ describe("physical C2 packaged upgrade smoke", () => {
       calls.push(expression);
       return expression.includes("sessionStorage") || expression.includes("querySelectorAll") ? true : "Connect a tool source";
     } } };
+    // SAFETY: this minimal test double implements the only observer method used by selectPublicPanel.
     await expect(selectPublicPanel(observer as never, { href: "#add-tool", expectedText: ["Connect a tool source"] })).resolves.toBe("Connect a tool source");
     expect(calls[1]).toContain("a.home-action");
   });
