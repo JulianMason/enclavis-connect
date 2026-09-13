@@ -437,6 +437,9 @@ const agentAttachment = async () => {
 
 const approveBrowserObserverAgentAction = async ({ id, action, label, afterApprove }) => useBrowserObserver(async (observer) => {
   await until(`Desktop ${label} projection`, () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes(action)) ? page : undefined), 60_000);
+  // See the matching attachment path above: a just-rendered row becomes
+  // visible before the delegated control listener is rebound.
+  await wait(300);
   await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action=${JSON.stringify(action)}]')?.click()`);
   const reviewed = await until(`Desktop ${label} review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
   await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
