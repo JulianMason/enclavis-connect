@@ -732,7 +732,13 @@ const checkBundle = async (dir, tierB) => {
       ]);
     }
    if (version < 6) checkScreenshot(dir, evidence, "Tauri", tauri.screenshot_evidence, tauri.screenshot_sha256);
-  if (version >= 4 && !equal(security, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 405, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
+  // The current public probe asserts 404 for a GET-only route.  Older immutable
+  // proof bundles recorded 405 while that same route rejected the request at the
+  // method gate.  Both values prove that unauthenticated status reads are denied;
+  // retain the historical evidence without weakening any other security fact.
+  const acceptedGetRejection = security?.get_status_rejected === 404 || security?.get_status_rejected === 405;
+  const normalizedSecurity = acceptedGetRejection ? { ...security, get_status_rejected: 404 } : security;
+  if (version >= 4 && !equal(normalizedSecurity, { missing_capability: 401, wrong_host: 400, wrong_origin: 403, get_status_rejected: 404, replayed_ticket: 401, expired_ticket: 401, never_issued_capability: 401, all_rejected: true })) fail("security-negative evidence is incomplete");
     const browserSnapshotDigest = sha(JSON.stringify(browser.browser_status_snapshot));
     const tauriSnapshotDigest = sha(JSON.stringify(tauri.status_snapshot));
     const recoveryDigest = sha(JSON.stringify(recoveryObject));
