@@ -150,7 +150,8 @@ const attemptRoot = join(root, "docs/live-proof/C0/attempts", inventory.artifact
 let activeProofRoot = stagingRoot;
 let published = false;
 const acceptance = mkdtempSync(join(tmpdir(), "enclavis-connect-c0-live-"));
-const npxAcceptanceRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-"));
+// Keep the nested npx smoke's Unix socket below macOS's path-length limit.
+const npxAcceptanceRoot = mkdtempSync("/tmp/enclavis-connect-npx-browser-");
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
 const install = join(acceptance, "npm-install");
