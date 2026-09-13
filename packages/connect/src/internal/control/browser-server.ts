@@ -127,7 +127,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // service. Start that registration in the same command turn: a deferred
     // timer is not reliable once a desktop lifecycle request has settled.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
-    void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+    await runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: false, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` });
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
   const commands = createPostAuthenticationCommandDispatcher({
