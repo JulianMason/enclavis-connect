@@ -63,9 +63,12 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
     overallTimeoutMs: 30_000,
     maximumBytes: 128 * 1024,
   });
+  // Providers commonly serve an HTML error document for a rejected or expired
+  // code.  Classify the definite HTTP rejection before parsing a success
+  // payload, so an error page never obscures the actual OAuth outcome.
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure("OAuth token endpoint rejected the authorization code");
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }
-  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure("OAuth token endpoint rejected the authorization code");
   const accessToken = body[accessField];
   const refreshToken = body[refreshField];
   if (typeof accessToken !== "string" || accessToken.length === 0) throw new KnownOAuthExchangeFailure("OAuth token endpoint did not return an access token");
