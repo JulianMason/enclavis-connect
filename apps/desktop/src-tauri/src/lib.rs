@@ -15,7 +15,6 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::fs::{self, OpenOptions};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager};
-use sha2::Digest;
 use control_client::{post_request as control_post_request, request_within as control_request_within};
 
 #[cfg(target_os = "macos")]
