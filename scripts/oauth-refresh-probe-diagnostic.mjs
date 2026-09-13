@@ -21,17 +21,33 @@ export const readRefreshProbeDiagnostic = ({ databasePath, modelConnection, grap
   try {
     const model = modelConnection === undefined ? undefined : database.prepare("SELECT connection_id, generation, lifecycle_state FROM model_connections WHERE connection_id = ? AND generation = ?").get(modelConnection.connectionId, modelConnection.connectionGeneration);
     const modelConnectionId = textValue(model?.connection_id);
-    const modelInvocation = modelConnectionId === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE selected_connection_id = ? AND selected_connection_generation = ? ORDER BY created_at DESC LIMIT 1").get(modelConnectionId, modelConnection.connectionGeneration);
+    const modelInvocation = modelConnectionId === undefined ? undefined : database.prepare("SELECT lifecycle_state, model_attempts_json, effect_reason, failure_reason FROM invocations WHERE selected_connection_id = ? AND selected_connection_generation = ? ORDER BY created_at DESC LIMIT 1").get(modelConnectionId, modelConnection.connectionGeneration);
     const modelInvocationCount = modelConnectionId === undefined ? 0 : Number(database.prepare("SELECT COUNT(*) AS count FROM invocations WHERE selected_connection_id = ? AND selected_connection_generation = ?").get(modelConnectionId, modelConnection.connectionGeneration)?.count ?? 0);
     const graphInvocation = graph?.connectionId === undefined || graph.connectionGeneration === undefined || graph.operationKey === undefined ? undefined : database.prepare("SELECT lifecycle_state, failure_reason FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ? ORDER BY created_at DESC LIMIT 1").get(graph.connectionId, graph.connectionGeneration, graph.operationKey);
     const graphInvocationCount = graph?.connectionId === undefined || graph.connectionGeneration === undefined || graph.operationKey === undefined ? 0 : Number(database.prepare("SELECT COUNT(*) AS count FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ?").get(graph.connectionId, graph.connectionGeneration, graph.operationKey)?.count ?? 0);
     const graphConnection = graph?.connectionId === undefined || graph.connectionGeneration === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM tool_connections WHERE connection_id = ? AND generation = ?").get(graph.connectionId, graph.connectionGeneration);
     const modelRefresh = latestOAuth(modelConnectionId);
     const graphRefresh = latestOAuth(graph?.connectionId);
+    let attempt;
+    try {
+      const attempts = JSON.parse(textValue(modelInvocation?.model_attempts_json) ?? "[]");
+      attempt = Array.isArray(attempts) ? attempts.filter((entry) => entry?.connectionId === modelConnectionId && entry?.connectionGeneration === modelConnection.connectionGeneration).at(-1) : undefined;
+    } catch {}
+    const modelLifecycle = textValue(modelInvocation?.lifecycle_state) ?? "none";
+    const deliveryState = ({ accepted: "accepted", dispatching: "dispatching", succeeded: "completed", failed: "failed", effect_unknown: "effect_unknown" })[modelLifecycle] ?? "unknown";
+    const providerStatus = Number.isSafeInteger(attempt?.providerStatus) && attempt.providerStatus >= 100 && attempt.providerStatus <= 599 ? attempt.providerStatus : undefined;
     return {
       model_connection_state: textValue(model?.lifecycle_state) ?? "missing",
       model_invocation_count: modelInvocationCount,
       model_invocation_lifecycle_state: textValue(modelInvocation?.lifecycle_state) ?? "none",
+      model_delivery_state: deliveryState,
+      model_attempt_state: textValue(attempt?.status) ?? "none",
+      model_terminal_class: textValue(attempt?.terminalClass) ?? (attempt?.status === "admitted" ? "pending" : "not_observed"),
+      model_attempt_output_started: attempt?.outputStarted === true,
+      provider_status: providerStatus,
+      provider_call_observed: textValue(attempt?.providerRequestId) !== undefined,
+      model_effect_code: textValue(modelInvocation?.effect_reason) ?? "none",
+      model_failure_code: textValue(modelInvocation?.failure_reason) ?? "none",
       model_refresh_operation_count: countOAuth(modelConnectionId),
       model_refresh_lifecycle_state: textValue(modelRefresh?.lifecycle_state) ?? "none",
       model_refresh_failure_code: textValue(modelRefresh?.failure_code) ?? "none",

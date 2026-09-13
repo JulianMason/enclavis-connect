@@ -24,9 +24,9 @@ const assertNoSymlinkDescendant = (base, target) => {
   }
 };
 const digestName = /(?:sha256|digest)$/i;
-const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "child_signal", "command_kind", "credential", "daemon_error_class", "daemon_restarted", "disconnected", "graph_connection_state", "graph_invocation_failure_code", "graph_invocation_lifecycle_state", "graph_refresh_failure_code", "graph_refresh_lifecycle_state", "invocation", "lifecycle_state", "live_stage", "method", "model_canary_state", "model_connection_state", "model_delivery_state", "model_invocation_lifecycle_state", "model_refresh_failure_code", "model_refresh_lifecycle_state", "model_terminal_class", "pi_event_class", "plan_status", "probe_phase", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "tool_outcome", "token_exchange", "restart", "disconnect"]);
+const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "child_signal", "command_kind", "credential", "daemon_error_class", "daemon_restarted", "disconnected", "graph_connection_state", "graph_invocation_failure_code", "graph_invocation_lifecycle_state", "graph_refresh_failure_code", "graph_refresh_lifecycle_state", "invocation", "lifecycle_state", "live_stage", "method", "model_attempt_state", "model_canary_state", "model_connection_state", "model_delivery_state", "model_effect_code", "model_failure_code", "model_invocation_lifecycle_state", "model_refresh_failure_code", "model_refresh_lifecycle_state", "model_terminal_class", "pi_event_class", "plan_status", "probe_phase", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "tool_outcome", "token_exchange", "restart", "disconnect"]);
 const countNames = /(?:attempt|count|calls|operations|version|size|generation|revision|exit_code|delta|provider_status|expected_operation_count|operation_count|tombstone_version)$/i;
-const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
+const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|provider_call_observed|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
 const forbiddenNames = /(?:reason|message|error|stderr|stdout|transcript|source$|url|endpoint|path|command$|label|prompt|config|request|response|text|diagnostic|cause|stack)/i;
 const enumPatterns = {
   action: /^(?:create|update|show|delete)$/,
@@ -39,6 +39,9 @@ const enumPatterns = {
   model_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
   model_delivery_state: /^(?:not_observed|accepted|dispatching|completed|failed|effect_unknown|unknown)$/,
   model_terminal_class: /^(?:not_observed|pending|success|provider_refusal|provider_failure|local_failure|partial_stream|effect_unknown|unknown)$/,
+  model_attempt_state: /^(?:admitted|settled|none)$/,
+  model_effect_code: /^(?:provider_timeout|connection_lost|process_crash|none)$/,
+  model_failure_code: /^(?:invalid_request|stale_address|dispatch_failed|permission_denied|policy_changed|unsupported_in_c0|none)$/,
   pi_event_class: /^(?:none|model|tool|error|other)$/,
   tool_outcome: /^(?:not_observed|started|completed|failed)$/,
   probe_phase: /^(?:pi_command|ledger_assertion)$/,
