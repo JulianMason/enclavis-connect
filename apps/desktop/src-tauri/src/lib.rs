@@ -42,7 +42,7 @@ static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
 static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
-const UI_ASSET_NAMES: [&str; 5] = ["index.html", "app.js", "render.js", "styles.css", "refresh-controller.js"];
+const UI_ASSET_NAMES: [&str; 7] = ["index.html", "app.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js"];
 // Produced from the exact shared UI bytes by build.rs. Referencing it below
 // makes a frontend-only change rebuild the Tauri context that embeds assets.
 const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
